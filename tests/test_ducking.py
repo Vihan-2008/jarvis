@@ -77,6 +77,23 @@ class TestDucking(unittest.TestCase):
         self.assertEqual(self.sound.volumes["game"], 1.0)
         self.assertFalse((self.dir / "ducked.json").exists())
 
+    def test_listening_that_ends_at_once_never_leaves_the_sound_down(self):
+        slow = self.sound.lower
+        self.sound.lower = lambda level: (time.sleep(0.2), slow(level))[1]     # lowering takes a moment on a real PC
+        for _ in range(3):
+            self.ducker.update(True); self.ducker.update(False)            # "listening", then "thinking" straight away
+        deadline = time.time() + 3
+        while time.time() < deadline and (getattr(self.ducker, "worker", None) or self.sound.volumes["game"] != 1.0):
+            time.sleep(0.05)
+        self.assertEqual(self.sound.volumes, {"music": 0.8, "game": 1.0, "jarvis": 0.9})
+        self.assertFalse((self.dir / "ducked.json").exists())
+
+    def test_closing_jarvis_while_it_listens_puts_the_sound_back(self):
+        self.ducker.update(True); self.wait()
+        self.ducker.close()
+        self.assertEqual(self.sound.volumes["game"], 1.0)
+        self.assertFalse((self.dir / "ducked.json").exists())
+
     def test_nothing_is_done_where_sound_cannot_be_changed(self):
         quiet = ducking.Ducker(self.dir, backend=None)
         quiet.update(True); quiet.update(False)

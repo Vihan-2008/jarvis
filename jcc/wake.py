@@ -150,7 +150,7 @@ def restore_volume(cfg, volume=None) -> bool:
     try:
         kept = json.loads(path.read_text("utf-8"))
         read, write = volume or _speakers()
-        if isinstance(kept, dict) and int(read()) == int(kept.get("low", -1)) and 0 < int(kept["volume"]) <= 100:
+        if isinstance(kept, dict) and abs(int(read()) - int(kept.get("low", -1))) <= 2 and 0 < int(kept["volume"]) <= 100:
             write(int(kept["volume"]))
             return True
     except Exception:  # noqa: BLE001 - nothing to put back, or it cannot be read: leave the volume as it is
@@ -650,7 +650,9 @@ class Ears:
 
         def back():
             try:
-                if int(read()) == low:                   # (someone who changed it meanwhile meant to)
+                # (Someone who changed it meanwhile meant to. Many speakers move in steps of their own, so the volume
+                # read back can be a point or two from the one that was set.)
+                if abs(int(read()) - low) <= 2:
                     write(before)
             except Exception:  # noqa: BLE001
                 pass

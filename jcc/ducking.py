@@ -10,6 +10,7 @@ A volume its owner changed meanwhile is left as they set it.
 """
 from __future__ import annotations
 
+import atexit
 import ctypes
 import json
 import os
@@ -27,17 +28,24 @@ _IID_SIMPLE = "{87CE5498-68D6-44E5-9215-6DA47EF883D8}"       # ISimpleAudioVolum
 
 
 class Ducker:
-    """`update(listening)` is called whenever a window says what its voice chat is doing."""
+    """`update(listening)` is called whenever a window says what its voice chat is doing.
+
+    One worker makes the changes, always towards the latest wish: "listening" then "not listening" a moment later can
+    never end with the sound left down because the two changes ran in the wrong order."""
 
     def __init__(self, state_dir: Path, backend=None, level: float = LEVEL, stale: float = STALE, own=None):
         self.file = Path(state_dir) / "ducked.json"
         self.backend = backend or default_backend(own)
         self.level, self.stale = level, stale
-        self.lock = threading.Lock()
-        self.down = False
+        self.lock = threading.Lock()            # the wish (down, seen)
+        self.changing = threading.Lock()        # the sound itself, one change at a time
+        self.down = False                       # wished: other sounds lowered
         self.seen = 0.0
-        self.saved: dict = {}
+        self.saved: dict = {}                   # what was lowered, and from what (empty: nothing is lowered)
+        self.worker = None
         self.watch = None
+        if self.backend:
+            atexit.register(self.close)
 
     # The owner's choice (Settings, Voice) is checked by the caller; this only lowers and restores.
     def update(self, listening: bool) -> None:
@@ -51,20 +59,31 @@ class Ducker:
                 return
             else:
                 self.down = False
-        threading.Thread(target=self._apply, args=(listening,), name="ducking", daemon=True).start()
+            if not (self.worker and self.worker.is_alive()):
+                self.worker = threading.Thread(target=self._settle, name="ducking", daemon=True)
+                self.worker.start()
         if listening:
             self._watch()
 
-    def _apply(self, listening: bool) -> None:
-        with self.lock:                         # (one change at a time, in the order they were asked for)
-            try:
-                if listening:
-                    self.saved = self.backend.lower(self.level) or {}
-                    self._write()
-                else:
-                    self._restore_saved()
-            except Exception:  # noqa: BLE001 - sound that cannot be changed is not a reason to stop listening
-                pass
+    def _settle(self) -> None:
+        """Make the sound match the latest wish, and again if the wish changed meanwhile."""
+        while True:
+            with self.changing:
+                with self.lock:
+                    want = self.down
+                lowered = bool(self.saved)
+                try:
+                    if want and not lowered:
+                        self.saved = self.backend.lower(self.level) or {}
+                        self._write()
+                    elif not want and lowered:
+                        self._restore_saved()
+                except Exception:  # noqa: BLE001 - sound that cannot be changed is not a reason to stop listening
+                    pass
+            with self.lock:
+                if self.down == want:
+                    self.worker = None
+                    return
 
     def _restore_saved(self) -> None:
         if self.saved:
@@ -73,6 +92,16 @@ class Ducker:
             finally:
                 self.saved = {}
                 self._write()
+
+    def close(self) -> None:
+        """JARVIS is closing: whatever it lowered is put back now, not at the next start."""
+        with self.lock:
+            self.down = False
+        with self.changing:
+            try:
+                self._restore_saved()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _watch(self) -> None:
         if self.watch and self.watch.is_alive():
@@ -107,7 +136,7 @@ class Ducker:
             data = json.loads(self.file.read_text("utf-8"))
         except (OSError, ValueError):
             return
-        with self.lock:
+        with self.changing:
             self.saved = data.get("saved") or {}
             try:
                 if self.backend:
@@ -164,7 +193,7 @@ class WindowsSessions:
             if pid in mine or pid == 0 or now <= 0:
                 return
             self._set(volume, now * level)
-            saved[ident] = now
+            saved.setdefault(ident, now)
         self._walk(visit)
         return saved
 
@@ -226,7 +255,7 @@ class WindowsSessions:
                 _method(second, 14, ctypes.POINTER(ctypes.c_ulong))(second, ctypes.byref(pid))
                 _method(volume, 4, ctypes.POINTER(ctypes.c_float))(volume, ctypes.byref(now))
                 ident = ""
-                if not _method(second, 13, ctypes.POINTER(ctypes.c_void_p))(second, ctypes.byref(name)) and name.value:
+                if not _method(second, 12, ctypes.POINTER(ctypes.c_void_p))(second, ctypes.byref(name)) and name.value:
                     ident = ctypes.wstring_at(name.value)
                     ole32.CoTaskMemFree(name)
                 visit(ident or f"pid:{pid.value}:{index}", pid.value, volume, now.value)
