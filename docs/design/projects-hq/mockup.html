@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JARVIS · Projects mockup</title>
+<style>
+/* ---------- tokens: the values nova.css has once its hologram layer applies (feature/hologram-2300). Only --h-projects is new. ---------- */
+:root{
+  --bg:#05070f;--bg-2:#090c19;--surface:#0c1022;--surface-2:#121830;--surface-3:#1a2242;
+  --line:rgba(160,185,255,.12);--line-2:rgba(160,185,255,.24);
+  --ink:#eaf0ff;--ink-2:#a5b2d2;--ink-3:#7683a2;--accent-ink:#05070f;
+  --h-idle:#8fb0ff;--h-thinking:#ab90ff;--h-offline:#8a93a8;--h-code:#5df0b0;--h-projects:#ffc46b;
+  --holo:var(--h-idle);--holo-t:.7s;
+  --ok:#5ad6a4;--warn:#f1b765;--bad:#ff7d7d;
+  --r-lg:20px;--r:14px;--r-sm:10px;--r-xs:7px;
+  --ease:cubic-bezier(.22,1,.36,1);--fast:.16s;--mid:.32s;--slow:.62s;
+  --top-h:52px;--side-w:272px;--col:760px;
+  --font:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
+  --font-d:"Bahnschrift","DIN Alternate","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Code","Cascadia Mono",Consolas,ui-monospace,monospace;
+  color-scheme:dark;
+}
+:root[data-theme="light"]{
+  --bg:#eef1f7;--bg-2:#f8f9fc;--surface:#fbfcfe;--surface-2:#e2e7f3;--surface-3:#d6deee;
+  --line:rgba(20,35,90,.13);--line-2:rgba(20,35,90,.26);
+  --ink:#121a33;--ink-2:#47527a;--ink-3:#5d6787;--accent-ink:#fff;
+  --h-idle:#2f55d6;--h-thinking:#6a45e0;--h-offline:#69728a;--h-code:#0c8a5c;--h-projects:#8a5a00;
+  --ok:#1f9d6b;--warn:#b5771a;--bad:#cf4444;
+  color-scheme:light;
+}
+/* The one new rule the hologram layer needs: Projects tints the room amber while JARVIS is idle, as Code tints it green. */
+body.nv-projects[data-holo="idle"]{--holo:var(--h-projects)}
+body[data-holo="thinking"]{--holo:var(--h-thinking)}
+
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--font);-webkit-font-smoothing:antialiased;overflow:hidden;transition:background-color var(--slow)}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse 46% 30% at 58% 100%,color-mix(in srgb,var(--holo) 9%,transparent),transparent 70%);transition:background var(--holo-t)}
+:root[data-theme="light"] body::before{opacity:.25}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default}
+:focus-visible{outline:2px solid var(--holo);outline-offset:2px;border-radius:8px}
+::selection{background:color-mix(in srgb,var(--holo) 36%,transparent)}
+*{scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3{font-family:var(--font-d);font-weight:400;margin:0}
+p{margin:0}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+kbd{font:11.5px var(--mono);padding:1px 6px;border:1px solid var(--line-2);border-radius:6px;color:var(--ink-2)}
+
+/* ---------- existing pieces, drawn as the hologram mockup draws them ---------- */
+#top{position:fixed;inset:0 0 auto 0;height:var(--top-h);display:flex;align-items:center;gap:8px;padding:0 12px;z-index:40}
+.nv-icon{display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);transition:background var(--fast),color var(--fast),transform var(--fast)}
+.nv-icon:hover{background:var(--surface-2);color:var(--ink)}
+.nv-icon:active{transform:scale(.94)}
+.nv-icon[aria-pressed="true"]{color:var(--holo);background:var(--surface)}
+#top .gap{flex:1}
+/* The switch with a fourth tab. --n is the number of tabs; the thumb is one nth wide. */
+.nv-modes{--n:4;position:relative;display:grid;grid-template-columns:repeat(var(--n),1fr);padding:3px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--surface) 80%,transparent);margin-left:44px}
+.nv-modes button{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px;min-width:84px;height:30px;padding:0 14px;border:0;border-radius:999px;background:none;color:var(--ink-2);font:500 13px var(--font);transition:color var(--mid)}
+.nv-modes button svg.i{width:15px;height:15px}
+.nv-modes button[aria-selected="true"]{color:var(--ink)}
+.nv-modes::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/var(--n));border-radius:999px;background:var(--surface-3);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 55%,transparent),0 6px 18px -8px var(--holo);transform:translateX(calc(var(--at,3)*100%));transition:transform .42s var(--ease),box-shadow var(--holo-t)}
+
+#side{position:fixed;top:0;bottom:0;left:0;width:var(--side-w);padding:calc(var(--top-h) + 6px) 10px 12px;border-right:1px solid var(--line);background:var(--bg-2);transform:translateX(-100%);transition:transform var(--mid) var(--ease);z-index:35;display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+body.side #side{transform:none}
+#side h2{font:500 12px var(--font);color:var(--ink-3);padding:14px 10px 6px}
+
+#main{position:fixed;top:var(--top-h);bottom:0;left:0;right:0;display:flex;flex-direction:column;align-items:center;transition:left var(--mid) var(--ease);container:hq/inline-size}
+body.side #main{left:var(--side-w)}
+
+.composer-wrap{flex:none;width:100%;padding:0 24px 22px;display:flex;flex-direction:column;align-items:center}
+.composer{position:relative;width:100%;max-width:var(--col);display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 16px;border:1px solid transparent;border-radius:var(--r-lg);
+  background:linear-gradient(var(--bg-2),var(--bg-2)) padding-box,linear-gradient(180deg,color-mix(in srgb,var(--holo) 70%,var(--line-2)),var(--line) 70%) border-box;
+  box-shadow:0 22px 50px -28px color-mix(in srgb,var(--holo) 60%,transparent);transition:box-shadow var(--holo-t)}
+.composer:focus-within{box-shadow:0 22px 60px -22px var(--holo),0 0 0 3px color-mix(in srgb,var(--holo) 16%,transparent)}
+.composer textarea{flex:1;min-height:40px;max-height:160px;padding:9px 0;border:0;outline:0;background:none;resize:none;caret-color:var(--holo)}
+.composer textarea::placeholder{color:var(--ink-3)}
+.send{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:12px;background:var(--ink);color:var(--bg);transition:transform var(--fast),box-shadow var(--fast)}
+.send:hover{box-shadow:0 0 0 4px color-mix(in srgb,var(--holo) 25%,transparent)}
+.send:active{transform:scale(.94)}
+
+.msg.you{align-self:flex-end;max-width:78%;padding:10px 16px;border:1px solid var(--line);border-radius:18px 18px 6px 18px;background:var(--surface)}
+.msg.me{max-width:68ch}
+.msg.me p+p{margin-top:10px}
+.who{display:flex;align-items:center;gap:8px;margin-bottom:6px;font:500 12.5px var(--font);color:var(--ink-3)}
+.who i{width:7px;height:7px;border-radius:50%;background:var(--holo);box-shadow:0 0 10px 1px var(--holo)}
+
+.key{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:6px 16px;border:1px solid var(--line-2);border-radius:999px;background:var(--surface);color:var(--ink);font-size:13.5px;white-space:nowrap;transition:background var(--fast),border-color var(--fast),transform var(--fast)}
+.key:hover{background:var(--surface-2)}
+.key:active{transform:scale(.97)}
+.key svg.i{width:15px;height:15px}
+.key.main{background:var(--ink);color:var(--bg);border-color:transparent;font-weight:600}
+.key.small{min-height:30px;padding:3px 12px;font-size:12.5px}
+.seg{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
+.seg button{height:28px;padding:0 12px;border:0;border-radius:999px;background:none;color:var(--ink-2);font-size:13px;white-space:nowrap}
+.seg button:hover:not(:disabled){color:var(--ink)}
+.seg button[aria-pressed="true"]{background:var(--surface-3);color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 55%,transparent)}
+.seg button:disabled{color:var(--ink-3);opacity:.55}
+
+/* =====================================================================================================================
+   PROJECTS. Everything below is new and carries the nv-hq- prefix.
+   ===================================================================================================================== */
+
+/* ---------- the tree in the sidebar ---------- */
+.nv-hq-tree{display:flex;flex-direction:column;gap:1px;margin:0;padding:0;list-style:none}
+.nv-hq-tree ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:1px}
+.nv-hq-node{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:5px 8px 5px calc(8px + var(--lv,0)*16px);border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);text-align:left;font-size:13.5px;transition:background var(--fast),color var(--fast)}
+.nv-hq-node:hover{background:var(--surface);color:var(--ink)}
+.nv-hq-node[aria-current="page"]{background:var(--surface-2);color:var(--ink)}
+.nv-hq-node .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-hq-node .tw{width:14px;height:14px;flex:none;color:var(--ink-3);transition:transform var(--fast)}
+li[aria-expanded="true"]>.nv-hq-node .tw{transform:rotate(90deg)}
+li[aria-expanded="false"]>ul{display:none}
+.nv-hq-node small{flex:none;font-size:11.5px;color:var(--ink-3)}
+.nv-hq-node.agent small{font-family:var(--mono)}
+.nv-hq-node.agent{min-height:28px;font-size:12.5px}
+.nv-hq-side-new{margin-top:2px}
+
+/* one status mark, used in the tree, the lanes, the plan and the overview. Shape carries the meaning; colour repeats it. */
+.nv-hq-st{display:grid;place-items:center;width:16px;height:16px;flex:none}
+.nv-hq-st svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.nv-hq-st[data-st="run"]::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--holo);box-shadow:0 0 10px 1px var(--holo);animation:nv-hq-beat 1.2s ease-in-out infinite}
+.nv-hq-st[data-st="queue"]::before{content:"";width:8px;height:8px;border-radius:50%;border:1.5px solid var(--ink-3)}
+.nv-hq-st[data-st="mgr"]::before{content:"";width:9px;height:9px;border-radius:2px;border:1.5px solid var(--holo);transform:rotate(45deg);animation:nv-hq-beat 1.6s ease-in-out infinite}
+.nv-hq-st[data-st="done"]{color:var(--ok)}
+.nv-hq-st[data-st="fail"]{color:var(--bad)}
+/* daylight: the plain --ok and --bad are too pale for a small mark, so they are deepened with ink, as .nv-tr .ok already is */
+:root[data-theme="light"] .nv-hq-st[data-st="done"]{color:color-mix(in srgb,var(--ok) 72%,var(--ink))}
+:root[data-theme="light"] .nv-hq-st[data-st="fail"]{color:color-mix(in srgb,var(--bad) 80%,var(--ink))}
+@keyframes nv-hq-beat{0%,100%{transform:scale(.75) rotate(var(--rot,0deg));opacity:.55}50%{transform:scale(1.15) rotate(var(--rot,0deg));opacity:1}}
+.nv-hq-st[data-st="mgr"]::before{--rot:45deg}
+/* "Needs you" is the loudest thing in this tab, so it is solid ink, never the amber of the room. */
+.nv-hq-you{display:inline-flex;align-items:center;gap:5px;flex:none;height:20px;padding:0 8px;border-radius:999px;background:var(--ink);color:var(--bg);font:600 11.5px/1 var(--font);white-space:nowrap}
+
+/* ---------- the strip under the top bar: where you are, how the project is staffed, what is happening ---------- */
+.nv-hq-crumb{flex:none;width:100%;display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 24px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--ink-2)}
+.nv-hq-crumb .path{display:flex;align-items:center;gap:8px;min-width:0}
+.nv-hq-crumb .path button{border:0;background:none;padding:2px 4px;border-radius:6px;color:var(--ink-2)}
+.nv-hq-crumb .path button:hover{color:var(--ink)}
+.nv-hq-crumb .path b{font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-hq-crumb .path i{color:var(--ink-3);font-style:normal}
+.nv-hq-crumb .gap{flex:1}
+.nv-hq-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border:1px solid var(--line-2);border-radius:999px;font-size:12.5px;color:var(--ink-2);white-space:nowrap;background:none}
+button.nv-hq-chip:hover{color:var(--ink);background:var(--surface)}
+.nv-hq-chip.fallback{border-style:dashed;color:var(--ink)}
+.nv-hq-state{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink);white-space:nowrap}
+
+.nv-hq-scroll{flex:1;min-height:0;width:100%;overflow-y:auto;padding:22px 24px 24px}
+.nv-hq-in{max-width:var(--col);margin:0 auto;display:flex;flex-direction:column;gap:22px}
+.nv-hq-in.wide{max-width:900px}
+
+/* ---------- model, effort, difficulty ---------- */
+.nv-hq-model{display:inline-flex;align-items:baseline;gap:6px;font:12.5px var(--mono);color:var(--ink);white-space:nowrap}
+.nv-hq-model span{color:var(--ink-3)}
+.nv-hq-diff{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.nv-hq-diff i{display:flex;align-items:flex-end;gap:2px;height:11px}
+.nv-hq-diff i b{width:3px;border-radius:1px;background:var(--line-2)}
+.nv-hq-diff i b:nth-child(1){height:5px}.nv-hq-diff i b:nth-child(2){height:8px}.nv-hq-diff i b:nth-child(3){height:11px}
+.nv-hq-diff[data-d="easy"] i b:nth-child(-n+1),.nv-hq-diff[data-d="medium"] i b:nth-child(-n+2),.nv-hq-diff[data-d="hard"] i b{background:var(--ink)}
+.nv-hq-diff s{color:var(--ink-3)}
+
+/* ---------- the plan ---------- */
+.nv-hq-plan{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.nv-hq-plan>summary,.nv-hq-lanes>header{display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:13.5px;color:var(--ink-2);list-style:none}
+.nv-hq-plan>summary{cursor:pointer;user-select:none}
+.nv-hq-plan>summary::-webkit-details-marker{display:none}
+.nv-hq-plan>summary b,.nv-hq-lanes>header b{font-weight:600;color:var(--ink)}
+.nv-hq-plan>summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:1.6px solid var(--ink-3);border-bottom:1.6px solid var(--ink-3);transform:rotate(45deg);transition:transform var(--fast)}
+.nv-hq-plan[open]>summary::after{transform:rotate(225deg)}
+.nv-hq-plan ol{margin:0;padding:0;list-style:none}
+.nv-hq-task{display:grid;grid-template-columns:22px minmax(0,1fr) 84px 150px;align-items:center;gap:12px;padding:9px 14px;border-top:1px solid var(--line);font-size:14px}
+.nv-hq-task .n{font:12.5px var(--mono);color:var(--ink-3)}
+.nv-hq-task.changed{background:color-mix(in srgb,var(--holo) 7%,transparent)}
+.nv-hq-verdictline{display:flex;align-items:flex-start;gap:10px;padding:11px 14px;border-top:1px solid var(--line);font-size:13.5px;color:var(--ink-2)}
+.nv-hq-verdictline .nv-hq-st{margin-top:3px}
+.nv-hq-verdictline p{flex:1}
+.nv-hq-verdictline b{font-weight:600;color:var(--ink)}
+
+/* ---------- agents working side by side ---------- */
+.nv-hq-lanes{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.nv-hq-lanes>header .cap{margin-left:auto;font-size:12.5px;color:var(--ink-3)}
+.nv-hq-lane{display:grid;grid-template-columns:16px minmax(0,1fr) auto 62px;align-items:center;column-gap:12px;row-gap:2px;padding:10px 8px 10px 14px;border-top:1px solid var(--line)}
+.nv-hq-lane .name{font-size:14px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-hq-lane .meta{display:flex;align-items:center;gap:14px}
+.nv-hq-lane .now{grid-column:2;font:12.5px/1.5 var(--mono);color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-hq-lane .time{grid-column:3;justify-self:end;font:12px var(--mono);color:var(--ink-3)}
+.nv-hq-lane .acts{grid-column:4;grid-row:1/span 2;display:flex;justify-content:flex-end}
+.nv-hq-lane .acts .nv-icon{width:30px;height:30px}
+.nv-hq-lane .acts svg.i{width:15px;height:15px}
+.nv-hq-lane[data-st="queue"] .name,.nv-hq-lane[data-st="done"] .name{color:var(--ink-2)}
+.nv-hq-lane[data-st="queue"] .now{color:var(--ink-3)}
+.nv-hq-lane[data-st="fail"]{background:color-mix(in srgb,var(--bad) 7%,transparent)}
+.nv-hq-lane[data-st="fail"] .now{color:var(--ink);white-space:normal}
+.nv-hq-lane .fix{grid-column:2/4;display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.nv-hq-lane[data-st="run"] .now::after{content:"";display:inline-block;width:6px;height:13px;margin-left:5px;vertical-align:-2px;background:var(--holo);animation:nv-hq-caret 1s steps(2) infinite}
+@keyframes nv-hq-caret{50%{opacity:0}}
+
+/* ---------- the manager's verdict. It is the head of the existing review card, not a second card. ---------- */
+.nv-hq-verdict{border:1px solid var(--line-2);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.nv-hq-verdict[data-v="ask"]{border-color:var(--ink)}
+.nv-hq-verdict[data-v="ok"]{border-color:color-mix(in srgb,var(--ok) 55%,transparent)}
+.nv-hq-verdict .head{padding:14px 16px 12px}
+.nv-hq-verdict h3{font:400 20px/1.3 var(--font-d);margin-bottom:6px;text-wrap:balance}
+.nv-hq-verdict .head p{color:var(--ink-2);font-size:14px;max-width:64ch}
+.nv-hq-checks{margin:0;padding:0 16px 4px;list-style:none;font-size:13.5px;color:var(--ink-2)}
+.nv-hq-checks li{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--line)}
+.nv-hq-checks li .nv-hq-st{margin-top:2px}
+.nv-hq-checks li.open{color:var(--ink)}
+.nv-hq-checks li.open .nv-hq-st{color:var(--ink)}
+.nv-hq-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px 14px;border-top:1px solid var(--line)}
+.nv-hq-acts .note{margin-left:auto;font-size:12.5px;color:var(--ink-3)}
+.nv-hq-next{padding:12px 16px 14px;border-top:1px solid var(--line);background:var(--bg-2)}
+.nv-hq-next p{font-size:13.5px;color:var(--ink-2);margin-bottom:10px}
+.nv-hq-next p b{color:var(--ink);font-weight:600}
+.nv-hq-next div{display:flex;flex-wrap:wrap;gap:8px}
+
+/* ---------- overview ---------- */
+.nv-hq-lead{display:flex;align-items:center;gap:18px}
+.nv-hq-fig{position:relative;width:92px;height:92px;flex:none}
+.nv-hq-fig canvas{width:100%;height:100%;display:block}
+.nv-hq-fig::after{content:"";position:absolute;left:10%;right:10%;bottom:0;height:10%;border-radius:50%;background:radial-gradient(ellipse,color-mix(in srgb,var(--holo) 40%,transparent),transparent 70%)}
+.nv-hq-lead h1{font-size:30px;font-weight:300;line-height:1.2;letter-spacing:.01em;text-wrap:balance}
+.nv-hq-lead p{margin-top:6px;color:var(--ink-2);max-width:62ch}
+.nv-hq-sec{display:flex;flex-direction:column;gap:10px}
+.nv-hq-sec>h2{display:flex;align-items:center;gap:10px;font:500 13px var(--font);color:var(--ink-2)}
+.nv-hq-sec>h2 .gap{flex:1}
+.nv-hq-ask{border:1px solid var(--ink);border-radius:var(--r);background:var(--surface);padding:14px 16px}
+.nv-hq-ask .from{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3);margin-bottom:4px}
+.nv-hq-ask .from button{border:0;background:none;padding:0;color:var(--ink-2);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line-2)}
+.nv-hq-ask .from button:hover{color:var(--ink)}
+.nv-hq-ask .q{font-size:15px;max-width:68ch}
+.nv-hq-ask .a{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.nv-hq-quiet{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--ink-2)}
+.nv-hq-list{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface)}
+.nv-hq-proj{display:grid;grid-template-columns:minmax(0,1.5fr) 92px minmax(0,1.3fr) 92px;align-items:center;gap:16px;width:100%;padding:12px 16px;border:0;border-top:1px solid var(--line);background:none;text-align:left;transition:background var(--fast)}
+.nv-hq-proj:first-child{border-top:0}
+.nv-hq-proj:hover{background:var(--surface-2)}
+.nv-hq-proj .nm b{display:block;font-weight:600;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-hq-proj .nm small{display:block;font:12px var(--mono);color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-hq-proj .md{font-size:13px;color:var(--ink-2)}
+.nv-hq-proj .now{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink-2);min-width:0}
+.nv-hq-proj .now span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-hq-proj .when{font-size:12.5px;color:var(--ink-3);text-align:right}
+.nv-hq-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:8vh 0 0}
+.nv-hq-empty .nv-hq-fig{width:150px;height:150px;margin-bottom:6px}
+.nv-hq-empty h1{font-size:30px;font-weight:300}
+.nv-hq-empty p{color:var(--ink-2);max-width:52ch;margin-bottom:10px}
+.nv-hq-skel{height:58px;border-top:1px solid var(--line);background:linear-gradient(90deg,transparent,var(--surface-2),transparent) 0 0/50% 100% no-repeat;animation:nv-hq-sweep 1.4s linear infinite}
+.nv-hq-skel:first-child{border-top:0}
+@keyframes nv-hq-sweep{from{background-position:-50% 0}to{background-position:150% 0}}
+
+/* ---------- new project: name, folder, staffing ---------- */
+.nv-hq-form{display:flex;flex-direction:column;gap:26px}
+.nv-hq-form h1{font-size:28px;font-weight:300}
+.nv-hq-form>header p{color:var(--ink-2);margin-top:4px}
+.nv-hq-field{display:flex;flex-direction:column;gap:6px}
+.nv-hq-field>label,.nv-hq-field>.lab,.nv-hq-staff>legend{font-weight:600;font-size:14.5px;padding:0}
+.nv-hq-field small,.nv-hq-staff .help{color:var(--ink-2);font-size:13px}
+.nv-hq-field input[type=text]{height:40px;padding:0 14px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--bg-2);max-width:420px}
+.nv-hq-field input[type=text]:focus{outline:2px solid var(--holo);outline-offset:1px}
+.nv-hq-two{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+.nv-hq-folder{display:flex;align-items:center;gap:10px}
+.nv-hq-folder code{font:12.5px var(--mono);color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-hq-prov{display:flex;align-items:flex-start;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);font-size:13.5px;color:var(--ink-2)}
+.nv-hq-prov b{color:var(--ink);font-weight:600}
+.nv-hq-prov p{flex:1;max-width:70ch}
+.nv-hq-prov svg.i{margin-top:1px;color:var(--ink-2)}
+.nv-hq-prov.fallback{border:1px dashed var(--ink-2);background:var(--surface);color:var(--ink)}
+.nv-hq-prov.fallback svg.i{color:var(--ink)}
+.nv-hq-prov .key{margin-left:auto}
+.nv-hq-staff{margin:0;padding:0;border:0;min-width:0;display:flex;flex-direction:column;gap:10px}
+.nv-hq-matrix{display:grid;grid-template-columns:148px repeat(4,minmax(0,1fr));gap:0 8px;align-items:start}
+.nv-hq-matrix .rows,.nv-hq-col{display:grid;grid-template-rows:86px repeat(5,50px)}
+.nv-hq-matrix .rows div{display:flex;flex-direction:column;justify-content:center;border-top:1px solid var(--line);font-size:13.5px;line-height:1.3}
+.nv-hq-matrix .rows div:first-child{border-top:0}
+.nv-hq-matrix .rows small{color:var(--ink-3);font-size:12px}
+.nv-hq-col{position:relative;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);cursor:pointer;transition:border-color var(--fast),background var(--fast),box-shadow var(--mid)}
+.nv-hq-col:hover{border-color:var(--line-2)}
+.nv-hq-col:has(input:checked){border-color:var(--holo);background:var(--surface-2);box-shadow:0 14px 30px -22px var(--holo)}
+.nv-hq-col:has(input:focus-visible){outline:2px solid var(--holo);outline-offset:2px}
+.nv-hq-col input{position:absolute;opacity:0;pointer-events:none}
+.nv-hq-col .hd{padding:11px 12px 0}
+.nv-hq-col .hd b{display:flex;align-items:center;gap:8px;font:400 17px var(--font-d);letter-spacing:.01em}
+.nv-hq-col .hd b::before{content:"";width:14px;height:14px;flex:none;border-radius:50%;border:1.5px solid var(--ink-3);transition:border var(--fast)}
+.nv-hq-col:has(input:checked) .hd b::before{border:4.5px solid var(--holo)}
+.nv-hq-col .hd span{display:block;margin-top:3px;font-size:12px;line-height:1.35;color:var(--ink-2)}
+.nv-hq-col .c{display:flex;flex-direction:column;justify-content:center;padding:0 12px;border-top:1px solid var(--line);font:13px/1.35 var(--mono);min-width:0}
+.nv-hq-col .c::before{display:none;content:attr(data-seat);font:12px var(--font);color:var(--ink-3)}
+.nv-hq-col .c small{font:11.5px var(--font);color:var(--ink-3)}
+.nv-hq-col .c.unset{color:var(--ink-3);font-family:var(--font)}
+.nv-hq-limits{font-size:13px;color:var(--ink-2);max-width:74ch}
+.nv-hq-custom{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:4px 16px 12px}
+.nv-hq-custom .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0}
+.nv-hq-custom .top b{font-weight:600}
+.nv-hq-custom .top span{color:var(--ink-2);font-size:13px;margin-left:auto}
+.nv-hq-seat{display:grid;grid-template-columns:172px auto minmax(0,1fr);align-items:center;gap:8px 14px;padding:11px 0;border-top:1px solid var(--line)}
+.nv-hq-seat .lab b{display:block;font-weight:500;font-size:14px}
+.nv-hq-seat .lab small{color:var(--ink-3);font-size:12px}
+.nv-hq-seat .eff{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.nv-hq-seat .seg button{padding:0 10px}
+.nv-hq-seat .eff em{font-style:normal;font-size:12.5px;color:var(--ink-3)}
+.nv-hq-hint{display:flex;gap:10px;align-items:flex-start;padding:11px 0 2px;border-top:1px solid var(--line);font-size:13px;color:var(--ink)}
+.nv-hq-step{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:999px;background:var(--bg-2);padding:2px}
+.nv-hq-step button{width:28px;height:28px;border:0;border-radius:50%;background:none;color:var(--ink-2);font-size:16px;line-height:1}
+.nv-hq-step button:hover{background:var(--surface-3);color:var(--ink)}
+.nv-hq-step output{min-width:22px;text-align:center;font:13px var(--mono)}
+.nv-hq-submit{display:flex;gap:10px;align-items:center;padding-bottom:8px}
+
+/* ---------- the opening of a state: things arrive once, top to bottom ---------- */
+.nv-hq-in>*{animation:nv-hq-rise .46s var(--ease) both}
+.nv-hq-in>*:nth-child(2){animation-delay:.05s}.nv-hq-in>*:nth-child(3){animation-delay:.1s}.nv-hq-in>*:nth-child(n+4){animation-delay:.15s}
+@keyframes nv-hq-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+/* when the manager lets the plan through, the agents fan out of it one after another */
+.nv-hq-lanes.fan .nv-hq-lane{animation:nv-hq-fan .5s var(--ease) both;animation-delay:calc(.25s + var(--k)*.07s)}
+@keyframes nv-hq-fan{from{opacity:0;transform:translateY(-10px);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
+
+/* ---------- narrow: the main area is under about 700px (a small window, or the side panel is open) ---------- */
+@container hq (max-width:840px){
+  .nv-hq-crumb{flex-wrap:wrap;padding:6px 16px}
+  .nv-hq-crumb .gap{display:none}
+  .nv-hq-crumb .path{flex:1 0 100%}
+  .nv-hq-scroll{padding:16px 16px 20px}
+  .composer-wrap{padding:0 16px 16px}
+  .nv-hq-task{grid-template-columns:22px minmax(0,1fr) auto;row-gap:2px}
+  .nv-hq-task .nv-hq-model{grid-column:2/4;color:var(--ink-2)}
+  .nv-hq-lane{grid-template-columns:16px minmax(0,1fr) 62px}
+  .nv-hq-lane .meta{grid-column:2;grid-row:2}
+  .nv-hq-lane .now{grid-row:3}
+  .nv-hq-lane .time{grid-column:2;grid-row:4;justify-self:start}
+  .nv-hq-lane .acts{grid-column:3;grid-row:1/span 4}
+  .nv-hq-lane .fix{grid-column:2/4}
+  .nv-hq-lead{flex-direction:column;align-items:flex-start;gap:8px}
+  .nv-hq-lead h1{font-size:25px}
+  .nv-hq-proj{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px}
+  .nv-hq-proj .now{grid-column:1/3}
+  .nv-hq-proj .when{display:none}
+  .nv-hq-two{grid-template-columns:1fr}
+  .nv-hq-matrix{grid-template-columns:1fr;gap:8px}
+  .nv-hq-matrix .rows{display:none}
+  .nv-hq-col{grid-template-rows:auto;grid-template-columns:1fr 1fr;padding-bottom:6px}
+  .nv-hq-col .hd{grid-column:1/3;padding-bottom:10px}
+  .nv-hq-col .c{padding:7px 12px}
+  .nv-hq-col .c::before{display:block}
+  .nv-hq-col:not(:has(input:checked)) .c{display:none}
+  .nv-hq-seat{grid-template-columns:1fr}
+  .nv-hq-acts .note{margin-left:0;flex-basis:100%}
+}
+@media (max-width:820px){
+  .nv-modes button span{display:none}.nv-modes button{min-width:44px}
+  body.side #main{left:0}
+  body.side::after{content:"";position:fixed;inset:0;background:rgba(3,5,12,.55);z-index:34}
+}
+/* Reduced motion: nothing moves or pulses. Every status mark still reads by its shape and its label. */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+:root.rm *,:root.rm *::before,:root.rm *::after{animation:none!important;transition:none!important}
+
+/* ---------- mockup controls (not part of the app) ---------- */
+#mock{position:fixed;left:10px;bottom:10px;width:252px;z-index:90;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px dashed var(--line-2);border-radius:var(--r);background:var(--bg-2);font-size:12px}
+#mock b{font-weight:500;color:var(--ink-3)}
+#mock div{display:flex;flex-wrap:wrap;gap:5px}
+#mock button{height:26px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--ink-2);font-size:12px}
+#mock button:hover{color:var(--ink);border-color:var(--line-2)}
+#mock button[aria-pressed="true"]{color:var(--bg);background:var(--ink);border-color:transparent}
+body.noui #mock{display:none}
+</style>
+</head>
+<body class="nv-projects side" data-holo="idle">
+
+<header id="top">
+  <button class="nv-icon" id="side-toggle" aria-label="Show or hide your projects" aria-pressed="true" style="position:absolute;left:12px"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
+  <div class="nv-modes" role="tablist" aria-label="Talk, Chat, Code or Projects">
+    <button role="tab" aria-selected="false" tabindex="-1"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span>Talk</span></button>
+    <button role="tab" aria-selected="false" tabindex="-1"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6.5a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H11l-4.5 4v-4a3 3 0 0 1-2-2.8z"/></svg><span>Chat</span></button>
+    <button role="tab" aria-selected="false" tabindex="-1"><svg class="i" viewBox="0 0 24 24"><path d="m8.5 8-4.5 4 4.5 4M15.5 8l4.5 4-4.5 4M13.5 5.5l-3 13"/></svg><span>Code</span></button>
+    <button role="tab" aria-selected="true" tabindex="0" title="Run projects with a manager, threads and agents"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="5" rx="1.5"/><rect x="3.500" y="15.500" width="6" height="5" rx="1.500"/><rect x="14.500" y="15.500" width="6" height="5" rx="1.500"/><path d="M12 8.500V12M6.500 15.500V12h11v3.500"/></svg><span>Projects</span></button>
+  </div>
+  <span class="gap"></span>
+  <button class="nv-icon" aria-label="Files" title="Files"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></button>
+  <button class="nv-icon" aria-label="Terminal" title="Terminal"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 9.5 3 2.5-3 2.5M13 15h3.5"/></svg></button>
+  <button class="nv-icon" aria-label="Browser" title="Browser"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.600 2.400 3.800 5.200 3.800 8.500s-1.200 6.100-3.800 8.500c-2.600-2.400-3.800-5.200-3.800-8.500s1.200-6.100 3.800-8.500z"/></svg></button>
+  <button class="nv-icon" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button>
+</header>
+
+<aside id="side" aria-label="Your projects"></aside>
+
+<main id="main">
+  <div class="nv-hq-crumb" id="crumb"></div>
+  <div class="nv-hq-scroll" id="scroll" tabindex="0"><div class="nv-hq-in" id="view"></div></div>
+  <div class="composer-wrap" id="composer-wrap">
+    <form class="composer" id="composer">
+      <label class="sr" for="message" id="message-label">Message</label>
+      <textarea id="message" rows="1"></textarea>
+      <button class="nv-icon" type="button" aria-label="Talk instead of typing" title="Talk (Ctrl+Space)"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+      <button class="send" aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </form>
+  </div>
+  <div class="sr" aria-live="polite" id="live"></div>
+</main>
+
+<div id="mock" role="group" aria-label="Mockup controls">
+  <b>Mockup controls (not part of the app)</b>
+  <div id="mock-state">
+    <button data-s="overview">Overview</button><button data-s="empty">No projects</button><button data-s="loading">Loading</button>
+    <button data-s="new">New project</button><button data-s="custom">Custom</button>
+    <button data-s="plan">Plan with manager</button><button data-s="running">Agents running</button>
+    <button data-s="ask">Review: asks you</button><button data-s="approved">Review: confirmed</button><button data-s="back">Review: sent back</button><button data-s="failed">An agent failed</button>
+  </div>
+  <div><button id="m-light">Daylight</button><button id="m-gpt">Only ChatGPT connected</button><button id="m-rm">Reduced motion</button></div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id), body = document.body, root = document.documentElement;
+  const q = new URLSearchParams(location.search);
+  let state = 'overview', provider = 'claude';
+
+  /* ---------- the staffing table: one source for every screen. A mode is five seats; each seat is a tier and an effort. ---------- */
+  const SEATS = [['manager', 'Manager', 'Checks plans and results'], ['lead', 'Thread lead', 'Splits and writes up the work'], ['easy', 'Easy task', ''], ['medium', 'Medium task', ''], ['hard', 'Hard task', '']];
+  const MODES = {
+    simple:   { name: 'Simple',   line: 'Quick and light. Good for small jobs and questions.', seats: { manager: ['mid', 'medium'], lead: ['small', null], easy: ['small', null], medium: ['small', null], hard: ['mid', 'medium'] } },
+    complex:  { name: 'Complex',  line: 'A strong manager and a balanced team. Good for most real work.', seats: { manager: ['big', 'high'], lead: ['mid', 'medium'], easy: ['small', null], medium: ['mid', 'medium'], hard: ['big', 'high'] } },
+    advanced: { name: 'Advanced', line: 'The strongest team in every thread. Uses the most of your allowance.', seats: { manager: ['big', 'high'], lead: ['big', 'high'], easy: ['mid', 'low'], medium: ['big', 'medium'], hard: ['big', 'xhigh'] } },
+    custom:   { name: 'Custom',   line: 'You pick the model and effort for every seat.', seats: null }
+  };
+  const TIERS = ['small', 'mid', 'big'];
+  const MODEL = { claude: { small: 'Haiku', mid: 'Sonnet', big: 'Opus' }, chatgpt: { small: 'GPT Luna', mid: 'GPT Sol', big: 'GPT Astra' } };
+  const EFFORT = { low: 'low', medium: 'medium', high: 'high', xhigh: 'extra high', max: 'max' };
+  let chosen = 'complex', custom = JSON.parse(JSON.stringify(MODES.complex.seats)), customFrom = 'complex', atOnce = 4;
+  const seatOf = (mode, seat) => (mode === 'custom' ? custom : MODES[mode].seats)[seat];
+  const modelName = t => MODEL[provider][t];
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  /* ---------- small drawn parts ---------- */
+  const I = {
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+    chev: '<path d="m9.500 6.500 5.500 5.500-5.500 5.500"/>', stop: '<rect x="6.500" y="6.500" width="11" height="11" rx="2.500"/>',
+    open: '<path d="M14 4.500h5.500V10M19.500 4.500 12 12M10 6H6.500A2 2 0 0 0 4.500 8v9.500a2 2 0 0 0 2 2H16a2 2 0 0 0 2-2V14"/>',
+    folder: '<path d="M3.500 7a2 2 0 0 1 2-2h4l2 2.500h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+    info: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5.500M12 7.700v.1"/>', swap: '<path d="M4.500 8.500h14l-3.500-3.500M19.500 15.500h-14l3.500 3.500"/>',
+    grid: '<rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.500"/>'
+  };
+  const ic = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
+  const ST_WORD = { run: 'Working', queue: 'Waiting for a free place', done: 'Finished', fail: 'Stopped', mgr: 'With the manager' };
+  const st = s => `<span class="nv-hq-st" data-st="${s}" role="img" aria-label="${ST_WORD[s]}">${s === 'done' ? ic('check', '') : s === 'fail' ? ic('x', '') : ''}</span>`;
+  const you = (n, label) => `<span class="nv-hq-you">${label || (n === 1 ? '1 needs you' : n + ' need you')}</span>`;
+  const diff = (d, was) => `<span class="nv-hq-diff" data-d="${d}"><i aria-hidden="true"><b></b><b></b><b></b></i>${was ? `<s>${was}</s> ` : ''}${d}</span>`;
+  const model = (mode, seat) => { const [t, e] = seatOf(mode, seat); return `<span class="nv-hq-model">${modelName(t)}${e ? `<span>${EFFORT[e]}</span>` : ''}</span>`; };
+  const provChip = () => provider === 'claude' ? `<span class="nv-hq-chip">Claude</span>` : `<button class="nv-hq-chip fallback" title="Claude is not connected, so this project runs on ChatGPT. Open Connections to connect Claude.">${ic('swap')}ChatGPT, standing in for Claude</button>`;
+
+  /* ---------- the story every thread screen tells ---------- */
+  const P = 'complex';   // the mode of the project shown in the thread screens
+  const TASKS = [
+    { t: 'Menu page with prices from menu.json', d: 'easy' },
+    { t: 'Basket that remembers what was added', d: 'medium' },
+    { t: 'Order form, and the email to the shop', d: 'hard', was: 'medium' },
+    { t: 'Tests for basket totals and discounts', d: 'medium' },
+    { t: 'Home page link and pickup hours', d: 'easy' }
+  ];
+  const SHORT = ['Menu page', 'Basket', 'Order form', 'Basket tests', 'Home page link'];
+  const LANES = {
+    running: [['done', 'Finished. 2 files changed.', '1 min 12 s'], ['run', 'Writing basket.js: saving the basket between visits', '3 min 40 s'], ['run', 'Reading how the contact form sends email today', '3 min 38 s'], ['run', 'Running the tests: 6 of 9 pass so far', '2 min 05 s'], ['queue', 'Starts when one of the others finishes.', '']],
+    back:    [['done', 'Finished. 2 files changed.', '1 min 12 s'], ['run', 'Applying the pickup discount before the total', '0 min 48 s'], ['done', 'Finished. 4 files changed.', '6 min 02 s'], ['run', 'Adding a test for an order with the discount', '0 min 46 s'], ['done', 'Finished. 1 file changed.', '0 min 51 s']],
+    failed:  [['done', 'Finished. 2 files changed.', '1 min 12 s'], ['done', 'Finished. 5 files changed.', '5 min 20 s'], ['fail', 'Stopped. It could not send a test email, because this project has no mail settings.', '4 min 09 s'], ['done', 'Finished. 9 of 9 tests pass.', '4 min 31 s'], ['done', 'Finished. 1 file changed.', '0 min 51 s']]
+  };
+
+  /* ---------- sidebar tree ---------- */
+  function tree() {
+    const thread = ['plan', 'running', 'ask', 'approved', 'back', 'failed'].includes(state);
+    const lanes = LANES[state], empty = state === 'empty', loading = state === 'loading';
+    const tstate = { plan: st('mgr'), running: st('run'), ask: you(1, 'Needs you'), approved: you(1, 'Needs you'), back: st('run'), failed: you(1, 'Needs you') }[state] || st('run');
+    const node = (lv, inner, attrs = '') => `<button class="nv-hq-node" role="treeitem" style="--lv:${lv}" ${attrs}>${inner}</button>`;
+    const agents = lanes ? `<ul role="group">${lanes.map((l, i) => `<li role="none">${node(2, `${st(l[0])}<span class="t">${SHORT[i]}</span><small>${modelName(seatOf(P, TASKS[i].d)[0])}</small>`, `data-go="${state}" tabindex="-1" class="nv-hq-node agent"`).replace('class="nv-hq-node" ', '')}</li>`).join('')}</ul>` : '';
+    $('side').innerHTML = `
+      <ul class="nv-hq-tree" role="tree" aria-label="Projects">
+        <li role="none">${node(0, `${ic('grid')}<span class="t">Overview</span>${empty || loading ? '' : you(2, '2')}`, `data-go="overview" ${!thread && state !== 'new' && state !== 'custom' ? 'aria-current="page"' : ''} tabindex="0"`)}</li>
+        <li role="none" class="nv-hq-side-new">${node(0, `${ic('plus')}<span class="t">New project</span>`, `data-go="new" ${state === 'new' || state === 'custom' ? 'aria-current="page"' : ''} tabindex="-1"`)}</li>
+      </ul>
+      ${empty || loading ? '' : `<h2 id="tree-h">Projects</h2>
+      <ul class="nv-hq-tree" role="tree" aria-labelledby="tree-h">
+        <li role="none" aria-expanded="true">${node(0, `${ic('chev', 'tw i')}<span class="t">bakery-site</span><small>Complex</small>`, 'data-twist aria-expanded="true" tabindex="-1"')}
+          <ul role="group">
+            <li role="none" ${agents ? 'aria-expanded="true"' : ''}>${node(1, `<span class="t">Online ordering</span>${tstate}`, `data-go="${thread ? state : 'running'}" ${thread ? 'aria-current="page"' : ''} tabindex="-1"`)}${agents}</li>
+            <li role="none">${node(1, `<span class="t">Photo gallery</span>${st('done')}`, 'tabindex="-1"')}</li>
+            <li role="none">${node(1, `<span class="t">Fix the opening hours</span>${st('done')}`, 'tabindex="-1"')}</li>
+          </ul></li>
+        <li role="none" aria-expanded="true">${node(0, `${ic('chev', 'tw i')}<span class="t">Broker research</span><small>Advanced</small>`, 'data-twist aria-expanded="true" tabindex="-1"')}
+          <ul role="group">
+            <li role="none">${node(1, `<span class="t">Fee comparison</span>${you(1, 'Needs you')}`, 'data-go="overview" tabindex="-1"')}</li>
+            <li role="none">${node(1, `<span class="t">Tax rules summary</span>${st('mgr')}`, 'tabindex="-1"')}</li>
+          </ul></li>
+        <li role="none" aria-expanded="false">${node(0, `${ic('chev', 'tw i')}<span class="t">Homework helper</span><small>Simple</small>`, 'data-twist aria-expanded="false" tabindex="-1"')}
+          <ul role="group"><li role="none">${node(1, `<span class="t">Essay outline</span>${st('done')}`, 'tabindex="-1"')}</li></ul></li>
+      </ul>`}`;
+  }
+  $('side').addEventListener('click', e => {
+    const b = e.target.closest('.nv-hq-node'); if (!b) return;
+    if (b.dataset.twist !== undefined) { const li = b.parentNode, open = li.getAttribute('aria-expanded') !== 'true'; li.setAttribute('aria-expanded', open); b.setAttribute('aria-expanded', open); return; }
+    if (b.dataset.go) { const label = b.querySelector('.t').textContent; go(b.dataset.go); if (innerWidth <= 820) side(false); else { const again = [...$('side').querySelectorAll('.nv-hq-node')].find(n => n.querySelector('.t').textContent === label); if (again) { $('side').querySelectorAll('.nv-hq-node').forEach(n => n.tabIndex = -1); again.tabIndex = 0; again.focus(); } } }
+  });
+  /* Arrow keys walk the tree as in any file tree: up and down move, right opens or steps in, left closes or steps out. */
+  $('side').addEventListener('keydown', e => {
+    const all = [...$('side').querySelectorAll('.nv-hq-node')].filter(n => n.offsetParent), at = all.indexOf(document.activeElement); if (at < 0) return;
+    const li = all[at].parentNode, open = li.getAttribute('aria-expanded'); let to = null;
+    if (e.key === 'ArrowDown') to = all[at + 1]; else if (e.key === 'ArrowUp') to = all[at - 1];
+    else if (e.key === 'Home') to = all[0]; else if (e.key === 'End') to = all[all.length - 1];
+    else if (e.key === 'ArrowRight') { if (open === 'false') all[at].click(); else if (open === 'true') to = all[at + 1]; }
+    else if (e.key === 'ArrowLeft') { if (open === 'true' && all[at].dataset.twist !== undefined) all[at].click(); else to = li.parentNode.closest('li')?.querySelector('.nv-hq-node'); }
+    else return;
+    e.preventDefault(); if (to) { all.forEach(n => n.tabIndex = -1); to.tabIndex = 0; to.focus(); }
+  });
+
+  /* ---------- overview ---------- */
+  function overview() {
+    crumb(null);
+    ask('Ask the manager, or describe new work for a project', 'Message the manager');
+    if (state === 'empty') return `<div class="nv-hq-empty">${fig()}<h1>No projects yet.</h1><p>A project is a folder of work with its own team. You describe what you want in a thread, a manager checks the plan, and several agents work on it at the same time.</p><button class="key main" data-go="new">${ic('plus')}New project</button></div>`;
+    if (state === 'loading') return `<div class="nv-hq-lead">${fig()}<div><h1>Opening your projects.</h1><p>Finding out what everyone is working on.</p></div></div><section class="nv-hq-sec"><h2>Projects</h2><div class="nv-hq-list" aria-busy="true"><div class="nv-hq-skel"></div><div class="nv-hq-skel"></div><div class="nv-hq-skel"></div></div></section>`;
+    return `
+      <div class="nv-hq-lead">${fig()}<div><h1>Two things need you.</h1><p>Four agents are working in bakery-site. I am checking one plan in Broker research, and nothing else is waiting.</p></div></div>
+      <section class="nv-hq-sec" aria-labelledby="h-you"><h2 id="h-you">Needs you</h2>
+        <div class="nv-hq-ask"><div class="from">${ic('info')}<span>The manager asks, in <button data-go="ask">bakery-site, Online ordering</button></span></div>
+          <p class="q">Should the order form send email from your shop address, or should orders wait until you set up a separate address for them?</p>
+          <div class="a"><button class="key main">Use the shop address</button><button class="key">Wait for a separate address</button><button class="key" data-go="ask">Open the thread</button></div></div>
+        <div class="nv-hq-ask"><div class="from">${ic('info')}<span>The thread lead asks, in <button>Broker research, Fee comparison</button></span></div>
+          <p class="q">Should the fee comparison cover the last 12 months, or the last 3 years?</p>
+          <div class="a"><button class="key">The last 12 months</button><button class="key">The last 3 years</button><button class="key">Open the thread</button></div></div>
+      </section>
+      <section class="nv-hq-sec" aria-labelledby="h-proj"><h2 id="h-proj">Projects<span class="gap"></span><button class="key small" data-go="new">${ic('plus')}New project</button></h2>
+        <div class="nv-hq-list">
+          <button class="nv-hq-proj" data-go="running"><span class="nm"><b>bakery-site</b><small>Projects\\bakery-site</small></span><span class="md">Complex</span><span class="now">${st('run')}<span>4 agents working in Online ordering</span></span><span class="when">now</span></button>
+          <button class="nv-hq-proj"><span class="nm"><b>Broker research</b><small>No folder. Agents read and answer only.</small></span><span class="md">Advanced</span><span class="now">${st('mgr')}<span>The manager is checking a plan</span></span><span class="when">2 min ago</span></button>
+          <button class="nv-hq-proj"><span class="nm"><b>Homework helper</b><small>Documents\\School</small></span><span class="md">Simple</span><span class="now">${st('done')}<span>All 2 threads are done</span></span><span class="when">yesterday</span></button>
+        </div>
+      </section>`;
+  }
+  const fig = () => `<div class="nv-hq-fig" aria-hidden="true"><canvas width="300" height="300"></canvas></div>`;
+
+  /* ---------- new project, and the Custom editor ---------- */
+  function newProject() {
+    crumb(null, 'New project');
+    ask(null);
+    const gpt = provider === 'chatgpt';
+    const cell = (mode, [seat, label]) => { if (mode === 'custom' && chosen !== 'custom') return `<span class="c unset" data-seat="${label}">Your choice</span>`; const s = seatOf(mode, seat); return `<span class="c" data-seat="${label}">${modelName(s[0])}<small>${s[1] ? EFFORT[s[1]] + ' effort' : 'no effort setting'}</small></span>`; };
+    const col = (id) => { const m = MODES[id]; return `<label class="nv-hq-col"><input type="radio" name="mode" value="${id}" ${chosen === id ? 'checked' : ''}><span class="hd"><b>${m.name}</b><span>${m.line}</span></span>${SEATS.map(s => cell(id, s)).join('')}</label>`; };
+    const rank = t => TIERS.indexOf(t), odd = rank(custom.hard[0]) < rank(custom.easy[0]) || rank(custom.hard[0]) < rank(custom.medium[0]);
+    const seat = ([id, label, help]) => { const [t, e] = custom[id], none = t === 'small';
+      return `<div class="nv-hq-seat" role="group" aria-label="${label}"><div class="lab"><b>${label}</b>${help ? `<small>${help}</small>` : ''}</div>
+        <div class="seg" role="group" aria-label="Model for ${label}">${TIERS.map(x => `<button type="button" aria-pressed="${x === t}" data-seat="${id}" data-tier="${x}">${modelName(x)}</button>`).join('')}</div>
+        <div class="eff"><div class="seg" role="group" aria-label="Effort for ${label}">${Object.keys(EFFORT).map(x => `<button type="button" aria-pressed="${!none && x === e}" data-seat="${id}" data-effort="${x}" ${none ? 'disabled' : ''}>${x === 'xhigh' ? 'Extra high' : x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div>${none ? `<em>${modelName('small')} has no effort setting.</em>` : ''}</div></div>`; };
+    return `<form class="nv-hq-form" id="np">
+      <header><h1>New project</h1><p>Give it a name, point it at a folder if it has one, and choose its team.</p></header>
+      <div class="nv-hq-two">
+        <div class="nv-hq-field"><label for="np-name">Name</label><input type="text" id="np-name" value="${chosen === 'custom' ? 'Shop relaunch' : ''}" placeholder="For example, Bakery website" autocomplete="off"></div>
+        <div class="nv-hq-field"><span class="lab" id="np-folder">Folder</span><div class="nv-hq-folder"><button type="button" class="key small" aria-describedby="np-folder-help">${ic('folder')}Choose a folder</button><code>None chosen</code></div><small id="np-folder-help">Leave this empty for a project without code. Its agents can read and answer, but they cannot change files.</small></div>
+      </div>
+      <fieldset class="nv-hq-staff"><legend>Team</legend>
+        <p class="help">The manager checks every plan before work starts and every result before it counts as done. Each thread has a lead, and the lead hands each task to an agent chosen by how hard the task is.</p>
+        ${gpt
+          ? `<div class="nv-hq-prov fallback" role="status">${ic('swap')}<p><b>Claude is not connected, so this project will run on ChatGPT.</b> Every seat uses the matching GPT model: GPT Luna in place of Haiku, GPT Sol in place of Sonnet, and GPT Astra in place of Opus. The table below already shows the models that will run.</p><button type="button" class="key small">Connect Claude</button></div>`
+          : `<div class="nv-hq-prov">${ic('info')}<p><b>This project will run on Claude.</b> If Claude is ever not connected, JARVIS uses the matching ChatGPT models and tells you in the thread.</p></div>`}
+        <div class="nv-hq-matrix" role="radiogroup" aria-label="Team">
+          <div class="rows" aria-hidden="true"><div></div>${SEATS.map(s => `<div>${s[1]}${s[2] ? `<small>${s[2]}</small>` : ''}</div>`).join('')}</div>
+          ${['simple', 'complex', 'advanced', 'custom'].map(col).join('')}
+        </div>
+        ${chosen === 'custom' ? `<div class="nv-hq-custom" id="custom">
+          <div class="top"><b>Custom team</b><div class="seg" role="group" aria-label="Start from a ready-made team">${['simple', 'complex', 'advanced'].map(x => `<button type="button" aria-pressed="${customFrom === x}" data-from="${x}">${MODES[x].name}</button>`).join('')}</div><span>Start from a ready-made team, then change any seat.</span></div>
+          ${SEATS.map(seat).join('')}
+          <div class="nv-hq-seat"><div class="lab"><b>Agents at once</b><small>In one thread</small></div><div class="nv-hq-step" role="group" aria-label="Agents at once"><button type="button" data-step="-1" aria-label="One fewer">&minus;</button><output aria-live="polite">${atOnce}</output><button type="button" data-step="1" aria-label="One more">+</button></div><div class="eff"><em>Between 1 and 4. More agents finish sooner and use more of your allowance.</em></div></div>
+          ${odd ? `<div class="nv-hq-hint" role="status">${ic('info')}<span>Hard tasks would get a lighter model than easier ones. You can keep this, but check that it is what you meant.</span></div>` : ''}
+        </div>` : ''}
+        <p class="nv-hq-limits">In every team, at most ${chosen === 'custom' ? atOnce : 4} agents work at once in a thread, and the manager sends work back at most 3 times before asking you. You can change the team later. The change applies to new tasks, and agents already working keep the model they started with.</p>
+      </fieldset>
+      <div class="nv-hq-submit"><button type="button" class="key main" data-go="overview">Create project</button><button type="button" class="key" data-go="overview">Cancel</button></div>
+    </form>`;
+  }
+  $('view').addEventListener('change', e => { if (e.target.name === 'mode') { chosen = e.target.value; const s = $('scroll').scrollTop; state = chosen === 'custom' ? 'custom' : 'new'; draw(false); $('scroll').scrollTop = s; document.querySelector(`input[value="${chosen}"]`)?.focus(); } });
+  $('view').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const sel = Object.entries(b.dataset).map(([k, v]) => `[data-${k}="${v}"]`).join('');
+    const keep = () => { const s = $('scroll').scrollTop; draw(false); $('scroll').scrollTop = s; if (sel) $('view').querySelector('button' + sel)?.focus(); };
+    if (b.dataset.tier) { const s = custom[b.dataset.seat]; s[0] = b.dataset.tier; s[1] = s[0] === 'small' ? null : (s[1] || 'medium'); customFrom = null; keep(); }
+    else if (b.dataset.effort) { custom[b.dataset.seat][1] = b.dataset.effort; customFrom = null; keep(); }
+    else if (b.dataset.from) { customFrom = b.dataset.from; custom = JSON.parse(JSON.stringify(MODES[customFrom].seats)); keep(); }
+    else if (b.dataset.step) { atOnce = Math.max(1, Math.min(4, atOnce + +b.dataset.step)); keep(); }
+    else if (b.dataset.go) go(b.dataset.go);
+  });
+
+  /* ---------- a thread ---------- */
+  function crumb(threadState, page) {
+    const c = $('crumb');
+    if (!threadState && !page) { c.hidden = true; c.innerHTML = ''; return; }
+    c.hidden = false;
+    if (page) { c.innerHTML = `<div class="path"><button data-go="overview">Projects</button><i>/</i><b>${page}</b></div>`; return; }
+    const S = {
+      plan: `${st('mgr')}The manager is checking the plan`, running: `${st('run')}3 agents working, 1 waiting`, ask: you(1, 'Needs you'), approved: you(1, 'Ready for your review'),
+      back: `${st('run')}Sent back. Round 2 of 3`, failed: you(1, 'Needs you')
+    }[threadState];
+    const stop = ['plan', 'running', 'back'].includes(threadState);
+    c.innerHTML = `<div class="path"><button data-go="overview">Projects</button><i>/</i><button>bakery-site</button><i>/</i><b>Online ordering</b></div>
+      <button class="nv-hq-chip" title="The team for this project. Select to change it.">Complex</button>${provChip()}<span class="gap"></span>
+      <span class="nv-hq-state">${S}</span>${stop ? `<button class="key small" title="Stop every agent in this thread">${ic('stop')}Stop</button>` : ''}`;
+  }
+  $('crumb').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
+
+  function planCard(open, verdict) {
+    const tasks = TASKS.map((t, i) => { const moved = verdict !== 'checking' && t.was; const d = verdict === 'checking' && t.was ? t.was : t.d;
+      return `<li class="nv-hq-task${moved ? ' changed' : ''}"><span class="n">${i + 1}</span><span>${t.t}</span>${diff(d, moved ? t.was : '')}${model(P, d)}</li>`; }).join('');
+    const line = verdict === 'checking'
+      ? `<div class="nv-hq-verdictline">${st('mgr')}<p><b>The manager is checking this plan.</b> No agent starts until it agrees. This usually takes a few seconds.</p></div>`
+      : `<div class="nv-hq-verdictline">${st('done')}<p><b>The manager agreed, with one change.</b> Task 3 is now hard instead of medium, because it sends email that contains customer details.</p></div>`;
+    return `<details class="nv-hq-plan" ${open ? 'open' : ''}><summary><b>Plan</b><span>5 tasks${verdict === 'checking' ? '' : ', agreed by the manager with one change'}</span></summary><ol>${tasks}</ol>${line}</details>`;
+  }
+  function lanes(which, fan) {
+    const L = LANES[which], n = s => L.filter(l => l[0] === s).length;
+    const head = [n('run') && `${n('run')} working`, n('done') && `${n('done')} finished`, n('queue') && `${n('queue')} waiting for a free place`, n('fail') && `${n('fail')} stopped`].filter(Boolean).join(', ');
+    return `<section class="nv-hq-lanes${fan ? ' fan' : ''}" aria-label="Agents"><header><b>Agents</b><span>${head}</span><span class="cap">At most 4 at once</span></header>
+      ${L.map((l, i) => `<div class="nv-hq-lane" data-st="${l[0]}" style="--k:${i}">${st(l[0])}<span class="name">${TASKS[i].t}</span><span class="meta">${diff(TASKS[i].d)}${model(P, TASKS[i].d)}</span>
+        <span class="acts">${l[0] === 'run' ? `<button class="nv-icon" aria-label="Stop the agent working on: ${TASKS[i].t}" title="Stop this agent">${ic('stop')}</button>` : l[0] === 'queue' ? '' : `<button class="nv-icon" aria-label="Open the work of the agent on: ${TASKS[i].t}" title="Open its files in the side panel">${ic('open')}</button>`}</span>
+        <span class="now">${l[1]}</span><span class="time">${l[2]}</span>
+        ${l[0] === 'fail' ? `<span class="fix"><button class="key small main">Try again</button><button class="key small">Let the lead handle it</button><button class="key small">See what it did</button></span>` : ''}</div>`).join('')}
+    </section>`;
+  }
+  const YOU = `<div class="msg you">Add online ordering for pickup: the menu with prices, a basket, and an order form that emails me.</div>`;
+  const lead = html => `<div class="msg me"><div class="who"><i></i>Thread lead, ${modelName(seatOf(P, 'lead')[0])}</div>${html}</div>`;
+  const CHECKS = [['done', 'All 9 tests pass.'], ['done', 'Each of the 5 tasks matches the plan.'], ['done', 'Nothing was changed outside the project folder.']];
+  const checks = extra => `<ul class="nv-hq-checks">${CHECKS.concat(extra ? [extra] : []).map(c => `<li class="${c[0] === 'open' ? 'open' : ''}">${c[0] === 'open' ? `<span class="nv-hq-st" role="img" aria-label="Open question">${ic('info', '')}</span>` : st(c[0])}<span>${c[1]}</span></li>`).join('')}</ul>`;
+  const mgr = () => `<div class="who" style="padding:12px 16px 0;margin:0"><i></i>Manager, ${modelName(seatOf(P, 'manager')[0])}</div>`;
+
+  function thread() {
+    crumb(state);
+    ask('Message the lead of Online ordering', 'Message the thread lead');
+    if (state === 'plan') return YOU + lead('<p>I split this into five tasks. The manager checks the plan before anyone starts.</p>') + planCard(true, 'checking');
+    if (state === 'running') return YOU + lead('<p>I split this into five tasks. The manager checks the plan before anyone starts.</p>') + planCard(false, 'ok') + lanes('running', true);
+    if (state === 'failed') return YOU + planCard(false, 'ok') + lanes('failed') + lead('<p>Four tasks are finished. The order form stopped because it has no way to send email yet. I can try it again once mail settings are in the project, or build the form so that it saves orders to a file for now.</p>');
+    const result = lead('<p>All five tasks are finished. The menu reads its prices from menu.json, the basket is kept between visits, and the order form emails the shop. 14 files changed and 9 tests pass.</p>');
+    const done = `<details class="nv-hq-plan"><summary><b>Agents</b><span>5 finished in 7 min 40 s</span></summary>${LANES.failed.map((l, i) => `<div class="nv-hq-task">${st('done')}<span>${TASKS[i].t}</span>${diff(TASKS[i].d)}${model(P, TASKS[i].d)}</div>`).join('')}</details>`;
+    if (state === 'ask') return YOU + planCard(false, 'ok') + done + result + `<section class="nv-hq-verdict" data-v="ask" aria-labelledby="v-h">${mgr()}
+        <div class="head"><h3 id="v-h">I need your decision before this counts as done.</h3><p>Should the order form send email from your shop address, or should orders wait until you set up a separate address for them? I cannot choose this for you, because it changes what your customers see.</p></div>
+        ${checks(['open', 'Orders would be sent from your shop address.'])}
+        <div class="nv-hq-acts"><button class="key main">Use the shop address</button><button class="key">Wait for a separate address</button><button class="key">See the changes</button><span class="note">Or answer in your own words below.</span></div></section>`;
+    if (state === 'approved') return YOU + planCard(false, 'ok') + done + result + `<section class="nv-hq-verdict" data-v="ok" aria-labelledby="v-h">${mgr()}
+        <div class="head"><h3 id="v-h">Confirmed. This is ready for you.</h3><p>The work does what you asked and I found nothing to send back. Nothing has been merged yet.</p></div>
+        ${checks()}
+        <div class="nv-hq-next"><p><b>Your review.</b> JARVIS ran its usual checks and they passed. 14 files changed in a separate copy of bakery-site.</p><div><button class="key main">Review the changes</button><button class="key">Merge into bakery-site</button><button class="key">Send it back</button></div></div></section>`;
+    return YOU + planCard(false, 'ok') + result + `<section class="nv-hq-verdict" data-v="back" aria-labelledby="v-h">${mgr()}
+        <div class="head"><h3 id="v-h">Sent back to the lead. This is round 2 of 3.</h3><p>The basket total ignores the pickup discount, and the tests did not cover an order that has one. Two tasks are being redone. If round 3 also falls short, I will stop and ask you.</p></div>
+        <ul class="nv-hq-checks"><li>${st('done')}<span>Each of the 5 tasks matches the plan.</span></li><li>${st('fail')}<span>The total is wrong when the pickup discount applies.</span></li><li>${st('fail')}<span>No test covers an order with the discount.</span></li></ul></section>` + lanes('back', true);
+  }
+
+  /* ---------- drawing ---------- */
+  function ask(placeholder, label) {
+    $('composer-wrap').hidden = !placeholder;
+    if (placeholder) { $('message').placeholder = placeholder; $('message-label').textContent = label; }
+  }
+  const SAY = { overview: 'Projects overview. Two things need you.', empty: 'No projects yet.', loading: 'Opening your projects.', new: 'New project.', custom: 'New project, custom team.', plan: 'The manager is checking the plan.', running: 'The manager agreed. Three agents are working and one is waiting.', ask: 'The manager needs your decision.', approved: 'The manager confirmed the result. It is ready for your review.', back: 'The manager sent the work back. Round 2 of 3.', failed: 'One agent stopped. The order form needs you.' };
+  function draw(animate = true) {
+    const v = $('view'), wide = ['overview', 'empty', 'loading', 'new', 'custom'].includes(state);
+    v.className = 'nv-hq-in' + (wide ? ' wide' : '');
+    v.style.animation = 'none';
+    v.innerHTML = ['overview', 'empty', 'loading'].includes(state) ? overview() : ['new', 'custom'].includes(state) ? newProject() : thread();
+    if (!animate) v.querySelectorAll('*').forEach(n => n.style.animation = 'none');
+    tree(); figures();
+    $('live').textContent = SAY[state];
+    document.querySelectorAll('#mock-state button').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === state));
+    $('m-gpt').setAttribute('aria-pressed', provider === 'chatgpt');
+  }
+  function go(next) {
+    state = next;
+    if (next === 'custom') chosen = 'custom'; else if (next === 'new' && chosen === 'custom') chosen = 'complex';
+    draw();
+    const s = $('scroll'); s.scrollTop = ['plan', 'running', 'ask', 'approved', 'back', 'failed'].includes(next) ? 1e6 : 0;
+    if (next === 'custom') requestAnimationFrame(() => { const c = document.querySelector('.nv-hq-matrix'); if (c) s.scrollTop = Math.max(0, c.offsetTop - 12); });
+  }
+
+  /* A stand-in for the real hologram: a bust made of rows of points, drawn once. In the app this is the live figure, docked. */
+  function figures() {
+    const color = getComputedStyle(body).getPropertyValue('--holo').trim() || '#ffc46b';
+    document.querySelectorAll('.nv-hq-fig canvas').forEach(cv => {
+      const c = cv.getContext('2d'), W = cv.width; c.clearRect(0, 0, W, W); c.fillStyle = color;
+      let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const half = y => { // half-width of the silhouette at height y, both 0..1
+        if (y < .08) return 0;
+        if (y < .46) { const t = (y - .27) / .19; return .15 * Math.sqrt(Math.max(0, 1 - t * t)); }
+        if (y < .53) return .06;
+        if (y < .62) return .06 + (y - .53) / .09 * .26;
+        return Math.min(.36, .32 + (y - .62) * .14);
+      };
+      for (let y = .08; y < .93; y += .021) {
+        const h = half(y); if (h <= 0) continue;
+        for (let x = -h; x <= h; x += .0135) {
+          const edge = Math.abs(x) / h, keep = .5 + edge * .5 - (y > .7 ? (y - .7) * 1.6 : 0);
+          if (rnd() > keep) continue;
+          c.globalAlpha = .5 + rnd() * .5; const r = rnd() < .15 ? 3.4 : 2.4;
+          c.fillRect((.5 + x) * W + (rnd() - .5) * 2, y * W + (rnd() - .5) * 1.2, r, r);
+        }
+      }
+      c.globalAlpha = 1;
+    });
+  }
+
+  /* ---------- the frame around it ---------- */
+  function side(on) { body.classList.toggle('side', on); $('side-toggle').setAttribute('aria-pressed', on); }
+  $('side-toggle').onclick = () => side(!body.classList.contains('side'));
+  addEventListener('click', e => { if (innerWidth <= 820 && body.classList.contains('side') && !e.target.closest('#side,#side-toggle,#mock')) side(false); });
+  $('composer').addEventListener('submit', e => e.preventDefault());
+  function theme(light) { if (light) root.dataset.theme = 'light'; else delete root.dataset.theme; $('m-light').setAttribute('aria-pressed', light); figures(); }
+  $('m-light').onclick = () => theme(root.dataset.theme !== 'light');
+  $('m-gpt').onclick = () => { provider = provider === 'claude' ? 'chatgpt' : 'claude'; draw(false); };
+  $('m-rm').onclick = e => { const on = root.classList.toggle('rm'); e.currentTarget.setAttribute('aria-pressed', on); };
+  document.querySelectorAll('#mock-state button').forEach(b => b.onclick = () => go(b.dataset.s));
+
+  /* every state has an address: ?state=running&theme=light&provider=chatgpt&ui=0&still=1 */
+  if (q.get('ui') === '0') body.classList.add('noui');
+  if (q.has('still')) root.classList.add('rm');
+  if (q.get('provider') === 'chatgpt') provider = 'chatgpt';
+  if (innerWidth <= 820) side(false);
+  if (q.get('side') === '1') side(true);
+  if (q.get('theme') === 'light') theme(true);
+  go(q.get('state') || 'overview');
+})();
+</script>
+</body>
+</html>
