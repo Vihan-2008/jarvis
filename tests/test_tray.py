@@ -29,7 +29,8 @@ class TestTray(unittest.TestCase):
         taken = {0x20, ord("D"), ord("Y"), ord("U")}          # Ctrl+Alt+Space and every dictation choice are already in use elsewhere
         tried = []
         active = tray.claim(lambda ident, key: tried.append(key) or key not in taken)
-        self.assertEqual(active, {tray.HOTKEY_OPEN: "Ctrl+Alt+J", tray.HOTKEY_STOP: "Ctrl+Alt+Backspace", tray.HOTKEY_TALK: "Ctrl+Alt+T"})
+        self.assertEqual(active, {tray.HOTKEY_OPEN: "Ctrl+Alt+J", tray.HOTKEY_STOP: "Ctrl+Alt+Backspace", tray.HOTKEY_TALK: "Ctrl+Alt+T",
+                                  tray.HOTKEY_CHAT: "Ctrl+Alt+C"})
         self.assertNotIn(tray.HOTKEY_DICTATE, active, "with every choice taken the shortcut is simply left out")
         self.assertEqual(tray.claim(lambda ident, key: True)[tray.HOTKEY_TALK], "Ctrl+Alt+Space", "the usual shortcut is used when it is free")
 

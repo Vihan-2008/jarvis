@@ -27,18 +27,18 @@ import threading
 import time
 
 TITLE = "JARVIS · Listening"
-WIDE, HIGH, GAP = 372, 150, 18          # the size of the panel, and the room left to the screen's edge (screen points)
+WIDE, HIGH, GAP = 384, 128, 18          # the size of the panel, and the room left to the screen's edge (screen points)
 FAR = -32000                            # a place far off every screen
 PAGE = "Chrome_RenderWidgetHostHWND"    # Edge's own name for the part of a window that shows the page
 PROFILE = "listening-window-profile"   # its own browser profile, beside the app window's ("window-profile")
 ROOM = 240                              # more than Edge ever keeps around the page (real pixels at the largest scaling)
 
 
-def title_for(url: str) -> str:
+def title_for(url: str, title: str = TITLE) -> str:
     """The small window's title. A second JARVIS on this PC (one being tried out on another port) gets its own, so that
     neither ever takes hold of the other's window."""
     port = url.rstrip("/").rpartition(":")[2]
-    return TITLE if port in ("8765", "") or not port.isdigit() else f"{TITLE} · {port}"
+    return title if port in ("8765", "") or not port.isdigit() else f"{title} · {port}"
 
 
 class _Windows:
@@ -273,18 +273,21 @@ class _Windows:
         self.user32.PostMessageW(self.c.c_void_p(handle), 0x0010, 0, 0)                                    # ask it to close
 
 
-def launch_argv(cfg, edge, url: str) -> list[str]:
+def launch_argv(cfg, edge, url: str, profile: str = PROFILE, size: tuple[int, int] = (WIDE, HIGH)) -> list[str]:
     """How Edge is started for the small window: in its own profile (so in a browser of its own), at its own small size,
     far off every screen, and never full screen or maximised."""
     from jcc import placement
-    return [str(edge), "--app=" + url, *placement.profile(cfg, url.split("?")[0], PROFILE), f"--window-size={WIDE},{HIGH}",
+    return [str(edge), "--app=" + url, *placement.profile(cfg, url.split("?")[0], profile), f"--window-size={size[0]},{size[1]}",
             f"--window-position={FAR},{FAR}"]
 
 
 class Mini:
+    TITLE, PAGE, PROFILE, KEPT = TITLE, "/?mini", PROFILE, "listening-window.json"
+
     def __init__(self, cfg, url: str, launch=None, windows=None, clock=time.time, pause=time.sleep):
-        self.cfg, self.url, self.clock, self.pause = cfg, url.rstrip("/") + "/?mini", clock, pause
-        self.title = title_for(url)
+        self.cfg, self.url, self.clock, self.pause = cfg, url.rstrip("/") + self.PAGE, clock, pause
+        self.title = title_for(url, self.TITLE)
+        self.wide, self.high = WIDE, HIGH                  # the size of the panel (screen points)
         self.make_windows, self.win, self.launch = windows, None, launch or self._launch
         self.handle, self.wanted, self.starting, self.failed_at = 0, False, False, 0.0
         self.bare, self.fitted = False, None       # without Edge's frame; what it was last cut down to (the room around the page, and the page's size)
@@ -302,7 +305,7 @@ class Mini:
 
     # ------------------------------------------------------------------ where its owner put it
     def _file(self):
-        return self.cfg.state_dir / "listening-window.json"
+        return self.cfg.state_dir / self.KEPT
 
     def _kept(self) -> tuple[int, int]:
         try:
@@ -329,7 +332,7 @@ class Mini:
             return False
         # It opens far off the screen, so nothing flashes before it has been dressed and put in its corner. (Its process is
         # kept: its window is taken off the taskbar the moment it appears, before its page has even said what it is.)
-        self.pid = subprocess.Popen(launch_argv(self.cfg, edge, self.url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        self.pid = subprocess.Popen(launch_argv(self.cfg, edge, self.url, self.PROFILE, (self.wide, self.high)), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL).pid
         return True
 
@@ -388,8 +391,7 @@ class Mini:
                             self._put()
                         else:
                             self._ready()
-                        if before and win.foreground() != before and win.exists(before):
-                            win.focus(before)               # the keyboard goes straight back to the program that had it
+                        self._settled(before)
                         return
                 for shown in early:                         # a page that never loaded: its window is closed, not left about
                     if win.exists(shown):
@@ -399,6 +401,12 @@ class Mini:
             self.failed_at = self.clock()
         finally:
             self.starting = False
+
+    def _settled(self, before: int) -> None:
+        """Just made and dressed: the keyboard goes straight back to the program that had it."""
+        win = self._windows()
+        if before and win.foreground() != before and win.exists(before):
+            win.focus(before)
 
     # ------------------------------------------------------------------ its size, its cut and its place
     def _fit(self, x: int, y: int, wide: int, high: int) -> bool:
@@ -438,7 +446,7 @@ class Mini:
         win = self._windows()
         front = win.foreground()
         left, top, right, bottom, scale = win.area(self.handle if here else (front if front != self.handle else 0))
-        wide, high = round(WIDE * scale), round(HIGH * scale)
+        wide, high = round(self.wide * scale), round(self.high * scale)
         x = min(max(right - round(self.gap[0] * scale) - wide, left), max(left, right - wide))
         y = min(max(bottom - round(self.gap[1] * scale) - high, top), max(top, bottom - high))
         return x, y, wide, high
@@ -563,3 +571,92 @@ class Mini:
         except Exception:  # noqa: BLE001
             pass
         self.handle, self.fitted = 0, None
+
+
+class ChatBar(Mini):
+    """The Chat bar: a line to type to JARVIS from anywhere (its shortcut, Ctrl+Alt+C, comes through the tray helper).
+
+    The same kind of window as the listening one, in a browser profile of its own, but it is there to be typed into: it
+    comes up in the middle of the screen in use, a little above the centre, and takes the keyboard. Esc, or clicking
+    elsewhere, puts it away and gives the keyboard back to the program that had it. It grows to show the reply under the
+    line, and shrinks back to the line when it is put away. It is not a JARVIS window as far as the rest of JARVIS is
+    concerned: no voice, no wake word, no notices (see jcc/static/nova-bar.js).
+    """
+    TITLE, PAGE, PROFILE, KEPT = "JARVIS · Chat bar", "/bar", "chat-bar-profile", "chat-bar.json"
+    LINE, TALLEST, WIDTH = 60, 460, 640
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.wide, self.high = self.WIDTH, self.LINE
+
+    def _spot(self, here: bool) -> tuple[int, int, int, int]:
+        """In the middle of the screen in use, its top a little over a fifth of the way down."""
+        win = self._windows()
+        front = win.foreground()
+        left, top, right, bottom, scale = win.area(self.handle if here else (front if front != self.handle else 0))
+        wide, high = round(self.wide * scale), round(self.high * scale)
+        x = left + max(0, (right - left - wide) // 2)
+        y = min(top + round((bottom - top) * 0.22), max(top, bottom - high))
+        return x, y, wide, high
+
+    def _settled(self, before: int) -> None:
+        if self.wanted:
+            self._windows().focus(self.handle)          # made because it was asked for: it is there to be typed into
+        else:
+            super()._settled(before)
+
+    def _back(self) -> None:
+        """It keeps the keyboard; only which program had it before is noted, to give it back when the bar is put away."""
+        win = self._windows()
+        front = win.foreground()
+        if front and front != self.handle:
+            self.front = front
+
+    def show(self) -> None:
+        self.wanted = True
+        if not self.alive():
+            self.ensure()
+            return
+        if self.starting:
+            return
+        win = self._windows()
+        front = win.foreground()
+        if front and front != self.handle:
+            self.front = front
+        self.high = self.LINE                           # each time it comes up it is just the line again
+        self._put()
+        with win.real():
+            win.focus(self.handle)
+
+    def toggle(self) -> bool:
+        """The shortcut: up if it is not, away if it is. True if it is now up."""
+        if self.shown() and self._windows().foreground() == self.handle:
+            self.hide()
+            return False
+        self.show()
+        return True
+
+    def hide(self) -> None:
+        self.wanted = False
+        win = self._windows()
+        if self.handle and win.exists(self.handle) and win.visible(self.handle):
+            win.show(self.handle, False)
+            if self.front and win.exists(self.front):
+                with win.real():
+                    win.focus(self.front)               # the keyboard goes back to the program that had it
+
+    def resize(self, high) -> None:
+        """The page has a reply to show (or none any more): as tall as it needs, within limits."""
+        try:
+            high = int(high)
+        except (TypeError, ValueError):
+            return
+        high = max(self.LINE, min(self.TALLEST, high))
+        if high == self.high:
+            return
+        self.high = high
+        if self.shown():
+            self._put(here=True)
+
+    def drag(self) -> bool:
+        return False

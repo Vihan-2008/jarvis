@@ -80,7 +80,7 @@ function setPhase(next, label) {
   body.classList.toggle('nv-listening', next === 'listening'); body.classList.toggle('nv-thinking', next === 'thinking');
   captions.dataset.phase = next;
   capState.textContent = label || { idle: muted ? 'Microphone muted' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
-  window.NovaCore?.set({ energy: next === 'listening' ? 0.55 : next === 'thinking' ? 0.9 : next === 'speaking' ? 0.7 : 0.25 });
+  // The hologram reads its state from the window's marks (nova.js coreMood), so nothing is set on it here.
   tellPresence();
   animate();
 }
@@ -1125,7 +1125,7 @@ function mirror(next) {
   if (!['idle', 'listening', 'thinking', 'speaking'].includes(next)) return;
   body.classList.toggle('nv-listening', next === 'listening'); body.classList.toggle('nv-thinking', next === 'thinking'); body.classList.toggle('nv-speaking', next === 'speaking');
   captions.dataset.phase = next; capState.textContent = { idle: '', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
-  window.NovaCore?.set({ energy: next === 'listening' ? 0.55 : next === 'thinking' ? 0.9 : next === 'speaking' ? 0.7 : 0.25 });
+  // The hologram reads its state from the window's marks (nova.js coreMood), so nothing is set on it here.
   if (next === 'idle') { capYou.textContent = ''; capMe.textContent = ''; }
 }
 if (MINI) {

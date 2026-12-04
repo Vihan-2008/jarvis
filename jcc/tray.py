@@ -15,6 +15,7 @@ Standard library only. Start with:  pythonw -m jcc.tray   (python3 -m jcc.tray o
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import struct
@@ -29,14 +30,15 @@ from jcc.lock import InstanceLock
 
 WM_DESTROY, WM_COMMAND, WM_HOTKEY, WM_APP_TRAY = 0x0002, 0x0111, 0x0312, 0x8001
 WM_LBUTTONUP, WM_RBUTTONUP = 0x0202, 0x0205
-OPEN, STOP_COMPUTER, QUIT, TALK, DICTATE = 1, 2, 3, 4, 5
-HOTKEY_OPEN, HOTKEY_STOP, HOTKEY_TALK, HOTKEY_DICTATE = 1, 2, 3, 4
+OPEN, STOP_COMPUTER, QUIT, TALK, DICTATE, CHAT = 1, 2, 3, 4, 5, 6
+HOTKEY_OPEN, HOTKEY_STOP, HOTKEY_TALK, HOTKEY_DICTATE, HOTKEY_CHAT = 1, 2, 3, 4, 5
 PORT = 8765
 # Each shortcut with its choices, best first. Another program may already own one; then the next is tried.
 CHOICES = {HOTKEY_OPEN: [("Ctrl+Alt+J", ord("J"))], HOTKEY_STOP: [("Ctrl+Alt+Backspace", 0x08)],
            HOTKEY_TALK: [("Ctrl+Alt+Space", 0x20), ("Ctrl+Alt+T", ord("T")), ("Ctrl+Alt+K", ord("K"))],
-           HOTKEY_DICTATE: [("Ctrl+Alt+D", ord("D")), ("Ctrl+Alt+Y", ord("Y")), ("Ctrl+Alt+U", ord("U"))]}
-NAMES = {HOTKEY_OPEN: "open", HOTKEY_STOP: "stop", HOTKEY_TALK: "talk", HOTKEY_DICTATE: "dictate"}
+           HOTKEY_DICTATE: [("Ctrl+Alt+D", ord("D")), ("Ctrl+Alt+Y", ord("Y")), ("Ctrl+Alt+U", ord("U"))],
+           HOTKEY_CHAT: [("Ctrl+Alt+C", ord("C")), ("Ctrl+Alt+M", ord("M")), ("Ctrl+Alt+N", ord("N"))]}
+NAMES = {HOTKEY_OPEN: "open", HOTKEY_STOP: "stop", HOTKEY_TALK: "talk", HOTKEY_DICTATE: "dictate", HOTKEY_CHAT: "chat"}
 
 
 def claim(register) -> dict:
@@ -98,6 +100,18 @@ def talk(cfg) -> None:
     answer = ask_service(cfg, "listen")
     if not (answer and answer.get("window")):
         start_window()
+
+
+def chat_bar(cfg) -> None:
+    """The Chat bar: a line to type to JARVIS from anywhere (jcc/mini.py ChatBar). The shortcut was pressed here, so this
+    program may hand the keyboard on: JARVIS's service is allowed to bring the bar to the front. Without the service
+    running, JARVIS's own window is opened instead."""
+    if os.name == "nt":
+        with contextlib.suppress(OSError, AttributeError):
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)         # ASFW_ANY
+    answer = ask_service(cfg, "chatbar")
+    if not (answer and answer.get("window")):
+        start_window(listen=False)
 
 
 def start_window(listen: bool = True) -> None:
@@ -476,6 +490,7 @@ def main() -> int:
             return text + ("\t" + active[ident] if ident in active else "")
         user32.AppendMenuW(handle, 0, OPEN, shown("Open JARVIS", HOTKEY_OPEN))
         user32.AppendMenuW(handle, 0, TALK, shown("Talk to JARVIS", HOTKEY_TALK))
+        user32.AppendMenuW(handle, 0, CHAT, shown("Type to JARVIS", HOTKEY_CHAT))
         user32.AppendMenuW(handle, 0, DICTATE, shown("Finish dictating" if dictation.listening else "Dictate into any app", HOTKEY_DICTATE))
         user32.AppendMenuW(handle, 0, STOP_COMPUTER, shown("Stop everything JARVIS is doing", HOTKEY_STOP))
         user32.AppendMenuW(handle, 0x800, 0, None)
@@ -494,6 +509,8 @@ def main() -> int:
             stop_computer()
         elif choice == TALK:
             talk(cfg)
+        elif choice == CHAT:
+            chat_bar(cfg)
         elif choice == DICTATE:
             dictation.toggle()
         elif choice == QUIT:
@@ -522,7 +539,9 @@ def main() -> int:
                 talk(cfg)
             elif wparam == HOTKEY_DICTATE:
                 dictation.toggle()
-            else:
+            elif wparam == HOTKEY_CHAT:
+                chat_bar(cfg)
+            elif wparam == HOTKEY_STOP:
                 stop_computer()
             return 0
         if message == WM_DESTROY:

@@ -202,7 +202,7 @@ class TestTheSmallWindow(MiniCase):
         popup = self.ready()
         fake = self.fake
         popup.show()
-        corner = (1920 - 18 - 372, 1080 - 18 - 150, 1920 - 18, 1080 - 18)
+        corner = (1920 - 18 - 384, 1080 - 18 - 128, 1920 - 18, 1080 - 18)
         self.assertTrue(popup.shown())
         self.assertEqual(fake.page(popup.handle), corner, "the page itself is the size of the panel, in the corner")
         self.assertEqual(fake.seen(popup.handle), corner, "and only the page is seen: Edge's title bar and border are cut away")
@@ -223,7 +223,7 @@ class TestTheSmallWindow(MiniCase):
         popup.show()
         self.assertTrue(glimpses, "it had to wait for Edge at least once")
         self.assertEqual(set(glimpses), {None}, "all the while, nothing of it was to be seen")
-        self.assertEqual(fake.seen(popup.handle), (1530, 912, 1902, 1062))
+        self.assertEqual(fake.seen(popup.handle), (1518, 934, 1902, 1062))
 
     def test_hidden_and_shown_again_it_is_back_at_once(self):
         popup = self.ready()
@@ -234,7 +234,7 @@ class TestTheSmallWindow(MiniCase):
         self.assertTrue(popup.alive(), "it is kept, for the next time")
         before = len([call for call in fake.calls if call[0] == "place"])
         popup.show()
-        self.assertEqual(fake.seen(popup.handle), (1530, 912, 1902, 1062))
+        self.assertEqual(fake.seen(popup.handle), (1518, 934, 1902, 1062))
         self.assertEqual(len([call for call in fake.calls if call[0] == "place"]) - before, 1, "one step: it is shown where it was, already cut to size")
 
     def test_on_a_screen_with_larger_scaling_it_is_as_large_as_everything_else_there(self):
@@ -243,14 +243,14 @@ class TestTheSmallWindow(MiniCase):
         popup = self.ready()
         fake = self.fake
         popup.show()
-        there = (4480 - 36 - 744, 1600 - 36 - 300, 4480 - 36, 1600 - 36)
+        there = (4480 - 36 - 768, 1600 - 36 - 256, 4480 - 36, 1600 - 36)
         self.assertEqual(fake.seen(popup.handle), there, "twice the points, in that screen's corner")
         self.assertEqual(fake.page(popup.handle), there)
         popup.hide()
         fake.wins[OTHER]["rect"] = [100, 100, 900, 700]                 # ... and then on the main screen again
         popup.show()
-        self.assertEqual(fake.seen(popup.handle), (1530, 912, 1902, 1062))
-        self.assertEqual(fake.page(popup.handle), (1530, 912, 1902, 1062))
+        self.assertEqual(fake.seen(popup.handle), (1518, 934, 1902, 1062))
+        self.assertEqual(fake.page(popup.handle), (1518, 934, 1902, 1062))
 
     def test_a_click_in_it_does_not_keep_the_keyboard(self):
         """Edge activates a window that is clicked, whatever the window says. The keyboard goes back to the program in use."""
@@ -280,11 +280,11 @@ class TestTheSmallWindow(MiniCase):
         self.assertFalse(popup.drag(), "it is already in hand")
         gate.set()
         self.settle(popup)
-        self.assertEqual(fake.seen(popup.handle), (1430, 832, 1802, 982), "it followed the pointer, and stays where it was let go")
+        self.assertEqual(fake.seen(popup.handle), (1418, 854, 1802, 982), "it followed the pointer, and stays where it was let go")
         self.assertEqual(json.loads((self.cfg.state_dir / "listening-window.json").read_text("utf-8")), {"right": 118, "bottom": 98})
         popup.hide()
         popup.show()
-        self.assertEqual(fake.seen(popup.handle), (1430, 832, 1802, 982), "shown again, it is where its owner put it")
+        self.assertEqual(fake.seen(popup.handle), (1418, 854, 1802, 982), "shown again, it is where its owner put it")
         again = self.make()
         self.assertEqual(again.gap, (118, 98), "and after JARVIS has been restarted too")
 
@@ -295,7 +295,7 @@ class TestTheSmallWindow(MiniCase):
         fake.pointer, fake.held = (1600, 980), [(1800, 1050), (1900, 1079)]
         popup.drag()
         self.settle(popup)
-        self.assertEqual(fake.seen(popup.handle), (1920 - 372, 1080 - 150, 1920, 1080), "wholly on the screen, in its corner")
+        self.assertEqual(fake.seen(popup.handle), (1920 - 384, 1080 - 128, 1920, 1080), "wholly on the screen, in its corner")
         self.assertEqual(popup.gap, (0, 0))
 
     def test_it_does_not_vanish_from_under_the_hand(self):
@@ -316,10 +316,10 @@ class TestTheSmallWindow(MiniCase):
         popup.show()
         fake.caption = 40                                               # Edge decides its title bar is taller (the screens changed, say)
         fake._lay_out(popup.handle)
-        self.assertNotEqual(fake.page(popup.handle), (1530, 912, 1902, 1062))
+        self.assertNotEqual(fake.page(popup.handle), (1518, 934, 1902, 1062))
         popup.show()
-        self.assertEqual(fake.page(popup.handle), (1530, 912, 1902, 1062))
-        self.assertEqual(fake.seen(popup.handle), (1530, 912, 1902, 1062))
+        self.assertEqual(fake.page(popup.handle), (1518, 934, 1902, 1062))
+        self.assertEqual(fake.seen(popup.handle), (1518, 934, 1902, 1062))
 
     def test_an_edge_built_differently_still_gives_a_small_window(self):
         self.fake = FakeWindows(pageless=True)                          # the page inside the window cannot be found
@@ -328,7 +328,7 @@ class TestTheSmallWindow(MiniCase):
         self.assertFalse(fake.wins[popup.handle]["bare"], "its title bar is left alone")
         popup.show()
         self.assertTrue(popup.shown())
-        self.assertEqual(fake.seen(popup.handle), (1530, 912, 1902, 1062), "an ordinary small window in the corner")
+        self.assertEqual(fake.seen(popup.handle), (1518, 934, 1902, 1062), "an ordinary small window in the corner")
         self.assertEqual(fake.front, OTHER)
 
     def test_a_window_left_by_an_earlier_run_is_replaced(self):
@@ -343,7 +343,7 @@ class TestTheSmallWindow(MiniCase):
         popup = self.make()
         popup.show()
         self.settle(popup)
-        self.assertEqual(self.fake.seen(popup.handle), (1530, 912, 1902, 1062))
+        self.assertEqual(self.fake.seen(popup.handle), (1518, 934, 1902, 1062))
         self.assertEqual(self.fake.front, OTHER)
 
     def test_when_edge_cannot_be_started_it_is_not_tried_over_and_over(self):
@@ -653,3 +653,66 @@ class TestItsPageIsNamedAtOnce(GuiTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTheChatBar(MiniCase):
+    """The Chat bar (Ctrl+Alt+C): the same kind of window, but in the middle of the screen and there to be typed into."""
+
+    def bar(self, address="http://127.0.0.1:8765"):
+        title = mini.title_for(address, mini.ChatBar.TITLE)
+        return mini.ChatBar(self.cfg, address, launch=lambda: bool(self.fake.open(title)), windows=lambda: self.fake,
+                            clock=lambda: self.fake.now, pause=self.fake.pause)
+
+    def up(self, bar):
+        bar.show()
+        self.settle(bar)
+        return bar
+
+    def test_first_asked_for_it_opens_and_takes_the_keyboard(self):
+        bar = self.up(self.bar())
+        self.assertEqual(self.fake.front, bar.handle, "there to be typed into")
+        x0, y0, x1, y1 = self.fake.seen(bar.handle)
+        self.assertEqual((x1 - x0, y1 - y0), (640, 60), "just the line")
+        self.assertEqual(x0, (1920 - 640) // 2, "in the middle")
+        self.assertEqual(y0, round(1080 * 0.22), "a little above the middle")
+        self.assertEqual(bar.url, "http://127.0.0.1:8765/bar")
+        self.assertEqual(self.fake.wins[bar.handle]["title"], "JARVIS · Chat bar")
+
+    def test_put_away_the_keyboard_goes_back_and_the_shortcut_brings_it_back(self):
+        bar = self.bar()
+        bar.ensure(); self.settle(bar)
+        self.assertEqual(self.fake.front, OTHER, "made ready out of sight: the keyboard stayed where it was")
+        self.assertTrue(bar.toggle())
+        self.assertEqual(self.fake.front, bar.handle)
+        self.assertIsNotNone(self.fake.seen(bar.handle))
+        self.assertFalse(bar.toggle(), "the shortcut again puts it away")
+        self.assertIsNone(self.fake.seen(bar.handle))
+        self.assertEqual(self.fake.front, OTHER, "the keyboard went back to the program that had it")
+        bar.show()
+        bar.hide()
+        self.assertEqual(self.fake.front, OTHER)
+
+    def test_it_grows_for_a_reply_within_limits_and_is_the_line_again_next_time(self):
+        bar = self.up(self.bar())
+        bar.resize(300)
+        x0, y0, x1, y1 = self.fake.seen(bar.handle)
+        self.assertEqual((x1 - x0, y1 - y0), (640, 300))
+        bar.resize(5000)
+        self.assertEqual(self.fake.seen(bar.handle)[3] - self.fake.seen(bar.handle)[1], mini.ChatBar.TALLEST)
+        bar.resize("nonsense")
+        bar.hide()
+        bar.show()
+        x0, y0, x1, y1 = self.fake.seen(bar.handle)
+        self.assertEqual(y1 - y0, 60)
+
+    def test_a_click_in_it_keeps_the_keyboard_there(self):
+        bar = self.up(self.bar())
+        bar._check()
+        self.assertEqual(self.fake.front, bar.handle)
+        self.assertFalse(bar.drag(), "it stays where it comes up")
+
+    def test_it_has_a_profile_and_title_of_its_own(self):
+        self.assertNotEqual(mini.ChatBar.PROFILE, mini.PROFILE)
+        self.assertNotEqual(mini.ChatBar.TITLE, mini.TITLE)
+        self.assertEqual(mini.title_for("http://127.0.0.1:18799", mini.ChatBar.TITLE), "JARVIS · Chat bar · 18799")
+        self.assertIn("--window-size=640,60", mini.launch_argv(self.cfg, "edge.exe", "http://127.0.0.1:8765/bar", mini.ChatBar.PROFILE, (640, 60)))

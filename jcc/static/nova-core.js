@@ -1,202 +1,316 @@
-/* NOVA core: a living particle sphere drawn on the GPU. No libraries, no network.
-   window.NovaCore = { mount(canvas), set({energy, light, docked, code}), pulse(), still(bool) }
-   It has two forms: the living sphere, and (code: true) a block of points gathered into lines, for coding. */
-window.NovaCore = (() => {
+/* HOLO presence: a person made of light, drawn on the GPU as one cloud of points. No libraries, no network.
+   Hologram 2300 presence for JARVIS (window.NovaCore). It keeps every call the earlier particle sphere had, and adds a few:
+
+     mount(canvas) -> bool                       set({energy, light, docked, code})      (as NovaCore)
+     pulse()   voice(level 0..1)   light(bool)   still(bool)   software   ok              (as NovaCore)
+     set({state})   'idle' | 'listening' | 'thinking' | 'speaking' | 'offline'            (new; without it the state is guessed from
+                    energy, which is only a fallback: in the app nova.js coreMood() must be the one place that sets state)
+     set({badge})   true: frame the head only, for a 40px slot                            (new)
+     set({calm})    0..1: how much ambient motion to drop (typing, "Calm" setting)        (new)
+     reveal()       play the bottom-to-top projection once                                (new)
+     freeze(t)      draw one fixed moment (screenshots, reduced motion)                   (new)
+
+   The figure here is a stand-in built from a signed distance field. In the app it is replaced by a baked file of
+   points taken from a generated 3D bust (same layout: position, normal, seed, kind), see the spec. */
+window.NovaCore = window.HoloPresence = (() => {
   const VERT = `
 precision highp float;
 attribute vec3 aPos;
-attribute float aSeed;
-uniform float uTime, uEnergy, uPulse, uSize, uVoice, uBeat, uCode;
+attribute vec3 aNrm;
+attribute vec2 aMeta;
 uniform mediump float uLight;
+uniform float uTime,uVoice,uListen,uThink,uSpeak,uCode,uReveal,uSize,uPulse,uGlitch,uGlitchY,uZoom,uOff,uCalm,uFlick,uAspect;
 uniform vec2 uTilt;
-varying vec3 vColor;
-varying float vAlpha;
-// Simplex noise by Ian McEwan and Stefan Gustavson (MIT licence).
-vec4 permute(vec4 x){return mod(((x*34.0)+1.0)*x,289.0);}
-vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
-float snoise(vec3 v){
-  const vec2 C=vec2(1.0/6.0,1.0/3.0);const vec4 D=vec4(0.0,0.5,1.0,2.0);
-  vec3 i=floor(v+dot(v,C.yyy));vec3 x0=v-i+dot(i,C.xxx);
-  vec3 g=step(x0.yzx,x0.xyz);vec3 l=1.0-g;vec3 i1=min(g.xyz,l.zxy);vec3 i2=max(g.xyz,l.zxy);
-  vec3 x1=x0-i1+C.xxx;vec3 x2=x0-i2+2.0*C.xxx;vec3 x3=x0-1.0+3.0*C.xxx;
-  i=mod(i,289.0);
-  vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
-  float n_=1.0/7.0;vec3 ns=n_*D.wyz-D.xzx;
-  vec4 j=p-49.0*floor(p*ns.z*ns.z);vec4 x_=floor(j*ns.z);vec4 y_=floor(j-7.0*x_);
-  vec4 x=x_*ns.x+ns.yyyy;vec4 y=y_*ns.x+ns.yyyy;vec4 h=1.0-abs(x)-abs(y);
-  vec4 b0=vec4(x.xy,y.xy);vec4 b1=vec4(x.zw,y.zw);
-  vec4 s0=floor(b0)*2.0+1.0;vec4 s1=floor(b1)*2.0+1.0;vec4 sh=-step(h,vec4(0.0));
-  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy;vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
-  vec3 p0=vec3(a0.xy,h.x);vec3 p1=vec3(a0.zw,h.y);vec3 p2=vec3(a1.xy,h.z);vec3 p3=vec3(a1.zw,h.w);
-  vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
-  p0*=norm.x;p1*=norm.y;p2*=norm.z;p3*=norm.w;
-  vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0);m=m*m;
-  return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
-}
-mat3 rotY(float a){float c=cos(a),s=sin(a);return mat3(c,0.0,-s,0.0,1.0,0.0,s,0.0,c);}
-mat3 rotX(float a){float c=cos(a),s=sin(a);return mat3(1.0,0.0,0.0,0.0,c,s,0.0,-s,c);}
+uniform float uFace;   /* how far the figure's face sits below the stand-in's (the baked bust has a larger head) */
+uniform vec3 uColA,uColB,uFrA,uFrB;
+varying vec3 vCol;
+varying float vA;
+vec3 ry(vec3 v,float a){float c=cos(a),s=sin(a);return vec3(c*v.x+s*v.z,v.y,-s*v.x+c*v.z);}
+vec3 rx(vec3 v,float a){float c=cos(a),s=sin(a);return vec3(v.x,c*v.y-s*v.z,s*v.y+c*v.z);}
+vec3 rz(vec3 v,float a){float c=cos(a),s=sin(a);return vec3(c*v.x-s*v.y,s*v.x+c*v.y,v.z);}
+float hash(float n){return fract(sin(n*91.345)*43758.5453);}
 void main(){
-  float t=uTime;
-  vec3 p=aPos;
-  float halo=step(0.86,aSeed);
-  float flow=0.16+uEnergy*0.5;
-  float n=snoise(p*1.35+vec3(0.0,t*flow*0.6,t*flow));
-  float n2=snoise(p*3.1-vec3(t*flow*1.2,0.0,t*0.2));
-  float wave=sin(length(p.xy)*5.0-uPulse*9.0)*uPulse*(1.0-uPulse)*1.4;
-  // While JARVIS speaks, rings of movement run out from the middle in time with the voice.
-  float talk=uVoice*(0.10+0.13*sin(length(p.xy)*6.5-uBeat*7.0)+0.07*sin(p.y*11.0+uBeat*11.0));
-  float r=1.0+(0.07+uEnergy*0.24)*n+(0.02+uEnergy*0.07)*n2+wave*0.22+talk;
-  vec3 q=p*r;
-  float shown=1.0,lit=0.0,rowAt=p.y;
-  if(uCode>0.001&&halo<0.5){
-    // Coding: the same points drawn onto a block and gathered into rows on its faces, like lines of code: each line
-    // starts at its own indent, runs to its own length and has gaps between its words. A bright line moves down the
-    // block as if it were being written.
-    vec3 a=abs(p);
-    float m=max(a.x,max(a.y,a.z));
-    vec3 c=p/m;
-    float side=step(a.y,m-0.0001);                      // 1 on the four sides, 0 on the top and the bottom
-    float face=side>0.5?(a.x>a.z?(p.x>0.0?1.0:2.0):(p.z>0.0?3.0:4.0)):(p.y>0.0?5.0:6.0);
-    float R=5.0;
-    float across=side>0.5?c.y:c.z;                       // which row a point is in
-    float along=side>0.5?(a.x>a.z?c.z:c.x):c.x;          // where it is along that row
-    float row=floor(across*R+0.5);
-    float h1=fract(sin(row*12.9898+face*78.233)*43758.5453);
-    float h2=fract(sin(row*39.3468+face*11.135)*24634.6345);
-    float indent=-0.86+floor(h1*3.0)*0.2;
-    float end=indent+0.5+h2*1.1;
-    float word=fract(sin(dot(vec3(row,floor((along+1.0)*5.0),face),vec3(12.9898,78.233,37.719)))*43758.5453);
-    shown=step(indent,along)*step(along,min(end,0.9))*step(0.2,word)*step(abs(row),R-0.5);
-    // Each line has a little height (a band of points, not a hair), and what is not part of a line stays as a faint
-    // fill, so the block keeps its body. The block's edges are drawn as they are.
-    float mid=a.x+a.y+a.z-m-min(a.x,min(a.y,a.z));
-    float edge=smoothstep(0.93,0.985,mid/m);
-    float band=(row+(across*R-row)*0.36)/R;
-    if(side>0.5)c.y=mix(band,c.y,edge);else c.z=mix(band,c.z,edge);
-    shown=max(mix(0.07,1.0,shown),edge*0.85);
-    vec3 block=mix(normalize(c),c,0.8)*0.8;
-    float head=R-fract(t*0.11+face*0.137)*(2.0*R+3.0)+1.0;
-    lit=smoothstep(1.3,0.0,abs(row-head));
-    block*=1.0+0.012*n+talk*0.6+lit*0.02;
-    q=mix(q,block,uCode);
-    rowAt=mix(p.y,row/R,uCode);
+  float seed=aMeta.x,kind=aMeta.y,t=uTime,live=1.0-uCalm*0.7;
+  vec3 p=aPos,n=aNrm,col=uColA;
+  float a=1.0,size=1.0,restY=aPos.y,h=hash(seed);
+  if(kind<1.5){
+    /* ---- the figure: 0 = surface fill, 1 = contour slices ---- */
+    float chest=1.0-smoothstep(-0.75,-0.25,p.y);
+    p.z+=chest*0.014*sin(t*1.2)*live; p.y+=chest*0.006*sin(t*1.2)*live;
+    /* the jaw drops with the voice */
+    float fy=p.y-uFace;
+    float mouth=(1.0-smoothstep(0.09,0.2,abs(p.x)))*smoothstep(0.18,0.3,p.z)*(1.0-smoothstep(0.12,0.15,fy))*smoothstep(-0.15,-0.03,fy);
+    p.y-=mouth*uVoice*0.05;
+    /* the head turns on the neck: toward the pointer, up and aside when thinking, cocked when listening */
+    float hw=smoothstep(-0.34,0.02,p.y-uFace);
+    vec3 piv=vec3(0.0,-0.1+uFace,-0.08);
+    float yaw=uTilt.x*0.5+0.11*sin(t*0.31)*live-uThink*0.1;
+    float pitch=uTilt.y*0.28+0.035*sin(t*0.23+1.3)*live-uThink*0.06+uListen*0.07+uSpeak*0.03*sin(t*2.1);
+    float roll=uListen*0.1+0.02*sin(t*0.19)*live;
+    vec3 q=p-piv; q=rz(rx(ry(q,yaw*hw),pitch*hw),roll*hw); p=q+piv;
+    n=rz(rx(ry(n,yaw*hw),pitch*hw),roll*hw);
+    /* thinking: part of the surface lifts off and streams away */
+    float lift=uThink*step(0.86,h)*(0.03+0.14*fract(t*0.4+h*7.0));
+    p+=n*lift; a*=1.0-uThink*step(0.86,h)*fract(t*0.4+h*7.0)*0.8;
+    p+=n*uVoice*0.012*sin(seed*311.0+t*17.0);
+    /* a slice of the picture slips sideways for a moment */
+    p.x+=uGlitch*0.07*(1.0-smoothstep(0.0,0.07,abs(restY-uGlitchY)));
+    /* the body sways a little */
+    float sway=0.16*sin(t*0.2)*live+uTilt.x*0.22;
+    p=ry(p,sway); n=ry(n,sway);
+    n=normalize(n);float ndv=min(abs(n.z),1.0),rim=pow(max(1.0-ndv,0.0),1.6);
+    float facing=mix(0.3,1.0,smoothstep(-0.2,0.25,n.z));
+    /* a soft key light from above and to the left, so the brow, nose, lips and jaw read on the face, not only the outline */
+    // The head is lit from above so brows, eyes, nose and lips read; upright face slices (kind 1.25) are kept faint.
+    float key=max(dot(n,normalize(vec3(-0.2,0.8,0.45))),0.0);float hd=smoothstep(-0.2,0.0,aPos.y-uFace);float shade=smoothstep(-0.45,0.55,n.y)*smoothstep(0.0,0.5,n.z);float up=step(1.1,kind);
+    a*=(kind<0.5?mix(0.5,1.1,hd):mix(1.25,0.8,hd))*(mix(0.42,0.1,hd)+1.0*rim+mix(0.75*key*key,1.25*shade*shade,hd))*facing*(1.0+uSpeak*0.35+uVoice*0.5);a*=1.0-up*0.65;
+    col=mix(uColA,uColB,rim*0.75);
+    col=mix(col,n.x>0.0?uFrA:uFrB,rim*rim*0.55*smoothstep(0.15,0.6,abs(n.x)));
+    /* coding: the slices are written as dashed lines of text */
+    float ang=atan(aPos.x,aPos.z),slice=floor(aPos.y/0.03);
+    float dash=step(0.36,fract(ang*2.3+slice*5.37+t*0.12));
+    a*=kind<0.5?mix(1.0,0.35,uCode):mix(1.0,dash*1.25,uCode);
+    /* scan bands travel up the figure; faster and more of them while thinking */
+    float sy=-1.3+fract(t*0.13)*2.7,band=exp(-pow((restY-sy)/0.05,2.0));
+    float ty=-1.3+fract(t*0.9+0.4)*2.7,band2=exp(-pow((restY-ty)/0.035,2.0))*uThink;
+    a*=1.0+band*1.6*live+band2*1.2; size*=1.0+band*0.5+band2*0.6;
+    /* the bottom dissolves into the beam */
+    float fade=smoothstep(-1.2,-0.72,restY);
+    a*=mix(0.12,1.0,fade); p.y-=(1.0-fade)*h*0.12*(0.5+0.5*sin(t*0.9+h*6.0));
+    /* offline: grey, thin, half the points missing */
+    a*=mix(1.0,0.8*step(0.45,h),uOff);
+    size*=kind<0.5?0.8:1.0;
+  } else if(kind<2.5){
+    /* ---- the emitter: rings of points turning on the floor ---- */
+    float r=length(aPos.xz),ang=atan(aPos.z,aPos.x)+t*(0.25+h*0.2)*(hash(r)>0.5?1.0:-1.0)*live;
+    p=vec3(cos(ang)*r,-1.24,sin(ang)*r);
+    float arc=step(0.3,fract(ang*1.2732+r*9.0));
+    a=0.55*arc*(0.6+0.4*uPulse)*(1.0-uOff*0.6); col=mix(uColA,uColB,0.35); size=0.8;
+  } else if(kind<3.5){
+    /* ---- motes rising in the beam ---- */
+    float f=fract(aPos.y+t*(0.04+h*0.06)*(1.0+uThink*2.5)*(0.4+0.6*live));
+    float r=length(aPos.xz)*mix(1.0,0.55,f),ang=atan(aPos.z,aPos.x)+t*0.15;
+    p=vec3(cos(ang)*r,-1.24+f*2.3,sin(ang)*r);
+    a=0.5*sin(f*3.14159)*(1.0-uOff); col=uColB; size=0.6+h*0.6;
+  } else {
+    /* ---- state rings: closing in while listening, orbiting while thinking, spreading from the mouth while speaking ---- */
+    float ang=aPos.x,idx=aPos.y,jit=aPos.z;
+    float fl=fract(t*0.42+idx),rl=mix(1.2,0.5,fl);
+    vec3 pl=vec3(cos(ang)*rl,0.33+uFace+jit*0.02,sin(ang)*rl);
+    float al=uListen*sin(fl*3.14159)*(0.55+uVoice*1.4);
+    float at2=ang*0.32+t*(1.6+idx*2.4),rt=0.75+idx*0.3;
+    vec3 pt=rx(rz(vec3(cos(at2)*rt,jit*0.015,sin(at2)*rt),0.5+idx*2.2),0.35)+vec3(0.0,0.42+uFace,0.0);
+    float att=uThink*(0.35+0.65*ang/6.2832);
+    float fs=fract(t*0.75+idx),rs=0.1+fs*1.15;
+    vec3 ps=vec3(cos(ang)*rs,0.1+uFace+sin(ang)*rs,0.42);
+    float asp=uSpeak*(1.0-fs)*smoothstep(0.0,0.2,fs)*(0.12+uVoice*1.5);
+    float w=al+att+asp+0.0001;
+    p=(pl*al+pt*att+ps*asp)/w;
+    a=max(al,max(att,asp))*0.85; col=mix(uColA,uColB,0.6); size=0.75;
+    p=ry(p,uTilt.x*0.22);
   }
-  if(halo>0.5){
-    float band=fract(aSeed*37.0);
-    float ang=aSeed*400.0+t*(0.25+band*0.35)*(1.0+uEnergy*1.6);
-    // (coding) the rings are drawn in dashes
-    float cut=6.2831853/18.0;
-    ang=mix(ang,floor(ang/cut)*cut+fract(ang/cut)*cut*0.45,uCode);
-    float rad=1.22+band*0.2+n2*0.04;
-    q=vec3(cos(ang)*rad,(band-0.5)*0.16+n*0.05,sin(ang)*rad);
-    q=rotX(0.42+floor(aSeed*3.0)*0.9)*q;
-  }
-  q=rotY(t*0.11+uTilt.x*0.6)*q;
-  q=rotX(-0.22-0.16*uCode+uTilt.y*0.45)*q;
-  float z=q.z+3.6;
-  gl_Position=vec4(q.xy*2.5/z,0.0,1.0);
-  float depth=clamp((1.9-q.z)/3.2,0.0,1.0);
-  gl_PointSize=uSize*(0.55+0.75*fract(aSeed*91.0)+max(n,0.0)*0.9*(1.0-0.8*uCode)+uEnergy*0.35+uVoice*0.55+lit*uCode*0.9)*(0.55+depth*0.9)*(halo>0.5?0.8:1.0)*mix(1.0,0.86,uCode);
-  vec3 violet=vec3(0.55,0.47,1.0),cyan=vec3(0.33,0.83,0.93),peach=vec3(1.0,0.62,0.48);
-  vec3 c=mix(violet,cyan,smoothstep(-0.55,0.6,n+p.y*0.45));
-  c=mix(c,peach,smoothstep(0.25,0.85,n2+uEnergy*0.35)*0.75*(1.0-0.85*uCode));
-  // (coding) cooler, like a terminal: mint running to violet down the block, and the line being written in warm white
-  vec3 mint=vec3(0.30,0.93,0.72);
-  c=mix(c,mix(violet,mint,smoothstep(-0.9,0.8,rowAt)),uCode*0.85);
-  c=mix(c,vec3(1.0,0.9,0.7),lit*uCode*0.8);
-  c=mix(c,c*vec3(0.42,0.36,0.62),uLight);
-  vColor=c;
-  vAlpha=(0.2+depth*0.8)*(halo>0.5?0.55:1.0)*mix(0.62,0.9,uLight)*(1.0+uVoice*0.5)*mix(1.0,shown*(0.95+lit*0.5),uCode);
+  /* the projection is printed from the floor up when it first appears */
+  float ry0=-1.35+uReveal*2.5,edge=exp(-pow((restY-ry0)/0.04,2.0))*(1.0-step(0.999,uReveal));
+  if(kind<1.5){a*=step(restY,ry0)+edge*3.0; size*=1.0+edge;}
+  else a*=smoothstep(0.0,0.25,uReveal);
+  a*=(1.0-uFlick*0.22)*(1.0+uPulse*0.5);
+  /* frame: the whole bust, or (badge) the head alone */
+  p.y+=0.14; p=(p-vec3(0.0,mix(0.0,0.5+uFace*0.6,uZoom),0.0))*mix(1.0,2.05+uFace*1.2,uZoom);
+  float z=4.2-p.z;   /* the viewer stands on the +z side, where the face looks */
+  gl_Position=vec4(p.x*3.25/z/uAspect,p.y*3.25/z,0.0,1.0);
+  float depth=clamp((p.z+1.2)/2.4,0.0,1.0);
+  gl_PointSize=uSize*size*(0.75+0.6*fract(seed*91.0)+uVoice*0.35)*(0.7+depth*0.5)*mix(1.0,2.6,uZoom);
+  col=mix(col,vec3(dot(col,vec3(0.3,0.5,0.2)))*vec3(0.8,0.86,1.0),uOff*0.85);
+  col=mix(col,col*vec3(0.2,0.24,0.5),uLight);
+  vCol=col; vA=a*mix(0.6,1.9,uLight)*mix(1.0,1.7,uZoom);
 }`;
   const FRAG = `
 precision mediump float;
-varying vec3 vColor;varying float vAlpha;uniform mediump float uLight;
+varying vec3 vCol;varying float vA;uniform mediump float uLight;uniform mediump float uScanT;
 void main(){
   float d=length(gl_PointCoord-0.5);
-  float a=smoothstep(0.5,0.08,d)*vAlpha;
-  gl_FragColor=mix(vec4(vColor*a,a),vec4(vColor,a),uLight);
+  float a=(1.0-smoothstep(0.08,0.5,d))*vA;
+  a*=0.8+0.2*sin(gl_FragCoord.y*2.0944+uScanT);
+  a=min(a,1.0);
+  gl_FragColor=mix(vec4(vCol*a,a),vec4(vCol,a),uLight);
 }`;
-  const COUNT = 26000;
-  let gl = null, canvas = null, prog = null, raf = 0, loc = {}, start = performance.now();
-  let energy = 0.2, energyTarget = 0.2, light = 0, pulse = 1, pulseAt = -10, docked = false, frozen = false;
-  let lite = false;
-  let tiltX = 0, tiltY = 0, tx = 0, ty = 0, drawCount = COUNT, slow = 0, lastFrame = 0, clock = 0, voice = 0, voiceTarget = 0, beat = 0;
-  let code = 0, codeTarget = 0;                    // 0: the living sphere. 1: its coding form, a block of lines of points.
-  // Since when this window has not been the one in use (another program has the keyboard); 0 while it is in use. A window
-  // that is not in use and has nothing going on draws only a few times a second, and after a minute rests altogether.
-  // (JARVIS's windows are drawn even while other windows cover them, so this is what keeps an idle one from costing anything.)
-  let away = 0, due = false;                       // due: something was changed, so one more picture is drawn even while resting
-  const REST_GAP = 100, REST_AFTER = 60000;
-  const quiet = () => voice < 0.01 && voiceTarget === 0 && energyTarget < 0.5 && performance.now() - pulseAt > 1400;
+
+  /* ---------- the stand-in figure: head, neck, shoulders and chest as a signed distance field ---------- */
+  function E(x, y, z, cx, cy, cz, rx, ry, rz) {
+    x -= cx; y -= cy; z -= cz;
+    const a = x / rx, b = y / ry, c = z / rz, k0 = Math.sqrt(a * a + b * b + c * c);
+    const a2 = a / rx, b2 = b / ry, c2 = c / rz, k1 = Math.sqrt(a2 * a2 + b2 * b2 + c2 * c2);
+    return k1 < 1e-9 ? -Math.min(rx, ry, rz) : k0 * (k0 - 1) / k1;
+  }
+  function C(x, y, z, ax, ay, az, bx, by, bz, r) {
+    const px = x - ax, py = y - ay, pz = z - az, ex = bx - ax, ey = by - ay, ez = bz - az;
+    let h = (px * ex + py * ey + pz * ez) / (ex * ex + ey * ey + ez * ez); h = h < 0 ? 0 : h > 1 ? 1 : h;
+    const dx = px - ex * h, dy = py - ey * h, dz = pz - ez * h;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz) - r;
+  }
+  const U = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+  function sdf(x, y, z) {
+    const ax = Math.abs(x);
+    let d = E(x, y, z, 0, 0.49, -0.04, 0.37, 0.41, 0.43);                    // cranium
+    d = U(d, E(x, y, z, 0, 0.27, 0.06, 0.3, 0.37, 0.33), 0.12);           // face
+    d = U(d, E(x, y, z, 0, 0.04, 0.14, 0.2, 0.15, 0.19), 0.12);            // chin
+    d = U(d, E(ax, y, z, 0.17, 0.25, 0.23, 0.1, 0.09, 0.11), 0.08);         // cheekbones
+    d = U(d, E(x, y, z, 0, 0.445, 0.33, 0.25, 0.045, 0.09), 0.06);          // brow
+    d = U(d, E(x, y, z, 0, 0.31, 0.4, 0.04, 0.11, 0.07), 0.05);             // bridge of the nose
+    d = U(d, E(x, y, z, 0, 0.225, 0.435, 0.052, 0.042, 0.06), 0.04);        // tip of the nose
+    const socket = Math.sqrt((ax - 0.135) * (ax - 0.135) + (y - 0.36) * (y - 0.36) + (z - 0.415) * (z - 0.415)) - 0.07;
+    d = -U(-d, socket, 0.05);                                               // eye sockets, cut in
+    d = U(d, E(ax, y, z, 0.135, 0.355, 0.355, 0.058, 0.032, 0.045), 0.02);  // eyelids
+    d = U(d, E(x, y, z, 0, 0.118, 0.375, 0.09, 0.03, 0.05), 0.03);          // lips
+    d = U(d, E(ax, y, z, 0.372, 0.33, -0.03, 0.035, 0.1, 0.065), 0.03);     // ears
+    d = U(d, C(x, y, z, 0, 0.06, -0.06, 0, -0.3, -0.1, 0.14), 0.08);        // neck
+    d = U(d, E(x, y, z, 0, -0.36, -0.12, 0.4, 0.13, 0.2), 0.15);            // base of the neck
+    d = U(d, C(ax, y, z, 0, -0.5, -0.1, 0.6, -0.5, -0.1, 0.165), 0.15);     // shoulders
+    d = U(d, E(ax, y, z, 0.67, -0.57, -0.1, 0.185, 0.2, 0.2), 0.1);
+    d = U(d, E(x, y, z, 0, -0.82, -0.04, 0.55, 0.44, 0.27), 0.18);          // chest
+    d = U(d, C(ax, y, z, 0.72, -0.6, -0.1, 0.77, -1.3, -0.07, 0.125), 0.08); // upper arms
+    return d;
+  }
+  /* Points on that surface. Half are scattered evenly ("fill"); half sit on level slices 0.03 apart ("contour"), which
+     is what gives the figure its drawn, scanned look. Then the rings, the motes and the state rings. */
+  /* The face baked from a generated 3D bust (nova-figure.js): int16 positions, int8 normals, byte kinds. */
+  function readBaked(limit) {
+    try {
+      const f = window.NovaFigure; if (!f || !f.packed) return null;
+      const bin = atob(f.packed), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const total = f.count, n = Math.min(total, limit);
+      if (bytes.length !== total * 10) return null;
+      return { n, pos: new Int16Array(bytes.buffer, 0, total * 3), nrm: new Int8Array(bytes.buffer, total * 6, total * 3), kind: bytes.subarray(total * 9) };
+    } catch { return null; }
+  }
+  function buildFigure(nFigure) {
+    let s = 20231107; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    const extras = 1400 + 1100 + 2400, data = new Float32Array((nFigure + extras) * 8); let o = 0;
+    const put = (x, y, z, nx, ny, nz, kind) => { data[o++] = x; data[o++] = y; data[o++] = z; data[o++] = nx; data[o++] = ny; data[o++] = nz; data[o++] = rnd(); data[o++] = kind; };
+    for (let i = 0; i < 1400; i++) { const r = [0.5, 0.62, 0.66, 0.86, 0.9][i % 5] + rnd() * 0.006, a = rnd() * 6.2832; put(Math.cos(a) * r, 0, Math.sin(a) * r, 0, 1, 0, 2); }
+    for (let i = 0; i < 1100; i++) { const r = 0.15 + Math.sqrt(rnd()) * 0.75, a = rnd() * 6.2832; put(Math.cos(a) * r, rnd(), Math.sin(a) * r, 0, 1, 0, 3); }
+    for (let i = 0; i < 2400; i++) put(rnd() * 6.2832, (i % 3) / 3, rnd() - 0.5, 0, 1, 0, 4);
+    const baked = readBaked(nFigure);
+    if (baked) {
+      const { pos, nrm, kind, n } = baked;
+      for (let i = 0; i < n; i++) put(pos[i * 3] / 16000, pos[i * 3 + 1] / 16000, pos[i * 3 + 2] / 16000, nrm[i * 3] / 127, nrm[i * 3 + 1] / 127, nrm[i * 3 + 2] / 127, kind[i] === 5 ? 1.25 : kind[i]);
+      return { data: data.subarray(0, o), count: o / 8, fixed: extras, face: +window.NovaFigure.face || 0 };
+    }
+    const e = 0.002; let made = 0, tries = 0;
+    while (made < nFigure && tries++ < nFigure * 60) {
+      const contour = made % 2 === 1;
+      let x = (rnd() * 2 - 1) * 0.95, y = -1.3 + rnd() * 2.25, z = (rnd() * 2 - 1) * 0.56;
+      if (contour) y = Math.round(y / 0.03) * 0.03;
+      let d = sdf(x, y, z); if (Math.abs(d) > 0.05) continue;
+      let gx = 0, gy = 0, gz = 0;
+      for (let k = 0; k < 5; k++) {
+        gx = sdf(x + e, y, z) - d; gy = contour ? 0 : sdf(x, y + e, z) - d; gz = sdf(x, y, z + e) - d;
+        const g2 = (gx * gx + gy * gy + gz * gz) / (e * e); if (g2 < 0.04) break;
+        const step = d / g2 / e; x -= gx * step; y -= gy * step; z -= gz * step; d = sdf(x, y, z);
+      }
+      if (Math.abs(d) > 0.003) continue;
+      gx = sdf(x + e, y, z) - d; gy = sdf(x, y + e, z) - d; gz = sdf(x, y, z + e) - d;
+      const gl = Math.hypot(gx, gy, gz) || 1;
+      put(x, y, z, gx / gl, gy / gl, gz / gl, contour ? 1 : 0); made++;
+    }
+    return { data: data.subarray(0, o), count: o / 8, fixed: extras };
+  }
+
+  /* ---------- what each state looks like ---------- */
+  const hex = v => [(v >> 16 & 255) / 255, (v >> 8 & 255) / 255, (v & 255) / 255];
+  const LOOK = {
+    idle:      { a: hex(0x7fa6ff), b: hex(0xe6eeff), l: 0, t: 0, s: 0, off: 0 },
+    listening: { a: hex(0x3fe0c0), b: hex(0xdcfff6), l: 1, t: 0, s: 0, off: 0 },
+    thinking:  { a: hex(0xa184ff), b: hex(0xf1e9ff), l: 0, t: 1, s: 0, off: 0 },
+    speaking:  { a: hex(0x86b4ff), b: hex(0xf4f8ff), l: 0, t: 0, s: 1, off: 0 },
+    offline:   { a: hex(0x7d879c), b: hex(0xb9c0cf), l: 0, t: 0, s: 0, off: 1 },
+  };
+  const CODE = hex(0x5df0b0), FRA = hex(0xff8fa8), FRB = hex(0x58f0e8);
+
+  const COUNT = 30000;
+  let gl = null, canvas = null, prog = null, raf = 0, loc = {}, figure = null;
+  let state = 'idle', explicit = false, energyTarget = 0.25, light = 0, lite = false, docked = false, frozen = false, fixed = null;
+  let clock = 0, lastFrame = 0, drawCount = COUNT, slow = 0, away = 0, due = false;
+  const v = { l: 0, t: 0, s: 0, off: 0, code: 0, zoom: 0, calm: 0, voice: 0, reveal: 1, a: LOOK.idle.a.slice(), b: LOOK.idle.b.slice(), tx: 0, ty: 0 };
+  const to = { code: 0, zoom: 0, calm: 0, voice: 0, tx: 0, ty: 0 };
+  let pulseAt = -1e9, revealAt = -1e9, glitchAt = 0, glitchNext = 6000, glitchY = 0, flick = 0, flickNext = 0;
+  const REST_GAP = 110, REST_AFTER = 60000;
+  const quiet = () => v.voice < 0.01 && to.voice === 0 && (state === 'idle' || state === 'offline') && performance.now() - pulseAt > 1400 && v.reveal >= 1;
 
   function compile(type, source) {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
+    const shader = gl.createShader(type); gl.shaderSource(shader, source); gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
     return shader;
   }
   function build() {
     prog = gl.createProgram();
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(prog));
     gl.useProgram(prog);
-    const data = new Float32Array(COUNT * 4), golden = Math.PI * (3 - Math.sqrt(5));
-    // Seeds are shuffled so drawing fewer points still covers the whole sphere evenly.
-    for (let i = 0; i < COUNT; i++) {
-      const k = (i * 7919) % COUNT, y = 1 - (k + 0.5) / COUNT * 2, radius = Math.sqrt(1 - y * y), angle = k * golden;
-      data[i * 4] = Math.cos(angle) * radius;
-      data[i * 4 + 1] = y;
-      data[i * 4 + 2] = Math.sin(angle) * radius;
-      data[i * 4 + 3] = (i * 0.61803398875) % 1;
-    }
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    const pos = gl.getAttribLocation(prog, 'aPos'), seed = gl.getAttribLocation(prog, 'aSeed');
-    gl.enableVertexAttribArray(pos); gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, 16, 0);
-    gl.enableVertexAttribArray(seed); gl.vertexAttribPointer(seed, 1, gl.FLOAT, false, 16, 12);
-    for (const name of ['uTime', 'uEnergy', 'uPulse', 'uSize', 'uLight', 'uTilt', 'uVoice', 'uBeat', 'uCode']) loc[name] = gl.getUniformLocation(prog, name);
-    gl.disable(gl.DEPTH_TEST);
-    gl.enable(gl.BLEND);
+    figure = figure || buildFigure(COUNT);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, figure.data, gl.STATIC_DRAW);
+    const at = (name, size, offset) => { const i = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, 32, offset); };
+    at('aPos', 3, 0); at('aNrm', 3, 12); at('aMeta', 2, 24);
+    for (const name of ['uTime', 'uVoice', 'uListen', 'uThink', 'uSpeak', 'uCode', 'uReveal', 'uSize', 'uLight', 'uPulse', 'uGlitch', 'uGlitchY', 'uZoom', 'uOff', 'uCalm', 'uFlick', 'uAspect', 'uScanT', 'uTilt', 'uFace', 'uColA', 'uColB', 'uFrA', 'uFrB'])
+      loc[name] = gl.getUniformLocation(prog, name);
+    gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
   }
   function resize() {
-    if (!canvas) return;
-    const side = docked ? (lite ? 112 : 160) : Math.round(Math.min(canvas.clientWidth || 400, lite ? 420 : 760) * (lite ? 1 : Math.min(window.devicePixelRatio || 1, 2)));
-    if (canvas.width !== side) { canvas.width = canvas.height = side; gl.viewport(0, 0, side, side); }
+    const ratio = (lite ? 1 : Math.min(window.devicePixelRatio || 1, 2)) * (to.zoom > 0.5 ? 0.4 : docked ? 0.55 : 1);
+    const w = Math.max(32, Math.round(Math.min(canvas.clientWidth || 400, 760) * ratio)), h = Math.max(32, Math.round(Math.min(canvas.clientHeight || 400, 760) * ratio));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
   }
   function frame(now) {
     raf = 0;
     if (!gl || document.hidden) return;
-    // Draw less often when little is happening, and always on light settings, to spare weak hardware.
     const resting = away && quiet();
-    if (resting && now - away > REST_AFTER && !due) { lastFrame = 0; return; }   // asleep until wake(): used again, or something happens
+    if (resting && now - away > REST_AFTER && !due) { lastFrame = 0; return; }
     due = false;
-    const gap = resting ? REST_GAP : lite ? 32 : (docked && quiet() ? 48 : 0);
+    const gap = resting ? REST_GAP : lite ? 32 : 0;
     if (gap && lastFrame && now - lastFrame < gap) { raf = requestAnimationFrame(frame); return; }
     const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000); lastFrame = now;
-    if (!frozen) {
-      clock += dt * (0.55 + energy * 1.1);
-      // Adapt to slower machines by drawing fewer points instead of dropping frames.
-      if (dt > (gap ? gap / 1000 + 0.014 : 0.024)) { if (++slow > 30 && drawCount > 2400) { drawCount = Math.round(drawCount * 0.7); slow = 0; } } else if (slow > 0) slow--;
+    const still = frozen || fixed !== null, ease = (rate) => still ? 1 : Math.min(1, dt * rate);
+    if (!still) {
+      clock += dt * (0.8 + v.t * 0.5);
+      if (dt > (gap ? gap / 1000 + 0.014 : 0.024)) { if (++slow > 30 && drawCount > 6000) { drawCount = Math.round(drawCount * 0.7); slow = 0; } } else if (slow > 0) slow--;
     }
-    energy += (energyTarget - energy) * Math.min(1, dt * 2.6);
-    voice += (voiceTarget - voice) * Math.min(1, dt * 22); beat += dt * (1 + voice * 2);
-    code += (codeTarget - code) * Math.min(1, dt * 3.4); if (Math.abs(codeTarget - code) < 0.002) code = codeTarget;
-    tiltX += (tx - tiltX) * Math.min(1, dt * 3); tiltY += (ty - tiltY) * Math.min(1, dt * 3);
-    pulse = Math.min(1, (now - pulseAt) / 1400);
+    const look = LOOK[state] || LOOK.idle;
+    for (const k of ['l', 't', 's', 'off']) v[k] += (look[k] - v[k]) * ease(3.2);
+    for (let i = 0; i < 3; i++) { v.a[i] += (look.a[i] - v.a[i]) * ease(3); v.b[i] += (look.b[i] - v.b[i]) * ease(3); }
+    v.code += (to.code - v.code) * ease(3.4); v.zoom += (to.zoom - v.zoom) * ease(4); v.calm += (to.calm - v.calm) * ease(3);
+    v.voice += (to.voice - v.voice) * ease(22); v.tx += (to.tx - v.tx) * ease(3); v.ty += (to.ty - v.ty) * ease(3);
+    v.reveal = still ? 1 : Math.min(1, (now - revealAt) / 1100); v.reveal = 1 - Math.pow(1 - v.reveal, 2.2);
+    const pulse = still ? 0 : Math.max(0, 1 - (now - pulseAt) / 900);
+    /* small, rare disturbances: a slice slips (every 7 to 14 s, 90 ms) and the light dips (at most twice a second) */
+    let glitch = 0;
+    if (!still && v.calm < 0.5) {
+      if (now > glitchNext) { glitchAt = now; glitchY = -0.6 + Math.random() * 1.4; glitchNext = now + 7000 + Math.random() * 7000; }
+      glitch = now - glitchAt < 90 ? 1 : 0;
+      if (now > flickNext) { flick = Math.random() < 0.12 + v.off * 0.5 ? 1 : 0; flickNext = now + 400 + Math.random() * 500; }
+    } else flick = 0;
     resize();
-    gl.blendFunc(light > 0.5 ? gl.SRC_ALPHA : gl.ONE, light > 0.5 ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
+    gl.blendFunc(light ? gl.SRC_ALPHA : gl.ONE, light ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.uniform1f(loc.uTime, clock); gl.uniform1f(loc.uEnergy, energy); gl.uniform1f(loc.uPulse, pulse);
-    gl.uniform1f(loc.uLight, light); gl.uniform2f(loc.uTilt, tiltX, tiltY); gl.uniform1f(loc.uVoice, voice); gl.uniform1f(loc.uBeat, beat); gl.uniform1f(loc.uCode, code);
-    gl.uniform1f(loc.uSize, canvas.width / (docked ? 58 : 205) * (lite ? 1.45 : 1));
-    gl.drawArrays(gl.POINTS, 0, docked ? Math.min(drawCount, lite ? 1800 : 5200) : drawCount);
-    const settled = Math.abs(energyTarget - energy) < 0.004 && pulse >= 1 && Math.abs(tx - tiltX) < 0.002 && voice < 0.004 && voiceTarget === 0 && code === codeTarget;
-    if (!frozen || !settled) raf = requestAnimationFrame(frame);
+    const cA = v.a.map((c, i) => c + (CODE[i] - c) * v.code);
+    gl.uniform1f(loc.uTime, fixed !== null ? fixed : clock); gl.uniform1f(loc.uScanT, ((fixed !== null ? fixed : clock) * 2) % 6.2832); gl.uniform1f(loc.uVoice, v.voice);
+    gl.uniform1f(loc.uListen, v.l); gl.uniform1f(loc.uThink, v.t); gl.uniform1f(loc.uSpeak, v.s); gl.uniform1f(loc.uOff, v.off);
+    gl.uniform1f(loc.uCode, v.code); gl.uniform1f(loc.uReveal, v.reveal); gl.uniform1f(loc.uLight, light); gl.uniform1f(loc.uPulse, pulse);
+    gl.uniform1f(loc.uGlitch, glitch); gl.uniform1f(loc.uGlitchY, glitchY); gl.uniform1f(loc.uZoom, v.zoom); gl.uniform1f(loc.uCalm, still ? 1 : v.calm);
+    gl.uniform1f(loc.uFlick, flick); gl.uniform1f(loc.uAspect, canvas.width / canvas.height); gl.uniform2f(loc.uTilt, v.tx, v.ty); gl.uniform1f(loc.uFace, figure.face || 0);
+    gl.uniform3fv(loc.uColA, cA); gl.uniform3fv(loc.uColB, v.b); gl.uniform3fv(loc.uFrA, FRA); gl.uniform3fv(loc.uFrB, FRB);
+    gl.uniform1f(loc.uSize, canvas.height / (lite ? 130 : 158));
+    const cap = v.zoom > 0.5 ? 6000 : docked ? 16000 : lite ? 12000 : drawCount;
+    gl.drawArrays(gl.POINTS, 0, Math.min(figure.count, figure.fixed + cap));
+    const look2 = LOOK[state] || LOOK.idle;
+    const settled = Math.abs(look2.l - v.l) + Math.abs(look2.t - v.t) + Math.abs(look2.s - v.s) + Math.abs(look2.off - v.off) < 0.01 && Math.abs(to.zoom - v.zoom) < 0.005 && Math.abs(to.code - v.code) < 0.005;
+    if (!still || !settled) raf = requestAnimationFrame(frame);
   }
   function wake() { if (!raf && gl && !document.hidden) { lastFrame = 0; raf = requestAnimationFrame(frame); } }
+  /* Callers that only give an energy (today's NovaCore callers) still get the right state. */
+  const fromEnergy = e => e >= 0.85 ? 'thinking' : e >= 0.65 ? 'speaking' : e >= 0.5 ? 'listening' : 'idle';
+
   return {
     mount(target) {
       canvas = target;
@@ -210,9 +324,9 @@ void main(){
       document.addEventListener('visibilitychange', wake);
       window.addEventListener('resize', () => { due = true; wake(); });
       window.addEventListener('pointermove', event => {
-        tx = (event.clientX / innerWidth - 0.5) * (docked ? 0.25 : 1); ty = (event.clientY / innerHeight - 0.5) * (docked ? 0.25 : 1);
-        if (away) away = performance.now();        // the pointer is over it: looked at, so not asleep yet
-        if (frozen) return; wake();
+        to.tx = (event.clientX / innerWidth - 0.5) * (docked ? 0.5 : 1); to.ty = (event.clientY / innerHeight - 0.5) * (docked ? 0.5 : 1);
+        if (away) away = performance.now();
+        if (!frozen) wake();
       }, { passive: true });
       away = document.hasFocus() ? 0 : performance.now();
       window.addEventListener('blur', () => { away = performance.now(); });
@@ -221,21 +335,27 @@ void main(){
       return true;
     },
     set(options) {
-      if (options.energy !== undefined) energyTarget = options.energy;
+      if (options.state !== undefined) { explicit = options.state !== null; if (explicit) state = LOOK[options.state] ? options.state : 'idle'; }
+      if (options.energy !== undefined) { energyTarget = options.energy; if (!explicit) state = fromEnergy(energyTarget); }
       if (options.light !== undefined) light = options.light ? 1 : 0;
-      if (options.docked !== undefined) docked = options.docked;
-      if (options.code !== undefined) codeTarget = options.code ? 1 : 0;
+      if (options.docked !== undefined) docked = !!options.docked;
+      if (options.badge !== undefined) to.zoom = options.badge ? 1 : 0;
+      if (options.code !== undefined) to.code = options.code ? 1 : 0;
+      if (options.calm !== undefined) to.calm = Math.max(0, Math.min(1, +options.calm || 0));
       due = true; wake();
     },
     pulse() { pulseAt = performance.now(); wake(); },
-    light(value) { lite = !!value; drawCount = lite ? Math.min(drawCount, 4200) : COUNT; due = true; wake(); },
-    // True when the browser is drawing without a real graphics card.
+    reveal() { revealAt = performance.now(); due = true; wake(); },
+    freeze(t) { fixed = t === null || t === undefined ? null : +t; due = true; wake(); },
+    light(value) { lite = !!value; due = true; wake(); },
+    voice(value) { to.voice = Math.max(0, Math.min(1, value || 0)); wake(); },
+    still(value) { frozen = !!value; due = true; wake(); },
     get software() {
       if (!gl) return true;
       try { const info = gl.getExtension('WEBGL_debug_renderer_info'); const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''; return /swiftshader|llvmpipe|software|basic render/i.test(name); } catch { return false; }
     },
-    voice(value) { voiceTarget = Math.max(0, Math.min(1, value || 0)); wake(); },
-    still(value) { frozen = !!value; wake(); },
+    get state() { return state; },
+    get points() { return figure ? figure.count : 0; },
     get ok() { return !!gl; }
   };
 })();

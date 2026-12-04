@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JARVIS · Chat bar</title>
+<meta name="jcc-direct" content="__JCC_DIRECT__">
+<script nonce="__JCC_NONCE__">const TOKEN="__JCC_TOKEN__",PREFS=__JCC_PREFS__;try{var t=localStorage.getItem("nv-theme")||PREFS["nv-theme"]||"system";if(t==="light"||(t==="system"&&!matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.dataset.theme="light"}catch(e){}</script>
+<style>
+/* The Chat bar (jcc/mini.py ChatBar): one line to type to JARVIS from anywhere, and the reply under it. Its own small
+   page, in the colours of the app window's hologram (jcc/static/nova.css, "HOLOGRAM 2300"). */
+:root{--bg:#05070f;--surface:#0c1022;--surface-2:#121830;--ink:#eaf0ff;--ink-2:#a5b2d2;--ink-3:#7683a2;--line:rgba(160,180,255,.12);
+  --holo:#8fb0ff;--h-idle:#8fb0ff;--h-thinking:#ab90ff;--h-speaking:#d6e4ff;--h-offline:#8a93a8;
+  --font-d:Bahnschrift,"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--font:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono",Consolas,monospace;--ease:cubic-bezier(.22,1,.36,1);color-scheme:dark}
+:root[data-theme=light]{--bg:#f4f6fb;--surface:#ffffff;--surface-2:#e2e7f3;--ink:#121a2e;--ink-2:#46506a;--ink-3:#69728a;--line:rgba(30,50,110,.14);
+  --h-idle:#3f63d6;--h-thinking:#6b4fd8;--h-speaking:#2a4fc4;--h-offline:#6b7385;color-scheme:light}
+body[data-holo=idle]{--holo:var(--h-idle)}body[data-holo=thinking]{--holo:var(--h-thinking)}body[data-holo=speaking]{--holo:var(--h-speaking)}body[data-holo=offline]{--holo:var(--h-offline)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
+body{background:radial-gradient(90% 160% at 0% 0%,color-mix(in srgb,var(--holo) 14%,var(--bg)) 0%,var(--bg) 55%)}
+body::after{content:"";position:fixed;inset:0;border:1px solid color-mix(in srgb,var(--holo) 38%,transparent);pointer-events:none;transition:border-color .6s}
+form{display:flex;align-items:center;gap:10px;height:60px;padding:0 12px 0 8px}
+.face{position:relative;flex:none;width:48px;height:48px;border-radius:50%;overflow:hidden}
+.face canvas{width:100%;height:100%;display:block}
+.face::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 40%,transparent),0 0 18px -6px var(--holo)}
+.face.flat{background:radial-gradient(circle at 50% 40%,var(--holo),transparent 70%);opacity:.6}
+input{flex:1;min-width:0;height:40px;border:0;outline:0;background:none;color:var(--ink);font:400 17px var(--font);caret-color:var(--holo)}
+input::placeholder{color:var(--ink-3)}
+.keys{display:flex;align-items:center;gap:6px;color:var(--ink-3);font-size:12px;white-space:nowrap}
+kbd{font:500 11px var(--mono);padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2)}
+button{font:inherit;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:99px;padding:5px 12px;font-size:13px;cursor:pointer}
+button:hover{border-color:color-mix(in srgb,var(--holo) 55%,transparent)}
+button:focus-visible{outline:2px solid var(--holo);outline-offset:2px}
+input:focus-visible{outline:none}
+body[data-holo=thinking] .foot,body[data-holo=thinking] #text:empty,body[data-holo=idle] .state,body[data-holo=speaking] .state{display:none}
+input::placeholder{color:var(--ink-3)}body.has input::placeholder{color:var(--ink)}
+.icon{display:grid;place-items:center;width:30px;height:30px;padding:0;background:none;border:0;color:var(--ink-3)}
+.icon:hover{color:var(--ink)}.icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.reply{display:none;border-top:1px solid var(--line);padding:12px 20px 14px 66px;max-height:calc(100vh - 60px);overflow:auto}
+body.has .reply{display:block;animation:rise .32s var(--ease) both}
+.state{font:400 13px var(--font-d);letter-spacing:.04em;color:var(--holo);margin:0 0 6px;display:flex;align-items:center;gap:8px}
+.state::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--holo);box-shadow:0 0 10px 1px var(--holo)}
+body[data-holo=thinking] .state::before{animation:beat 1s ease-in-out infinite}
+#text p{margin:0 0 10px;max-width:62ch}#text p:last-child{margin-bottom:0}
+#text code{font:13px var(--mono);background:var(--surface-2);border-radius:4px;padding:0 4px}
+.foot{display:flex;gap:8px;align-items:center;margin-top:12px}
+.foot .keys{margin-left:auto}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@keyframes rise{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes beat{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){body.has .reply,body[data-holo=thinking] .state::before{animation:none}}
+</style></head>
+<body data-holo="idle">
+<form id="bar" autocomplete="off">
+  <div class="face" aria-hidden="true"><canvas id="face" width="96" height="96"></canvas></div>
+  <label class="sr" for="ask">Message JARVIS</label>
+  <input id="ask" placeholder="Ask JARVIS" maxlength="4000" spellcheck="true">
+  <span class="keys" id="keys"><kbd>Enter</kbd> send <kbd>Esc</kbd> close</span>
+  <button type="button" class="icon" id="open" title="Open in JARVIS" aria-label="Open this chat in JARVIS"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
+</form>
+<section class="reply" id="reply" aria-live="polite">
+  <p class="state" id="state">Thinking</p>
+  <div id="text"></div>
+  <div class="foot"><button type="button" id="copy">Copy</button><button type="button" id="more">Open in JARVIS</button><span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd> open</span></div>
+</section>
+<script src="/nova-figure.js"></script><script src="/nova-core.js"></script><script src="/nova-bar.js"></script>
+</body></html>
