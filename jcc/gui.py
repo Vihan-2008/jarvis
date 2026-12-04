@@ -46,7 +46,7 @@ STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
            "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js",
-           "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-trading.js", "/nova-phone.js", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
+           "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-trading.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
@@ -388,6 +388,44 @@ class GuiState:
                     if job_control.signal(cfg.jobs_root / rid) != "pause":
                         return {"status": "stalled", "text": "The job stopped itself without finishing; nothing was merged.\n" + self.told(rid, body)}
                 return {"status": status, "why": str(fm.get("wait_reason") or fm.get("skipped") or ""), "text": self.told(rid, body)}
+        return Hands()
+
+    # ------------------------------------------------------------------ the Projects workspace (jcc/hq.py)
+    def hq_hands(self):
+        """What a Projects thread needs done for it: a read-only turn of a model (think), a coding job for a task that
+        builds (build), and how that job is doing (report: the same reading a pair's builder gets)."""
+        from jcc import hq
+        state, cfg, pair = self, self.cfg, self.pair_hands()
+
+        class Hands:
+            think = staticmethod(getattr(state, "hq_thinker", None) or hq.thinker(cfg))
+            report = staticmethod(pair.report)
+
+            def build(self, project, thread, task, brief):
+                with hq.BUILDING:                         # (one at a time: a chat takes one message at once)
+                    return self._build(project, thread, task, brief)
+
+            def _build(self, project, thread, task, brief):
+                # Each thread has a chat of its own in the project's folder: every task's coding job is an ordinary job of
+                # that chat (its own copy of the project, checks, review), on the model the project's mode gave the task.
+                chats = Chats(cfg)
+                cid = str(thread.get("chat") or "")
+                try:
+                    chats.get(cid) if cid else None
+                except (ValueError, OSError, KeyError):
+                    cid = ""
+                if not cid:
+                    cid = chats.create("Projects: " + str(thread["title"])[:60], project["folder"])["id"]
+                    hq.set_chat(cfg, project["id"], thread["id"], cid)
+                seat = task["seat"]
+                try:
+                    chat = state.send_chat(cid, brief, mode="code", manual_model=seat["id"], effort=seat.get("effort") or "auto", as_job=True, project=project["folder"])
+                except ValueError as problem:
+                    raise hq.HQError(str(problem)[:300]) from None
+                asked = [m for m in chat.get("messages") or [] if m.get("job") and m.get("receipt")]
+                if not asked:
+                    raise hq.HQError("The coding job could not be started.")
+                return asked[-1]["receipt"]
         return Hands()
 
     # ------------------------------------------------------------------ a security check's fix (jcc/security_check.py)
@@ -1279,7 +1317,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/connectors", "/api/sites", "/api/trading", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/ask", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/efficiency", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/court','/api/agents','/api/artifacts','/api/security','/api/permissions','/api/routines'):
+            if self.path not in ("/api/connectors", "/api/sites", "/api/trading", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/ask", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/efficiency", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1458,6 +1496,28 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         elif action == 'stop': result = pairing.stop(state.cfg, ident)
                         else: raise ValueError('Unknown request.')
                     except pairing.PairError as problem:
+                        raise ValueError(str(problem)) from None
+                    self._json(HTTPStatus.OK, result);return
+                if self.path == '/api/hq':                    # the Projects workspace: manager, projects, threads, agents (jcc/hq.py)
+                    from jcc import hq, hq_modes
+                    action, pid, tid = body.get('action'), str(body.get('project', '')), str(body.get('thread', ''))
+                    try:
+                        if action == 'list':
+                            result = {'projects': hq.listing(state.cfg), 'modes': hq_modes.table(state.cfg),
+                                      'folders': [{'key': k, 'name': p.name} for k, p in state.cfg.projects.items()]}
+                        elif action == 'get': result = hq.get(state.cfg, pid)
+                        elif action == 'create':
+                            result = hq.create(state.cfg, str(body.get('name', '')), str(body.get('mode') or 'complex'), str(body.get('folder') or ''),
+                                               str(body.get('about') or ''), body.get('custom'), str(body.get('provider') or 'auto'))
+                        elif action == 'settings':
+                            result = hq.settings(state.cfg, pid, body.get('name'), body.get('mode'), body.get('custom'), body.get('provider'), body.get('about'))
+                        elif action == 'remove': result = hq.remove(state.cfg, pid)
+                        elif action == 'thread': result = hq.new_thread(state.cfg, pid, str(body.get('text', '')), state.hq_hands())
+                        elif action == 'tell': result = hq.tell(state.cfg, pid, tid, str(body.get('text', '')), state.hq_hands())
+                        elif action == 'start': result = hq.start(state.cfg, pid, tid, state.hq_hands())
+                        elif action == 'stop': result = hq.stop(state.cfg, pid, tid)
+                        else: raise ValueError('Unknown request.')
+                    except hq.HQError as problem:
                         raise ValueError(str(problem)) from None
                     self._json(HTTPStatus.OK, result);return
                 if self.path == '/api/court':                 # the Court of JARVIS: one idea, put on trial (jcc/court.py)

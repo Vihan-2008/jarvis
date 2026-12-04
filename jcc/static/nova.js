@@ -377,8 +377,9 @@ modes.addEventListener('keydown', event => {
   event.preventDefault(); const next = all[(at + (event.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length]; next.focus(); next.click();
 });
 function markModes() {
-  const talking = body.classList.contains('nv-voice'), now = talking ? 'talk' : workMode;
-  modes.querySelectorAll('button').forEach((b, i) => { const on = b.dataset.mode === now; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on) modes.style.setProperty('--at', String(i)); });
+  const talking = body.classList.contains('nv-voice'), now = talking ? 'talk' : body.classList.contains('nv-projects') ? 'projects' : workMode;
+  const all = modes.querySelectorAll('button'); modes.style.setProperty('--n', String(all.length));
+  all.forEach((b, i) => { const on = b.dataset.mode === now; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on) modes.style.setProperty('--at', String(i)); });
 }
 new MutationObserver(markModes).observe(body, { attributes: true, attributeFilter: ['class'] });
 const usualAsk = () => workMode === 'code' ? 'Describe what to build or change' : 'Ask anything, or describe what to build';

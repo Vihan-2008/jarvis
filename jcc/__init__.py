@@ -1,6 +1,6 @@
 """JARVIS Command Center: Obsidian-based request router (free tiers only, cost always 0)."""
 
-__version__ = "0.1.35"
+__version__ = "0.1.36"
 
 
 def trust_store() -> str:
