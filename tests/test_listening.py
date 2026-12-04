@@ -204,6 +204,17 @@ class TestTheTrayHelper(EngineTestCase):
         ears._heard(self.hit())
         self.assertEqual((self.set, self.level[0]), ([15], 35))
 
+    def test_speakers_that_move_in_steps_of_their_own_still_get_their_volume_back(self):
+        ears = self.make("what time is it?", sound=Sound())
+        ears.deliver = lambda text: None
+        written = []
+        ears.volume = (lambda: written[-1] - 1 if written else 60, written.append)    # 15 is set, 14 is read back
+        ears._heard(self.hit())
+        self.assertEqual(written, [15, 60])
+        path = self.cfg.state_dir / "listening-volume.json"
+        path.write_text(json.dumps({"volume": 60, "low": 15}), "utf-8")
+        self.assertTrue(wake.restore_volume(self.cfg, (lambda: 14, written.append)))
+
     def test_a_film_saying_the_name_does_not_turn_anything_down(self):
         ears = self.make(sound=Sound(pc=True))
         ears._heard(self.hit())
