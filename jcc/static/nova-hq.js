@@ -51,6 +51,7 @@ function leave() {
   clearTimeout(timer);
   if (sideBefore !== null) { const was = sideBefore; sideBefore = null; setSide(was); }
   N.refreshMode?.();
+  bgTimer = setTimeout(watch, 3000);
 }
 document.addEventListener('click', e => { if (on() && e.target.closest?.('#nv-side-toggle')) setTimeout(() => store.set('nv-hq-side', sideOpen()), 0); });
 tab.onclick = () => (on() ? null : enter());
@@ -76,14 +77,42 @@ const rich = text => (window.NovaRich?.rich ? window.NovaRich.rich(String(text |
 const say = words => { live.textContent = ''; setTimeout(() => { live.textContent = words; }, 30); };
 
 // ---------------------------------------------------------------- reading
+const ENDS = { done: ['done', 'Finished'], waiting_owner: ['needs_approval', 'Needs you'], halted: ['failed', 'Stopped'], failed: ['failed', 'Could not finish'] };
+let seen = null, bgTimer = 0;
+function report(projects) {
+  const now = new Map();
+  for (const p of projects) for (const t of p.threads) now.set(p.id + '/' + t.id, { p, t });
+  if (seen) for (const [key, { p, t }] of now) {
+    const was = seen.get(key), end = ENDS[t.status];
+    if (!end || was === t.status || (!was && Date.now() / 1000 - Number(t.active || 0) > 120)) continue;   // (a thread first seen long finished is old news)
+    const watching = on() && where.kind === 'thread' && where.project === p.id && where.thread === t.id && document.hasFocus();
+    if (watching) continue;
+    N.finished?.({ id: 'hq:' + key + ':' + t.status + ':' + t.active, title: name(t.title), status: end[0], background: true });
+    N.notify(end[1] + ': ' + p.name + ', ' + name(t.title), 'Open', () => N.projects.go({ kind: 'thread', project: p.id, thread: t.id }),
+      { stay: t.status !== 'done' });
+  }
+  seen = new Map([...now].map(([k, v]) => [k, v.t.status]));
+}
+// Outside the Projects tab the list is still read now and then, so what finishes is reported back.
+async function watch() {
+  clearTimeout(bgTimer);
+  if (on() || new URLSearchParams(location.search).has('mini')) return;
+  let working = false;
+  try {
+    const got = await api('/api/hq', { action: 'list' }); data = got; report(got.projects);
+    working = got.projects.some(p => p.threads.some(t => !['done', 'stopped', 'failed', 'waiting_owner', 'halted', 'new'].includes(t.status)));
+  } catch {}
+  if (!on()) bgTimer = setTimeout(watch, working ? 5000 : 30000);
+}
 async function refresh(full) {
   clearTimeout(timer);
   if (!on()) return;
+  clearTimeout(bgTimer);
   if (busy) { again = again || full || 'soon'; return; }      // (asked again while reading: read once more straight after)
   busy = true;
   let working = false;
   try {
-    data = await api('/api/hq', { action: 'list' }); failed = '';
+    data = await api('/api/hq', { action: 'list' }); failed = ''; report(data.projects);
     if (where.kind === 'thread' || where.kind === 'project') {
       try { project = await api('/api/hq', { action: 'get', project: where.project }); }
       catch { where = { kind: 'overview' }; project = null; }
@@ -103,6 +132,7 @@ async function refresh(full) {
   timer = setTimeout(refresh, working ? 2000 : 6000);
 }
 function go(target) {
+  if (target.kind !== 'overview') picking = false;
   where = target; store.set('nv-hq-where', target);
   if (target.project && target.kind === 'thread') open.add(target.project);
   form = null;
@@ -141,10 +171,41 @@ function draw(full) {
   if (focused) (view.querySelector('[data-keep="' + CSS.escape(focused) + '"]') || document.getElementById(focused))?.focus();
 }
 
-function composer(placeholder) {
+function composer(placeholder, below = '') {
   return '<div class="nv-hq-cwrap"><form class="nv-hq-composer" data-send><textarea rows="1" data-keep="box" aria-label="' + esc(placeholder) + '" placeholder="' + esc(placeholder) + '"></textarea>' +
-    '<button class="nv-hq-send" type="submit" aria-label="Send">' + icon('up') + '</button></form></div>';
+    '<button class="nv-hq-send" type="submit" aria-label="Send">' + icon('up') + '</button></form>' + below + '</div>';
 }
+// A message that names no project, with more than one to choose from: it stays in the box and this row asks where it goes.
+let picking = false;
+function picker() {
+  return '<div class="nv-hq-pick" role="group" aria-labelledby="nv-hq-pick-l"><span id="nv-hq-pick-l">Which project is this for?</span>' +
+    data.projects.map(p => '<button class="nv-hq-key small" type="button" data-pick="' + esc(p.id) + '" data-keep="pick-' + esc(p.id) + '">' + esc(p.name) + '</button>').join('') + '</div>';
+}
+function closePick(focusBox) {
+  if (!picking) return;
+  picking = false; view.querySelector('.nv-hq-pick')?.remove();
+  if (focusBox) view.querySelector('.nv-hq-composer textarea')?.focus();
+}
+async function sendTo(pid, text) {
+  const thread = await api('/api/hq', { action: 'thread', project: pid, text });
+  where = { kind: 'thread', project: pid, thread: thread.id }; store.set('nv-hq-where', where); open.add(pid);
+}
+view.addEventListener('click', async e => {
+  const b = e.target.closest('[data-pick]'); if (!b) return;
+  const box = view.querySelector('.nv-hq-composer textarea'), text = box?.value.trim();
+  if (!text) return closePick(true);
+  view.querySelectorAll('[data-pick]').forEach(x => { x.disabled = true; });
+  try { await sendTo(b.dataset.pick, text); picking = false; box.value = ''; fit(box); say('Sent. The lead is on it.'); refresh(true); }
+  catch (error) { toast(error.message); view.querySelectorAll('[data-pick]').forEach(x => { x.disabled = false; }); }
+});
+view.addEventListener('keydown', e => {
+  if (!e.target.closest?.('.nv-hq-pick')) return;
+  const all = [...view.querySelectorAll('[data-pick]')], at = all.indexOf(document.activeElement);
+  if (e.key === 'Escape') { e.preventDefault(); closePick(true); }
+  else if ((e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') && at >= 0) {
+    e.preventDefault(); all[(at + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
+  }
+});
 // An empty box keeps its own height (a narrow layout mid-draw would wrap the placeholder and lock it tall).
 function fit(box) { box.style.height = 'auto'; if (box.value && box.clientWidth) box.style.height = Math.min(160, box.scrollHeight) + 'px'; }
 
@@ -227,10 +288,12 @@ function overviewView() {
   const working = threads.filter(t => ['planning', 'working', 'writing'].includes(t.status)).length;
   const checking = threads.filter(t => ['reviewing_plan', 'reviewing_result'].includes(t.status)).length;
   const head = waiting.length ? (waiting.length === 1 ? 'One thing needs you.' : (['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][waiting.length] || waiting.length) + ' things need you.') :
-    working || checking ? 'Everything is moving.' : 'Everything is done.';
+    working || checking ? 'Everything is moving.' : threads.length ? 'Nothing is running.' : 'Ready when you are.';
+  const idle = threads.length ? 'Everything asked so far is finished. Type below to start something new.' :
+    'Your projects are here, each with its own team. Nothing has been asked yet. Type what you need below and the manager takes it from there.';
   const sub = [working ? working + (working === 1 ? ' thread is' : ' threads are') + ' at work' : '', checking ? 'I am checking ' + checking + (checking === 1 ? ' plan or result' : ' plans and results') : ''].filter(Boolean).join(', and ');
   let html = '<div class="nv-hq-scroll"><div class="nv-hq-in wide"><div class="nv-hq-lead"><div class="nv-hq-fig"><span class="orb"></span></div><div><h1>' + esc(head) + '</h1>' +
-    '<p>' + esc(sub ? sub + '.' : 'Pick a project, or describe new work and I will put it in a thread.') + '</p></div></div>';
+    '<p>' + esc(sub ? sub + '.' : idle) + '</p></div></div>';
   if (waiting.length) {
     html += '<section class="nv-hq-sec" aria-label="Needs you"><h2>Needs you</h2>' + waiting.map(w => askCard(w.project, w.thread, w.title, w.ask, w.who, w.stopped)).join('') + '</section>';
   }
@@ -241,9 +304,9 @@ function overviewView() {
       const one = p.threads.length === 1;
       return '<button class="nv-hq-proj" type="button" data-go="' + (one ? 'thread' : 'project') + '" data-project="' + esc(p.id) + '"' + (one ? ' data-thread="' + esc(t.id) + '"' : '') + '>' +
         '<span class="nm"><b>' + esc(p.name) + '</b><small>' + esc(folder ? folder.name : 'No folder') + '</small></span><span class="md">' + esc(TEAMS[p.mode]?.[0] || p.mode) + '</span>' +
-        '<span class="now">' + (st ? mark(st) : '') + '<span>' + esc(t ? (t.status === 'done' ? 'Done: ' + t.title : (t.now || t.title)) : 'No threads yet') + '</span></span><span class="when">' + esc(ago(p.active)) + '</span></button>';
+        '<span class="now' + (t ? '' : ' idle') + '">' + (st ? mark(st) : '') + '<span>' + esc(t ? (t.status === 'done' ? 'Done: ' + t.title : (t.now || t.title)) : 'Ready. Nothing asked yet.') + '</span></span><span class="when">' + esc(t ? ago(p.active) : '') + '</span></button>';
     }).join('') + '</div></section></div></div>';
-  return html + composer('Ask the manager, or describe new work for a project');
+  return html + composer('Tell the manager what you need', picking ? picker() : '');
 }
 function askCard(p, tid, title, question, who, stopped) {
   const pid = p.id, asker = who === 'lead' ? 'thread lead' : 'manager';
@@ -374,8 +437,8 @@ function newForm() {
   };
   node.innerHTML = '<div class="nv-hq-in wide"><nav class="nv-hq-back" aria-label="Where you are"><button type="button" data-go="overview">Projects</button><i>/</i><b>New project</b></nav><form class="nv-hq-form" data-create novalidate><header><h1>New project</h1><p>Give it a name, point it at a folder if it has one, and choose its team.</p></header>' +
     '<div class="nv-hq-two"><div class="nv-hq-field"><label for="nv-hq-name">Name</label><input type="text" id="nv-hq-name" maxlength="80" placeholder="For example, Bakery website" autocomplete="off"><small class="nv-hq-err" id="nv-hq-name-err" hidden>Give the project a name.</small></div>' +
-    '<div class="nv-hq-field"><label for="nv-hq-folder">Folder</label><select id="nv-hq-folder"><option value="">None</option>' + data.folders.map(f => '<option value="' + esc(f.key) + '">' + esc(f.name) + '</option>').join('') + '</select>' +
-    '<small>Leave this empty for a project without code. Its agents can read and answer, but they cannot change files. The folders are your projects in Code.</small></div></div>' +
+    '<div class="nv-hq-field"><label for="nv-hq-folder">Folder</label><select id="nv-hq-folder"><option value="+new">A new folder for it</option><option value="">None, no code</option>' + data.folders.map(f => '<option value="' + esc(f.key) + '">' + esc(f.name) + '</option>').join('') + '</select>' +
+    '<small>A new folder gets its own repository and shows in Code too. With None, its agents can read and answer, but they cannot change files.</small></div></div>' +
     '<fieldset class="nv-hq-staff"><legend>Team</legend><p class="help">The manager checks every plan before work starts and every result before it counts as done. Each thread has a lead, and the lead hands each task to an agent chosen by how hard the task is.</p>' +
     (none ? '<div class="nv-hq-prov fallback">' + icon('warn') + '<p><b>Neither Claude nor ChatGPT is connected.</b> Connect one in Settings, under Connections, and the teams fill in.</p></div>' :
       fallback ? '<div class="nv-hq-prov fallback">' + icon('help') + '<p><b>Claude is not connected, so this project will run on ChatGPT.</b> Every seat uses the matching GPT model: GPT Luna in place of Haiku, GPT Sol in place of Sonnet, and GPT Astra in place of Opus. The table below already shows the models that will run.</p></div>' :
@@ -457,7 +520,7 @@ view.addEventListener('click', async e => {
     refresh(true);
   } catch (error) { toast(error.message); }
 });
-view.addEventListener('input', e => { if (e.target.matches('.nv-hq-composer textarea')) fit(e.target); });
+view.addEventListener('input', e => { if (e.target.matches('.nv-hq-composer textarea')) { fit(e.target); closePick(false); } });
 view.addEventListener('keydown', e => {
   if (e.target.matches('.nv-hq-composer textarea') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); }
 });
@@ -486,12 +549,15 @@ view.addEventListener('submit', async e => {
         else if (!ps.length) { notify('Create a project first.'); go({ kind: 'new' }); return; }
         else {
           const named = ps.find(p => text.toLowerCase().includes(p.name.toLowerCase()));
-          if (!named) { notify('Name the project in your message, or open it first.'); return; }
+          if (!named) {
+            picking = true; view.querySelector('.nv-hq-pick')?.remove();
+            view.querySelector('.nv-hq-cwrap').insertAdjacentHTML('beforeend', picker());
+            view.querySelector('[data-pick]')?.focus(); return;
+          }
           pid = named.id;
         }
       }
-      const thread = await api('/api/hq', { action: 'thread', project: pid, text });
-      where = { kind: 'thread', project: pid, thread: thread.id }; store.set('nv-hq-where', where); open.add(pid);
+      await sendTo(pid, text);
     }
     box.value = ''; fit(box); say('Sent. The lead is on it.');
     refresh(true);
@@ -500,4 +566,5 @@ view.addEventListener('submit', async e => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && on()) refresh(); });
 if (store.get('nv-hq-on', false) && !new URLSearchParams(location.search).has('mini')) setTimeout(enter, 0);
+else setTimeout(watch, 1500);
 })();

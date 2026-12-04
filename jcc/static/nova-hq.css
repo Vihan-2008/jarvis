@@ -311,6 +311,10 @@ button.nv-hq-chip{height:30px;padding:0 12px;color:var(--ink);background:var(--s
 .nv-hq-seat select{width:100%}
 .nv-hq-proj.thread{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 92px}
 .nv-hq-answer .nv-hq-key{flex:none}
+.nv-hq-proj .now.idle{color:var(--ink-3)}
+.nv-hq-pick{width:100%;max-width:var(--col);display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;font-size:13.5px;color:var(--ink-2)}
+.nv-hq-pick>span{margin-right:4px}
+body.nv-projects #chat-title{visibility:hidden}
 .nv-hq-back{display:flex;align-items:center;gap:8px;margin-bottom:14px;font-size:13.5px;color:var(--ink-2)}
 .nv-hq-back button{border:0;background:none;padding:2px 4px;border-radius:6px;color:var(--ink-2);cursor:pointer}
 .nv-hq-back button:hover{color:var(--ink)}

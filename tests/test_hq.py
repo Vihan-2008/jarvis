@@ -185,6 +185,67 @@ class RunTest(EngineTestCase):
         self.assertEqual([a[0] for a in hands.asked if a[0] != "agent"], ["lead", "lead", "manager"])
         self.assertTrue(run["reviews"][0]["automatic"])
 
+    def test_known_folders_are_projects_once_and_removed_stay_removed(self):
+        rows = hq.listing(self.cfg)
+        self.assertEqual([(r["name"], r["folder"], r["mode"], r["threads"]) for r in rows], [("Calculator", "calc", hq.ADOPT_MODE, [])])
+        self.assertEqual(len(hq.listing(self.cfg)), 1)                    # read again: not taken in twice
+        hq.remove(self.cfg, rows[0]["id"])
+        self.assertEqual(hq.listing(self.cfg), [])                        # removed from Projects stays removed
+        (self.tmp / "web").mkdir()
+        self.cfg.projects["web"] = types.SimpleNamespace(key="web", name="Website", path=self.tmp / "web")
+        self.assertEqual([r["name"] for r in hq.listing(self.cfg)], ["Website"])   # a folder added in Code later appears
+
+    def test_a_new_project_can_have_a_new_folder(self):
+        made = []
+        from jcc import workspace
+        real = workspace.create
+
+        def fake(cfg, name, kind="any"):
+            made.append((name, kind))
+            cfg.projects["bakery-site"] = types.SimpleNamespace(key="bakery-site", name=name, path=self.tmp / "bakery-site")
+            return {"key": "bakery-site", "name": name}
+        workspace.create = fake
+        try:
+            project = hq.create(self.cfg, "Bakery site", "simple", hq.NEW_FOLDER)
+            self.assertEqual((project["folder"], project["mode"], made), ("bakery-site", "simple", [("Bakery site", "any")]))
+            self.assertEqual(sum(r["folder"] == "bakery-site" for r in hq.listing(self.cfg)), 1)
+            with self.assertRaises(hq.HQError):                           # a team that cannot be made makes no folder
+                hq.create(self.cfg, "Other", "nonsense", hq.NEW_FOLDER)
+            self.assertEqual(len(made), 1)
+        finally:
+            workspace.create = real
+
+    def test_projects_work_at_the_same_time(self):
+        one = {"summary": "One part.", "tasks": [{"n": 1, "title": "Answer", "detail": "Say it.", "difficulty": "easy", "kind": "answer"}], "questions": []}
+        shared = Hands([])
+        both = [Hands([one, {"result": "Done."}, {"verdict": "accept"}], slow=0.4) for _ in range(2)]
+        def counted(h):
+            inner = h.think
+            def think(system, prompt, seat, cwd, agent=False):
+                if agent:
+                    with shared.lock:
+                        shared.together += 1
+                        shared.most = max(shared.most, shared.together)
+                try:
+                    return inner(system, prompt, seat, cwd, agent)
+                finally:
+                    if agent:
+                        with shared.lock:
+                            shared.together -= 1
+            h.think = think
+        ids = []
+        for n, h in enumerate(both):
+            counted(h)
+            p = hq.create(self.cfg, f"Project {n}", "simple")
+            t = hq.new_thread(self.cfg, p["id"], "Say what a list comprehension is.")
+            hq.start(self.cfg, p["id"], t["id"], h)
+            ids.append((p["id"], t["id"]))
+        deadline = time.time() + 10
+        while time.time() < deadline and any(hq._thread(hq._read(self.cfg, p), t)["runs"][-1]["status"] != "done" for p, t in ids):
+            time.sleep(0.05)
+        self.assertEqual([hq._thread(hq._read(self.cfg, p), t)["runs"][-1]["status"] for p, t in ids], ["done", "done"])
+        self.assertEqual(shared.most, 2)                                  # both projects' agents were at work together
+
     def test_ids_are_checked(self):
         with self.assertRaises(hq.HQError):
             hq.get(self.cfg, "../../secrets")

@@ -177,6 +177,15 @@ def create(cfg, name: str, mode: str = "complex", folder: str = "", about: str =
     name = _s(name, 80)
     if not name:
         raise HQError("Give the project a name.")
+    if folder == NEW_FOLDER:
+        with _lock:                 # (held across both, so the folder is not also taken in by adopt() meanwhile)
+            _apply_mode(cfg, {}, mode, custom, provider)          # a team that cannot be made makes no folder either
+            from jcc import workspace
+            try:
+                folder = workspace.create(cfg, name, "any")["key"]
+            except ValueError as problem:
+                raise HQError(str(problem)) from None
+            return create(cfg, name, mode, folder, about, custom, provider)
     if folder and folder not in cfg.projects:
         raise HQError("That folder is not one of your projects. Add it under Code first, or leave the project without a folder.")
     project = {"id": "hq-" + time.strftime("%Y%m%d-%H%M%S") + "-" + _rand.token_hex(2), "created": time.time(), "name": name,
@@ -222,7 +231,38 @@ def remove(cfg, pid: str) -> dict:
         return {"removed": pid}
 
 
+NEW_FOLDER = "+new"        # create(folder=NEW_FOLDER): a new project folder of its own, made as Code makes one (jcc/workspace.py)
+ADOPT_MODE = "complex"     # the team a project folder JARVIS already knows starts with in Projects
+
+
+def adopt(cfg) -> list[str]:
+    """Every project folder JARVIS knows (the Code tab's projects) is a project here too, made the first time Projects is
+    read after the folder appears. A folder is taken in once: one the owner removed from Projects is not brought back."""
+    made = []
+    with _lock:
+        folder = _folder(cfg)
+        seen_path = folder / "adopted.json"
+        seen = set(read_json(seen_path, []) or [])
+        if seen_path.exists() and all(key in seen for key in cfg.projects):
+            return made
+        have = set()
+        for path in list(folder.glob("hq-*.json")) + list((folder / "removed").glob("hq-*.json")) if folder.exists() else []:
+            have.add(str(read_json(path, {}).get("folder") or ""))
+        for key, proj in cfg.projects.items():
+            if key in seen:
+                continue
+            seen.add(key)
+            if key in have:
+                continue
+            made.append(create(cfg, getattr(proj, "name", "") or key, mode=ADOPT_MODE, folder=key)["id"])
+        if made or not seen_path.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            atomic_write(seen_path, json.dumps(sorted(seen)))
+    return made
+
+
 def listing(cfg) -> list[dict]:
+    adopt(cfg)
     rows = []
     for path in _folder(cfg).glob("hq-*.json") if _folder(cfg).exists() else []:
         if not PID.fullmatch(path.stem):
