@@ -687,7 +687,7 @@ dialog.nv-shotpick{width:min(92vw,480px)}
 .nv-modes button:hover{color:var(--ink)}
 .nv-modes button.on{background:var(--surface-3);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.25)}
 .nv-modes svg.i{width:14px;height:14px}
-body.nv-mini .nv-modes,body.nv-voice .nv-modes{display:none}
+body.nv-mini .nv-modes{display:none}
 @media (max-width:760px){.nv-modes button{padding:4px 10px}.nv-modes span{display:none}}
 body:not(.nv-coding) #project-pill{display:none}
 body.nv-home .nv-top>.nv-modes{opacity:1;pointer-events:auto}
@@ -1469,3 +1469,100 @@ body.nv-lite.nv-chat:not(.nv-mini) #nv-stage{transition:transform .45s var(--eas
 .nv-tr-svc li small{color:var(--ink-3);font-size:12px;white-space:nowrap}
 .nv-tr-foot{border-top:1px solid var(--line);padding-top:12px}
 .nv-tr-foot p{margin:6px 0 0;overflow-wrap:anywhere}
+
+/* ======================================================================================================================
+   HOLOGRAM 2300. The window is a dark room; JARVIS is a person made of light, and the only light in the room. Its colour
+   (--holo, set by its state through body[data-holo]) tints the accent, the message box edge, focus rings and the floor
+   glow, and changes with it. Everything above still applies; this layer only retunes it.
+   ====================================================================================================================== */
+:root{
+  --bg:#05070f;--bg-2:#090c19;--surface:#0c1022;--surface-2:#121830;--surface-3:#1a2242;
+  --line:rgba(160,185,255,.12);--line-2:rgba(160,185,255,.24);
+  --ink:#eaf0ff;--ink-2:#a5b2d2;--ink-3:#7683a2;
+  --h-idle:#8fb0ff;--h-listening:#45e3c3;--h-thinking:#ab90ff;--h-speaking:#d6e4ff;--h-offline:#8a93a8;--h-code:#5df0b0;
+  --holo:var(--h-idle);--holo-t:.7s;
+  --accent:var(--holo);--accent-2:#6fe0ff;--accent-ink:#05070f;--accent-soft:color-mix(in srgb,var(--holo) 14%,transparent);
+  --shadow:0 18px 60px rgba(0,0,8,.6),0 2px 8px rgba(0,0,8,.4);
+  --font-d:"Bahnschrift","DIN Alternate","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+}
+:root[data-theme="light"]{
+  --bg:#eef1f7;--bg-2:#f8f9fc;--surface:#fbfcfe;--surface-2:#e2e7f3;--surface-3:#d6deee;
+  --line:rgba(20,35,90,.13);--line-2:rgba(20,35,90,.26);
+  --ink:#121a33;--ink-2:#47527a;--ink-3:#5d6787;
+  --h-idle:#2f55d6;--h-listening:#087a66;--h-thinking:#6a45e0;--h-speaking:#1f3fb8;--h-offline:#69728a;--h-code:#0c8a5c;
+  --accent-ink:#fff;
+}
+body[data-holo="listening"]{--holo:var(--h-listening)}
+body[data-holo="thinking"]{--holo:var(--h-thinking)}
+body[data-holo="speaking"]{--holo:var(--h-speaking)}
+body[data-holo="offline"]{--holo:var(--h-offline)}
+body.nv-coding[data-holo="idle"]{--holo:var(--h-code)}
+body{transition:background-color var(--slow)}
+::selection{background:color-mix(in srgb,var(--holo) 36%,transparent)}
+:focus-visible{outline-color:var(--holo)}
+a{color:color-mix(in srgb,var(--holo) 80%,var(--ink))}
+
+/* The room: one soft pool of the hologram's light under it, following it around the window. */
+body:not(.nv-mini)::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 46% 30% at 50% 58%,color-mix(in srgb,var(--holo) 11%,transparent),transparent 70%);transition:background var(--holo-t),opacity var(--slow);opacity:1}
+body.nv-chat:not(.nv-voice)::before{opacity:.35}
+:root[data-theme="light"] body::before{opacity:.2}
+
+/* The figure's own halo and floor glow. */
+#nv-stage::before{inset:-6%;background:radial-gradient(closest-side circle at 50% 50%,color-mix(in srgb,var(--holo) 20%,transparent),color-mix(in srgb,var(--holo) 7%,transparent) 48%,transparent 96%);transition:background var(--holo-t),opacity 1.2s ease}
+#nv-stage::after{content:"";position:absolute;left:16%;right:16%;bottom:3%;height:9%;border-radius:50%;background:radial-gradient(ellipse,color-mix(in srgb,var(--holo) 32%,transparent),transparent 68%);transition:background var(--holo-t)}
+:root[data-theme="light"] #nv-stage::before{opacity:.35}
+body.nv-chat #nv-stage::after{display:none}
+#nv-stage.nv-nogl{border-radius:0;background:radial-gradient(ellipse 22% 20% at 50% 30%,var(--holo),transparent 70%),radial-gradient(ellipse 40% 22% at 50% 74%,var(--holo),transparent 72%);opacity:.55;filter:none}
+
+/* Talk / Chat / Code: one switch, a lit thumb slides to the one in use. */
+.nv-modes{position:relative;background:color-mix(in srgb,var(--surface) 80%,transparent);border-color:var(--line)}
+.nv-modes button{position:relative;z-index:1;justify-content:center;min-width:78px;color:var(--ink-2);transition:color var(--mid)}
+.nv-modes button.on{background:none;box-shadow:none;color:var(--ink)}
+.nv-modes::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:99px;background:var(--surface-3);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 55%,transparent),0 6px 18px -8px var(--holo);transform:translateX(calc(var(--at,1)*100%));transition:transform .42s var(--ease),box-shadow var(--holo-t)}
+.topbar.nv-top-3 .nv-modes button{min-width:40px}
+
+/* The message box: its edge is lit by the hologram. */
+.composer{background:linear-gradient(var(--bg-2),var(--bg-2)) padding-box,linear-gradient(180deg,color-mix(in srgb,var(--holo) 70%,var(--line-2)),var(--line) 70%) border-box;border:1px solid transparent;box-shadow:0 22px 50px -28px color-mix(in srgb,var(--holo) 60%,transparent);transition:box-shadow var(--holo-t),width var(--slow) var(--ease)}
+.composer:focus-within{border-color:transparent;box-shadow:0 22px 60px -22px var(--holo),0 0 0 3px color-mix(in srgb,var(--holo) 16%,transparent)}
+.composer textarea#message{caret-color:var(--holo)}
+.nv-drop .composer{border-color:var(--holo)}
+
+/* Talk: the state word is set large, in the hologram's light, with a level line under it. */
+#nv-captions .state{background:none;border:0;padding:0;min-height:40px;font:300 28px/1.2 var(--font-d);letter-spacing:.02em;color:var(--ink);gap:12px}
+#nv-captions .state>i:first-child{width:8px;height:8px;background:var(--holo)!important;box-shadow:0 0 12px 2px var(--holo)}
+#nv-captions[data-phase=idle] .state{font-size:17px;color:var(--ink-2);font-family:var(--font)}
+#nv-captions .state::after{content:"";position:absolute;left:50%;bottom:-8px;width:200px;height:2px;margin-left:-100px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--holo),transparent);opacity:.7;transition:background var(--holo-t)}
+#nv-captions .state{position:relative;margin-bottom:22px}
+#nv-captions[data-phase=idle] .state::after{opacity:.25}
+#nv-captions .nv-hint{color:var(--ink-3)}
+#nv-captions .me{font-family:var(--font);font-weight:400}
+
+/* Replies arrive in the hologram's light and settle into ink. */
+.message.assistant .content{animation:nv-holo-in .6s var(--ease) both}
+@keyframes nv-holo-in{from{opacity:0;filter:blur(3px);color:var(--holo);transform:translateY(4px)}to{opacity:1;filter:none;transform:none}}
+.message.assistant .speaker::before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;background:var(--holo);box-shadow:0 0 10px 1px var(--holo);vertical-align:1px;transition:background var(--holo-t),box-shadow var(--holo-t)}
+
+/* Panels slide in with their leading edge traced once in the hologram's light; dialogs rise. */
+dialog[open]{animation:nv-holo-rise .3s var(--ease) both;border-color:var(--line-2)}
+dialog::backdrop{background:rgba(3,5,12,.62)}
+@keyframes nv-holo-rise{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+
+@media (prefers-reduced-motion:reduce){
+  .message.assistant .content,dialog[open]{animation:none}
+  .nv-modes::before{transition:none}
+  body::before,#nv-stage::before,#nv-stage::after{transition:none}
+}
+
+/* In a conversation, with room to spare: the figure stands in the margin beside the message box. */
+body.nv-chat.nv-beside:not(.nv-voice):not(.nv-mini) #nv-stage{z-index:1;transform:translate3d(calc(var(--hx) - 50%),calc(var(--hy) - 50%),0) scale(var(--hscale))}
+body.nv-chat.nv-beside:not(.nv-voice):not(.nv-mini) #nv-stage::after{display:block}
+body.nv-beside .composer{background:linear-gradient(var(--bg-2),var(--bg-2)) padding-box,linear-gradient(100deg,color-mix(in srgb,var(--holo) 75%,var(--line-2)),var(--line) 55%) border-box}
+
+/* ---------- Talk bar: the small window that comes up while another program is in use (jcc/mini.py), 384 x 128 ---------- */
+body.nv-mini{background:radial-gradient(120% 140% at 0% 50%,color-mix(in srgb,var(--holo) 12%,var(--bg)) 0%,var(--bg) 60%)}
+body.nv-mini::after{border-color:color-mix(in srgb,var(--holo) 34%,transparent);transition:border-color var(--holo-t)}
+body.nv-mini #nv-captions{left:128px;right:34px;top:10px;bottom:12px;gap:4px}
+body.nv-mini #nv-captions .state{font:400 17px/1.2 var(--font-d);letter-spacing:.02em;color:var(--holo);margin:0 0 6px;min-height:0;padding:0;gap:0;transition:color var(--holo-t)}
+body.nv-mini #nv-captions .state>i:first-child{display:none}
+body.nv-mini #nv-captions .state::after{left:0;margin-left:0;width:100%;bottom:-5px;background:linear-gradient(90deg,var(--holo),transparent)}
+body.nv-mini #nv-captions .me{font:400 13.5px/1.4 var(--font-b,inherit);color:var(--ink)}

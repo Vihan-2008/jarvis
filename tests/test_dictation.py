@@ -161,3 +161,51 @@ class TestTrayApi(GuiTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestChatBarApi(TestTrayApi):
+    """The Chat bar's shortcut comes through the tray; the bar's own page puts it away and sizes it."""
+
+    def test_the_shortcut_and_the_bar_page(self):
+        calls = []
+
+        class Bar:
+            def toggle(self):
+                calls.append("toggle"); return True
+
+            def hide(self):
+                calls.append("hide")
+
+            def resize(self, high):
+                calls.append(("size", high))
+
+        self.state.assistant.chatbar = None
+        self.assertEqual(self.tray({"action": "chatbar"}), (200, {"window": False}), "no bar here: the tray opens JARVIS instead")
+        self.state.assistant.chatbar = Bar()
+        self.assertEqual(self.tray({"action": "chatbar"}), (200, {"window": True, "shown": True}))
+        self.assertEqual(self.req("POST", "/api/window", {"bar": "size", "high": 240})[0], 200)
+        self.assertEqual(self.req("POST", "/api/window", {"bar": "hide"})[0], 200)
+        self.assertEqual(self.req("POST", "/api/window", {"bar": "fly"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/window", {"bar": "hide"}, token=False)[0], 401)
+        self.assertEqual(calls, ["toggle", ("size", 240), "hide"])
+        status, _, page = self.raw("/bar")
+        self.assertEqual(status, 200)
+        self.assertIn('<script src="/nova-bar.js"></script>', page)
+        self.assertNotIn("__JCC_TOKEN__", page)
+        self.assertIn(f"<title>JARVIS · Chat bar · {self.port}</title>", page)
+
+    def test_the_bar_is_not_taken_for_a_jarvis_window(self):
+        helper = self.state.assistant
+        helper.poll(0, 0, "bar-test", "bar")
+        self.assertFalse(helper.window_open(), "it never takes a spoken request")
+        self.assertFalse(helper.app_window_open(), "it does not keep the wake word listening")
+        helper.poll(0, 0, "main-test", "")
+        self.assertTrue(helper.window_open() and helper.app_window_open())
+
+    def raw(self, path):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", path, headers={"Host": f"127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        out = (r.status, r.getheader("Content-Type"), r.read().decode("utf-8", errors="replace"))
+        c.close()
+        return out

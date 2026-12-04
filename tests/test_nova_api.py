@@ -36,6 +36,23 @@ class TestNovaApi(GuiTestCase):
             self.assertIn(marker, body, path)
         self.assertEqual(self.raw("/vendor/../gui.py")[0], 404)
 
+    def test_the_hologram_figure_is_served_and_whole(self):
+        """Without nova-figure.js the page quietly draws a stand-in, so a lost or damaged file would go unnoticed."""
+        import base64
+        import re
+        status, _, page = self.raw("/")
+        self.assertIn('src="/nova-figure.js"', page)
+        self.assertLess(page.index('src="/nova-figure.js"'), page.index('src="/nova-core.js"'))
+        status, ctype, body = self.raw("/nova-figure.js")
+        self.assertEqual(status, 200)
+        self.assertTrue(ctype.startswith("text/javascript"))
+        count = int(re.search(r"count: (\d+)", body).group(1))
+        packed = base64.b64decode(re.search(r'packed: "([^"]+)"', body).group(1))
+        self.assertEqual(len(packed), count * 10)          # int16 x3, int8 x3, one kind byte per point
+        self.assertGreater(count, 20000)
+        self.assertTrue(set(packed[count * 9:]) <= {0, 1, 5})     # fill, level slices, upright face slices
+        self.assertRegex(body, r"face: -?\d")
+
     def test_new_routes_need_the_token(self):
         for path in ("/api/live?id=20260101-010101-abcd", "/api/pty?id=x", "/api/web/frame", "/api/computer"):
             self.assertEqual(self.req("GET", path, token=False)[0], 401, path)

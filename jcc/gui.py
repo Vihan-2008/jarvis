@@ -45,7 +45,7 @@ from jcc import project_policy, planning, evaluations, handoffs, operations, gov
 STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
-           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-core.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js",
+           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js",
            "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-trading.js", "/nova-phone.js", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
@@ -865,8 +865,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             finally:
                 pieces.close()
 
-        def _page(self) -> None:
-            """The window itself. Scripts run only from this server's own files or with this page's one-time code."""
+        def _page(self, bar: bool = False) -> None:
+            """The window itself (or `bar`: the Chat bar, jcc/mini.py). Scripts run only from this server's own files or
+            with this page's one-time code."""
             from jcc import speech
             nonce = _rand.token_urlsafe(16)
             direct = self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin")
@@ -874,8 +875,11 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             kept = placement.prefs(state.cfg)
             if "nv-welcomed" not in kept and any((state.cfg.state_dir / name).exists() for name in ("assistant.json", "speech.json", "conversation-index.json")):
                 kept["nv-welcomed"] = "1"           # someone who has used JARVIS before is not shown the first-run guide again
-            page = STATIC.read_text("utf-8")
-            if "mini" in parse_qs(urlparse(self.path).query, keep_blank_values=True):
+            page = (STATIC.with_name("bar.html") if bar else STATIC).read_text("utf-8")
+            if bar:
+                from jcc import mini
+                page = page.replace("<title>JARVIS · Chat bar</title>", "<title>" + mini.title_for(f"http://127.0.0.1:{self.server.server_address[1]}", mini.ChatBar.TITLE) + "</title>", 1)
+            elif "mini" in parse_qs(urlparse(self.path).query, keep_blank_values=True):
                 # The small listening window is known by its title (jcc/mini.py): it has it from the page's first bytes,
                 # not only once the page's scripts have run, so it is dressed and off the taskbar at once.
                 from jcc import mini
@@ -955,11 +959,11 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     return
                 self._send(HTTPStatus.OK, page.encode("utf-8"), "text/html; charset=utf-8", sites.PREVIEW_POLICY, frame="SAMEORIGIN")
                 return
-            if url.path in ("/", "/index.html"):
+            if url.path in ("/", "/index.html", "/bar"):
                 if not self._same_user():
                     self._json(HTTPStatus.FORBIDDEN, {"error": "JARVIS belongs to another Windows account on this PC."})
                     return
-                self._page()
+                self._page(url.path == "/bar")
                 return
             if url.path.startswith("/preview/"):
                 ident = url.path[9:]
@@ -1206,6 +1210,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", chat):
                         state.assistant.emit("open_chat", chat=chat)
                     self._json(HTTPStatus.OK, {"window": window})
+                elif action == "chatbar":     # its shortcut (Ctrl+Alt+C): the Chat bar comes up, or is put away
+                    chatbar = getattr(state.assistant, "chatbar", None)
+                    self._json(HTTPStatus.OK, {"window": True, "shown": chatbar.toggle()} if chatbar else {"window": False})
                 elif action == "control":     # "JARVIS, stop" and the like
                     try:
                         self._json(HTTPStatus.OK, state.assistant.control(str(json.loads(raw).get("text", ""))))
@@ -1329,6 +1336,20 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     if 'fullscreen' in body:                 # into or out of full screen, and that is how it opens next time
                         placement.set_pref(state.cfg, 'nv-open', 'fullscreen' if body.get('fullscreen') is True else 'remember')
                         self._json(HTTPStatus.OK, {'ok': True, 'done': placement.press_full_screen()});return
+                    if 'bar' in body:                        # the Chat bar (jcc/mini.py ChatBar): put away, made taller for a reply, or its chat opened in the app
+                        chatbar = getattr(state.assistant, 'chatbar', None)
+                        what = body.get('bar')
+                        if chatbar and what == 'hide': chatbar.hide()
+                        elif chatbar and what == 'size': chatbar.resize(body.get('high'))
+                        elif what == 'open':
+                            chat = str(body.get('chat') or '')
+                            if chatbar: chatbar.hide()
+                            opened = state.show_main()
+                            if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", chat):
+                                state.assistant.emit("open_chat", chat=chat)
+                            self._json(HTTPStatus.OK, {'ok': True, 'opened': opened});return
+                        elif what not in ('hide', 'size'): raise ValueError('Invalid request.')
+                        self._json(HTTPStatus.OK, {'ok': True});return
                     if body.get('mini') == 'drag':           # the small listening window was taken hold of: it follows the pointer until let go
                         popup = state.assistant.popup
                         self._json(HTTPStatus.OK, {'ok': True, 'moving': bool(popup and popup.drag())});return
@@ -2016,6 +2037,9 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
     if os.name == "nt" and not os.environ.get("JCC_NO_SCREEN") and desk.get("listening_window", True) is not False:
         from jcc.mini import Mini
         state.assistant.popup = Mini(cfg, f"http://127.0.0.1:{port}")     # the small window that shows JARVIS is listening while another program is in use
+    if os.name == "nt" and not os.environ.get("JCC_NO_SCREEN") and desk.get("chat_bar", True) is not False:
+        from jcc.mini import ChatBar
+        state.assistant.chatbar = ChatBar(cfg, f"http://127.0.0.1:{port}")  # a line to type to JARVIS from anywhere (Ctrl+Alt+C)
     state.assistant.start()
     # Read the chat list once now, in the background, so the window's first request does not have to wait for it.
     threading.Thread(target=lambda: Chats(cfg).list(), daemon=True, name="chat-list-warm").start()

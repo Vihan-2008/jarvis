@@ -75,6 +75,8 @@ dark.addEventListener('change', applyTheme);
 const stage = el('div', { id: 'nv-stage', 'aria-hidden': 'true' }, '<canvas></canvas>');
 body.prepend(stage);
 if (!window.NovaCore?.mount(stage.firstChild)) stage.classList.add('nv-nogl');
+// The figure prints itself from the floor up once, when the window opens (not in the small window, not with reduced motion).
+else if (!new URLSearchParams(location.search).has('mini') && !matchMedia('(prefers-reduced-motion: reduce)').matches) window.NovaCore.reveal?.();
 // The orb is sized to the window. In voice chat it takes the room that is left above the captions, the buttons and the
 // message box, so those are never pushed off the bottom of a small window.
 function sizeStage() {
@@ -89,17 +91,52 @@ function sizeStage() {
   // What JARVIS is saying is shown in whole lines: as many as fit between the orb and the buttons (never half a line).
   const spare = H - (centre + wide / 2 + 14) - under + 61, line = (H <= 620 ? 17 : 20) * 1.45;
   root.style.setProperty('--me-lines', String(Math.max(1, Math.min(6, Math.floor(spare / line)))));
+  placeBeside(size);
+}
+/* In a conversation the hologram stands beside the message box, in the margin left of the column, when there is room
+   for it (200px or more); otherwise it shrinks to its head in the corner, as the small mark at the top left. */
+function placeBeside(size) {
+  const comp = document.querySelector('.composer'), main = document.querySelector('main.center');
+  let beside = false;
+  if (comp && main && body.classList.contains('nv-chat') && !body.classList.contains('nv-voice') && !body.classList.contains('nv-mini')) {
+    const r = comp.getBoundingClientRect(), m = main.getBoundingClientRect(), free = r.left - m.left;
+    if (free >= 200 && r.width) {
+      const fig = Math.round(Math.min(236, free - 28, innerHeight * 0.36));
+      root.style.setProperty('--hx', Math.round(m.left + free / 2) + 'px');
+      root.style.setProperty('--hy', Math.round(r.bottom - fig / 2 + fig * 0.06) + 'px');
+      root.style.setProperty('--hscale', (fig / size).toFixed(4));
+      beside = true;
+    }
+  }
+  if (body.classList.contains('nv-beside') !== beside) body.classList.toggle('nv-beside', beside);
+  const badge = body.classList.contains('nv-chat') && !beside && !body.classList.contains('nv-voice') && !body.classList.contains('nv-mini');
+  if (placeBeside.badge !== badge) { placeBeside.badge = badge; window.NovaCore?.set({ badge }); }
 }
 sizeStage(); addEventListener('resize', sizeStage);
+// The figure follows the message box once a move of the sidebar, the panel or the box itself has finished.
+document.addEventListener('transitionend', event => { if (event.target.matches?.('main.center, .composer, .composer-wrap, aside, .sidebar, .panel')) sizeStage(); });
 if (window.ResizeObserver && document.querySelector('.composer-wrap')) new ResizeObserver(sizeStage).observe(document.querySelector('.composer-wrap'));
+/* The hologram's state has one owner: this. It is read from the window's own marks, most urgent first, so the voice
+   screen, the chat and the small window never fight over it. Its colour tints the whole window (body[data-holo]). */
+const offlineNote = $('offline');
+function holoState() {
+  const has = c => body.classList.contains(c);
+  if (offlineNote && !offlineNote.classList.contains('hidden')) return 'offline';
+  if (has('nv-speaking')) return 'speaking';
+  if (has('nv-listening')) return 'listening';
+  if (has('nv-thinking') || has('nv-working') || busy) return 'thinking';
+  return 'idle';
+}
 function coreMood() {
-  const working = busy || body.classList.contains('nv-working');
-  const typing = document.activeElement === $('message');
-  window.NovaCore?.set({ energy: working ? 0.9 : typing ? 0.42 : 0.2 });
-  stage.style.setProperty('--glow', working ? '1' : typing ? '.85' : '.6');
-  window.NovaCore?.still(body.classList.contains('quiet') || body.classList.contains('orb-still'));
+  const state = holoState(), typing = document.activeElement === $('message');
+  if (body.dataset.holo !== state) body.dataset.holo = state;
+  // While the person types, the figure calms down rather than getting busier: it is listening to the keyboard.
+  window.NovaCore?.set({ state, calm: typing && state === 'idle' ? 0.6 : 0 });
+  stage.style.setProperty('--glow', state === 'thinking' ? '1' : state === 'idle' ? (typing ? '.7' : '.6') : '.9');
+  window.NovaCore?.still(body.classList.contains('quiet') || body.classList.contains('orb-still') || matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 new MutationObserver(() => { coreMood(); sizeStage(); }).observe(body, { attributes: true, attributeFilter: ['class'] });
+if (offlineNote) new MutationObserver(coreMood).observe(offlineNote, { attributes: true, attributeFilter: ['class'] });
 
 /* ---------- light mode for modest PCs ---------- */
 function applyLight(serverSays) {
@@ -321,18 +358,35 @@ addEventListener('resize', () => requestAnimationFrame(makeRoom));
 const smallWindow = new URLSearchParams(location.search).has('mini');      // the small listening window is always the chat sphere
 let workMode = !smallWindow && store.get('nv-mode', 'chat') === 'code' ? 'code' : 'chat';
 const kindOf = c => c?.project ? 'code' : 'chat';
-const modes = el('div', { class: 'nv-modes', role: 'tablist', 'aria-label': 'Chat or Code' });
-for (const [id, label, tip] of [['chat', 'Chat', 'Talk, ask, and have things done on this PC'], ['code', 'Code', 'Build and change software in a project']]) {
+const modes = el('div', { class: 'nv-modes', role: 'tablist', 'aria-label': 'Talk, Chat or Code' });
+// Talk is how you converse (out loud, face to face), not a third kind of work: it opens the voice screen over whichever of
+// Chat or Code is in use, and leaving it goes back there. Chat and Code pressed while talking first leave Talk.
+const talkTab = el('button', { type: 'button', role: 'tab', data: { mode: 'talk', tip: 'Talk out loud with JARVIS, face to face', key: 'Ctrl+Space' } }, icon('mic') + '<span>Talk</span>');
+talkTab.onclick = () => { if (!body.classList.contains('nv-voice')) $('nv-voice-toggle')?.click(); };
+modes.append(talkTab);
+for (const [id, label, tip] of [['chat', 'Chat', 'Type to JARVIS: ask, and have things done on this PC'], ['code', 'Code', 'Build and change software in a project']]) {
   const b = el('button', { type: 'button', role: 'tab', data: { mode: id, tip } }, icon(id) + '<span>' + label + '</span>');
-  b.onclick = () => setWorkMode(id, true);
+  b.onclick = () => { if (body.classList.contains('nv-voice')) $('nv-voice-toggle')?.click(); setWorkMode(id, true); };
   modes.append(b);
 }
+// Arrow keys move between the three, as in any tab list.
+modes.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  const all = [...modes.querySelectorAll('button')], at = all.indexOf(document.activeElement);
+  if (at < 0) return;
+  event.preventDefault(); const next = all[(at + (event.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length]; next.focus(); next.click();
+});
+function markModes() {
+  const talking = body.classList.contains('nv-voice'), now = talking ? 'talk' : workMode;
+  modes.querySelectorAll('button').forEach((b, i) => { const on = b.dataset.mode === now; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on) modes.style.setProperty('--at', String(i)); });
+}
+new MutationObserver(markModes).observe(body, { attributes: true, attributeFilter: ['class'] });
 const usualAsk = () => workMode === 'code' ? 'Describe what to build or change' : 'Ask anything, or describe what to build';
 function setWorkMode(next, byHand) {
   const changed = next !== workMode;
   workMode = next; if (changed && !smallWindow) store.set('nv-mode', next);
   body.classList.toggle('nv-coding', next === 'code');
-  modes.querySelectorAll('button').forEach(b => { const on = b.dataset.mode === next; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+  markModes();
   window.NovaCore?.set({ code: next === 'code' });
   const mode = $('mode'), want = next === 'code' ? 'code' : 'auto';
   if (mode && (changed || (next === 'code') !== (mode.value === 'code'))) { mode.value = want; mode.dispatchEvent(new Event('change', { bubbles: true })); }
@@ -1084,6 +1138,7 @@ function updateMode() {
   if (first.width && (Math.abs(dx) > 2 || Math.abs(dy) > 2) && !matchMedia('(prefers-reduced-motion: reduce)').matches)
     wrap.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.22,1,.36,1)' });
   grow();
+  setTimeout(sizeStage, 660);
 }
 
 /* ---------- composer ---------- */

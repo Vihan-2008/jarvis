@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JARVIS · Hologram 2300 mockup</title>
+<style>
+/* ---------- tokens ---------- */
+:root{
+  --bg:#05070f;--bg-2:#090c19;--solid:#0b0f1f;--surface:rgba(150,175,255,.05);--surface-2:rgba(150,175,255,.1);
+  --line:rgba(160,185,255,.13);--line-2:rgba(160,185,255,.26);
+  --ink:#eaf0ff;--ink-2:#a5b2d2;--ink-3:#7683a2;--on-ink:#05070f;
+  --h-idle:#8fb0ff;--h-listening:#45e3c3;--h-thinking:#ab90ff;--h-speaking:#d6e4ff;--h-offline:#8a93a8;--h-code:#5df0b0;
+  --holo:var(--h-idle);
+  --ok:#5ad6a4;--warn:#f1b765;--bad:#ff8585;
+  --r-lg:20px;--r:14px;--r-sm:10px;
+  --ease:cubic-bezier(.22,1,.36,1);--ease-out:cubic-bezier(.4,0,1,1);--fast:.14s;--mid:.32s;--slow:.64s;--holo-t:.7s;
+  --top-h:52px;--side-w:272px;--panel-w:min(46vw,760px);--col:760px;
+  --font:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
+  --font-d:"Bahnschrift","DIN Alternate","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Code","Cascadia Mono",Consolas,ui-monospace,monospace;
+  color-scheme:dark;
+}
+:root[data-theme="light"]{
+  --bg:#eef1f7;--bg-2:#f6f8fc;--solid:#f8fafd;--surface:rgba(20,40,110,.045);--surface-2:rgba(20,40,110,.09);
+  --line:rgba(20,35,90,.14);--line-2:rgba(20,35,90,.28);
+  --ink:#121a33;--ink-2:#47527a;--ink-3:#5d6787;--on-ink:#f6f8fc;
+  --h-idle:#2f55d6;--h-listening:#087a66;--h-thinking:#6a45e0;--h-speaking:#1f3fb8;--h-offline:#69728a;--h-code:#0c8a5c;
+  color-scheme:light;
+}
+body[data-holo="listening"]{--holo:var(--h-listening)}
+body[data-holo="thinking"]{--holo:var(--h-thinking)}
+body[data-holo="speaking"]{--holo:var(--h-speaking)}
+body[data-holo="offline"]{--holo:var(--h-offline)}
+body[data-mode="code"][data-holo="idle"]{--holo:var(--h-code)}
+
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--font);-webkit-font-smoothing:antialiased;overflow:hidden;transition:background-color var(--slow)}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--holo);outline-offset:2px;border-radius:8px}
+::selection{background:color-mix(in srgb,var(--holo) 38%,transparent)}
+*{scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3{font-family:var(--font-d);font-weight:400;margin:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* The room: one soft pool of the hologram's light on the floor. */
+#room{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse 52% 30% at var(--fx,50%) var(--fy,64%),color-mix(in srgb,var(--holo) 13%,transparent),transparent 70%);transition:background var(--holo-t)}
+:root[data-theme="light"] #room{opacity:.5}
+
+/* ---------- top bar ---------- */
+#top{position:fixed;inset:0 0 auto 0;height:var(--top-h);display:flex;align-items:center;gap:8px;padding:0 12px;z-index:40}
+.nv-icon{display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);transition:background var(--fast),color var(--fast),transform var(--fast)}
+.nv-icon:hover{background:var(--surface-2);color:var(--ink)}
+.nv-icon:active{transform:scale(.94)}
+.nv-icon[aria-pressed="true"]{color:var(--holo);background:var(--surface)}
+#top .gap{flex:1}
+.modes{position:relative;display:grid;grid-template-columns:repeat(3,1fr);padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--surface);margin-left:44px;transition:margin var(--mid) var(--ease)}
+.modes button{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:7px;min-width:84px;height:30px;padding:0 14px;border:0;border-radius:999px;background:none;color:var(--ink-2);font:500 13px var(--font);transition:color var(--mid)}
+.modes button svg.i{width:15px;height:15px}
+.modes button[aria-checked="true"]{color:var(--ink)}
+.modes::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:999px;background:var(--surface-2);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 55%,transparent),0 6px 18px -8px var(--holo);transform:translateX(calc(var(--at,1)*100%));transition:transform .42s var(--ease),box-shadow var(--holo-t)}
+
+/* ---------- the hologram stage ---------- */
+#nv-stage{position:fixed;left:0;top:0;width:var(--stage,420px);height:var(--stage,420px);z-index:30;pointer-events:none;transform:translate3d(calc(var(--sx,50vw) - 50%),calc(var(--sy,36vh) - 50%),0) scale(var(--ss,1));transition:transform .9s var(--ease);will-change:transform}
+#nv-stage canvas{position:relative;width:100%;height:100%;display:block}
+#nv-stage::before{content:"";position:absolute;inset:-6%;border-radius:50%;background:radial-gradient(closest-side circle at 50% 50%,color-mix(in srgb,var(--holo) 22%,transparent),color-mix(in srgb,var(--holo) 9%,transparent) 45%,transparent 96%);transition:background var(--holo-t);opacity:.9}
+#nv-stage::after{content:"";position:absolute;left:14%;right:14%;bottom:3.5%;height:9%;border-radius:50%;background:radial-gradient(ellipse,color-mix(in srgb,var(--holo) 34%,transparent),transparent 68%);transition:background var(--holo-t)}
+:root[data-theme="light"] #nv-stage::before{opacity:.35}
+#nv-stage.nv-nogl{background:radial-gradient(ellipse 30% 26% at 50% 30%,var(--holo),transparent 70%),radial-gradient(ellipse 46% 22% at 50% 72%,var(--holo),transparent 72%);opacity:.5}
+#nv-stage.nv-nogl canvas{display:none}
+
+/* ---------- main column ---------- */
+#main{position:fixed;top:var(--top-h);bottom:0;left:0;right:0;display:flex;flex-direction:column;align-items:center;transition:left var(--mid) var(--ease),right .42s var(--ease)}
+body.side #main{left:var(--side-w)}
+body.panel #main{right:var(--panel-w)}
+#thread{flex:1;min-height:0;width:100%;overflow-y:auto;padding:18px 24px 24px}
+#thread .in{max-width:var(--col);margin:0 auto;display:flex;flex-direction:column;gap:22px}
+.msg.you{align-self:flex-end;max-width:78%;padding:10px 16px;border:1px solid var(--line);border-radius:18px 18px 6px 18px;background:var(--surface)}
+.msg.me{max-width:68ch}
+.msg.me p{margin:0 0 10px}
+.msg.me p:last-child{margin-bottom:0}
+.who{display:flex;align-items:center;gap:8px;margin-bottom:6px;font:500 12.5px var(--font);color:var(--ink-3)}
+.who i{width:7px;height:7px;border-radius:50%;background:var(--holo);box-shadow:0 0 10px 1px var(--holo);transition:background var(--holo-t),box-shadow var(--holo-t)}
+.steps{list-style:none;margin:10px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);font:12.5px/1.9 var(--mono);color:var(--ink-2)}
+.steps li{display:flex;gap:10px;align-items:center}
+.steps li svg.i{width:14px;height:14px;color:var(--ok)}
+.steps li.now{color:var(--ink)}
+.steps li.now .dot{width:14px;height:14px;display:grid;place-items:center}
+.steps li.now .dot::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--holo);animation:beat 1.2s ease-in-out infinite}
+.steps li.todo{color:var(--ink-3)}.steps li.todo .dot{width:14px;height:14px;display:grid;place-items:center}.steps li.todo .dot::before{content:"";width:5px;height:5px;border-radius:50%;border:1px solid var(--ink-3)}
+pre{margin:10px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);font:12.5px/1.65 var(--mono);color:var(--ink-2);overflow:auto}
+pre b{font-weight:400;color:var(--holo)}
+.w{display:inline;animation:materialise .46s var(--ease) both}
+@keyframes materialise{from{opacity:0;filter:blur(3px);color:var(--holo)}to{opacity:1;filter:none}}
+@keyframes beat{0%,100%{transform:scale(.7);opacity:.5}50%{transform:scale(1.25);opacity:1}}
+
+/* ---------- composer ---------- */
+.composer-wrap{flex:none;width:100%;padding:0 24px 22px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.composer{--lx:50%;--ly:0%;position:relative;width:100%;max-width:var(--col);display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 16px;border:1px solid transparent;border-radius:var(--r-lg);
+  background:linear-gradient(var(--bg-2),var(--bg-2)) padding-box,radial-gradient(90% 240% at var(--lx) var(--ly),color-mix(in srgb,var(--holo) 90%,transparent),var(--line) 62%) border-box;
+  box-shadow:0 22px 50px -26px color-mix(in srgb,var(--holo) 60%,transparent);transition:box-shadow var(--holo-t),max-width var(--mid) var(--ease)}
+.composer:focus-within{box-shadow:0 22px 60px -22px var(--holo),0 0 0 3px color-mix(in srgb,var(--holo) 16%,transparent)}
+.composer textarea{flex:1;min-height:40px;max-height:160px;padding:9px 0;border:0;outline:0;background:none;resize:none;caret-color:var(--holo)}
+.composer textarea::placeholder{color:var(--ink-3)}
+.send{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:12px;background:var(--ink);color:var(--on-ink);transition:transform var(--fast),box-shadow var(--fast)}
+.send:hover{box-shadow:0 0 0 4px color-mix(in srgb,var(--holo) 25%,transparent)}
+.send:active{transform:scale(.94)}
+.hint{font-size:12.5px;color:var(--ink-3)}
+kbd{font:11.5px var(--mono);padding:1px 6px;border:1px solid var(--line-2);border-radius:6px;color:var(--ink-2)}
+
+/* home (a new chat): the figure, a greeting, the message box */
+#home{display:none;flex:1;min-height:0;width:100%;flex-direction:column;align-items:center;justify-content:flex-end;padding:0 24px 8px;gap:6px}
+#home h1{font-size:34px;font-weight:300;letter-spacing:.01em;line-height:1.15}
+#home p{margin:0 0 14px;color:var(--ink-2)}
+.suggest{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.chip{min-height:34px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:none;color:var(--ink-2);font-size:13px;transition:border-color var(--fast),color var(--fast),background var(--fast)}
+.chip:hover{border-color:var(--line-2);color:var(--ink);background:var(--surface)}
+body.empty[data-mode="chat"] #home,body.empty[data-mode="code"] #home{display:flex}
+body.empty #thread{display:none}
+body.empty .composer{max-width:620px}
+body.empty .composer-wrap{padding-bottom:max(22px,calc(50vh - 350px))}
+body:not(.empty):not([data-mode="talk"]) .composer.near{--lx:0%;--ly:100%}
+
+/* ---------- Talk: face to face ---------- */
+#talk{display:none;flex:1;min-height:0;width:100%;flex-direction:column;align-items:center;justify-content:flex-end;padding:0 24px 30px;text-align:center}
+body[data-mode="talk"] #talk{display:flex}
+body[data-mode="talk"] #thread,body[data-mode="talk"] #home,body[data-mode="talk"] .composer-wrap{display:none}
+#talk .state{font:300 30px/1.2 var(--font-d);letter-spacing:.02em;color:var(--ink)}
+#talk .meter{width:220px;height:2px;margin:14px 0 16px;border-radius:2px;background:var(--line)}
+#talk .meter i{display:block;height:100%;border-radius:2px;background:var(--holo);box-shadow:0 0 12px var(--holo);transform:scaleX(var(--level,.04));transition:background var(--holo-t)}
+#talk .you{min-height:22px;max-width:60ch;color:var(--ink-2);font-size:14.5px}
+#talk .me{min-height:58px;max-width:46ch;margin-top:6px;font-size:20px;line-height:1.45;color:var(--ink);text-wrap:balance}
+#talk .keys{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:18px}
+.key{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:7px 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font-size:13.5px;transition:background var(--fast),border-color var(--fast),transform var(--fast)}
+.key:hover{background:var(--surface-2);border-color:var(--line-2)}
+.key:active{transform:scale(.97)}
+.key svg.i{width:15px;height:15px;color:var(--ink-2)}
+.key.main{background:var(--ink);color:var(--on-ink);border-color:transparent;font-weight:600}.key.main svg.i{color:inherit}
+.key.live{border-color:var(--holo);color:var(--holo)}.key.live svg.i{color:inherit}
+
+/* ---------- sidebar ---------- */
+#side{position:fixed;top:0;bottom:0;left:0;width:var(--side-w);padding:calc(var(--top-h) + 6px) 10px 12px;border-right:1px solid var(--line);background:var(--bg-2);transform:translateX(-100%);transition:transform var(--mid) var(--ease);z-index:35;display:flex;flex-direction:column;gap:2px}
+body.side #side{transform:none}
+#side h2{font:500 12px var(--font);color:var(--ink-3);padding:14px 10px 6px}
+.row{display:flex;align-items:center;gap:10px;min-height:36px;padding:6px 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);text-align:left;font-size:13.5px;transition:background var(--fast),color var(--fast)}
+.row:hover{background:var(--surface);color:var(--ink)}
+.row[aria-current="true"]{background:var(--surface-2);color:var(--ink)}
+
+/* ---------- side panel: Files, Terminal, Browser ---------- */
+#panel{position:fixed;top:0;bottom:0;right:0;width:var(--panel-w);border-left:1px solid var(--line);background:var(--bg-2);transform:translateX(100%);transition:transform .42s var(--ease);z-index:45;display:flex;flex-direction:column}
+body.panel #panel{transform:none}
+#panel::before{content:"";position:absolute;left:-1px;top:0;bottom:0;width:1px;background:linear-gradient(transparent,var(--holo),transparent);opacity:0}
+body.panel #panel::before{animation:trace .9s var(--ease) .1s both}
+@keyframes trace{from{opacity:0;transform:scaleY(.1)}40%{opacity:1}to{opacity:.35;transform:none}}
+#panel header{display:flex;align-items:center;gap:4px;height:var(--top-h);padding:0 10px;border-bottom:1px solid var(--line)}
+.tab{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font-size:13px;transition:background var(--fast),color var(--fast)}
+.tab:hover{color:var(--ink)}
+.tab[aria-selected="true"]{background:var(--surface-2);color:var(--ink);box-shadow:inset 0 -1.5px 0 var(--holo)}
+.pane{display:none;flex:1;min-height:0;overflow:auto;padding:14px}
+.pane.on{display:block}
+body.panel .pane.on>*{animation:rise .42s var(--ease) both}
+body.panel .pane.on>*:nth-child(2){animation-delay:.04s}body.panel .pane.on>*:nth-child(3){animation-delay:.08s}body.panel .pane.on>*:nth-child(4){animation-delay:.12s}body.panel .pane.on>*:nth-child(n+5){animation-delay:.16s}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.crumb{font:12.5px var(--mono);color:var(--ink-3);margin-bottom:10px}
+.file{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:6px 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font-size:13.5px;text-align:left}
+.file:hover{background:var(--surface)}
+.file span{margin-left:auto;font:12px var(--mono);color:var(--ink-3)}
+.file svg.i{color:var(--ink-3)}
+.file.new svg.i{color:var(--holo)}
+.term{font:12.5px/1.7 var(--mono);color:var(--ink-2);white-space:pre-wrap}.term b{color:var(--holo);font-weight:400}
+.addr{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:999px;font:12.5px var(--mono);color:var(--ink-2)}
+.page{margin-top:12px;height:320px;border:1px solid var(--line);border-radius:var(--r);background:#f6f1e8;color:#3b2a1a;padding:28px;font:15px Georgia,serif}
+.page h3{font:700 26px Georgia,serif;margin-bottom:6px}
+
+/* ---------- settings dialog ---------- */
+dialog{width:min(760px,92vw);height:min(520px,84vh);padding:0;border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--solid);color:var(--ink);box-shadow:0 30px 90px -20px rgba(0,0,0,.7),0 0 0 1px color-mix(in srgb,var(--holo) 20%,transparent)}
+dialog[open]{display:grid;grid-template-columns:200px 1fr;animation:open .3s var(--ease)}
+dialog::backdrop{background:rgba(3,5,12,.62);animation:fade .3s both}
+@keyframes open{from{opacity:0;transform:translateY(10px) scale(.985)}}
+@keyframes fade{from{opacity:0}}
+dialog nav{display:flex;flex-direction:column;gap:2px;padding:16px 10px;border-right:1px solid var(--line)}
+dialog nav h2{font:400 19px var(--font-d);padding:4px 10px 12px}
+dialog section{padding:22px 26px;overflow:auto}
+dialog section h3{font:400 22px var(--font-d);margin-bottom:4px}
+dialog section>p{margin:0 0 18px;color:var(--ink-2);font-size:13.5px}
+.set{display:flex;align-items:center;gap:16px;padding:14px 0;border-top:1px solid var(--line)}
+.set div{flex:1}.set b{display:block;font-weight:500}.set small{color:var(--ink-2);font-size:13px}
+.seg{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
+.seg button{height:28px;padding:0 12px;border:0;border-radius:999px;background:none;color:var(--ink-2);font-size:13px}
+.seg button[aria-pressed="true"]{background:var(--surface-2);color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 55%,transparent)}
+.switch{position:relative;width:42px;height:24px;border:1px solid var(--line-2);border-radius:999px;background:var(--surface);transition:background var(--mid),border-color var(--mid)}
+.switch::before{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--ink-2);transition:transform var(--mid) var(--ease),background var(--mid)}
+.switch[aria-checked="true"]{background:color-mix(in srgb,var(--holo) 30%,transparent);border-color:var(--holo)}
+.switch[aria-checked="true"]::before{transform:translateX(18px);background:var(--ink)}
+.close{position:absolute;top:10px;right:10px}
+
+
+/* ---------- the two floating bars (each is its own small borderless window over Windows) ---------- */
+#desk{display:none;position:fixed;inset:0;z-index:80;background:linear-gradient(160deg,#27425e,#3b3a66 45%,#6b4a63 78%,#a8705c);overflow:hidden}
+body[data-widget] #desk{display:block}
+body[data-widget] #nv-stage{z-index:85;transition:none}
+body[data-widget] #room{display:none}
+#desk .fakewin{position:absolute;left:9%;top:11%;width:56%;height:64%;border-radius:10px;background:#f4f4f6;box-shadow:0 30px 80px rgba(0,0,0,.35);overflow:hidden}
+#desk .fakewin::before{content:"Quarterly notes.docx";display:block;height:34px;padding:8px 14px;background:#e6e6ea;color:#444;font:12.5px var(--font)}
+#desk .fakewin i{display:block;height:9px;margin:16px 28px 0;border-radius:4px;background:#d9d9df}
+#desk .fakewin i:nth-child(3n){width:52%}
+#desk .taskbar{position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(20,22,32,.82);display:flex;justify-content:center;align-items:center;gap:10px}
+#desk .taskbar i{width:26px;height:26px;border-radius:7px;background:rgba(255,255,255,.16)}
+#desk .note{position:absolute;left:18px;top:14px;font:12.5px var(--font);color:rgba(255,255,255,.8)}
+.bar{position:absolute;border:1px solid transparent;border-radius:var(--r-lg);color:var(--ink);
+  background:linear-gradient(var(--solid),var(--solid)) padding-box,radial-gradient(70% 220% at 6% 50%,color-mix(in srgb,var(--holo) 90%,transparent),var(--line-2) 62%) border-box;
+  box-shadow:0 26px 70px -18px rgba(0,0,0,.65),0 8px 20px -10px rgba(0,0,0,.5);transition:box-shadow var(--holo-t)}
+#chatbar{display:none;left:50%;top:22vh;width:min(640px,92vw);margin-left:calc(min(640px,92vw)/-2);transform-origin:50% 0}
+#talkbar{display:none;right:24px;bottom:72px;width:384px;height:128px;transform-origin:100% 100%}
+body[data-widget="chat"] #chatbar,body[data-widget="talk"] #talkbar{display:block;animation:pop .22s var(--ease) both}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.96)}}
+#chatbar .line{display:flex;align-items:center;gap:10px;height:60px;padding:0 12px 0 64px}
+#chatbar input{flex:1;height:40px;border:0;outline:0;background:none;font-size:16px;caret-color:var(--holo)}
+#chatbar input::placeholder{color:var(--ink-3)}
+#chatbar .reply{display:none;padding:14px 20px 14px 64px;border-top:1px solid var(--line);max-height:300px;overflow:auto}
+#chatbar.has .reply{display:block;animation:rise .3s var(--ease) both}
+#chatbar .reply p{margin:0 0 12px;max-width:60ch}
+#chatbar .foot{display:flex;gap:8px;align-items:center}
+#chatbar .foot .hint{margin-left:auto}
+.small{min-height:30px;padding:4px 12px;font-size:12.5px}
+#talkbar .slot{position:absolute;left:8px;top:8px;width:112px;height:112px}
+#talkbar .txt{position:absolute;left:128px;right:14px;top:14px;bottom:12px;display:flex;flex-direction:column;justify-content:center;gap:4px}
+#talkbar .st{font:400 17px var(--font-d);letter-spacing:.02em;color:var(--holo);transition:color var(--holo-t)}
+#talkbar .cap{font-size:13.5px;line-height:1.4;color:var(--ink);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#talkbar .meter{height:2px;border-radius:2px;background:var(--line)}
+#talkbar .meter i{display:block;height:100%;background:var(--holo);transform-origin:0 50%;transform:scaleX(var(--level,.04))}
+#talkbar .tools{position:absolute;right:6px;top:6px;display:flex;gap:2px;opacity:0;transition:opacity var(--fast)}
+#talkbar:hover .tools,#talkbar:focus-within .tools{opacity:1}
+#talkbar .tools .nv-icon{width:28px;height:28px}#talkbar .tools svg.i{width:15px;height:15px}
+
+/* ---------- mockup controls (not part of the app) ---------- */
+body.panel #mock{right:calc(var(--panel-w) + 12px)}
+#mock{position:fixed;right:12px;top:60px;transition:right .42s var(--ease);z-index:90;display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px dashed var(--line-2);border-radius:var(--r);background:var(--solid);font-size:12px;max-width:372px}
+#mock b{font-weight:500;color:var(--ink-3)}
+#mock div{display:flex;flex-wrap:wrap;gap:5px}
+#mock button{height:26px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--ink-2);font-size:12px}
+#mock button:hover{color:var(--ink);border-color:var(--line-2)}
+#mock button[aria-pressed="true"]{color:var(--on-ink);background:var(--ink);border-color:transparent}
+body.noui #mock{display:none}
+
+/* ---------- the opening: the room comes on ---------- */
+body.intro #top{animation:down .5s var(--ease) .7s both}
+body.intro .composer-wrap,body.intro #talk{animation:rise .6s var(--ease) .95s both}
+body.intro #home h1{animation:materialise .7s var(--ease) 1.15s both}
+body.intro #home p{animation:materialise .7s var(--ease) 1.3s both}
+@keyframes down{from{opacity:0;transform:translateY(-6px)}}
+
+/* ---------- calm fallback ---------- */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+:root.rm *,:root.rm *::before,:root.rm *::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+@media (max-width:820px){.modes button span{display:none}.modes button{min-width:44px}#talk .me{font-size:17px}#home h1{font-size:26px}}
+</style>
+</head>
+<body data-mode="chat" data-holo="idle" class="empty">
+<div id="room"></div>
+<div id="nv-stage" aria-hidden="true"><canvas></canvas></div>
+
+<header id="top">
+  <button class="nv-icon" id="side-toggle" aria-label="Show or hide your chats" aria-pressed="false" style="position:absolute;left:12px"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
+  <div class="modes" role="radiogroup" aria-label="How to work with JARVIS">
+    <button role="radio" aria-checked="false" data-mode="talk"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span>Talk</span></button>
+    <button role="radio" aria-checked="true" data-mode="chat"><svg class="i" viewBox="0 0 24 24"><path d="M4.5 6.5a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H11l-4.5 4v-4a3 3 0 0 1-2-2.8z"/></svg><span>Chat</span></button>
+    <button role="radio" aria-checked="false" data-mode="code"><svg class="i" viewBox="0 0 24 24"><path d="m8.5 8-4.5 4 4.5 4M15.5 8l4.5 4-4.5 4M13.5 5.5l-3 13"/></svg><span>Code</span></button>
+  </div>
+  <span class="gap"></span>
+  <button class="nv-icon" data-panel="files" aria-label="Files" title="Files"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></button>
+  <button class="nv-icon" data-panel="terminal" aria-label="Terminal" title="Terminal"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 9.5 3 2.5-3 2.5M13 15h3.5"/></svg></button>
+  <button class="nv-icon" data-panel="browser" aria-label="Browser" title="Browser"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5s1.2-6.1 3.8-8.5z"/></svg></button>
+  <button class="nv-icon" id="open-settings" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button>
+</header>
+
+<aside id="side" aria-label="Your chats">
+  <button class="row"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+  <h2>Recent</h2>
+  <button class="row" aria-current="true">Bakery website</button>
+  <button class="row">Timer and stretch reminder</button>
+  <button class="row">What is on my screen</button>
+  <button class="row">Lo-fi music on YouTube</button>
+</aside>
+
+<main id="main">
+  <section id="talk" aria-label="Talk with JARVIS">
+    <div class="state" id="t-state" aria-live="polite">Tap Talk, or press Space, and speak</div>
+    <div class="meter" aria-hidden="true"><i></i></div>
+    <div class="you" id="t-you"></div>
+    <div class="me" id="t-me"></div>
+    <div class="keys">
+      <button class="key main" id="k-talk"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>Talk <kbd style="border-color:currentColor;color:inherit;opacity:.7">Space</kbd></button>
+      <button class="key" id="k-mute"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M4 4l16 16"/></svg>Mute</button>
+      <button class="key" id="k-stop"><svg class="i" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>Stop <kbd>Esc</kbd></button>
+      <button class="key" id="k-type"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2.5"/><path d="M7 10.5h.01M11 10.5h.01M15 10.5h.01M8 14h8"/></svg>Type instead</button>
+    </div>
+  </section>
+
+  <section id="home">
+    <h1 id="greet">Good evening.</h1>
+    <p id="greet-sub">Type here, or switch to Talk and say it out loud.</p>
+  </section>
+
+  <div id="thread" tabindex="0" aria-label="Conversation"><div class="in" id="msgs">
+    <div class="msg you">Set a timer for ten minutes and remind me to stretch in an hour.</div>
+    <div class="msg me"><div class="who"><i></i>JARVIS</div>
+      <p>Done. The timer is running, and I will remind you to stretch in an hour.</p>
+      <ul class="steps"><li><svg class="i" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Timer set for 10 minutes</li><li><svg class="i" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Reminder set: Stretch</li></ul>
+    </div>
+    <div class="msg you">Make a website for my bakery.</div>
+    <div class="msg me"><div class="who"><i></i>JARVIS</div>
+      <p>I am building it now: a home page with your opening hours first, then a menu page. You can watch the files appear in Files.</p>
+      <ul class="steps"><li><svg class="i" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Created the project bakery-site</li><li><svg class="i" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Wrote index.html</li><li class="now"><span class="dot"></span>Writing menu.html</li><li class="todo"><span class="dot"></span>Check it in the browser</li></ul>
+<pre>&lt;<b>header</b>&gt;
+  &lt;<b>h1</b>&gt;Fresh every morning&lt;/<b>h1</b>&gt;
+  &lt;<b>p</b>&gt;Open Tuesday to Sunday, 7 to 3&lt;/<b>p</b>&gt;
+&lt;/<b>header</b>&gt;</pre>
+    </div>
+  </div></div>
+
+  <div class="composer-wrap">
+    <form class="composer" id="composer">
+      <label class="sr" for="message">Message JARVIS</label>
+      <textarea id="message" rows="1" placeholder="Ask anything, or describe what to build"></textarea>
+      <button class="nv-icon" type="button" id="to-talk" aria-label="Talk instead of typing" title="Talk (Ctrl+Space)"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+      <button class="send" aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </form>
+    <div class="suggest" id="suggest">
+      <button class="chip">Set a timer for ten minutes</button><button class="chip">What is on my screen?</button><button class="chip">Make a website for my bakery</button>
+    </div>
+  </div>
+</main>
+
+<aside id="panel" aria-label="Side panel">
+  <header role="tablist">
+    <button class="tab" role="tab" data-tab="files" aria-selected="true">Files</button>
+    <button class="tab" role="tab" data-tab="terminal" aria-selected="false">Terminal</button>
+    <button class="tab" role="tab" data-tab="browser" aria-selected="false">Browser</button>
+    <span style="flex:1"></span>
+    <button class="nv-icon" id="panel-close" aria-label="Close the side panel"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </header>
+  <div class="pane on" data-pane="files">
+    <div class="crumb">Projects / bakery-site</div>
+    <button class="file"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>images<span>3 files</span></button>
+    <button class="file"><svg class="i" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.500A1.5 1.5 0 0 1 5.500 19V5A1.500 1.500 0 0 1 7 3.500zM14 3.500v4h4"/></svg>index.html<span>2.1 KB</span></button>
+    <button class="file new"><svg class="i" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.500A1.5 1.5 0 0 1 5.500 19V5A1.500 1.500 0 0 1 7 3.500zM14 3.500v4h4"/></svg>menu.html<span>being written</span></button>
+    <button class="file"><svg class="i" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.500A1.5 1.5 0 0 1 5.500 19V5A1.500 1.500 0 0 1 7 3.500zM14 3.500v4h4"/></svg>styles.css<span>1.4 KB</span></button>
+  </div>
+  <div class="pane" data-pane="terminal"><div class="term"><b>PS</b> Projects\bakery-site&gt; python -m http.server 8080
+Serving HTTP on 127.0.0.1 port 8080
+127.0.0.1 "GET /index.html" 200
+127.0.0.1 "GET /styles.css" 200
+<b>PS</b> Projects\bakery-site&gt; </div></div>
+  <div class="pane" data-pane="browser"><div class="addr"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/></svg>127.0.0.1:8080/index.html</div><div class="page"><h3>Fresh every morning</h3>Open Tuesday to Sunday, 7 to 3</div></div>
+</aside>
+
+<dialog id="settings" aria-labelledby="set-title">
+  <nav><h2 id="set-title">Settings</h2>
+    <button class="row">General</button><button class="row">Voice</button><button class="row" aria-current="true" autofocus>Appearance</button><button class="row">Connections</button><button class="row">Privacy</button></nav>
+  <section>
+    <h3>Appearance</h3><p>How JARVIS looks and how much it moves.</p>
+    <div class="set"><div><b>Theme</b><small>Night shows the hologram at its best.</small></div>
+      <div class="seg" id="theme-seg"><button aria-pressed="true" data-theme="dark">Night</button><button aria-pressed="false" data-theme="light">Daylight</button><button aria-pressed="false" data-theme="system">System</button></div></div>
+    <div class="set"><div><b>Hologram motion</b><small>Calm keeps the figure but drops flicker and drift. Still shows one fixed picture.</small></div>
+      <div class="seg" id="motion-seg"><button aria-pressed="true" data-motion="full">Full</button><button aria-pressed="false" data-motion="calm">Calm</button><button aria-pressed="false" data-motion="still">Still</button></div></div>
+    <div class="set"><div><b>Light mode for modest PCs</b><small>Draws fewer points, less often.</small></div><button class="switch" role="switch" aria-checked="false" id="lite-switch" aria-label="Light mode for modest PCs"></button></div>
+    <button class="nv-icon close" id="settings-close" aria-label="Close settings"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </section>
+</dialog>
+
+<div id="desk">
+  <div class="note">Mockup: this stands for the Windows desktop with another program in front. Each bar is its own small JARVIS window.</div>
+  <div class="fakewin"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="taskbar"><i></i><i></i><i></i><i></i><i></i></div>
+  <form class="bar" id="chatbar" role="dialog" aria-label="Chat bar">
+    <div class="line">
+      <label class="sr" for="bar-input">Message JARVIS</label>
+      <input id="bar-input" placeholder="Ask JARVIS" autocomplete="off">
+      <span class="hint"><kbd>Enter</kbd> send <kbd>Esc</kbd> close</span>
+      <button class="nv-icon" type="button" data-expand aria-label="Open in the JARVIS window" title="Open in JARVIS (Ctrl+Enter)"><svg class="i" viewBox="0 0 24 24"><path d="M14 4.500h5.500V10M19.500 4.500 12 12M10 6H6.500A2 2 0 0 0 4.500 8v9.500a2 2 0 0 0 2 2H16a2 2 0 0 0 2-2V14"/></svg></button>
+    </div>
+    <div class="reply"><p id="bar-reply"></p>
+      <div class="foot"><button class="key small" type="button">Copy</button><button class="key small" type="button" data-expand>Open in JARVIS</button><span class="hint"><kbd>Ctrl</kbd> <kbd>Enter</kbd></span></div></div>
+  </form>
+  <div class="bar" id="talkbar" role="status" aria-label="Talk bar">
+    <div class="slot"></div>
+    <div class="txt"><div class="st" id="tb-state">Listening</div><div class="cap" id="tb-cap"></div><div class="meter" aria-hidden="true"><i></i></div></div>
+    <div class="tools">
+      <button class="nv-icon" aria-label="Mute the microphone" title="Mute"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3M4 4l16 16"/></svg></button>
+      <button class="nv-icon" data-expand aria-label="Open in the JARVIS window" title="Open in JARVIS"><svg class="i" viewBox="0 0 24 24"><path d="M14 4.500h5.500V10M19.500 4.500 12 12M10 6H6.500A2 2 0 0 0 4.500 8v9.500a2 2 0 0 0 2 2H16a2 2 0 0 0 2-2V14"/></svg></button>
+      <button class="nv-icon" data-close aria-label="Close the Talk bar" title="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+  </div>
+</div>
+
+<div id="mock" role="group" aria-label="Mockup controls">
+  <b>Mockup controls (not part of the app)</b>
+  <div id="mock-state"><button data-s="idle">Idle</button><button data-s="listening">Listening</button><button data-s="thinking">Thinking</button><button data-s="speaking">Speaking</button><button data-s="offline">Offline</button></div>
+  <div><button id="m-conv">Conversation</button><button id="m-panel">Side panel</button><button id="m-settings">Settings</button><button id="m-light">Daylight</button><button id="m-rm">Reduced motion</button><button id="m-replay">Replay opening</button></div>
+  <div><button id="m-chatbar">Chat bar (Ctrl+Alt+C)</button><button id="m-talkbar">Talk bar (Ctrl+Alt+Space)</button></div>
+</div>
+
+<script src="holo-presence.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id), body = document.body, root = document.documentElement;
+  const q = new URLSearchParams(location.search), shot = q.has('t');
+  const H = window.NovaCore = window.HoloPresence;          // the same name the app calls today
+  const stage = $('nv-stage');
+  if (!H.mount(stage.firstElementChild)) stage.classList.add('nv-nogl');
+  let mode = 'chat', state = 'idle', level = 0, speakTimer = 0, motion = 'full';
+
+  /* ---- where the figure stands: centre stage in Talk, above the box in a new chat, beside the box in a conversation ---- */
+  function place() {
+    const W = innerWidth, H0 = innerHeight, left = body.classList.contains('side') ? 272 : 0;
+    const right = body.classList.contains('panel') ? Math.min(W * 0.46, 760) : 0, mainW = W - left - right, cx = left + mainW / 2;
+    const base = Math.round(Math.max(220, Math.min(H0 * 0.56, mainW * 0.6, 600)));
+    root.style.setProperty('--stage', base + 'px');
+    let x = cx, y, size, badge = false, docked = false;
+    if (body.dataset.widget) {
+      const slot = body.dataset.widget === 'chat' ? $('chatbar').getBoundingClientRect() : document.querySelector('#talkbar .slot').getBoundingClientRect();
+      docked = true; badge = body.dataset.widget === 'chat'; size = badge ? 44 : 112;
+      x = badge ? slot.left + 34 : slot.left + 56; y = badge ? slot.top + 30 : slot.top + 56;
+    } else if (mode === 'talk') { const top = $('t-state').getBoundingClientRect().top; size = Math.max(140, Math.min(base * 1.08, top - 52 - 6)); y = top - 10 - size / 2; }
+    else if (body.classList.contains('empty')) { const top = $('greet').getBoundingClientRect().top; size = Math.max(140, Math.min(base * 0.86, top - 52 - 40)); y = top - 40 - size / 2; }
+    else {
+      const free = (mainW - Math.min(760, mainW - 48)) / 2; docked = true;
+      if (free >= 200) { size = Math.min(236, free - 24); x = left + free - size / 2 - 6; y = H0 - 22 - size / 2; }
+      else { badge = true; size = 40; x = left + 66; y = 26; }
+    }
+    root.style.setProperty('--sx', x + 'px'); root.style.setProperty('--sy', y + 'px'); root.style.setProperty('--ss', (size / base).toFixed(4));
+    root.style.setProperty('--fx', (x / W * 100) + '%'); root.style.setProperty('--fy', Math.min(98, (y + size * 0.46) / H0 * 100) + '%');
+    document.querySelector('.modes').style.marginLeft = (badge ? 92 : 44) + 'px';
+    $('composer').classList.toggle('near', docked && !badge);
+    H.set({ docked, badge });
+  }
+  addEventListener('resize', place);
+
+  /* ---- states ---- */
+  const LABEL = { idle: 'Tap Talk, or press Space, and speak', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking', offline: 'No connection. Trying again' };
+  const YOU = 'Make a website for my bakery.';
+  const ME = 'I am building it now. The home page comes first, with your opening hours, then the menu.';
+  function setState(next) {
+    state = next; body.dataset.holo = next; H.set({ state: next });
+    $('t-state').textContent = LABEL[next];
+    $('t-you').textContent = next === 'idle' || next === 'offline' ? '' : next === 'listening' ? 'Make a website for…' : YOU;
+    clearInterval(speakTimer); const me = $('t-me'); me.textContent = '';
+    if (next === 'speaking') {
+      const words = ME.split(' '); let i = 0;
+      const add = () => { if (i >= words.length) return clearInterval(speakTimer); const s = document.createElement('span'); s.className = 'w'; s.textContent = words[i++] + ' '; me.append(s); };
+      if (shot || root.classList.contains('rm')) me.textContent = ME; else { add(); speakTimer = setInterval(add, 190); }
+    }
+    $('tb-state').textContent = next === 'idle' ? 'Ready' : LABEL[next]; $('tb-cap').textContent = next === 'listening' ? 'Make a website for…' : next === 'thinking' ? YOU : next === 'speaking' ? ME : next === 'idle' ? 'Say something, or press Ctrl+Alt+Space again to close.' : '';
+    $('k-talk').style.display = next === 'idle' || next === 'offline' ? '' : 'none';
+    $('k-mute').classList.toggle('live', next === 'listening');
+    document.querySelectorAll('#mock-state button').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === next));
+  }
+  /* A stand-in for the real audio level: syllables while speaking, a quieter murmur while listening. */
+  function tick(now) {
+    const t = now / 1000; let target = 0;
+    if (state === 'speaking') target = Math.max(0, Math.sin(t * 9.1) * 0.5 + 0.5) * (0.45 + 0.55 * Math.abs(Math.sin(t * 2.3 + 1))) * (Math.sin(t * 0.9) > -0.75 ? 1 : 0.05);
+    else if (state === 'listening') target = 0.12 + 0.3 * Math.abs(Math.sin(t * 5.3) * Math.sin(t * 1.7));
+    if (shot) target = +q.get('voice') || 0;
+    level += (target - level) * 0.35; H.voice(level);
+    $('talk').style.setProperty('--level', Math.max(0.04, level).toFixed(3)); $('talkbar').style.setProperty('--level', Math.max(0.04, level).toFixed(3));
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  /* ---- Talk, Chat, Code ---- */
+  function setMode(next) {
+    mode = next; body.dataset.mode = next;
+    document.querySelectorAll('.modes button').forEach((b, i) => { const on = b.dataset.mode === next; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; if (on) b.parentNode.style.setProperty('--at', i); });
+    H.set({ code: next === 'code' }); H.pulse();
+    $('message').placeholder = next === 'code' ? 'Describe what to build or change' : 'Ask anything, or describe what to build';
+    $('greet-sub').textContent = next === 'code' ? 'Describe it. JARVIS writes the code and shows its work.' : 'Type here, or switch to Talk and say it out loud.';
+    if (next !== 'talk' && state !== 'offline' && !shot) setState('idle');
+    place();
+  }
+  document.querySelector('.modes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
+  document.querySelector('.modes').addEventListener('keydown', e => {
+    const all = ['talk', 'chat', 'code'], i = all.indexOf(mode);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { setMode(all[(i + (e.key === 'ArrowRight' ? 1 : 2)) % 3]); document.querySelector('.modes [aria-checked="true"]').focus(); }
+  });
+  let before = 'chat';
+  const toggleTalk = () => { if (mode === 'talk') setMode(before); else { before = mode; setMode('talk'); } };
+  $('to-talk').onclick = toggleTalk; $('k-type').onclick = () => { setMode(before); $('message').focus(); };
+  $('k-talk').onclick = () => { setState('listening'); setTimeout(() => state === 'listening' && setState('thinking'), 2600); setTimeout(() => state === 'thinking' && setState('speaking'), 4400); setTimeout(() => state === 'speaking' && setState('idle'), 9600); };
+  $('k-stop').onclick = () => setState('idle');
+  $('k-mute').onclick = () => setState('idle');
+  addEventListener('keydown', e => {
+    if (e.ctrlKey && e.code === 'Space') { e.preventDefault(); toggleTalk(); }
+    else if (mode === 'talk' && e.code === 'Space' && !e.target.closest('button,textarea,input')) { e.preventDefault(); $('k-talk').click(); }
+    else if (e.key === 'Escape' && mode === 'talk' && !$('settings').open) setState('idle');
+  });
+
+  /* ---- typing and sending ---- */
+  const box = $('message');
+  box.addEventListener('focus', () => H.set({ calm: 0.6 })); box.addEventListener('blur', () => H.set({ calm: motion === 'calm' ? 1 : 0 }));
+  box.addEventListener('input', () => { box.style.height = 'auto'; box.style.height = Math.min(160, box.scrollHeight) + 'px'; });
+  box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  $('composer').addEventListener('submit', e => { e.preventDefault(); send(); });
+  $('suggest').addEventListener('click', e => { const c = e.target.closest('.chip'); if (c) { box.value = c.textContent; send(); } });
+  function send() {
+    const text = box.value.trim(); if (!text) return;
+    box.value = ''; box.style.height = 'auto';
+    if (body.classList.contains('empty')) { $('msgs').textContent = ''; body.classList.remove('empty'); $('suggest').style.display = 'none'; place(); }
+    const you = document.createElement('div'); you.className = 'msg you'; you.textContent = text; you.style.animation = 'rise .4s var(--ease) both'; $('msgs').append(you);
+    H.pulse(); setState('thinking'); $('thread').scrollTop = 1e6;
+    setTimeout(() => {
+      const me = document.createElement('div'); me.className = 'msg me'; me.innerHTML = '<div class="who"><i></i>JARVIS</div><p></p>'; $('msgs').append(me);
+      const words = 'This is a mockup, so nothing was really done. In the app the answer appears here word by word, lit in the hologram’s colour as it arrives, while the figure beside the box speaks it.'.split(' ');
+      let i = 0; setState('speaking');
+      const t = setInterval(() => { if (i >= words.length) { clearInterval(t); setState('idle'); return; } const s = document.createElement('span'); s.className = 'w'; s.textContent = words[i++] + ' '; me.lastChild.append(s); $('thread').scrollTop = 1e6; }, 70);
+    }, 1500);
+  }
+
+  /* ---- sidebar, side panel, settings ---- */
+  $('side-toggle').onclick = e => { const on = body.classList.toggle('side'); e.currentTarget.setAttribute('aria-pressed', on); place(); };
+  function panel(name) {
+    const open = name && !(body.classList.contains('panel') && document.querySelector('.tab[aria-selected="true"]').dataset.tab === name);
+    body.classList.toggle('panel', !!open);
+    if (open) { document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === name)); document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.dataset.pane === name)); }
+    document.querySelectorAll('[data-panel]').forEach(b => b.setAttribute('aria-pressed', !!open && b.dataset.panel === name));
+    $('m-panel').setAttribute('aria-pressed', !!open); place();
+  }
+  document.querySelectorAll('[data-panel]').forEach(b => b.onclick = () => panel(b.dataset.panel));
+  document.querySelectorAll('.tab').forEach(t => t.onclick = () => { body.classList.remove('panel'); panel(t.dataset.tab); });
+  $('panel-close').onclick = () => panel(null);
+  const settings = $('settings');
+  $('open-settings').onclick = $('m-settings').onclick = () => settings.showModal();
+  $('settings-close').onclick = () => settings.close();
+  settings.addEventListener('click', e => { if (e.target === settings) settings.close(); });
+  function theme(next) {
+    const light = next === 'light' || (next === 'system' && !matchMedia('(prefers-color-scheme: dark)').matches);
+    if (light) root.dataset.theme = 'light'; else delete root.dataset.theme;
+    H.set({ light }); $('m-light').setAttribute('aria-pressed', light);
+    document.querySelectorAll('#theme-seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.theme === next));
+  }
+  $('theme-seg').onclick = e => e.target.dataset.theme && theme(e.target.dataset.theme);
+  $('m-light').onclick = () => theme(root.dataset.theme === 'light' ? 'dark' : 'light');
+  function setMotion(next) {
+    motion = next; H.set({ calm: next === 'calm' ? 1 : 0 }); H.still(next === 'still');
+    document.querySelectorAll('#motion-seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.motion === next));
+  }
+  $('motion-seg').onclick = e => e.target.dataset.motion && setMotion(e.target.dataset.motion);
+  $('lite-switch').onclick = e => { const on = e.currentTarget.getAttribute('aria-checked') !== 'true'; e.currentTarget.setAttribute('aria-checked', on); H.light(on); };
+  const reduce = on => { root.classList.toggle('rm', on); H.still(on || motion === 'still'); $('m-rm').setAttribute('aria-pressed', on); };
+  $('m-rm').onclick = () => reduce(!root.classList.contains('rm'));
+  $('m-conv').onclick = () => { const empty = !body.classList.toggle('empty'); $('suggest').style.display = empty ? 'none' : ''; $('m-conv').setAttribute('aria-pressed', empty); if (mode === 'talk') setMode('chat'); else place(); };
+  document.querySelectorAll('#mock-state button').forEach(b => b.onclick = () => setState(b.dataset.s));
+  const opening = () => { body.classList.remove('intro'); void body.offsetWidth; body.classList.add('intro'); H.reveal(); };
+  $('m-replay').onclick = opening;
+
+
+  /* ---- the floating bars ---- */
+  let barTimers = [];
+  function widget(name) {
+    barTimers.forEach(clearTimeout); barTimers = [];
+    if (name) body.dataset.widget = name; else delete body.dataset.widget;
+    $('m-chatbar').setAttribute('aria-pressed', name === 'chat'); $('m-talkbar').setAttribute('aria-pressed', name === 'talk');
+    $('chatbar').classList.remove('has'); $('bar-input').value = '';
+    place();
+    if (name === 'chat') { setState('idle'); $('bar-input').focus(); }
+    if (name === 'talk' && !shot) { setState('listening'); barTimers = [setTimeout(() => setState('thinking'), 2600), setTimeout(() => setState('speaking'), 4200), setTimeout(() => setState('idle'), 9400)]; }
+    if (!name && !shot) setState('idle');
+  }
+  const BAR_REPLY = 'Ten minutes, starting now. I will chime when it ends.';
+  function barReply(instant) {
+    $('chatbar').classList.add('has'); const out = $('bar-reply'); out.textContent = '';
+    if (instant) { out.textContent = BAR_REPLY; return; }
+    setState('thinking');
+    barTimers.push(setTimeout(() => { setState('speaking'); const words = BAR_REPLY.split(' '); let i = 0;
+      const t = setInterval(() => { if (i >= words.length) { clearInterval(t); setState('idle'); return; } const sp = document.createElement('span'); sp.className = 'w'; sp.textContent = words[i++] + ' '; out.append(sp); }, 80); }, 900));
+  }
+  $('chatbar').addEventListener('submit', e => { e.preventDefault(); if ($('bar-input').value.trim()) barReply(false); });
+  $('m-chatbar').onclick = () => widget(body.dataset.widget === 'chat' ? null : 'chat');
+  $('m-talkbar').onclick = () => widget(body.dataset.widget === 'talk' ? null : 'talk');
+  document.querySelectorAll('[data-expand]').forEach(b => b.onclick = () => { const was = body.dataset.widget; widget(null); body.classList.remove('empty'); $('suggest').style.display = 'none'; setMode(was === 'talk' ? 'talk' : 'chat'); });
+  document.querySelector('[data-close]').onclick = () => widget(null);
+  addEventListener('keydown', e => {
+    if (!body.dataset.widget) return;
+    if (e.key === 'Escape') widget(null);
+    else if (e.ctrlKey && e.key === 'Enter') document.querySelector('#chatbar [data-expand]').click();
+  });
+
+  /* ---- start; every view can be reached by its address, e.g. ?mode=talk&state=speaking&t=3.1&voice=.6&ui=0 ---- */
+  const hour = new Date().getHours(); $('greet').textContent = hour < 5 ? 'Good evening.' : hour < 12 ? 'Good morning.' : hour < 18 ? 'Good afternoon.' : 'Good evening.';
+  if (q.get('ui') === '0') body.classList.add('noui');
+  if (q.get('view') === 'conversation') { body.classList.remove('empty'); $('suggest').style.display = 'none'; $('m-conv').setAttribute('aria-pressed', true); }
+  if (q.get('theme') === 'light') theme('light');
+  if (shot) { root.classList.add('rm'); H.freeze(+q.get('t')); }
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) reduce(true);
+  setMode(q.get('mode') || 'chat'); setState(q.get('state') || 'idle');
+  if (q.get('panel')) panel(q.get('panel'));
+  if (q.get('settings')) settings.showModal();
+  if (q.get('widget')) { widget(q.get('widget')); setState(q.get('state') || (q.get('widget') === 'talk' ? 'speaking' : 'idle')); if (q.get('reply')) { $('bar-input').value = 'Set a timer for ten minutes'; barReply(true); } }
+  if (!shot && !root.classList.contains('rm')) opening();
+})();
+</script>
+</body>
+</html>

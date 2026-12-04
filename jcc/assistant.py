@@ -766,6 +766,7 @@ class Assistant:
         # The small "listening" window (jcc/mini.py), where there is one: which kind each open window is, and the thread
         # that puts the small one on screen while a conversation is going on and the app window is not the one in use.
         self.popup, self.kinds, self.popup_thread, self.popup_until = None, {}, None, 0.0
+        self.chatbar = None                        # the Chat bar (jcc/mini.py), set up by jcc/gui.py
         self._load_waiting()
         self.started, self.last_poll, self.warming = False, 0.0, False
         self.voice_phase, self.voice_at, self.pending_voice = "idle", 0.0, None   # what the window's voice chat is doing; something said that no window has taken yet
@@ -835,10 +836,11 @@ class Assistant:
                 self.voices.pop(gone, None)
 
     def window_open(self) -> bool:
-        """Is a JARVIS window open? A window asks for news at least every twenty seconds, and says so when it closes."""
+        """Is a JARVIS window open? A window asks for news at least every twenty seconds, and says so when it closes.
+        (The Chat bar asks for news too, but it is only a line to type in: it never takes a spoken request.)"""
         now = time.time()
         with self.lock:
-            return any(now - at < 45 for at in self.windows.values())
+            return any(now - at < 45 and self.kinds.get(key, "main") != "bar" for key, at in self.windows.items())
 
     def app_window_open(self) -> bool:
         """Is JARVIS's app window open (not just the small listening window, which is kept ready out of sight)? The same
@@ -846,12 +848,12 @@ class Assistant:
         listens only while this is so, where it cannot ask the PC itself: jcc/wake.py.)"""
         now = time.time()
         with self.lock:
-            return any(now - at < 45 and self.kinds.get(key, "main") != "mini" for key, at in self.windows.items())
+            return any(now - at < 45 and self.kinds.get(key, "main") == "main" for key, at in self.windows.items())
 
     def poll(self, since: int, wait: float = 0.0, window: str = "", kind: str = "") -> dict:
         self._seen(window)
         if window:
-            self.kinds[str(window)[:40]] = "mini" if kind == "mini" else "main"
+            self.kinds[str(window)[:40]] = kind if kind in ("mini", "bar") else "main"
         if self.started and not self.spare and not self.warming:
             self._prewarm_soon(0.2)
         deadline = time.monotonic() + max(0.0, min(wait, 25.0))
@@ -892,7 +894,7 @@ class Assistant:
             else:
                 self.voices[key] = (phase, time.time())
                 if kind:
-                    self.kinds[key] = "mini" if kind == "mini" else "main"
+                    self.kinds[key] = kind if kind in ("mini", "bar") else "main"
         if not gone and (wake or phase != "idle"):
             self.sound.want()                      # someone may speak to it: keep track of what the PC itself is playing
         if gone or phase != before:
@@ -2132,6 +2134,8 @@ class Assistant:
         self.reminders.close()
         if self.popup:
             self.popup.close()
+        if getattr(self, "chatbar", None):
+            self.chatbar.close()
         with self.lock:
             sessions, self.sessions, self.session_chat = [*self.sessions.values(), *self.alt.values()], {}, {}
             self.alt = {}
