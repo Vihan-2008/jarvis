@@ -113,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("action", choices=["set", "status"])
     k.add_argument("name", nargs="?")
     sub.add_parser("test-providers")
-    sub.add_parser("voice-check", help="check the ElevenLabs voice with the saved key (says one short phrase, uses a few credits)")
+    sub.add_parser("voice-check", help="check listening and speaking with the saved speech keys (uses a few credits)")
     sub.add_parser("usage")
     g = sub.add_parser("gui", help="open the JARVIS control screen (also runs the Inbox watcher)")
     g.add_argument("--port", type=int, default=8765)
@@ -150,9 +150,15 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as problem:
             print("Voice check failed: " + redact(str(problem)))
             return 1
-        print(f"Voice check passed. Voice: {result['voice']}. First audio after {result['first_audio_seconds']}s, "
-              f"{result['audio_seconds']}s of speech received.")
-        return 0
+        heard, spoke = result.get("listening"), result.get("speaking")
+        if heard:
+            print(f"Listening: {'ok' if heard['ok'] else 'failed'}. " + (f"Heard \"{heard['heard']}\" in {heard['seconds']}s ({heard['engine']})."
+                                                                       if "heard" in heard else redact(heard.get("problem", ""))))
+        if spoke:
+            print(f"Speaking: {'ok' if spoke['ok'] else 'failed'}. " + (f"Voice: {spoke['voice']}. First audio after {spoke['first_audio_seconds']}s."
+                                                                      if "voice" in spoke else redact(spoke.get("problem", ""))))
+        print("Voice check passed." if result["ok"] else "Voice check failed.")
+        return 0 if result["ok"] else 1
     if args.cmd == "keys":
         return cmd_keys(args.action, args.name)
     if args.cmd == "test-providers":

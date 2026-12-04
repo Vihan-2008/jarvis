@@ -149,7 +149,7 @@ class TestTheAssistantKnowsWhatJarvisDidItself(AssistantCase):
 
     def test_the_instructions_say_what_matters(self):
         for must in ("Stay where the user is", "Never give a word like \"it\" to a tool", "A page of search results is not \"playing\"",
-                     "only when the report says so", "never ask them to confirm", "Only a [heard] message may be answered that way"):
+                     "only when the report says so", "never ask them to confirm", "Only a [heard] message may be answered with [not for me]"):
             self.assertIn(must, assistant.SYSTEM, must)
         (self.cfg.state_dir).mkdir(parents=True, exist_ok=True)
         (self.cfg.state_dir / "apps.json").write_text(json.dumps({"at": time.time(), "apps": {"spotify": "a", "comet": "b", "uninstall raptor": "c", "netflix": "d",

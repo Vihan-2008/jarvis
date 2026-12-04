@@ -36,7 +36,7 @@ QUIET = 300                       # Codex silent this long (no tool of JARVIS's 
 TOOL_QUIET = 900                  # ...and this long while one of JARVIS's tools is at work (it may be asking the owner)
 LONGEST = 3600                    # one request, at most: a request of many steps is not cut off half-way
 LOOK = 2.0                        # how often the watch looks
-REMEMBERED = 6                    # exchanges of this talk handed back with each request
+REMEMBERED = 12                   # exchanges of this talk handed back with each request (a spoken talk is many short ones)
 # Codex's own abilities that a talker does not need. (A name an older or newer Codex does not know is only ignored.)
 OFF = ("shell_tool", "unified_exec", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "plugins", "memories",
        "image_generation", "multi_agent", "multi_agent_v2", "hooks", "goals", "skill_search", "tool_suggest", "remote_plugin")
@@ -52,8 +52,10 @@ def _toml(value) -> str:
     return json.dumps(value)
 
 
-def command(exe: str, instructions: Path, work: Path, model: str = DEFAULT, python: str | None = None) -> list[str]:
-    """The `codex exec` command for one request (the request itself goes in on stdin)."""
+def command(exe: str, instructions: Path, work: Path, model: str = DEFAULT, python: str | None = None, effort: str = "") -> list[str]:
+    """The `codex exec` command for one request (the request itself goes in on stdin).
+
+    effort: how hard the model thinks first ("low" for something said out loud, where a second of silence is felt)."""
     python = python or _python()
     argv = [exe, "exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only", "-C", str(work)]
     for feature in OFF:
@@ -70,6 +72,8 @@ def command(exe: str, instructions: Path, work: Path, model: str = DEFAULT, pyth
              # (a tool can take as long as the service lets it, 200 s for online accounts: Codex's own limit is shorter)
              "-c", "mcp_servers.jarvis.tool_timeout_sec=210",
              "-c", 'mcp_servers.jarvis.default_tools_approval_mode="approve"']
+    if effort:
+        argv += ["-c", "model_reasoning_effort=" + _toml(effort)]
     if model and model != DEFAULT:
         argv += ["-m", model]
     return argv + ["-"]
@@ -106,7 +110,7 @@ class CodexSession:
         # (No keys of the owner's pass to Codex: it answers with the ChatGPT sign-in only, never an API key it finds lying about.)
         self.env = {**scrub_env(dict(os.environ)), "PYTHONPATH": str(ROOT), "JCC_VOICE_PORT": str(port), "JCC_VOICE_KEY": key, "JCC_VOICE_SESSION": ident,
                     "JCC_VOICE_STATE": str(cfg.state_dir), "JCC_VOICE_PC": "1" if pc_control else "0", "PYTHONIOENCODING": "utf-8"}
-        self.talk: list[tuple[str, str]] = []
+        self.talk: list[tuple] = []     # (asked, answered, the tools used for it)
         self.proc = None
         self.closed, self.lock = False, threading.Lock()
         self.turns, self.used, self.signature, self.key = 0, time.time(), None, KEY + ":" + self.model
@@ -119,14 +123,17 @@ class CodexSession:
         if not self.talk:
             return prompt
         lines = []
-        for asked, answered in self.talk[-REMEMBERED:]:
+        for asked, answered, *did in self.talk[-REMEMBERED:]:
             lines.append("User: " + " ".join(asked.split())[:600])
+            if did and did[0]:
+                lines.append("(Tools you used: " + did[0][:400] + ")")
             lines.append("You: " + " ".join(answered.split())[:600])
         return "Earlier in this conversation (for context; already answered):\n" + "\n".join(lines) + "\n\nNow:\n" + prompt
 
     def events(self, prompt: str) -> Iterator[dict]:
         self.turns, self.used = self.turns + 1, time.time()
-        argv = command(self.exe, self.instructions, self.work, self.model)
+        out_loud = bool(re.search(r"^\[(?:spoken|heard)\] ", prompt, re.M))     # (context may come before the request itself)
+        argv = command(self.exe, self.instructions, self.work, self.model, effort="low" if out_loud else "")
         try:
             with self.lock:
                 if self.closed:
@@ -152,7 +159,7 @@ class CodexSession:
                     return
 
         threading.Thread(target=watch, daemon=True, name="codex-watch").start()
-        said, problem, usage, done, index = "", "", {}, False, 0
+        said, problem, usage, done, index, used = "", "", {}, False, 0, []
         try:
             proc.stdin.write(self._asked(prompt))
             proc.stdin.close()
@@ -171,6 +178,7 @@ class CodexSession:
                 if kind == "item.started" and what == "mcp_tool_call":
                     index += 1
                     args = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+                    used.append(str(item.get("tool") or "") + "(" + json.dumps(args)[:120] + ")")
                     yield _event({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "name": "mcp__jarvis__" + str(item.get("tool") or "")}})
                     yield _event({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": json.dumps(args)}})
                     yield _event({"type": "content_block_stop", "index": index})
@@ -209,7 +217,8 @@ class CodexSession:
             problem = ("ChatGPT (through Codex) worked on this for an hour without finishing, so it was stopped." if stalled[0] else
                        "ChatGPT (through Codex) stopped responding, so it was stopped.") + " Ask again to carry on."
         if done and (said or not problem):                 # (a passing complaint along the way does not undo an answer)
-            self.talk.append((prompt[-1200:], said))
+            # (what it did goes with what it said, so "open it" and "the second one" next time know what was meant)
+            self.talk.append((prompt[-1200:], said, "; ".join(used[-4:])))
             del self.talk[:-REMEMBERED]
             yield {"type": "result", "is_error": False, "result": said, "usage": usage}
             return

@@ -6,6 +6,10 @@
 const N = window.Nova; if (!N || !N.localReply || document.body.classList.contains('nv-mini')) return;
 const { notify } = N;
 const say = text => (typeof toast === 'function' ? toast(text) : notify(text));
+// The token command for the trading app on this computer (python start.py puts it in the app's own .venv). Only the form
+// for the OS JARVIS runs on is shown, since "this computer" is that one.
+const LOCAL_TOKEN_CMD = /Win/i.test((typeof navigator !== 'undefined' && (navigator.platform || navigator.userAgent)) || '')
+  ? '.venv\\Scripts\\trading-ai jarvis-token new' : '.venv/bin/trading-ai jarvis-token new';
 const SIGN = { USD: '$', INR: '₹', EUR: '€', GBP: '£' };
 
 function money(value, currency, signed) {
@@ -83,10 +87,12 @@ function draw(node, data) {
     : '<p class="small">See how your paper-trading app is doing, here and by voice (“how is my trading doing?”). JARVIS only looks: it cannot buy, sell or change anything there.</p>' +
       goalHtml(data) + '<div class="actions"><button class="plain" type="button" data-goal>Set goal</button></div>' +
       '<h4>Connect</h4><ol class="nv-tr-connect small">' +
-      '<li>On the trading server, run this. It prints a token.<code class="nv-tr-cmd">cd /opt/trading-ai &amp;&amp; sudo docker compose exec app trading-ai jarvis-token new</code></li>' +
-      '<li>Paste the token and your dashboard address below.</li></ol><form class="nv-trading-add">' +
-      '<label class="nv-field"><span>Dashboard address<small>The address you open the dashboard at, starting with https://.</small></span><input name="address" placeholder="https://trading.example.com" autocomplete="off" spellcheck="false"></label>' +
-      '<label class="nv-field"><span>Token<small>The one the command printed. It can only read, and it is not your password.</small></span><input name="token" type="password" autocomplete="off" spellcheck="false"></label>' +
+      '<li>Where the trading app runs, run one of these. It prints a token once, so copy it.' +
+      '<span class="nv-tr-where">On this computer, in the app’s folder:</span><code class="nv-tr-cmd">' + LOCAL_TOKEN_CMD + '</code>' +
+      '<span class="nv-tr-where">On a server:</span><code class="nv-tr-cmd">cd /opt/trading-ai &amp;&amp; sudo docker compose exec app trading-ai jarvis-token new</code></li>' +
+      '<li>Paste the token and the dashboard address below.</li></ol><form class="nv-trading-add">' +
+      '<label class="nv-field"><span>Dashboard address<small>On this computer: 127.0.0.1:8000. On a server: the https:// address you open the dashboard at.</small></span><input name="address" placeholder="https://trading.example.com" autocomplete="off" spellcheck="false"></label>' +
+      '<label class="nv-field"><span>Token<small>The one the command printed. It can only read, and it is not your password. Lost it? Run the command again.</small></span><input name="token" type="password" autocomplete="off" spellcheck="false"></label>' +
       '<div class="actions"><button class="primary" type="submit">Connect</button></div></form>');
   const form = box.querySelector('form');
   if (form) form.onsubmit = async e => {
@@ -105,7 +111,7 @@ function draw(node, data) {
     else api('/api/browser/open', { query: address }).then(() => notify('Opened in your own browser.')).catch(error => say(error.message));
   });
   box.querySelector('[data-forget]')?.addEventListener('click', async () => {
-    if (!(await N.confirmBox({ title: 'Disconnect the trading app?', text: 'JARVIS forgets its address and deletes its token from this computer. Nothing changes on the trading server, and your goal is kept.', ok: 'Disconnect' }))) return;
+    if (!(await N.confirmBox({ title: 'Disconnect the trading app?', text: 'JARVIS forgets its address and deletes its token from this computer. Nothing changes in the trading app, and your goal is kept.', ok: 'Disconnect' }))) return;
     try { draw(node, await api('/api/trading', { action: 'disconnect' })); } catch (error) { say(error.message); }
   });
   box.querySelector('[data-goal]')?.addEventListener('click', () => editGoal(node, data));

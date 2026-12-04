@@ -48,24 +48,30 @@ agents instead, as before.
   moves with the real loudness of the voice. You can interrupt by talking: its voice dips at
   once and it stops when real words from you are heard. It keeps working while the window is
   covered or minimised.
-- **Listening**: OpenAI's Whisper (large v3) through the free Groq key, about a fifth of a second
-  per sentence. With an OpenAI key it uses their current transcription model instead. ElevenLabs
-  live transcription and the recogniser built into Edge are the alternatives; JARVIS falls back
-  by itself if a service is busy. The free Groq tier allows about twenty requests a minute.
+- **Listening** (`jcc/static/nova-ears.js`): the window itself hears when you start and stop
+  talking, and whether you have finished your sentence, with small models that run on this PC
+  (Silero VAD, Smart Turn, and openWakeWord for "Hey JARVIS"; about 30 MB, fetched once from
+  their pinned sources and checked). What you said is written down by OpenAI's Whisper (large v3)
+  through the free Groq key, about a fifth of a second per sentence, or with an OpenAI key by
+  their current transcription model. **With no speech key at all** (only ChatGPT connected, for
+  example) it is written down on this PC by Moonshine (about 70 MB, fetched once), in about half a
+  second, and the same happens when Groq is busy. The free Groq tier allows about twenty requests
+  a minute.
 - **Speaking**: ElevenLabs when you add a key under Voice and assistant (kept in Windows
   Credential Manager), streamed as it is made; otherwise the natural voices built into Edge.
 - **Wake word, while JARVIS is open**: say "Hey JARVIS" (or "Hey JARVIS, open Notepad" in one breath)
   from anywhere while a JARVIS window is open, minimised included. Close JARVIS and nothing listens:
-  the microphone is free until you press Talk or Dictate. The tray helper listens with Windows' own
-  offline recogniser (`jcc/wake.py`), which knows only the wake word: ordinary talk never leaves
-  the PC. A sentence that starts with it is transcribed by Whisper and handed to JARVIS, and the
-  window opens by itself to answer. It stays out of a spoken conversation that is already going
+  the microphone is free until you press Talk or Dictate. The window listens for its name with
+  the on-device model above, so ordinary talk never leaves the PC; only one window listens at a
+  time. Until those models are on this PC, the tray helper listens instead, with Windows' own
+  offline recogniser (`jcc/wake.py`). A sentence that starts with the name is written down and
+  handed to JARVIS, and the window opens by itself to answer. It stays out of a spoken conversation that is already going
   on. Switch it off under Voice and assistant. The first time the window opens this way, Edge
   asks once for permission to use the microphone.
 - **The session**: after "Hey JARVIS" the conversation stays open, so no wake word is needed for the
   next thing. "Stop" ends what JARVIS is doing or saying, "go to sleep" makes it wait for its name,
-  "end session" leaves voice chat; "JARVIS, stop" is caught by the tray helper at any moment, even
-  while JARVIS itself is talking. An idle session sleeps after 15 minutes (a setting). Questions that
+  "end session" leaves voice chat; talking over JARVIS ("stop", "wait") interrupts
+  it. An idle session sleeps after 15 minutes (a setting). Questions that
   need a yes ("Shall I send this email?") are answered out loud.
 - **The PC's own sound is ignored** (`jcc/pcsound.py`): Windows reports how loud everything it plays
   is at each moment. Sound at the microphone that rises and falls in step with that is a video, a

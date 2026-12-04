@@ -73,9 +73,11 @@ DATA_MAP: list[dict] = [
      "what": "Pages you visit become vault notes. Those notes then reach cloud memory and the vault backup if those are on.",
      "when": "Only with the extension installed.", "off": "Remove the extension.", "hosts": ()},
     {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; your browser's own speech service (often Microsoft or Google)",
-     "what": "Your voice, and a hint made of names and words you added. The wake word is heard on this computer only.",
+     "what": "Your voice, and a hint made of names and words you added. The wake word and the end of your sentence are heard on "
+             "this computer only, and without a Groq or OpenAI key your words are written down here too. Those listening models "
+             "are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
      "when": "While you talk to JARVIS or it talks to you.", "off": "Set listening and speaking to Browser, or remove the keys.",
-     "hosts": ("api.elevenlabs.io",)},
+     "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co")},
     {"key": "web", "name": "Web tools", "where": "The sites asked: web pages, YouTube, JustWatch, Open-Meteo, Pollinations, Google search",
      "what": "The address or search words, a film's title and your country (JustWatch), a place name (weather), a picture's "
              "description (in the address, to Pollinations).",

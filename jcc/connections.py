@@ -111,7 +111,10 @@ def overview(cfg) -> list[dict]:
                            how="It starts with JARVIS. Open JARVIS to start it now." if system.kind() == "mac" else
                            "It starts when you sign in to Windows. Open JARVIS from the Start menu to start it now."))
     else:
-        wake = "listening for \"Hey JARVIS\"" if tray.get("wake") else ("\"Hey JARVIS\" is off" if not chosen.get("wake") else "\"Hey JARVIS\" is not listening")
+        from jcc.wake import window_hears
+        wake = "listening for \"Hey JARVIS\"" if tray.get("wake") else ("\"Hey JARVIS\" is off" if not chosen.get("wake") else
+                                                                     "the JARVIS window is listening for \"Hey JARVIS\"" if window_hears(cfg) else
+                                                                     "\"Hey JARVIS\" is not listening")
         items.append(_item("helper", "voice", "\"Hey JARVIS\" and shortcuts", "Listens for its name while JARVIS is open, and for the keyboard shortcuts at any time.",
                            "problem" if tray.get("wake_problem") else "ok", "Running, " + wake,
                            detail=str(tray.get("wake_problem") or ", ".join(f"{what} {keys_}" for what, keys_ in (tray.get("keys") or {}).items()))[:200], open="voice"))
