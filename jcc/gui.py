@@ -46,7 +46,7 @@ STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
            "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-core.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js",
-           "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-trading.js", "/nova-phone.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
+           "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-trading.js", "/nova-phone.js", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
@@ -86,6 +86,8 @@ def sealed_page(page: str) -> str:
 # Opened as a window of its own, a page is shown inside a frame there too: on its own it could take itself to any address.
 PREVIEW_WINDOW = ('<!doctype html><meta charset="utf-8"><title>JARVIS \u00b7 Preview</title><style>html,body{margin:0;height:100%;background:#fff}'
                   'iframe{display:block;border:0;width:100%;height:100%}</style><iframe sandbox="SANDBOX" referrerpolicy="no-referrer" src="/preview/IDENT"></iframe>')
+# The listening worker (jcc/static/nova-ears-worker.js) runs the speech models with WebAssembly, loaded from this app only.
+WORKER_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 WINDOW_POLICY = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 _ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 
@@ -979,7 +981,18 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 except OSError:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                     return
-                self._send(HTTPStatus.OK, content, ("text/css" if url.path.endswith(".css") else "text/javascript") + "; charset=utf-8")
+                self._send(HTTPStatus.OK, content, ("text/css" if url.path.endswith(".css") else "text/javascript") + "; charset=utf-8",
+                           WORKER_POLICY if url.path == "/nova-ears-worker.js" else None)
+                return
+            if url.path.startswith("/voice-models/"):
+                # The listening models and their runtime: only the known files, each checked against its fingerprint
+                # (jcc/voicemodels.py). Nothing here is private, so no token: the worker loads them as plain scripts and files.
+                from jcc import voicemodels
+                found = voicemodels.file_for(state.cfg, url.path[len("/voice-models/"):])
+                if not found:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                else:
+                    self._send(HTTPStatus.OK, found[0], found[1], WORKER_POLICY)
                 return
             if not url.path.startswith("/api/"):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
@@ -1012,7 +1025,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         result = {'items': found, 'summary': connections.summary(found), 'groups': [list(group) for group in connections.GROUPS]}
                     elif url.path == '/api/speech':
                         from jcc import sound
-                        result = {**speech.status(state.cfg, True), 'mail': mailer.status(state.cfg), 'mic_muted': sound.mic_muted(state.cfg)}
+                        from jcc import voicemodels
+                        result = {**speech.status(state.cfg, True), 'mail': mailer.status(state.cfg), 'mic_muted': sound.mic_muted(state.cfg),
+                                  'ears': voicemodels.status(state.cfg)}
                         try:   # which of the tray helper's shortcuts are active (another app may already own one)
                             result['shortcuts'] = json.loads((state.cfg.state_dir / 'tray-status.json').read_text('utf-8'))
                             # "Waiting for a window to listen" from a helper that is no longer running would keep the window
@@ -1295,6 +1310,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action == 'forget': result = speech.forget_key(state.cfg, str(body.get('which', 'elevenlabs')))
                     elif action == 'settings': speech.configure(state.cfg, body.get('settings')); result = speech.status(state.cfg)
                     elif action == 'token': result = {'token': speech.token(str(body.get('kind', '')))}
+                    elif action == 'models':     # fetch the on-device listening models once (jcc/voicemodels.py)
+                        from jcc import voicemodels
+                        result = {'ears': voicemodels.fetch(state.cfg, str(body.get('pack', '')))}
                     elif action == 'test': result = speech.self_test(state.cfg)
                     elif action == 'unmute':                 # its owner pressed Unmute: the microphone Windows had muted is unmuted
                         from jcc import sound
@@ -1385,6 +1403,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action=='confirm':result=state.assistant.decide(str(body.get('id','')),body.get('approve') is True)
                     elif action=='settings':result=assistant.configure(state.cfg,body.get('settings'))
                     elif action=='presence':result=state.assistant.presence(str(body.get('phase','')),str(body.get('w','')),body.get('gone') is True,body.get('wake') is True,str(body.get('kind','')))
+                    elif action=='ears':
+                        from jcc import wake
+                        result=wake.window_listening(state.cfg)     # this window is listening for its name itself: the helper stands down
                     elif action=='pending':result=state.assistant.take_pending(str(body.get('kind','')))
                     elif action=='took':result=state.assistant.took(str(body.get('id','')))
                     elif action=='echo':result=state.assistant.echo(body.get('start'),body.get('levels'),body.get('before'))

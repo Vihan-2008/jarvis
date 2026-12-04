@@ -177,10 +177,19 @@ _END = re.compile(_LEAD + r"(?:please )?(?:end|end it|end session|end the sessio
                   r"exit|exit voice chat|leave voice chat|quit voice chat|goodbye|good bye|bye|bye bye|see you|see you later|you can go|dismissed)")
 
 
-def session_word(said: str) -> "Result | None":
+# After JARVIS has asked something, "nothing", "never mind", "enough" or "I'm done" are answers to the question (the AI
+# drops it and says so); only these plain ones still steer the session.
+PLAIN_SESSION = re.compile(r"(?:stop|stop it|stop talking|stop speaking|be quiet|shut up|go to sleep|stop listening|goodbye|good bye|bye|bye bye|"
+                           r"end session|end the session|end this session|end voice chat|leave voice chat|exit voice chat)")
+
+
+def session_word(said: str, asked: bool = False) -> "Result | None":
     """Words that steer the voice session itself. `said` is already lower case, without greetings and politeness.
 
-    stop: drop what is being done and said, and keep listening.  sleep: wait to be called by name.  end: leave voice chat."""
+    stop: drop what is being done and said, and keep listening.  sleep: wait to be called by name.  end: leave voice chat.
+    asked: JARVIS's last reply was a question, so only the plain words count (see PLAIN_SESSION)."""
+    if asked and not PLAIN_SESSION.fullmatch(said):
+        return None
     if _END.fullmatch(said):
         return Result("", ui="end")
     if _SLEEP.fullmatch(said):
@@ -467,8 +476,10 @@ class Quick:
         return None
 
     # ------------------------------------------------------------------ recognising
-    def handle(self, text: str, allow_pc: bool = True) -> Result | None:
+    def handle(self, text: str, allow_pc: bool = True, asked: bool = False) -> Result | None:
+        """asked: JARVIS's last answer in this chat was a question, so "nothing" or "never mind" answer it."""
         said = normalise(text)
+        self.asked = asked
         if not said or len(said) > 140 or "\n" in text:
             return None
         self.cased = normalise(text, True)   # the same words with the user's own capital letters, for things that are kept
@@ -639,6 +650,11 @@ class Quick:
         name = match.group(1).strip()
         if re.search(r"\b(and|then|after|with|in|on|to|for|from|into|which|that|file|folder|project|chat|panel|tab|window)\b|,", name) or len(name) > 40:
             return None
+        if re.search(r"\b(?:it|this|these|those|them|one|ones|again|same|last|other|next|previous)\b", name) and name not in BUILT_IN and \
+                (self.apps.find(name) or ("",))[0].lower() != name:
+            return None        # ("open it", "open the other one", "open that again": the assistant knows what is meant; "This PC" is an app)
+        if said.startswith("show me") and re.fullmatch(r"(?:the |my |today'?s )?(?:weather|forecast|calendar|schedule|agenda|mail|email|emails|inbox|news|time|date)(?: today| for today)?", name):
+            return None        # ("show me the weather" wants the weather, not the Weather app)
         if name in BUILT_IN:
             self.act("run", BUILT_IN[name])
             return Result("Opening " + name + ".", ["Opened " + name])
@@ -706,6 +722,8 @@ class Quick:
         match = re.fullmatch(r"(?:what(?:'s| is)|calculate|compute|work out|how much is|what does) (.+?)(?: equal| equals| make| come to)?", said)
         if not match:
             return None
+        if not re.search(r"[-+*/^%x×÷]|\b(?:plus|minus|times|divided|multiplied|over|squared|cubed|percent|of|root|power)\b", match.group(1)):
+            return None        # (a number on its own is a question for the assistant)
         value = calculate(match.group(1))
         if value is None:
             return None
@@ -738,4 +756,4 @@ class Quick:
             return Result("", ui="fullscreen")
         if re.fullmatch(r"(?:close|hide) (?:the |this )?(?:panel|side panel|pane)", said):
             return Result("", ui="close-panel")
-        return session_word(said)
+        return session_word(said, getattr(self, "asked", False))

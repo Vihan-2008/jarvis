@@ -4,6 +4,7 @@
 (() => {
 'use strict';
 const N = window.Nova, A = window.NovaAudio; if (!N || !A) return;
+const E = window.NovaEars;     // the on-device ears (nova-ears.js): used wherever they are ready
 const { icon, el, notify, dialog, store } = N, body = document.body;
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const DIRECT = document.querySelector('meta[name="jcc-direct"]')?.content !== '0';   // opened by you, not by a link on some website
@@ -48,12 +49,18 @@ window.addEventListener('nova-mic-muted', e => {
 });
 async function loadSpeech() {
   try { speech = { ...speech, ...(await api('/api/speech')) }; } catch {}
+  earsSync();
   await A.use(speech.settings.mic || '', speech.settings.speaker || '').catch(() => {});   // the microphone and speakers chosen in the settings
   return speech;
 }
+// Writing down on this PC (Moonshine, nova-ears.js) is Whisper's way of listening for those with no key: the same turns,
+// the same screen. Chosen over the browser's own recognition unless the owner picked that in the settings.
+const localWrites = () => !!E?.writes();
 function engine() {   // how JARVIS listens right now, after stepping down from anything that failed
-  const order = { whisper: ['whisper', 'browser'], eleven: ['eleven', 'whisper', 'browser'], browser: ['browser'] }[speech.listen || 'browser'] || ['browser'];
-  return order.find(name => !(engineDown[name] > Date.now()) && (name === 'browser' ? !!Recognition : name === 'whisper' ? !!speech.whisper : speech.configured)) || '';
+  let listen = speech.listen || 'browser';
+  if (listen === 'browser' && localWrites() && (speech.settings.listen || 'auto') === 'auto') listen = 'whisper';
+  const order = { whisper: ['whisper', 'browser'], eleven: ['eleven', 'whisper', 'browser'], browser: ['browser'] }[listen] || ['browser'];
+  return order.find(name => !(engineDown[name] > Date.now()) && (name === 'browser' ? !!Recognition : name === 'whisper' ? !!speech.whisper || localWrites() : speech.configured)) || '';
 }
 
 /* ---------- the voice screen ---------- */
@@ -96,6 +103,11 @@ function tellWaiting() {
   if (!voiceMode && wakeWanted() && engine() === 'whisper' && A.micOn) api('/api/voice', { action: 'presence', phase: 'idle', w: WINDOW, kind: KIND, wake: true }).catch(() => {});
 }
 setInterval(tellWaiting, 20000);
+// Listening for its name itself (nova-ears.js), with the microphone: the background helper, which listens with Windows'
+// recogniser until then, is told so and stands down. A window that cannot have the microphone never says it.
+function tellEars() { if (E?.wakes() && A.micOn) api('/api/voice', { action: 'ears' }).catch(() => {}); }
+setInterval(tellEars, 15000);
+addEventListener('nova-ears-ready', () => setTimeout(tellEars, 1500));
 
 /* ---------- speaking ---------- */
 function speakable(text) {
@@ -259,9 +271,13 @@ function withoutName(text) {
 // and what begins with its name counts as said to JARVIS.
 const sttPath = (mode, noisy) => '/api/speech/stt?' + (mode === 'dictate' || mode === 'wake' || noisy ? 'plain=1' : 'hint=' + encodeURIComponent(heardName()));
 async function hear(sound, mode, noisy) {   // one retry if the speech service asks us to slow down
+  if (!speech.whisper && localWrites()) return E.write(sound);          // no key: written down on this PC
   for (let attempt = 0; ; attempt++) {
     try { return (await post(sttPath(mode, noisy), sound.buffer)).text || ''; }
-    catch (error) { if (!error.busy || attempt) throw error; await pause(1500); }
+    catch (error) {
+      if (localWrites() && (!error.busy || attempt)) return E.write(sound);   // the service is down or busy: this PC writes it down instead
+      if (!error.busy || attempt) throw error; await pause(1500);
+    }
   }
 }
 /* Was that the PC's own sound? A video, a film or music playing on this PC reaches the microphone like a voice does.
@@ -294,13 +310,26 @@ let passedOver = [], nameOnlyUntil = 0;
 function notForMe() {
   A.overheard();   // (and that is what the room sounds like: the next thing has to stand out from it)
   const now = Date.now(); passedOver = [...passedOver.filter(t => now - t < 120000), now];
-  if (passedOver.length >= 2) { passedOver = []; nameOnlyUntil = now + 300000; }
+  if (passedOver.length >= 2) { passedOver = []; nameOnlyUntil = now + 60000; }
 }
+// The ears: on this PC (nova-ears.js) once its models are here and running, otherwise the loudness detector (nova-audio.js).
+// Each listener below is made once, so it picks whichever is ready each time it is fed.
+function dual(o) {
+  const old = A.detector(o); let ears = null;
+  const pick = () => (E && E.ready() ? (ears || (ears = E.detector(o))) : old);
+  const feed = (frame, loud, real) => pick()(frame, loud, real);
+  for (const name of ['talking', 'reset', 'finish', 'prime', 'sofar', 'room', 'near']) feed[name] = (...args) => pick()[name](...args);
+  return feed;
+}
+function earsSync() {
+  E?.sync(speech.ears, { wanted: voiceMode || dictating || !!speech.settings.wake, wake: !!speech.settings.wake && DIRECT, local: !speech.whisper });
+}
+window.addEventListener('nova-ears-ready', () => { micSync(); });
 function localCapture(mode, settings = {}) {   // Whisper: record what is said here, then have it transcribed
   let early = null, stamp = 0, tried = false;
   const transcribe = (sound, noisy) => post(sttPath(mode, noisy), sound.buffer).then(d => d.text || '').catch(() => null);
   // A finished sentence ends the turn after about half a second of quiet; an unfinished one ("set a timer for…") is given longer.
-  const feed = A.detector({
+  const feed = dual({ kind: mode,
     endMs: mode === 'dictate' ? 1100 : mode === 'confirm' ? 500 : 840, pauseMs: 240, maxMs: mode === 'dictate' ? 60000 : 30000, longMs: mode === 'dictate' ? 60000 : 12000,
     // Over other sound, without the untouched listener (see nova-audio.js): you are expected to speak (you pressed the
     // button, or JARVIS asked), or nothing else is listening for its name. Otherwise its name begins what you say.
@@ -349,13 +378,13 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
       else if (mode !== 'wake') { capture = null; if (mode !== 'dictate') setPhase('thinking'); }
       try {
         let text = ready ? await ready : null; if (text === null) text = await hear(sound, mode, when.noisy);
+        if (when.named && mode === 'wake' && !wakeWord().test(text || '')) text = (options.assistant?.name || 'JARVIS') + ', ' + (text || '');
         // While something plays on the PC and the microphone can hear it, only what is said to JARVIS by name counts. Where the
         // browser takes the PC's sound out of the microphone, "cannot tell" means it is not heard there.
         if (verdict && verdict.playing && (verdict.heard === true || (verdict.heard !== false && !A.echoAll)) && (mode === 'command' || mode === 'confirm')) text = addressed(text, mode);
         // Other sound in the room and no end was found to what was "said": only what is said to JARVIS by name counts.
         else if (when.forced && (mode === 'command' || mode === 'confirm')) text = addressed(text, mode, true);
         // The "got it" sound is for real words only: a cough or a door must not make JARVIS chime.
-        if (mode !== 'wake' && mode !== 'barge' && (mode === 'command' ? withoutName((text || '').trim()) : (text || '').trim())) chime('heard');
         heard(text, mode, !!when.noisy || !!when.faint, !!when.near, !!when.faint);
       }
       catch (error) {
@@ -382,7 +411,7 @@ async function liveCapture(mode) {   // ElevenLabs: the words appear while you a
   link.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.message_type === 'partial_transcript') { clearTimeout(restTimer); capYou.textContent = m.text || '…'; }
-    else if (/^committed_transcript/.test(m.message_type || '')) { if ((m.text || '').trim()) { capture = null; stopLive(); chime('heard'); if (mode !== 'dictate') setPhase('thinking'); heard(m.text, mode); } }
+    else if (/^committed_transcript/.test(m.message_type || '')) { if ((m.text || '').trim()) { capture = null; stopLive(); if (mode !== 'dictate') setPhase('thinking'); heard(m.text, mode); } }
     else if (/error|exceeded|limited|unaccepted/.test(m.message_type || '')) fail();
   };
   return (frame) => {
@@ -456,7 +485,7 @@ function heard(text, mode, noisy, near, faint) {
     if (!text || echoOfMe(text)) { noteFalseStart(); speaker.hold(false); carryOn(wasWorking); return; }
     // Said while JARVIS was working (not speaking): it may have been said to someone else in the room. It is taken as
     // meant for JARVIS when it has its name in it, or is plainly a correction ("no, I meant...", "wait", "not that one").
-    if (wasWorking && !wakeWord().test(text) && !CORRECTS.test(text)) { hint('Say “' + (options.assistant?.name || 'JARVIS') + '” first if that was for me.'); carryOn(true); return; }
+    if (wasWorking && !wakeWord().test(text) && !CORRECTS.test(text)) { carryOn(true); return; }
     return void interrupt(text, noisy);
   }
   if (mode === 'dictate') { if (text) N.setDraft(($('message').value ? $('message').value.replace(/\s*$/, ' ') : '') + text); endDictation(); return; }
@@ -480,6 +509,7 @@ function heard(text, mode, noisy, near, faint) {
   const named = wakeWord().test(text), bare = withoutName(text);
   // Said to JARVIS for certain: by name, in answer to its own question, or straight after you started the listening yourself.
   // Anything else was picked up by the open microphone and may be you talking to someone else; JARVIS judges that itself.
+  // (Anything else goes as [heard]: the assistant answers it whenever it could be meant for it, follow-ups above all.)
   const direct = named || !voiceMode || !options.hands_free || (!faint && (startedByYou || (askedSomething && Date.now() - quietSince < 30000)));
   startedByYou = false;
   text = bare; capYou.textContent = text;
@@ -556,7 +586,7 @@ function nameHeard(at) {
     const whole = ((withoutName((text || '').trim()) || '').match(/^\s*(.{3,200}?[.!?])(?:\s|$)/) || [])[1] || '';
     if (whole && whole === settled && !/\b(?:for|to|and|or|the|a|an|of|in|on|at|with|by|from|about|that|my|is|are|then|but|if|as|into)[.!?…]*$/i.test(whole)) {
       const over = feed.room().noisy, near = feed.near();
-      capture = null; feed.reset(); chime('heard');
+      capture = null; feed.reset();
       return heard((options.assistant?.name || 'JARVIS') + ', ' + whole, mode, over, near);
     }
     settled = whole; setTimeout(peek, 1700);
@@ -564,14 +594,17 @@ function nameHeard(at) {
   const room = feed.room();
   if (room.busy || room.n < 50) setTimeout(peek, 2300);   // (n < 50: the room is not known yet; it may well be full of sound)
 }
-const wake = localCapture('wake', { maxMs: 9000 });
+const wake = localCapture('wake', { maxMs: 9000, onWake: () => { chime('listen'); capYou.textContent = '…'; if (voiceMode) setPhase('listening'); } });
 // Whenever none of the listeners above is listening (JARVIS is thinking, or asleep), this one follows what the room
 // sounds like, so that the next one knows it from its first moment. Nothing it hears is kept or sent anywhere.
 const ambient = A.detector({});
 // The tray helper normally listens for the wake word while a JARVIS window is open (wake_waits: it is about to, because one
 // has just opened). The window only does it itself when that helper is not running or cannot listen.
 const helperWake = () => !!(speech.shortcuts && (speech.shortcuts.wake || speech.shortcuts.wake_waits));
-const wakeWanted = () => speech.settings.wake && DIRECT && !muted && !dictating && !helperWake();
+const wakeWanted = () => speech.settings.wake && DIRECT && !muted && !dictating && (!!E?.wakes() || !helperWake());
+// Listening for the name in the window: only on this PC (openWakeWord). The room's sound is never sent to be written down
+// just to find out whether the name was in it.
+const wakeHere = () => !!E?.wakes();
 function wakeHeard(text) {
   const match = text.match(wakeWord()); if (!match) return;
   const rest = match[1].trim();
@@ -594,7 +627,7 @@ function route(frame, loud, real) {   // real: how loud that moment really was (
   // (Its own voice is not in what the microphone hears: the window takes its own sound out, and where the browser can, all the PC's sound.)
   if (speaker.active()) { if (voiceMode && speech.settings.barge_in && (speaker.natural() || A.echoAll) && engine() === 'whisper') barge(frame, loud, real); else if (speaker.natural() || A.echoAll) ambient(frame, loud, real); return; }
   if (working() && speech.settings.barge_in && engine() === 'whisper') { during(frame, loud, real); return; }
-  if (wakeWanted() && engine() === 'whisper' && phase !== 'thinking') {
+  if (wakeWanted() && wakeHere() && phase !== 'thinking') {
     const now = Date.now(); wakeTimes = wakeTimes.filter(t => now - t < 60000);
     if (wakeTimes.length < 10) { const was = wake.talking(); wake(frame, loud, real); if (was && !wake.talking()) wakeTimes.push(now); return; }
   }
@@ -609,7 +642,7 @@ function browserWake() {   // without Whisper, the browser listens for the wake 
 }
 let routed = null, meterTimer = 0;
 async function micSync() {
-  const need = voiceMode || dictating || meterTimer || (wakeWanted() && engine() === 'whisper');   // (meterTimer: the microphone test in the settings)
+  const need = voiceMode || dictating || meterTimer || (wakeWanted() && wakeHere());   // (meterTimer: the microphone test in the settings)
   if (need && engine() !== 'browser') { try { await A.micStart(); if (!routed) routed = A.hear(route); } catch (error) { if (voiceMode || dictating) notify(error.message); } }
   else if (need && A.micOn && !routed) routed = A.hear(route);
   else if (!need && A.micOn) { routed = null; A.micStop(); }
@@ -1057,8 +1090,6 @@ function handle(event) {
     if (focus === event.id) {
       focus = null; capMe.textContent = ''; capYou.textContent = ''; body.classList.remove('nv-working');
       notForMe();
-      hint(Date.now() < nameOnlyUntil ? 'Other people are talking, so I will wait until I hear “' + (options.assistant?.name || 'JARVIS') + '”.'
-        : 'Not for me, so I stayed out of it. Start with “' + (options.assistant?.name || 'JARVIS') + '” if it was.');
       if (voiceMode && options.hands_free && !muted && Date.now() < restBy - 500) listen('command', true); else if (voiceMode) setPhase('idle');
     }
     if (event.gone && event.chat === current) { current = ''; localStorage.removeItem('jcc-chat'); lastMessages = ''; renderChat(null); }
@@ -1254,8 +1285,10 @@ async function openSettings(tab = 'assistant') {
       'While a video, a film or music is playing on this PC, JARVIS ignores that sound and only takes what you say to it by name.</p>' +
       check('vs-barge', 'Let me interrupt by talking', 'JARVIS falls silent the moment you start, and “stop” ends what it is saying. While it is working, saying its name or a correction (“no, I meant…”) stops the work and takes the new request. Use headphones if it cuts itself off.') +
       check('vs-duck', 'Turn the PC’s sound down while I speak', 'After “Hey JARVIS”, a film or music playing on this PC is turned down until you have finished speaking, so it does not drown what you say.') +
-      check('vs-wake', 'Wake word: say “Hey JARVIS” while JARVIS is open', (speech.shortcuts && speech.shortcuts.wake_problem ? esc(speech.shortcuts.wake_problem) + ' ' : speech.shortcuts && speech.shortcuts.wake ? 'Listening now' + (speech.shortcuts.wake_mic ? ' on ' + esc(speech.shortcuts.wake_mic) : '') + '. ' : '') +
-        'JARVIS listens for its name while a JARVIS window is open, minimised included, and on this PC only. Close JARVIS and the microphone is off; the Talk and Dictate shortcuts still work and use it only while you use them. Nothing is sent anywhere until it hears its name; then that one sentence is transcribed. Windows shows the microphone as in use while it listens.') +
+      check('vs-wake', 'Wake word: say “Hey JARVIS” while JARVIS is open', (speech.shortcuts && speech.shortcuts.wake_problem ? esc(speech.shortcuts.wake_problem) + ' ' : speech.shortcuts && speech.shortcuts.wake ? 'Listening now' + (speech.shortcuts.wake_mic ? ' on ' + esc(speech.shortcuts.wake_mic) : '') + '. ' :
+        E?.wakes() ? 'Listening now. ' : E?.elsewhere() ? 'Another JARVIS window is listening. ' :
+        E?.fetching().length ? 'Getting ready to listen (a one-time download of about 30 MB)… ' : '') +
+        'While a JARVIS window is open, even minimised, JARVIS listens for its name on this PC, and nothing you say is sent anywhere until it hears it. Close JARVIS and the microphone is off; the Talk and Dictate shortcuts still work and use it only while you use them. Without a Groq or OpenAI key, what you say is also turned into text on this PC (a one-time download of about 70 MB). Windows shows the microphone as in use while JARVIS listens.') +
       check('vs-sounds', 'Soft sounds when listening starts and stops') +
       '<h3>From anywhere in Windows</h3><div class="nv-keys">' + [['Talk to JARVIS', 'Ctrl+Alt+Space', 'talk'], ['Dictate into the app you are using', 'Ctrl+Alt+D', 'dictate'], ['Open JARVIS', 'Ctrl+Alt+J', 'open'], ['Stop everything', 'Ctrl+Alt+Backspace', 'stop']]
         .map(([what, usual, name]) => { const now = (speech.shortcuts || {}).keys, missing = now && !now[name]; return '<span>' + what + (missing ? '<small> — not available: other apps use these shortcuts</small>' : '') + '</span><kbd>' + esc(((now && now[name]) || usual).replace(/\+/g, ' + ')) + '</kbd>'; }).join('') + '</div>' +

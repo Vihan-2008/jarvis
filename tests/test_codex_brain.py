@@ -101,10 +101,18 @@ class TestTheSession(AssistantCase):
         self.assertEqual(Path(session.instructions).read_text("utf-8"), "You are JARVIS.")
         # Codex starts afresh each time: the talk so far is handed back with the next request.
         list(session.events("[typed] what did I ask?"))
-        self.assertIn("User: [typed] open notepad\nYou: Opened it.", codexes.made[1].stdin.kept)
+        self.assertIn('User: [typed] open notepad\n(Tools you used: open_app({"name": "Notepad"}))\nYou: Opened it.', codexes.made[1].stdin.kept)
+        self.assertNotIn("model_reasoning_effort", " ".join(codexes.made[0].argv), "typed: the model thinks as hard as it likes")
         self.assertTrue(codexes.made[1].stdin.kept.endswith("Now:\n[typed] what did I ask?"))
         session.close()
         self.assertFalse(Path(session.instructions).exists(), "its instructions file goes with it")
+
+    def test_something_said_out_loud_is_answered_without_long_thinking(self):
+        codexes = Codexes()
+        session = self.session(codexes)
+        list(session.events("Earlier in this chat:\nstuff\n\n[spoken] what's the weather"))
+        self.assertIn('model_reasoning_effort="low"', codexes.made[0].argv)
+        session.close()
 
     def test_a_missing_sign_in_is_said_plainly_and_brings_in_another_brain(self):
         failed = [{"type": "turn.failed", "error": {"message": "Not logged in. Please run codex login."}}]

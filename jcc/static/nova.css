@@ -1451,6 +1451,7 @@ body.nv-lite.nv-chat:not(.nv-mini) #nv-stage{transition:transform .45s var(--eas
 .nv-tr-list,.nv-tr-skips,.nv-tr-svc{list-style:none;margin:0;padding:0}
 .nv-tr-setup,.nv-tr-connect{margin:0 0 10px;padding-left:20px}
 .nv-tr-connect li{padding:3px 0}
+.nv-tr-where{display:block;margin-top:6px}
 .nv-tr-setup li{padding:5px 0;font-size:13px}
 .nv-tr-setup .nv-tr-step-done b,.nv-tr-setup .nv-tr-step-wait b{font-weight:500;color:var(--ink-2)}
 .nv-tr-setup .nv-tr-step-bad small{color:var(--bad,#e5484d)}

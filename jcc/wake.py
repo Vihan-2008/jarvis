@@ -278,6 +278,31 @@ class Listener:
                 pass
 
 
+WINDOW_HEARS = "window-hears"           # touched every 15 s by a window that is listening for the name itself
+
+
+def window_listening(cfg) -> dict:
+    """A JARVIS window says it is listening for its name itself, with the microphone (jcc/static/nova-ears.js)."""
+    try:
+        (cfg.state_dir / WINDOW_HEARS).write_text(str(time.time()), "utf-8")
+    except OSError:
+        pass
+    return {"ok": True}
+
+
+def window_hears(cfg) -> bool:
+    """Is a JARVIS window listening for its name itself? Its listening models are here, and it said so in the last 45
+    seconds: a window that could not have the microphone, or whose models would not start, never says it, and then this
+    helper listens instead."""
+    try:
+        from jcc import voicemodels
+        if not all(voicemodels.present(cfg, name) for pack in ("hear", "wake") for name in voicemodels.PACKS[pack]):
+            return False
+        return time.time() - (cfg.state_dir / WINDOW_HEARS).stat().st_mtime < 45
+    except (OSError, ValueError, ImportError):
+        return False
+
+
 def window_open(cfg, find=None, ask=None) -> bool:
     """Is a JARVIS window open, so that the wake word may listen? (A minimised one counts.)
 
@@ -380,8 +405,12 @@ class Ears:
             return ""
 
     def switched_on(self) -> bool:
-        """"Hey JARVIS" is switched on in Settings, and what follows the name can be written down."""
+        """"Hey JARVIS" is switched on in Settings, and what follows the name can be written down. Once the JARVIS window
+        can hear the name itself, on this PC (jcc/voicemodels.py, jcc/static/nova-ears.js), it does, and this helper
+        leaves the microphone alone: it is only the stand-in until those models are here."""
         from jcc import speech
+        if self.make_spotter is None and window_hears(self.cfg):         # (tests bring their own listener)
+            return False
         return bool(speech.settings(self.cfg)["wake"]) and (self.hear is not None or bool(speech.whisper_provider()))
 
     def _window_open(self) -> bool:

@@ -58,8 +58,17 @@ def clean_address(address: str) -> str:
     if not text:
         raise TradingError("Give the trading server's address.")
     if not re.match(r"^https?://", text, re.I):
-        text = "https://" + text
-    parts = urllib.parse.urlsplit(text)
+        # No scheme typed: the trading app on this computer (python start.py serves http://127.0.0.1:8000) is plain
+        # http; any other server is https.
+        try:
+            bare = (urllib.parse.urlsplit("http://" + text).hostname or "").lower()
+        except ValueError:
+            bare = ""
+        text = ("http://" if _local(bare) else "https://") + text
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        raise TradingError("That does not look like a server's address.") from None
     try:
         port = f":{parts.port}" if parts.port else ""
     except ValueError:
@@ -68,12 +77,12 @@ def clean_address(address: str) -> str:
     if not host or ("." not in host and not _local(host)) or parts.username or parts.password or parts.query or parts.fragment:
         raise TradingError("That does not look like a server's address.")
     if parts.scheme.lower() == "http" and not _local(host):
-        raise TradingError("Use the server's https:// address: the token is never sent over plain http.")
+        raise TradingError("Use an https:// address. Plain http works only for this computer (127.0.0.1).")
     path = parts.path.rstrip("/")
     if path.endswith(STATUS_PATH):
         path = path[: -len(STATUS_PATH)]                   # (the whole link pasted in: the server is what comes before it)
     path = re.sub(r"/#.*$", "", path)
-    return f"{parts.scheme.lower()}://{host}{port}{path}"
+    return f"{parts.scheme.lower()}://{f'[{host}]' if ':' in host else host}{port}{path}"
 
 
 def _saved(cfg) -> dict:
@@ -260,6 +269,9 @@ def _get(url: str, headers: dict) -> tuple[int, object]:
         return problem.code, {}
     except (urllib.error.URLError, TimeoutError, OSError) as problem:
         from jcc import net
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        if _local(host) and isinstance(getattr(problem, "reason", problem), ConnectionRefusedError):
+            raise TradingError("Nothing answered at that address. Start the trading app first: python start.py in its folder.") from None
         raise TradingError("The trading server could not be reached: " + redact(net.reason(problem))[:300]) from None
     try:
         return status, json.loads(raw.decode("utf-8", "replace"))
@@ -281,7 +293,7 @@ def _ask(address: str, token: str) -> dict:
     if status == 429:
         raise TradingError("The trading server asked JARVIS to wait a little (too many requests). Try again in a minute.", "rate")
     if 300 <= status < 400:
-        raise TradingError("The trading server sent JARVIS to another address. Give the address its dashboard is at, with https://.")
+        raise TradingError("The trading server sent JARVIS to another address. Give the address you open its dashboard at.")
     if status != 200 or not isinstance(answer, dict):
         raise TradingError(f"The trading server did not answer as expected (status {status}).")
     return answer

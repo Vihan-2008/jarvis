@@ -120,8 +120,24 @@ class TheConnection(TradingCase):
             with self.assertRaises(trading.TradingError, msg=bad):
                 trading.clean_address(bad)
         self.assertEqual(trading.clean_address("http://127.0.0.1:8000"), "http://127.0.0.1:8000")
+        # Typed without a scheme: the app on this computer is plain http, anything else is https.
+        self.assertEqual(trading.clean_address("127.0.0.1:8000"), "http://127.0.0.1:8000")
+        self.assertEqual(trading.clean_address("localhost:8000/"), "http://localhost:8000")
+        self.assertEqual(trading.clean_address("[::1]:8000"), "http://[::1]:8000")
+        self.assertEqual(trading.clean_address("trading.example.com"), "https://trading.example.com")
+        self.assertEqual(trading.clean_address("127.0.0.1.example.com:8000"), "https://127.0.0.1.example.com:8000",
+                         "a name that only starts like this computer's address is not this computer")
         self.assertEqual(trading.clean_address("https://trading.example.com" + trading.STATUS_PATH), "https://trading.example.com",
                          "the whole feed link pasted in works")
+
+    def test_nothing_running_on_this_computer_says_to_start_the_app(self):
+        import socket
+        with socket.socket() as s:                         # a port on this computer that nothing listens on
+            s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+        trading.FETCH = self._fetch                       # the real request this time, to that empty port
+        with self.assertRaisesRegex(trading.TradingError, "python start.py"):
+            trading.connect(self.cfg, f"127.0.0.1:{port}", TOKEN)
+        self.assertEqual(trading.connected(self.cfg), {})
 
     def test_a_password_shaped_thing_is_not_taken_for_the_token(self):
         with self.assertRaisesRegex(trading.TradingError, "jarvis-token new"):

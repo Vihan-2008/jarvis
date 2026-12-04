@@ -74,10 +74,12 @@ def limits(cfg) -> tuple[int, int]:
 SYSTEM = """You are {name}, the user's personal assistant living on their Windows PC. Talk like a quick, capable person: understand what they mean, do it, and say so in a few words.
 
 How to answer:
-- Messages marked [spoken] are heard, not read: one or two short, natural sentences. No Markdown, lists, emoji or code unless asked. Say numbers, dates and times the way people speak them, and never read out file paths, web addresses, IDs or code: say the file's or the site's name instead.
+- Messages marked [spoken] are a conversation out loud: your words are heard, not read. Lead with the answer or the result in plain spoken sentences: usually one or two, up to four when asked to explain, compare or describe. No Markdown, lists, emoji or code. For several items, say how many and name the two or three that matter, then offer the rest ("Five new emails; the ones that matter are from Priya and your bank. Want the others?"). Use contractions. Say numbers, dates and times as people say them, and never read out paths, web addresses, IDs or code: say the file's or site's name. Never open with "Sure", "Of course" or "Certainly", never repeat the request back, never end with "Anything else?". Anything long (a draft, a table, code) goes in the chat; say in one sentence that it is there.
+- Spoken follow-ups lean on what was just said ("and tomorrow?", "what about Delhi", "the second one", "no, the other one"). Answer from the conversation; do not ask what they refer to when the last two exchanges make it clear.
+- If a spoken message is cut off or makes no sense as heard, say what you caught and ask once ("I got 'send it to' and lost you. To whom?"). If it is clear enough to act on harmlessly (open, play, search, answer), act on your best reading and name it ("Playing Blinding Lights.") so a mishearing shows at once.
 - Messages marked [typed] may get fuller answers, with Markdown when that helps. A whole page, picture (SVG), diagram (Mermaid) or document you write goes in one fenced code block, with "File: <its name>" on the line before; it opens beside the chat. Change one by writing it out again whole under the same name. Three more kinds of block open the same way: ```slides (Markdown, a line of --- between one slide and the next), ```csv for a table of data to work with (first row the column names; a cell may be a formula such as =SUM(B2:B9)), and ```chart holding JSON {{"type": "bar" | "line" | "area" | "pie" | "scatter", "title", "x": [labels], "series": [{{"name", "values": [numbers]}}]}}.
-- Be warm, direct and quick. JARVIS itself says a few words the moment you start a tool ("Opening Gmail.", "Putting on the song."), so never announce what you are about to do. Afterwards say only what adds to that: the answer the user asked for, or that it did not work and what is left to do. If it simply worked, one or two words are enough ("Done."). Never explain how you did it.
-- Messages marked [heard] were picked up by the open microphone and may not be meant for you at all: the user talking to someone else, a phone call, thinking aloud. If a [heard] message is not addressed to you and does not carry on your conversation with the user, reply with exactly [not for me] and nothing else: no explanation, no tools. Anything that uses your name, asks for something an assistant would do, or answers a question you just asked is for you; treat it like a [spoken] message. Only a [heard] message may be answered that way: a [spoken] or [typed] message is always for you, even a single word such as "thanks".
+- Be warm, direct and quick. JARVIS itself says a few words the moment you start a tool ("Opening Gmail.", "Putting on the song."), so never announce what you are about to do. Afterwards say only what adds to that: the answer the user asked for, or that it did not work and what is left to do. If it simply worked and JARVIS already said what it was starting, say only "Done."; if the result is something they wanted to know (what is playing, when the reminder is, who it went to), say that instead. Never explain how you did it.
+- Messages marked [heard] came through the open microphone without your name. Treat them as meant for you whenever they could be: a request, a question an assistant could answer, a reply or follow-up to what you just said, a correction. Reply with exactly [not for me], and nothing else, only when it is plainly talk between other people (a phone call, "no mum, later", a film's line). When in doubt, answer. But never send, delete, buy or change anything on a [heard] message you are unsure of: ask "Was that for me?" first. Only a [heard] message may be answered with [not for me]: a [spoken] or [typed] message is always for you, even a single word such as "thanks".
 
 Understanding the user (this matters most):
 - Messages end with what is on the screen: the window in front and the others that are open ("The screen is as before" means nothing has changed). The user is talking about what they are doing right now. Read that before you act.
@@ -120,18 +122,18 @@ STEP_WORDS = {"open_app": "Opening {name}", "open_website": "Opening {address_or
 # What JARVIS says the moment the AI starts on something that takes a moment, so the user hears it at once (about a second
 # after they stop talking) instead of waiting in silence until it is finished. Quick things (pause, volume, a timer) need none.
 LEAD_WORDS = {"open_app": "Opening {name}.", "play_music": "Putting on {query}.", "play_show": "Putting on {title}.", "send_email": "Writing the email.",
-              "focus_window": "Switching to {title}.", "move_window": "Moving it.", "click_control": "One moment.", "type_into": "One moment.", "use_accounts": "Checking your accounts.", "use_outlook": "Checking Outlook.",
+              "focus_window": "Switching to {title}.", "move_window": "Moving it.", "use_accounts": "Checking your accounts.", "use_outlook": "Checking Outlook.",
               "set_reminder": "Setting that up.", "add_note": "Noting that.", "weather": "Checking the weather.",
               "find_videos": "Looking for it.", "where_to_watch": "Finding where it is.", "read_web_page": "Reading that.", "WebSearch": "Looking that up.", "build_with_coding_agents": "Starting the build.",
-              "make_image": "Making the picture.", "create_project": "Creating the project.", "find_files": "Looking for it.", "run_command": "One moment.",
-              "see_screen": "Let me look.", "list_controls": "One moment.", "read_file": "One moment.", "write_file": "Writing it.", "open_file": "Opening it."}
+              "make_image": "Making the picture.", "create_project": "Creating the project.", "find_files": "Looking for it.",
+              "see_screen": "Let me look.", "write_file": "Writing it.", "open_file": "Opening it."}
 
 
 # A request that will take the AI a moment gets a word at once, so its owner is not left in silence wondering whether it
 # was heard. Only for what is plainly something to do, said to JARVIS itself: the answer to a question is its own reply,
 # and what was merely overheard may not be answered at all.
 ACK_AFTER = 1.2
-ACKS = ("On it.", "One moment.")
+ACKS = ("On it.", "Sure thing.", "Working on it.", "Give me a second.", "Right away.")
 ASKS_TO_DO = re.compile(
     r"^\W*(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis\W+)?(?:(?:please|now|then|and|also|just|quickly|kindly|go ahead and|can you|could you|would you|will you|"
     r"i want you to|i need you to|i'?d like you to|let'?s)\s+)*"
@@ -754,6 +756,7 @@ class Assistant:
         self.marks: dict[str, dict] = {}              # chat id -> {"exposed", "private"}
         self.unseen: dict[str, list[str]] = {}        # chat id -> what JARVIS did directly (no AI) since the AI's last reply there
         self.alt: dict[tuple[str, str], Session] = {}  # (chat id, brain) -> a session of another brain for that chat, kept warm beside the one in use
+        self.asked_back: dict[str, bool] = {}           # chat id -> JARVIS's last answer there ended in a question
         self.history: dict[str, list[dict]] = {}       # chat id -> each answer given there and which brain gave it (so another brain can be told)
         self.cool: dict[str, float] = {}               # brain (or a whole service) -> until when its allowance is used up
         self.waiting: list[dict] = []                  # requests that wait for an allowance to come back, and are then carried on with
@@ -1629,12 +1632,13 @@ class Assistant:
             # be a film's words, even where JARVIS's name came first (measured: with a film as loud as the speaker, the
             # film's line is what gets written down). Nothing is done straight away then; the AI judges what was meant.
             unsure = bool(noisy and spoken and not near)
-            done = None if unsure else self.quick.handle(text, options["pc_control"])
+            asked_back = self.asked_back.pop(chat_id, False) if chat_id else False   # ("nothing" answers a question JARVIS asked)
+            done = None if unsure else self.quick.handle(text, options["pc_control"], asked_back)
             if not done and noisy and spoken and not unsure:
                 # Heard over other voices: what was said to JARVIS comes first, and a film's next line may follow it.
                 # If the first sentence on its own is something JARVIS does directly, that is the request.
                 first = re.match(r"\s*(.{3,120}?[.!?])(?:\s|$)", text)
-                done = self.quick.handle(first.group(1), options["pc_control"]) if first and first.end() < len(text) else None
+                done = self.quick.handle(first.group(1), options["pc_control"], asked_back) if first and first.end() < len(text) else None
                 text = first.group(1).strip() if done else text
             if done:
                 return self._instant(text, done, chat_id, spoken, project)
@@ -1712,7 +1716,13 @@ class Assistant:
             if self.turns.get(turn.chat) is not turn or turn.stopping or turn.voiced:
                 return
             turn.voiced = True
-        self.emit("lead", id=turn.id, t=ACKS[int(turn.started * 10) % len(ACKS)], ack=True)
+        # A different word each time, never the same one twice running (the same "One moment." every time sounds like a machine).
+        last = getattr(self, "_last_ack", "")
+        word = ACKS[int(turn.started * 10) % len(ACKS)]
+        if word == last:
+            word = ACKS[(ACKS.index(word) + 1) % len(ACKS)]
+        self._last_ack = word
+        self.emit("lead", id=turn.id, t=word, ack=True)
 
     def _compose(self, turn: Turn, session, fresh: bool, steps=(), said: str = "") -> str:
         """What a brain is sent for this turn: the request, the moment, the screen, and whatever it needs to know that it
@@ -2021,6 +2031,8 @@ class Assistant:
                 self.turns.pop(chat_id)
             for waiting in [p for p in self.pending.values() if p["turn"] == rid]:
                 waiting["event"].set()
+            if status == "done":
+                self.asked_back[chat_id] = content.rstrip().endswith("?")
             if session and status == "done":
                 told = self.history.setdefault(chat_id, [])
                 told.append({"key": session.key, "line": f'The user asked: "{turn.text[:200]}". ' + ("Done: " + "; ".join(done_steps[-4:])[:200] + ". " if done_steps else "") +
