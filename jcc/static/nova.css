@@ -144,7 +144,7 @@ body.nv-dragging *{transition:none!important;user-select:none}
 .offline{position:absolute;top:calc(var(--top-h) + 6px);left:50%;transform:translateX(-50%);z-index:20;padding:7px 14px;border-radius:99px;background:var(--surface-3);color:var(--warn);font-size:12.5px;box-shadow:var(--shadow-sm)}
 
 /* the 3D core */
-#nv-stage{position:fixed;left:0;top:0;width:var(--stage);height:var(--stage);z-index:1;pointer-events:none;transform:translate3d(calc(50vw - 50%),calc(37vh - 50%),0) scale(1);transition:transform .9s var(--ease);will-change:transform;contain:strict}
+#nv-stage{position:fixed;left:0;top:0;width:var(--stage);height:var(--stage);z-index:1;pointer-events:none;transform:translate3d(calc(50vw - 50%),calc(43vh - 50%),0) scale(1);transition:transform .9s var(--ease),translate var(--mid) var(--ease);will-change:transform;contain:strict}
 #nv-stage canvas{width:100%;height:100%;display:block}
 #nv-stage::before{content:"";position:absolute;inset:-8%;border-radius:50%;background:radial-gradient(circle,rgba(143,128,255,.2),rgba(90,209,230,.07) 42%,transparent 68%);opacity:var(--glow,.7);transition:opacity 1.2s ease}
 :root[data-theme="light"] #nv-stage::before{background:radial-gradient(circle,rgba(91,77,224,.13),rgba(15,149,173,.05) 45%,transparent 68%)}
@@ -367,7 +367,7 @@ body.large-text .nv-msg .content,body.large-text .nv-bubble{font-size:18px}
 .composer{position:relative;width:min(100%,var(--col));margin:0 auto;padding:10px 10px 8px;border-radius:24px;background:var(--surface);border:1px solid var(--line-2);box-shadow:var(--shadow-sm);transition:border-color var(--fast),box-shadow var(--mid),border-radius var(--mid) var(--ease)}
 .composer:focus-within{border-color:color-mix(in srgb,var(--accent) 60%,var(--line-2));box-shadow:var(--shadow-sm),0 0 0 4px var(--accent-soft)}
 .composer textarea#message:focus,.composer textarea#message:focus-visible{outline:0;box-shadow:none}
-.composer textarea#message{display:block;width:100%;min-height:26px;max-height:38vh;height:26px;resize:none;border:0;background:none;box-shadow:none;padding:6px 10px 4px;font-size:15.5px;line-height:1.55;border-radius:0}
+.composer textarea#message{display:block;width:100%;min-height:34px;max-height:38vh;height:34px;resize:none;border:0;background:none;box-shadow:none;padding:5px 10px;font-size:15.5px;line-height:24px;border-radius:0}
 .composer-bottom{display:none}
 .nv-bar{display:flex;align-items:center;gap:4px;padding:4px 0 0;min-height:40px}
 .nv-bar .nv-spacer{flex:1}
@@ -395,7 +395,7 @@ body.nv-working #nv-stop{display:grid}
 
 /* home: only the core and the chat bar */
 body.nv-home .center{justify-content:flex-start}
-body.nv-home .composer-wrap{margin-top:calc(37vh + var(--stage)/2 + 6px);padding-bottom:0;transition:margin-top .9s var(--ease)}
+body.nv-home .composer-wrap{margin-top:calc(43vh + var(--stage)/2 + 6px);padding-bottom:0;transition:margin-top .9s var(--ease)}
 body.nv-home .composer{width:min(100%,560px);transition:width var(--slow) var(--ease),border-color var(--fast),box-shadow var(--mid)}
 body.nv-home:not(.home-expanded) .nv-bar{display:none}
 body.nv-home:not(.home-expanded) .composer{padding:8px 12px;border-radius:99px;cursor:text}
@@ -506,7 +506,6 @@ body.everyday .nv-adv{display:none!important}
 body.quiet *,body.quiet *::before,body.quiet *::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
 
 /* ---------- refinements ---------- */
-body.nv-home.nv-side .center{margin-left:0}
 body.nv-home .sidebar .brand{padding-left:10px}
 body.nv-home .topbar{background:none}
 .nv-top-right .nv-icon{transition:background var(--fast),color var(--fast),transform var(--fast) var(--ease),opacity var(--mid)}
@@ -691,7 +690,6 @@ body.nv-mini .nv-modes{display:none}
 @media (max-width:760px){.nv-modes button{padding:4px 10px}.nv-modes span{display:none}}
 body:not(.nv-coding) #project-pill{display:none}
 body.nv-home .nv-top>.nv-modes{opacity:1;pointer-events:auto}
-@media (min-width:901px){body.nv-home.nv-side .nv-top{padding-left:calc(var(--side-w) - 8px)}}
 body:not(.nv-coding) .nv-project-chip{display:none}
 body.nv-coding .nv-research{display:none}
 .nv-project-chip.nv-need{color:var(--accent)}
@@ -1348,8 +1346,8 @@ button.nv-danger{color:var(--bad)}button.primary.nv-danger{background:var(--bad)
 @keyframes nv-done-in{from{transform:scale(.3);opacity:0}}
 /* the core flies to its corner behind the conversation, never over it */
 body.nv-chat:not(.nv-mini) .messages{position:relative;z-index:2}
-body.nv-chat:not(.nv-mini) #nv-stage{transition:transform .9s var(--ease),z-index 0s .9s}
-body.nv-lite.nv-chat:not(.nv-mini) #nv-stage{transition:transform .45s var(--ease),z-index 0s .45s}
+body.nv-chat:not(.nv-mini) #nv-stage{transition:transform .9s var(--ease),translate var(--mid) var(--ease),z-index 0s .9s}
+body.nv-lite.nv-chat:not(.nv-mini) #nv-stage{transition:transform .45s var(--ease),translate var(--mid) var(--ease),z-index 0s .45s}
 @media (prefers-reduced-motion:reduce){body.nv-chat:not(.nv-mini) #nv-stage,body.nv-lite.nv-chat:not(.nv-mini) #nv-stage{transition-delay:0s}}
 /* nothing can scroll the window sideways */
 .layout{overflow:clip}
@@ -1630,3 +1628,86 @@ body.nv-lite .nv-work.live>summary b,body.orb-still .nv-work.live>summary b,body
 }
 /* A chat's title sits over the middle of the conversation column when the bar has room for it beside the mode tabs. */
 @media (min-width:1400px){body.nv-chat:not(.nv-home):not(.nv-panel) .nv-top>#chat-title{position:absolute;left:50%;transform:translateX(-50%);max-width:calc(100% - 900px);text-align:center}}
+
+/* ================= POLISH: where things sit, how they move, and the parts the browser draws =================
+   One layer of corrections over everything above. Nothing here adds a screen or a control. */
+:root{--xfast:.1s;--ease-in:cubic-bezier(.4,0,1,1)}
+
+/* ---- Home sits in the middle of the room that is left. The list of chats and a side panel take their width from the
+   page here as they do in a conversation, and the figure and the pool of light under it move over by half of it. ---- */
+@media (min-width:901px){
+  body.nv-side{--room-l:var(--side-w)}
+  body.nv-panel{--room-r:var(--panel-w)}
+  body.nv-home .sidebar{box-shadow:none}
+}
+body.nv-home:not(.nv-mini) #nv-stage,body.nv-home:not(.nv-mini)::before{translate:calc((var(--room-l,0px) - var(--room-r,0px))/2) 0}
+body:not(.nv-mini)::before{transition:background var(--holo-t),opacity var(--slow),translate var(--mid) var(--ease)}
+
+/* On whole pixels: at rest the figure and the pill are not left on a half pixel by an odd window size. */
+@supports (width:round(1.5px,1px)){
+  body.nv-home:not(.home-expanded):not(.nv-voice):not(.nv-mini) #nv-stage{transform:translate3d(calc(round(50vw,1px) - 50%),calc(round(43vh,1px) - 50%),0) scale(1)}
+  body.nv-home:not(.home-expanded):not(.nv-voice) .composer-wrap{margin-top:calc(round(43vh,1px) + var(--stage)/2 + 6px)}
+}
+
+/* ---- The conversation keeps the same room on both sides for its scroll bar, so the messages stay exactly over the
+   message box (they sat 5px to its left as soon as a chat was long enough to scroll) and do not jump when it appears. ---- */
+.messages{scrollbar-gutter:stable both-edges;padding-left:14px;padding-right:14px}   /* 14px and the bar's 10px: the message box's 24px */
+@media(max-width:900px){.messages{padding-left:2px;padding-right:2px}}
+
+/* ---- The top bar: one left edge and one right edge on every screen. ---- */
+.nv-top{transition:padding var(--mid) var(--ease)}
+#nv-side-toggle{transition:transform var(--mid) var(--ease),left var(--mid) var(--ease),opacity var(--mid)}
+/* With the list closed and the figure standing by the message box, nothing is docked in the corner: the button takes the
+   corner and the tabs follow it, as on Home (12px, the button, 8px, the tabs). */
+body.nv-chat.nv-beside:not(.nv-voice):not(.nv-side) #nv-side-toggle{left:12px}
+body.nv-home:not(.nv-side) .nv-top,body.nv-chat.nv-beside:not(.nv-voice):not(.nv-side) .nv-top{padding-left:2px}
+/* ... and the name in the list gets its mark back, where the docked figure would have been. */
+body.nv-chat.nv-beside:not(.nv-voice) .sidebar .brand{padding-left:10px}
+body.nv-chat.nv-beside:not(.nv-voice) .sidebar .brand .nv-mark{display:inline-block}
+/* The chat's own menu comes first in the row, so Settings keeps the right-hand corner whether or not a chat is open. */
+.nv-top-right>.nv-chat-only{order:-1}
+body.nv-home .nv-top-right>.nv-chat-only,body.nv-projects .nv-top-right>.nv-chat-only{visibility:hidden}
+
+/* ---- The strip that fades messages out above the message box is as wide as the messages, no wider: across the whole
+   window it drew a dark bar through the figure standing beside the box. ---- */
+.composer-wrap::before{left:max(0px,calc(50% - var(--col)/2 - 24px));right:max(0px,calc(50% - var(--col)/2 - 24px))}
+
+/* ---- The message box on Home: a pill with the microphone and the send button in it, lit from above. ---- */
+body.nv-home:not(.home-expanded) .composer{display:flex;flex-wrap:wrap;align-items:center;padding:6px 6px 6px 12px;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--holo) 7%,var(--bg-2)),var(--bg-2) 62%) padding-box,linear-gradient(180deg,color-mix(in srgb,var(--holo) 70%,var(--line-2)),var(--line) 70%) border-box;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ink) 6%,transparent),0 20px 46px -26px color-mix(in srgb,var(--holo) 70%,transparent),0 2px 10px rgba(0,0,8,.28)}
+body.nv-home:not(.home-expanded) .composer:hover{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent),0 22px 52px -24px var(--holo),0 2px 10px rgba(0,0,8,.28)}
+:root[data-theme="light"] body.nv-home:not(.home-expanded) .composer{box-shadow:inset 0 1px 0 #fff,0 18px 40px -26px color-mix(in srgb,var(--holo) 55%,transparent),0 1px 4px rgba(20,35,90,.08)}
+body.nv-home:not(.home-expanded) .composer>.attachment-chips{flex:0 0 100%}
+body.nv-home:not(.home-expanded) .composer>.attachment-chips:empty{display:none}
+body.nv-home:not(.home-expanded) .composer textarea#message{flex:1 1 0;width:auto;min-width:0}
+body.nv-home:not(.home-expanded) .nv-bar{display:flex;flex:none;gap:2px;padding:0;min-height:0}
+body.nv-home:not(.home-expanded) .nv-bar>:not(#send):not(#nv-dictate):not(#nv-stop){display:none}
+body.nv-home:not(.home-expanded) .composer.nv-nodraft #send{opacity:.5}
+body.nv-voice.nv-home:not(.home-expanded) .nv-bar>#nv-dictate{display:none}   /* in Talk the microphone is already open */
+
+/* ---- Coming and going. Screens fade up as they open; dialogs and the notice at the bottom leave as softly as they
+   came. Only opacity and transform move; reduced motion and the quiet setting cut all of it short (see above). ---- */
+@keyframes nv-view-in{from{opacity:0;transform:translateY(6px)}}
+.nv-thread{animation:nv-view-in var(--mid) var(--ease)}
+body.nv-projects #nv-hq{animation:nv-view-in var(--mid) var(--ease) backwards}
+body.nv-voice.nv-home #nv-captions{animation:nv-fade var(--slow) ease backwards}
+dialog{opacity:0;transform:translateY(6px) scale(.985);transition:opacity var(--fast) ease,transform var(--fast) var(--ease-in),overlay var(--fast) allow-discrete,display var(--fast) allow-discrete}
+dialog[open]{animation:none;opacity:1;transform:none;transition:opacity .3s var(--ease),transform .3s var(--ease),overlay .3s allow-discrete,display .3s allow-discrete}
+dialog:not([open]){pointer-events:none}
+dialog::backdrop{animation:none;opacity:0;transition:opacity var(--fast) ease,overlay var(--fast) allow-discrete,display var(--fast) allow-discrete}
+dialog[open]::backdrop{opacity:1;transition-duration:var(--mid)}
+@starting-style{dialog[open]{opacity:0;transform:translateY(10px) scale(.985)}dialog[open]::backdrop{opacity:0}}
+.toast{transition:opacity var(--fast) ease,translate var(--fast) var(--ease-in),display var(--fast) allow-discrete}
+.toast.hidden{opacity:0;translate:0 8px}
+body.nv-lite .nv-thread,body.nv-lite #nv-hq{animation:none}
+
+/* ---- Scroll bars: a thin rounded thumb and no arrows, in every list, panel and box. ---- */
+@supports selector(::-webkit-scrollbar){
+  *,.nv-pop,.nv-term .xterm-viewport{scrollbar-width:auto;scrollbar-color:auto}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-button{display:none;width:0;height:0}
+  ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+  ::-webkit-scrollbar-thumb{min-height:36px;border:3px solid transparent;border-radius:99px;background:var(--line-2) padding-box}
+  ::-webkit-scrollbar-thumb:hover{background:var(--ink-3) padding-box}
+}

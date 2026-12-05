@@ -77,11 +77,13 @@ body.prepend(stage);
 if (!window.NovaCore?.mount(stage.firstChild)) stage.classList.add('nv-nogl');
 // The figure prints itself from the floor up once, when the window opens (not in the small window, not with reduced motion).
 else if (!new URLSearchParams(location.search).has('mini') && !matchMedia('(prefers-reduced-motion: reduce)').matches) window.NovaCore.reveal?.();
+// When the figure has finished moving or changing size, it is drawn once more at its new size (it may be standing still).
+stage.addEventListener('transitionend', event => { if (event.target === stage) window.NovaCore?.set({}); });
 // The orb is sized to the window. In voice chat it takes the room that is left above the captions, the buttons and the
 // message box, so those are never pushed off the bottom of a small window.
 function sizeStage() {
   const W = innerWidth, H = innerHeight, typing = body.classList.contains('home-expanded');
-  const size = Math.round(Math.max(200, Math.min(H * 0.46, W * 0.52, 520)));
+  const size = 2 * Math.round(Math.max(200, Math.min(H * 0.46, W * 0.52, 520)) / 2);   // even, so its middle falls on a whole pixel
   root.style.setProperty('--stage', size + 'px'); root.style.setProperty('--k', (30 / size).toFixed(4));
   const box = document.querySelector('.composer-wrap');
   const under = (H <= 440 ? 150 : 204) + 12 + Math.max(68, box ? box.offsetHeight : 68);   // captions and buttons, then the message box
@@ -254,7 +256,8 @@ addEventListener('resize', closePop);
 
 function dialog(html, cls = '') {
   const d = el('dialog', { class: 'nv-dialog ' + cls }, html);
-  d.addEventListener('close', () => d.remove()); body.append(d); d.showModal(); return d;
+  // Closed, it fades out (nova.css, dialog) and is then taken away.
+  d.addEventListener('close', () => setTimeout(() => d.remove(), 220)); body.append(d); d.showModal(); return d;
 }
 function confirmBox({ title, text, ok = 'OK', cancel = 'Cancel', danger = false }) {
   return new Promise(resolve => {
