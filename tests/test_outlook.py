@@ -174,7 +174,7 @@ class TestReading(OutlookCase):
         text = outlook.look(self.cfg, "show", id="m1", run=fake)
         request = fake.calls[0]["request"]
         self.assertEqual((request["op"], request["account"], request["allowed"], request["entry"], request["store"]), ("show", A, [A], "E0", "S-" + A))
-        self.assertIn("already open", text)
+        self.assertIn("not a new copy", text)
         self.assertIn('"Quarterly plan" from Mira', text)
         alone = FakeOutlook({"ok": True, "how": "window", "subject": "Quarterly plan", "from": "Mira"})
         self.assertIn("window of its own", outlook.look(self.cfg, "show", id="m1", run=alone))

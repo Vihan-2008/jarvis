@@ -130,7 +130,7 @@ try {
         }
         'show' {
             # Shown in the Outlook that is open: its main window goes to the message's folder and selects it, so it is in
-            # the reading pane, and comes to the front. Never a second Outlook. Only with no main window open (Outlook
+            # the reading pane, and comes to the front. Never a second Outlook. Only if its main window cannot be opened (Outlook
             # was started without one) does the message open in a window of its own.
             $account = Account $ask.account
             $m = $ns.GetItemFromID([string]$ask.entry, [string]$ask.store)
@@ -138,6 +138,12 @@ try {
             $how = ''
             $ex = $ol.ActiveExplorer()
             if ($null -eq $ex -and $ol.Explorers.Count -gt 0) { $ex = $ol.Explorers.Item(1) }
+            if ($null -eq $ex) {
+                # Outlook is running without its main window (started in the background): its main window is opened, at
+                # the message's folder, so the message is shown there like any other.
+                try { $m.Parent.Display(); Start-Sleep -Milliseconds 1500; $ex = $ol.ActiveExplorer() } catch { $ex = $null }
+                if ($null -eq $ex -and $ol.Explorers.Count -gt 0) { $ex = $ol.Explorers.Item(1) }
+            }
             if ($null -ne $ex) {
                 try {
                     if ([string]$ex.CurrentFolder.EntryID -ne [string]$m.Parent.EntryID) { $ex.CurrentFolder = $m.Parent; Start-Sleep -Milliseconds 500 }

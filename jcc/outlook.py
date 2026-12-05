@@ -507,7 +507,7 @@ def _show(cfg, key: str, run=None) -> str:
     got = _checked(_ask({"op": "show", "account": who, "allowed": ticked(cfg), "store": store, "entry": entry}, run, READ_WAIT, cfg))
     what = f'"{_clip(got.get("subject"), 200)}" from {_clip(got.get("from"), 120)}'
     if got.get("how") == "selected":
-        return f"Shown in the Outlook window that was already open: {what} is selected there, in its reading pane, and Outlook is in front."
+        return f"Shown in the Outlook window (the one Outlook already had, not a new copy): {what} is selected there, in its reading pane, and Outlook is in front."
     return f"{what} is open in a message window of its own (Outlook had no main window open)."
 
 
