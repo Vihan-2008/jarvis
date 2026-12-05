@@ -177,12 +177,12 @@ test('thinking orbs: three hidden orbs that join one shared orbit', () => {
   assert.match(orbsAt(2399.9), /--nv-sync:-2400ms/);
 });
 
-test('a reply that is thinking shows the orbs, not the ring', () => {
+test('a reply that is thinking shows the turning core of the thought field, not the ring', () => {
   const reply = nova.slice(nova.indexOf('function workBlock('), nova.indexOf('const act = '));
   const pending = nova.split('\n').find(l => l.includes('if (m.pending) node.innerHTML'));
-  assert.ok(!reply.includes('nv-spin') && !pending.includes('nv-spin'), 'the reply line and the pending reply use the orbs (the ring stays for utility waits)');
-  assert.match(nova, /const mark = live \? orbs\(\)/);
-  assert.match(nova, /nv-work live nv-pending" open><summary>' \+ orbs\(\)/);
+  assert.ok(!reply.includes('nv-spin') && !pending.includes('nv-spin'), 'the reply line and the pending reply use the core (the ring stays for utility waits)');
+  assert.match(nova, /const mark = live \? core\(\)/);
+  assert.match(nova, /nv-work live nv-pending" open><summary>' \+ core\(\) \+ '<b>Thinking<\/b>.*nv-trace/);
   assert.match(voice, /class="state"><i><\/i><i class="nv-orbs" aria-hidden="true">/);
 });
 
