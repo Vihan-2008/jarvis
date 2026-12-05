@@ -19,12 +19,14 @@ attribute vec3 aPos;
 attribute vec3 aNrm;
 attribute vec2 aMeta;
 uniform mediump float uLight;
+uniform float uGlow;
 uniform float uTime,uVoice,uListen,uThink,uSpeak,uCode,uReveal,uSize,uPulse,uGlitch,uGlitchY,uZoom,uOff,uCalm,uFlick,uAspect;
 uniform vec2 uTilt;
 uniform float uFace;   /* how far the figure's face sits below the stand-in's (the baked bust has a larger head) */
 uniform vec3 uColA,uColB,uFrA,uFrB;
 varying vec3 vCol;
 varying float vA;
+varying float vG;
 vec3 ry(vec3 v,float a){float c=cos(a),s=sin(a);return vec3(c*v.x+s*v.z,v.y,-s*v.x+c*v.z);}
 vec3 rx(vec3 v,float a){float c=cos(a),s=sin(a);return vec3(v.x,c*v.y-s*v.z,s*v.y+c*v.z);}
 vec3 rz(vec3 v,float a){float c=cos(a),s=sin(a);return vec3(c*v.x-s*v.y,s*v.x+c*v.y,v.z);}
@@ -73,7 +75,7 @@ void main(){
     /* scan bands travel up the figure; faster and more of them while thinking */
     float sy=-1.3+fract(t*0.13)*2.7,band=exp(-pow((restY-sy)/0.05,2.0));
     float ty=-1.3+fract(t*0.9+0.4)*2.7,band2=exp(-pow((restY-ty)/0.035,2.0))*uThink;
-    a*=1.0+band*1.6*live+band2*1.2; size*=1.0+band*0.5+band2*0.6;
+    a*=1.0+band*1.15*live+band2*1.2; size*=1.0+band*0.35+band2*0.6;
     /* the bottom dissolves into the beam */
     float fade=smoothstep(-1.2,-0.72,restY);
     a*=mix(0.12,1.0,fade); p.y-=(1.0-fade)*h*0.12*(0.5+0.5*sin(t*0.9+h*6.0));
@@ -119,18 +121,23 @@ void main(){
   float z=4.2-p.z;   /* the viewer stands on the +z side, where the face looks */
   gl_Position=vec4(p.x*3.25/z/uAspect,p.y*3.25/z,0.0,1.0);
   float depth=clamp((p.z+1.2)/2.4,0.0,1.0);
-  gl_PointSize=uSize*size*(0.75+0.6*fract(seed*91.0)+uVoice*0.35)*(0.7+depth*0.5)*mix(1.0,2.6,uZoom);
+  float ps=uSize*size*(0.75+0.6*fract(seed*91.0)+uVoice*0.35)*(0.7+depth*0.5)*mix(1.0,2.6,uZoom);
+  /* a point is never smaller than the grid can show: it is held at 1.5 pixels and dimmed by the area it gained */
+  gl_PointSize=max(ps,1.5); a*=min(1.0,ps*ps/2.25);
   col=mix(col,vec3(dot(col,vec3(0.3,0.5,0.2)))*vec3(0.8,0.86,1.0),uOff*0.85);
   col=mix(col,col*vec3(0.2,0.24,0.5),uLight);
-  vCol=col; vA=a*mix(0.6,1.9,uLight)*mix(1.0,1.7,uZoom);
+  vCol=col; vA=a*mix(0.6,1.9,uLight)*mix(1.0,4.0,uZoom); vG=uGlow;   /* the small head is drawn sharp now, so it is given back the light its blur had */
+  /* the body of light: one figure point in five, drawn wide and faint under the rest, so the form reads as lit and not as loose dots */
+  if(uGlow>0.5){ if(kind>1.5||h>0.2) gl_Position=vec4(2.0,2.0,2.0,1.0); gl_PointSize=min(max(ps,1.5)*5.0,64.0); vA*=0.12; }
 }`;
   const FRAG = `
 precision mediump float;
-varying vec3 vCol;varying float vA;uniform mediump float uLight;uniform mediump float uScanT;
+varying vec3 vCol;varying float vA;varying float vG;uniform mediump float uLight;uniform mediump float uScanT;uniform mediump float uPx;
 void main(){
   float d=length(gl_PointCoord-0.5);
-  float a=(1.0-smoothstep(0.08,0.5,d))*vA;
-  a*=0.8+0.2*sin(gl_FragCoord.y*2.0944+uScanT);
+  float soft=1.0-smoothstep(0.0,0.5,d);
+  float a=mix(1.0-smoothstep(0.08,0.5,d),soft*soft,vG)*vA;
+  a*=mix(0.8+0.2*sin(gl_FragCoord.y*2.0944/uPx+uScanT),1.0,vG);   /* scan lines: three screen pixels apart, however finely it is drawn */
   a=min(a,1.0);
   gl_FragColor=mix(vec4(vCol*a,a),vec4(vCol,a),uLight);
 }`;
@@ -232,6 +239,7 @@ void main(){
   let gl = null, canvas = null, prog = null, raf = 0, loc = {}, figure = null;
   let state = 'idle', explicit = false, energyTarget = 0.25, light = 0, lite = false, docked = false, frozen = false, fixed = null;
   let clock = 0, lastFrame = 0, drawCount = COUNT, slow = 0, away = 0, due = false;
+  let fine = 1.5, glowing = true, seen = 0, seenAt = 0, fitted = 0, px = 1;   // how finely it is drawn; its size on screen, since when, and the size the picture was made for
   const v = { l: 0, t: 0, s: 0, off: 0, code: 0, zoom: 0, calm: 0, voice: 0, reveal: 1, a: LOOK.idle.a.slice(), b: LOOK.idle.b.slice(), tx: 0, ty: 0 };
   const to = { code: 0, zoom: 0, calm: 0, voice: 0, tx: 0, ty: 0 };
   let pulseAt = -1e9, revealAt = -1e9, glitchAt = 0, glitchNext = 6000, glitchY = 0, flick = 0, flickNext = 0;
@@ -253,14 +261,24 @@ void main(){
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, figure.data, gl.STATIC_DRAW);
     const at = (name, size, offset) => { const i = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, 32, offset); };
     at('aPos', 3, 0); at('aNrm', 3, 12); at('aMeta', 2, 24);
-    for (const name of ['uTime', 'uVoice', 'uListen', 'uThink', 'uSpeak', 'uCode', 'uReveal', 'uSize', 'uLight', 'uPulse', 'uGlitch', 'uGlitchY', 'uZoom', 'uOff', 'uCalm', 'uFlick', 'uAspect', 'uScanT', 'uTilt', 'uFace', 'uColA', 'uColB', 'uFrA', 'uFrB'])
+    for (const name of ['uTime', 'uVoice', 'uListen', 'uThink', 'uSpeak', 'uCode', 'uReveal', 'uSize', 'uLight', 'uPulse', 'uGlitch', 'uGlitchY', 'uZoom', 'uOff', 'uCalm', 'uFlick', 'uAspect', 'uScanT', 'uPx', 'uGlow', 'uTilt', 'uFace', 'uColA', 'uColB', 'uFrA', 'uFrB'])
       loc[name] = gl.getUniformLocation(prog, name);
     gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
   }
-  function resize() {
-    const ratio = (lite ? 1 : Math.min(window.devicePixelRatio || 1, 2)) * (to.zoom > 0.5 ? 0.4 : docked ? 0.55 : 1);
-    const w = Math.max(32, Math.round(Math.min(canvas.clientWidth || 400, 760) * ratio)), h = Math.max(32, Math.round(Math.min(canvas.clientHeight || 400, 760) * ratio));
+  /* The picture is made for the size the figure has on screen (the stage is scaled and moved with CSS), and drawn finer
+     than the screen (twice at 100%, less as the display's own scaling rises), so every point is a soft disc, not a
+     square of one or two pixels. While the figure is travelling the picture is left as it is; it is made again when the
+     size has held for a moment, or sooner if it has grown past what the picture can cover. Returns true while waiting. */
+  function resize(now) {
+    const box = canvas.getBoundingClientRect(), w0 = box.width || canvas.clientWidth || 400, h0 = box.height || canvas.clientHeight || 400;
+    if (Math.abs(w0 - seen) > 0.5) { seen = w0; seenAt = now; }
+    if (fitted && now - seenAt < 140 && w0 < fitted * 1.3) return fitted !== w0;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), ratio = lite ? 1 : Math.min(dpr * fine, 2);
+    const size = v => Math.min(1520, Math.max(64, Math.round(Math.min(v, 760) * ratio)));
+    const w = size(w0), h = size(h0);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+    fitted = w0; px = h / h0;
+    return false;
   }
   function frame(now) {
     raf = 0;
@@ -274,7 +292,8 @@ void main(){
     const still = frozen || fixed !== null, ease = (rate) => still ? 1 : Math.min(1, dt * rate);
     if (!still) {
       clock += dt * (0.8 + v.t * 0.5);
-      if (dt > (gap ? gap / 1000 + 0.014 : 0.024)) { if (++slow > 30 && drawCount > 6000) { drawCount = Math.round(drawCount * 0.7); slow = 0; } } else if (slow > 0) slow--;
+      // A slow machine first gets the picture at the screen's own grain, then no soft body of light, then fewer points.
+      if (dt > (gap ? gap / 1000 + 0.014 : 0.024)) { if (++slow > 30) { if (fine > 1) { fine = 1; fitted = 0; slow = 0; } else if (glowing) { glowing = false; slow = 0; } else if (drawCount > 6000) { drawCount = Math.round(drawCount * 0.7); slow = 0; } } } else if (slow > 0) slow--;
     }
     const look = LOOK[state] || LOOK.idle;
     for (const k of ['l', 't', 's', 'off']) v[k] += (look[k] - v[k]) * ease(3.2);
@@ -290,11 +309,11 @@ void main(){
       glitch = now - glitchAt < 90 ? 1 : 0;
       if (now > flickNext) { flick = Math.random() < 0.12 + v.off * 0.5 ? 1 : 0; flickNext = now + 400 + Math.random() * 500; }
     } else flick = 0;
-    resize();
+    const fitting = resize(now);
     gl.blendFunc(light ? gl.SRC_ALPHA : gl.ONE, light ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     const cA = v.a.map((c, i) => c + (CODE[i] - c) * v.code);
-    gl.uniform1f(loc.uTime, fixed !== null ? fixed : clock); gl.uniform1f(loc.uScanT, ((fixed !== null ? fixed : clock) * 2) % 6.2832); gl.uniform1f(loc.uVoice, v.voice);
+    gl.uniform1f(loc.uTime, fixed !== null ? fixed : clock); gl.uniform1f(loc.uScanT, ((fixed !== null ? fixed : clock) * 2) % 6.2832); gl.uniform1f(loc.uPx, px); gl.uniform1f(loc.uVoice, v.voice);
     gl.uniform1f(loc.uListen, v.l); gl.uniform1f(loc.uThink, v.t); gl.uniform1f(loc.uSpeak, v.s); gl.uniform1f(loc.uOff, v.off);
     gl.uniform1f(loc.uCode, v.code); gl.uniform1f(loc.uReveal, v.reveal); gl.uniform1f(loc.uLight, light); gl.uniform1f(loc.uPulse, pulse);
     gl.uniform1f(loc.uGlitch, glitch); gl.uniform1f(loc.uGlitchY, glitchY); gl.uniform1f(loc.uZoom, v.zoom); gl.uniform1f(loc.uCalm, still ? 1 : v.calm);
@@ -302,10 +321,12 @@ void main(){
     gl.uniform3fv(loc.uColA, cA); gl.uniform3fv(loc.uColB, v.b); gl.uniform3fv(loc.uFrA, FRA); gl.uniform3fv(loc.uFrB, FRB);
     gl.uniform1f(loc.uSize, canvas.height / (lite ? 130 : 158));
     const cap = v.zoom > 0.5 ? 6000 : docked ? 16000 : lite ? 12000 : drawCount;
-    gl.drawArrays(gl.POINTS, 0, Math.min(figure.count, figure.fixed + cap));
+    const drawn = Math.min(figure.count, figure.fixed + cap);
+    if (glowing && !lite && !light && v.zoom < 0.5) { gl.uniform1f(loc.uGlow, 1); gl.drawArrays(gl.POINTS, figure.fixed, drawn - figure.fixed); }
+    gl.uniform1f(loc.uGlow, 0); gl.drawArrays(gl.POINTS, 0, drawn);
     const look2 = LOOK[state] || LOOK.idle;
     const settled = Math.abs(look2.l - v.l) + Math.abs(look2.t - v.t) + Math.abs(look2.s - v.s) + Math.abs(look2.off - v.off) < 0.01 && Math.abs(to.zoom - v.zoom) < 0.005 && Math.abs(to.code - v.code) < 0.005;
-    if (!still || !settled) raf = requestAnimationFrame(frame);
+    if (!still || !settled || fitting) raf = requestAnimationFrame(frame);
   }
   function wake() { if (!raf && gl && !document.hidden) { lastFrame = 0; raf = requestAnimationFrame(frame); } }
   /* Callers that only give an energy (today's NovaCore callers) still get the right state. */
