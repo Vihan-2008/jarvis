@@ -103,7 +103,7 @@ function placeBeside(size) {
     if (free >= 200 && r.width) {
       const fig = Math.round(Math.min(236, free - 28, innerHeight * 0.36));
       root.style.setProperty('--hx', Math.round(m.left + free / 2) + 'px');
-      root.style.setProperty('--hy', Math.round(r.bottom - fig / 2 + fig * 0.06) + 'px');
+      root.style.setProperty('--hy', Math.round(r.bottom - fig / 2 - fig * 0.04) + 'px');   // (its floor ring level with the box's bottom edge)
       root.style.setProperty('--hscale', (fig / size).toFixed(4));
       beside = true;
     }
@@ -770,6 +770,8 @@ function stepsHtml(rid, message) {
   return (stopped ? events.filter(ev => !['paused', 'cancelled'].includes(ev.stage)) : events).map(ev => ev.stage === 'tool' ? (t => { const ic = stepIcon(t); return '<li class="tool' + (ic ? ' has-ic' : '') + '">' + ic + esc(t) + '</li>'; })(plainStep(ev.message)) : '<li class="stage">' + esc(STAGES[ev.stage] || ev.stage) + (ev.agent ? ' · ' + esc(ev.agent === 'codex' ? 'GPT' : ev.agent[0].toUpperCase() + ev.agent.slice(1)) + (ev.model ? ' ' + esc(ev.model) : '') : '') + '</li>').join('') + end;
 }
 // The thinking orbs. Every set joins one shared 2.4s orbit, so a row that is redrawn carries on where it was.
+// Live work shows the turning core instead (the thought field's indicator, nova-think.js).
+const core = () => '<i class="nv-core" aria-hidden="true"><svg viewBox="0 0 22 22"><circle class="r1" cx="11" cy="11" r="9.2"/><circle class="r2" cx="11" cy="11" r="5.3"/><circle class="d" cx="11" cy="11" r="2"/></svg></i>';
 const orbs = () => '<i class="nv-orbs" aria-hidden="true" style="--nv-sync:-' + Math.round(performance.now() % 2400) + 'ms"><i></i><i></i><i></i></i>';
 function workBlock(message) {
   const rid = message.receipt, live = LIVE.has(message.status), events = eventsCache.get(rid) || [];
@@ -780,7 +782,7 @@ function workBlock(message) {
   const latest = events[events.length - 1];
   const did = tally(events);
   const label = live ? (latest ? (latest.stage === 'tool' ? plainStep(latest.message) : STAGES[latest.stage] || 'Working') : (message.fast ? 'Thinking' : WORDS[message.status])) : message.status === 'done' ? (did || (span ? 'Worked for ' + fmtTime(span) : message.fast ? 'Did ' + events.length + (events.length === 1 ? ' thing' : ' things') : 'Finished')) : wordFor(message) || 'Details';
-  const mark = live ? orbs() : '<i class="nv-done-dot ' + (message.status === 'done' ? '' : byYou(message) ? 'off' : message.status === 'failed' ? 'bad' : 'wait') + '"></i>';
+  const mark = live ? core() : '<i class="nv-done-dot ' + (message.status === 'done' ? '' : byYou(message) ? 'off' : message.status === 'failed' ? 'bad' : 'wait') + '"></i>';
   return '<details class="nv-work ' + (live ? 'live' : '') + '" data-rid="' + esc(rid) + '" ' + (open ? 'open' : '') + '><summary>' + mark + '<b>' + esc(label) + '</b>' + (live ? '<span data-since="' + (message.at || Date.now() / 1000) + '" aria-hidden="true"></span>' : '') + '</summary>' +
     (!live && !message.fast ? todoHtml(rid, false) : '') + '<ol class="nv-steps">' + stepsHtml(rid, message) + '</ol>' +
     (live ? '<div class="nv-work-foot"><button class="plain" type="button" data-nv-stop="' + esc(rid) + '" data-tip="Stop this reply. Anything already finished is kept.">' + icon('stop') + 'Stop</button></div>' : message.fast ? '' : ['paused', 'failed'].includes(message.status) ? '<div class="nv-work-foot"><button class="plain" data-job-action="resume" data-job-id="' + esc(rid) + '" data-tip="Carry on from where it stopped">Continue</button></div>' : '') + '</details>';
@@ -848,7 +850,7 @@ function draw(c) {
     const node = rendered[i]?.node || el('article'); node.className = 'nv-msg ' + (m.role === 'user' ? 'user' : 'assistant') + (fresh ? ' nv-old' : '');
     node.dataset.i = i;
     const finishedNow = m.role === 'assistant' && !live && wasLive.get(key) && !fresh;
-    if (m.pending) node.innerHTML = '<details class="nv-work live nv-pending" open><summary>' + orbs() + '<b>Thinking</b><span data-since="' + m.at + '" aria-hidden="true"></span></summary></details>';
+    if (m.pending) node.innerHTML = '<details class="nv-work live nv-pending" open><summary>' + core() + '<b>Thinking</b><span data-since="' + m.at + '" aria-hidden="true"></span><i class="nv-trace" aria-hidden="true"></i></summary></details>';
     else node.innerHTML = messageHtml(m, i, c);
     if (finishedNow) node.classList.add('nv-just-done');      // (its done dot arrives once; the next redraw clears this)
     if (!rendered[i]) thread.append(node);
@@ -1236,7 +1238,9 @@ wrap.append(suggest);
 suggest.querySelectorAll('button')[0].dataset.tip = 'Get an explanation, a plan or ideas';
 suggest.querySelectorAll('button')[1].dataset.tip = 'Start a website, tool or automation. No coding needed.';
 suggest.querySelectorAll('button')[2].dataset.tip = 'Pick up something you already started';
-function grow() { message.style.height = 'auto'; message.style.height = Math.min(message.scrollHeight, innerHeight * 0.38) + 'px'; form.classList.toggle('nv-nodraft', !message.value.trim()); }
+// Empty, the box is the style sheet's one line: measured then, a placeholder that wrapped while the box was still narrow
+// (as it widens on opening) would hold it tall, with the words at the top.
+function grow() { message.style.height = ''; if (message.value) { message.style.height = 'auto'; message.style.height = Math.min(message.scrollHeight, innerHeight * 0.38) + 'px'; } form.classList.toggle('nv-nodraft', !message.value.trim()); }
 function setDraft(text) { message.value = text; grow(); message.focus(); }
 let lastLen = -1; setInterval(() => { if (message.value.length !== lastLen) { lastLen = message.value.length; grow(); } }, 300);
 message.addEventListener('input', grow);

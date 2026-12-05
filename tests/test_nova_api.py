@@ -53,6 +53,16 @@ class TestNovaApi(GuiTestCase):
         self.assertTrue(set(packed[count * 9:]) <= {0, 1, 5})     # fill, level slices, upright face slices
         self.assertRegex(body, r"face: -?\d")
 
+    def test_the_thought_field_is_served(self):
+        """The whole-window thinking effect: its script is on the page and served, and it watches the chat's state."""
+        status, _, page = self.raw("/")
+        self.assertIn('src="/nova-think.js"', page)
+        status, ctype, body = self.raw("/nova-think.js")
+        self.assertEqual(status, 200)
+        self.assertTrue(ctype.startswith("text/javascript"))
+        for part in ("nv-pondering", "nv-working", "MutationObserver", "prefers-reduced-motion"):
+            self.assertIn(part, body)
+
     def test_new_routes_need_the_token(self):
         for path in ("/api/live?id=20260101-010101-abcd", "/api/pty?id=x", "/api/web/frame", "/api/computer"):
             self.assertEqual(self.req("GET", path, token=False)[0], 401, path)

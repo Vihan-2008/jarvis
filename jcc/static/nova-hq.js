@@ -207,7 +207,7 @@ view.addEventListener('keydown', e => {
   }
 });
 // An empty box keeps its own height (a narrow layout mid-draw would wrap the placeholder and lock it tall).
-function fit(box) { box.style.height = 'auto'; if (box.value && box.clientWidth) box.style.height = Math.min(160, box.scrollHeight) + 'px'; }
+function fit(box) { box.style.height = ''; if (box.value && box.clientWidth) { box.style.height = 'auto'; box.style.height = Math.min(160, box.scrollHeight) + 'px'; } }
 
 function loadingView() {
   return '<div class="nv-hq-scroll" aria-busy="true"><div class="nv-hq-in wide"><div class="nv-hq-lead"><div class="nv-hq-fig"><span class="orb"></span></div><div><h1>Opening your projects.</h1></div></div>' +
