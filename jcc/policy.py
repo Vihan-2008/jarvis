@@ -39,7 +39,7 @@ ALLOW, CONFIRM, DENY = "allow", "confirm", "deny"
 # Tools that do not touch the computer itself; they stay available when PC control is switched off.
 WITHOUT_PC = frozenset({"set_timer", "set_reminder", "list_reminders", "cancel_reminder", "weather", "where_to_watch", "remember", "forget", "add_note",
                         "read_web_page", "make_image", "list_projects", "create_project", "build_with_coding_agents", "connector", "use_accounts",
-                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "trading_status", "app_help"})
+                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "trading_status", "app_help", "recall_memory"})
 
 def _on_mac() -> bool:
     from jcc import system
@@ -330,6 +330,11 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         # the owner switched on. Sending goes through send_email, which is always asked about.
         what = " ".join(str(args.get(key) or "") for key in ("action", "folder", "query", "from_person") if args.get(key))
         return _ask("careful", "Shall I look this up in your Outlook?", what[:300]) if careful else _allow()
+
+    if tool == "recall_memory":
+        # The owner's Hindsight memory (jcc/hindsight.py): read only. In a chat that read outside content, what it holds could be
+        # carried off, so it is asked about there, as the owner's mail is.
+        return _ask("careful", "Shall I look this up in your memory?", str(args.get("query", ""))[:300]) if careful else _allow()
 
     if tool in ("remember", "forget"):
         # Memory is read at the start of every future chat, so outside content must not be able to write it.

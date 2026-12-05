@@ -110,7 +110,7 @@ STEP_WORDS = {"open_app": "Opening {name}", "open_website": "Opening {address_or
               "create_project": "Creating the project {name}", "build_with_coding_agents": "Handing the build to the coding agents",
               "list_projects": "Checking your projects", "send_email": "Writing an email to {to}", "make_image": "Making a picture",
               "set_timer": "Setting a timer", "set_reminder": "Setting a reminder", "list_reminders": "Checking your reminders",
-              "cancel_reminder": "Cancelling", "weather": "Checking the weather in {place}", "remember": "Remembering that",
+              "cancel_reminder": "Cancelling", "weather": "Checking the weather in {place}", "remember": "Remembering that", "recall_memory": "Looking in your memory",
               "forget": "Forgetting that", "add_note": "Taking a note", "read_clipboard": "Reading what you copied",
               "write_clipboard": "Copying it for you", "media": "Controlling playback", "set_volume": "Changing the volume",
               "set_brightness": "Changing the brightness", "lock_pc": "Locking the PC", "read_web_page": "Reading a web page",
@@ -2043,6 +2043,14 @@ class Assistant:
                 session.heard = len(told)
             elif session and (self.sessions.get(chat_id) is session or session in self.alt.values()):
                 self._end(session)
+        if status == "done" and not turn.heard:
+            try:                                               # (the owner's Hindsight memory, in the background: jcc/hindsight.py)
+                from jcc import hindsight, phone
+                marks = self.flags(chat_id)
+                hindsight.save_exchange(self.cfg, turn.text, content, private=marks["private"],
+                                        careful=marks["exposed"] or phone.is_phone_chat(self.cfg, chat_id))
+            except Exception:  # noqa: BLE001 - a memory server that is away must never break an answer
+                pass
         try:                                                   # (the Windows notification, when the owner is not looking: jcc/notices.py)
             from jcc import notices
             notices.finished(self.cfg, rid, status, chat=chat_id, seconds=time.time() - turn.started, background=bool(turn.carry),

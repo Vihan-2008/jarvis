@@ -1711,3 +1711,8 @@ body.nv-lite .nv-thread,body.nv-lite #nv-hq{animation:none}
   ::-webkit-scrollbar-thumb{min-height:36px;border:3px solid transparent;border-radius:99px;background:var(--line-2) padding-box}
   ::-webkit-scrollbar-thumb:hover{background:var(--ink-3) padding-box}
 }
+/* Hindsight memory settings: the fields carry an inline border, so these rules need !important to show an error */
+#hindsight-settings .hindsight-field[aria-invalid="true"]{border-color:var(--bad)!important;box-shadow:0 0 0 1px var(--bad)}
+#hindsight-settings .hindsight-field:focus-visible{outline:2px solid var(--holo);outline-offset:2px}
+#hindsight-settings .hindsight-field[aria-invalid="true"]:focus-visible{outline-color:var(--bad)}
+#hindsight-settings .hindsight-field::placeholder{color:inherit;opacity:.7}

@@ -182,6 +182,18 @@ def overview(cfg) -> list[dict]:
     items.append(_item("github", "memory", "GitHub backup", "Keeps a private copy of your notes on GitHub.", state,
                        ("Synced " + _ago(github.get("at"))) if state == "ok" else str(github.get("error") or github.get("status") or "Not connected")[:120],
                        detail="Private repository." if github.get("private") and state == "ok" else "", settings=True, how="Open Settings, Memory to connect a repository."))
+    from jcc import hindsight
+    memory_server, seen = hindsight.settings(cfg), hindsight.last_status(cfg)
+    if not memory_server["enabled"]:
+        state, status = "off", "Not connected"
+    elif seen.get("state") == "problem":
+        state, status = "problem", ("Not working: " + str(seen.get("status") or ""))[:100]
+    else:
+        state, status = "ok", ("Connected, checked " + _ago(seen["at"])) if seen.get("at") else "Connected"
+    items.append(_item("hindsight", "memory", "Hindsight memory", "A memory JARVIS can share with your other AI apps. Optional.", state, status,
+                       detail=(f'Bank "{memory_server["bank"]}".' + ("" if memory_server["save_chats"] else " Saving conversations is off."))
+                       if state == "ok" else "", settings=True, check=memory_server["enabled"],
+                       how="Open Settings, Memory and type your Hindsight server address. You can run Hindsight yourself or use Hindsight Cloud."))
     cloud = read_json(cfg.state_dir / "cloud-memory-status.json", {})
     state = "problem" if cloud.get("status") == "error" else "ok" if cloud.get("status") else "off"
     items.append(_item("cloud", "memory", "Cloud search (Supabase)", "Searches your notes by meaning. Optional.", state,
@@ -253,6 +265,9 @@ def check(cfg, ident: str, run=None) -> dict:
         except (ValueError, OSError) as problem:
             return {"ok": False, "status": str(problem)[:200]}
         return {"ok": True, "status": "The key works." + (f" {used['percent']}% of this month's allowance used." if used else "")}
+    if ident == "hindsight":
+        from jcc import hindsight
+        return hindsight.check(cfg)
     if ident in ("claude", "codex"):
         reading = quota.refresh(cfg, only=ident).get(ident, {})
         if reading.get("error"):

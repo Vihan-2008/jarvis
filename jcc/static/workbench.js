@@ -92,8 +92,56 @@ window.mountMemorySettings=()=>{
  $('cloud-env-copy').onclick=async()=>{try{const d=await api('/api/cloud',{action:'pairing'});await navigator.clipboard.writeText(d.env);toast('Supabase settings copied. Paste only into your project’s Edge Function Secrets.')}catch(e){toast(e.message)}};
  $('cloud-query-copy').onclick=async()=>{try{const d=await api('/api/cloud',{action:'pairing'});await navigator.clipboard.writeText(d.query_key);toast('Read-only search key copied. Keep it private.')}catch(e){toast(e.message)}};
  $('cloud-enable').onclick=async()=>{try{await api('/api/cloud',{action:'enable',endpoint:$('cloud-endpoint').value.trim()});await refresh();toast('Private cloud indexing enabled. Progress appears in Settings.')}catch(e){toast(e.message)}};
+ window.mountHindsightSettings?.();
  };
  
+// Hindsight memory (jcc/hindsight.py): the owner's own memory server, shared with their other AI apps. The key is never sent back here.
+window.mountHindsightSettings=()=>{
+ const box=document.createElement('div');box.className='settings-box';box.id='hindsight-settings';
+ box.innerHTML='<h3>Hindsight memory</h3><p id="hindsight-status" role="status">Hindsight memory: checking…</p>'
+  +'<p class="small">Optional. Hindsight is a memory server you run yourself, or use through Hindsight Cloud. JARVIS saves what you ask it to remember, plus a short record of each finished exchange, and can look things up there when answering.</p>'
+  +'<form id="hindsight-form" novalidate>'
+  +'<label for="hindsight-url">Server address</label><input id="hindsight-url" class="hindsight-field" type="url" spellcheck="false" autocomplete="off" placeholder="http://your-homelab:8888 or https://your-server">'
+  +'<label for="hindsight-key">API key (leave empty if your server has none)</label><input id="hindsight-key" class="hindsight-field" type="password" autocomplete="off" placeholder="Paste your key">'
+  +'<label for="hindsight-bank">Memory bank</label><input id="hindsight-bank" class="hindsight-field" spellcheck="false" autocomplete="off" value="jarvis" aria-describedby="hindsight-bank-help">'
+  +'<p class="small" id="hindsight-bank-help">Other AI apps that use the same bank name on this server share these memories with JARVIS.</p>'
+  +'<label><input type="checkbox" id="hindsight-save" checked aria-describedby="hindsight-save-help"> Save conversations</label>'
+  +'<p class="small" id="hindsight-save-help">Saves a short record of each finished exchange. When off, JARVIS still saves things you ask it to remember.</p>'
+  +'<label><input type="checkbox" id="hindsight-recall" checked> Use memory when answering</label>'
+  +'<div class="settings-buttons"><button class="primary" type="submit" id="hindsight-connect">Connect</button><button class="plain hidden" type="button" id="hindsight-check">Check</button><button class="plain hidden" type="button" id="hindsight-disconnect">Disconnect</button></div>'
+  +'</form><p class="small">Nothing from your Private/ notes is sent. JARVIS removes keys and passwords it recognises before sending. Your API key is kept in this computer\'s key store and is not shown again. Any app that uses this bank can read what JARVIS saves there.</p>';
+ $('settings-body').append(box);
+ for(const f of box.querySelectorAll('.hindsight-field'))Object.assign(f.style,{width:'100%',margin:'6px 0 10px',padding:'10px',background:'#0a2031',border:'1px solid #2b5266',borderRadius:'7px',color:'#bde8f2'});
+ let current={};
+ const fieldFor=m=>/API key|key again/i.test(m)?'hindsight-key':/[Bb]ank names?/.test(m)?'hindsight-bank':/address|http|reach|server|answered|certificate|took too long/i.test(m)?'hindsight-url':'';
+ const show=(d,problem)=>{
+  for(const f of box.querySelectorAll('.hindsight-field'))f.removeAttribute('aria-invalid');current=d;const on=!!d.enabled;
+  const seen=d.seen||{};const bad=problem||(on&&seen.state==='problem'?seen.status:'');
+  $('hindsight-status').textContent=!on?'Hindsight memory: not connected':bad?'Hindsight memory: not working · '+bad:'Hindsight memory: connected · bank '+d.bank+(seen.at?' · checked '+new Date(seen.at*1000).toLocaleTimeString():'');
+  if(d.endpoint)$('hindsight-url').value=d.endpoint;if(d.bank)$('hindsight-bank').value=d.bank;
+  $('hindsight-key').value='';$('hindsight-key').placeholder=d.has_key?'Saved. Type a new key to replace it':'Paste your key';
+  $('hindsight-save').checked=d.save_chats!==false;$('hindsight-recall').checked=d.recall!==false;
+  $('hindsight-connect').textContent=on?'Update connection':'Connect';
+  $('hindsight-check').classList.toggle('hidden',!on);$('hindsight-disconnect').classList.toggle('hidden',!on);
+ };
+ const failed=e=>{const m=e.message||'Could not connect to Hindsight. Try again.';toast(m);$('hindsight-status').textContent=(current.enabled?'Hindsight memory: not working · ':'Hindsight memory: not connected · ')+m;
+  const id=fieldFor(m);if(id){$(id).setAttribute('aria-invalid','true');$(id).focus()}};
+ for(const f of box.querySelectorAll('.hindsight-field'))f.addEventListener('input',()=>f.removeAttribute('aria-invalid'));
+ const busy=async(button,label,work)=>{const was=button.textContent;button.disabled=true;button.textContent=label;try{await work()}catch(e){failed(e)}finally{button.disabled=false;if(button.textContent===label)button.textContent=was}};
+ api('/api/hindsight',{action:'status'}).then(d=>show(d)).catch(()=>{$('hindsight-status').textContent='Hindsight memory: not connected'});
+ $('hindsight-form').onsubmit=e=>{e.preventDefault();const again=!!current.enabled;busy($('hindsight-connect'),'Connecting…',async()=>{
+  const d=await api('/api/hindsight',{action:'connect',endpoint:$('hindsight-url').value.trim(),key:$('hindsight-key').value.trim(),bank:$('hindsight-bank').value.trim(),save_chats:$('hindsight-save').checked,recall:$('hindsight-recall').checked});
+  show({...d,seen:{state:'ok',at:Date.now()/1000}});toast(again?'Hindsight memory updated.':'Hindsight memory connected.')})};
+ $('hindsight-check').onclick=()=>busy($('hindsight-check'),'Checking…',async()=>{const d=await api('/api/hindsight',{action:'check'});
+  if(d.ok){show({...d,seen:{state:'ok',at:Date.now()/1000}});toast('Hindsight memory is working.')}else{show(d,d.status);toast(d.status)}});
+ $('hindsight-disconnect').onclick=()=>{if(!confirm('Disconnect Hindsight memory? JARVIS will forget the server address and key on this computer. Memories already on the server stay there.'))return;
+  busy($('hindsight-disconnect'),'Disconnecting…',async()=>{const d=await api('/api/hindsight',{action:'disconnect'});$('hindsight-url').value='';$('hindsight-bank').value='jarvis';show(d);
+   toast('Hindsight memory disconnected. Your memories on the server were not changed.');$('hindsight-url').focus()})};
+ for(const [id,key,yes,no] of [['hindsight-save','save_chats','JARVIS will save conversations to Hindsight.','JARVIS will stop saving conversations. It still saves what you ask it to remember.'],
+                                ['hindsight-recall','recall','JARVIS will use Hindsight when answering.','JARVIS will not use Hindsight when answering.']])
+  $(id).onchange=async e=>{if(!current.enabled)return;const on=e.target.checked;try{const d=await api('/api/hindsight',{action:'options',[key]:on});current={...current,...d};toast(on?yes:no)}catch(err){e.target.checked=!on;failed(err)}};
+};
+
 window.mountRoutingSettings=()=>{
  const box=[...$('settings-body').querySelectorAll('.settings-box')].find(b=>b.querySelector('h3')?.textContent==='Automatic model choice');if(!box)return;
  const options='<option value="auto">Auto decide</option>'+(state.models||[]).map(m=>`<option value="${esc(m.id)}" title="${esc(m.about||'')}">${esc(m.label+(m.about?' — '+m.about:''))}</option>`).join('');

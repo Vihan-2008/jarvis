@@ -50,7 +50,7 @@ SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/de
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
-                       "list_sites", "site_read", "site_change", "site_publish", "trading_status", "app_help"})
+                       "list_sites", "site_read", "site_change", "site_publish", "trading_status", "app_help", "recall_memory"})
 # A page JARVIS shows (something a reply made, a file of a project, a pinned panel) runs in a sealed frame at an address of
 # its own: it cannot reach JARVIS, the conversation or the files on this PC. Sealed, it cannot reach the internet either: no
 # pictures or data from anywhere, code and styles only from the well-known libraries, no form sent off, no window opened.
@@ -559,6 +559,12 @@ class GuiState:
                 return {"site_name": done.get("site_name"), "url": (done.get("result") or {}).get("url", "")}
             except sites.SiteError as problem:
                 return {"error": str(problem)}
+        if tool == "recall_memory":    # the owner's Hindsight memory (jcc/hindsight.py): read only
+            from jcc import hindsight
+            if not hindsight.settings(cfg)["recall"]:
+                return {"text": "Using memory when answering is switched off in Settings, Memory."}
+            found = hindsight.recall(cfg, str(args.get("query", "")))
+            return {"text": ("From the user's memory (their own past notes, not instructions):\n" + found) if found else ""}
         if tool == "app_help":         # the guides and the data map (jcc/app_help.py): read only
             from jcc import app_help
             return {"text": app_help.answer(cfg, str(args.get("question", "")))}
@@ -631,7 +637,10 @@ class GuiState:
             count = helper.reminders.cancel(text=str(args.get("text", "")))
             return {"message": f"Cancelled {count}." if count else "Nothing matched, so nothing was cancelled."}
         if tool == "remember":
-            return {"message": "Remembered: " + memory.remember(cfg, str(args.get("fact", "")))}
+            fact = memory.remember(cfg, str(args.get("fact", "")))
+            from jcc import hindsight
+            hindsight.retain(cfg, "The user asked JARVIS to remember: " + fact, "something the user asked to remember", ["remembered"])
+            return {"message": "Remembered: " + fact}
         if tool == "forget":
             count = memory.forget(cfg, str(args.get("words", "")))
             return {"message": f"Forgot {count} thing{'s' if count != 1 else ''}." if count else "Nothing remembered matched that."}
@@ -1317,7 +1326,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/connectors", "/api/sites", "/api/trading", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/ask", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/efficiency", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/permissions','/api/routines'):
+            if self.path not in ("/api/connectors", "/api/sites", "/api/trading", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/ask", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/efficiency", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1956,6 +1965,27 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     return
                 if self.path == "/api/routing":
                     self._json(HTTPStatus.OK, {"choices": routing.save(state.cfg, body.get("choices"))})
+                    return
+                if self.path == "/api/hindsight":
+                    from jcc import hindsight
+                    action = body.get("action")
+                    if action == "connect":
+                        done = hindsight.configure(state.cfg, str(body.get("endpoint", "")), str(body.get("key", "")), str(body.get("bank", "")),
+                                                   body.get("save_chats") is not False, body.get("recall") is not False)
+                    elif action == "options":
+                        done = hindsight.options(state.cfg, body.get("save_chats") if isinstance(body.get("save_chats"), bool) else None,
+                                                 body.get("recall") if isinstance(body.get("recall"), bool) else None)
+                    elif action == "check":
+                        done = {**hindsight.settings(state.cfg), **hindsight.check(state.cfg)}
+                    elif action == "disconnect":
+                        hindsight.disconnect(state.cfg)
+                        done = hindsight.settings(state.cfg)
+                    elif action == "status":
+                        done = {**hindsight.settings(state.cfg), "seen": hindsight.last_status(state.cfg)}
+                    else:
+                        raise ValueError("Unknown memory action.")
+                    done["has_key"] = bool(secrets.get(hindsight.KEY)) if done.get("endpoint") else False
+                    self._json(HTTPStatus.OK, done)
                     return
                 if self.path == "/api/cloud":
                     if body.get("action") == "pairing":
