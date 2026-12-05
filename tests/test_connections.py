@@ -89,7 +89,7 @@ class TestConnections(SpeechMixin, EngineTestCase):
         (self.cfg.state_dir / "capture-chatgpt-status.json").write_text('["odd"]', "utf-8")
         from jcc import system
         # (a Mac also shows the two things macOS must allow; Windows shows Outlook on this PC)
-        self.assertEqual(len(self.by_id()), 17 + {"mac": 2, "windows": 1}.get(system.kind(), 0))
+        self.assertEqual(len(self.by_id()), 18 + {"mac": 2, "windows": 1}.get(system.kind(), 0))
 
     def test_each_connection_can_really_be_checked(self):
         self.assertEqual(connections.check(self.cfg, "groq"), {"ok": False, "status": "No key is saved."})
@@ -132,7 +132,7 @@ class TestConnectionsApi(GuiTestCase):
         self.assertEqual(status, 200)
         self.assertEqual([group[0] for group in data["groups"]], ["brain", "voice", "hands", "memory"])
         from jcc import system
-        count = 17 + {"mac": 2, "windows": 1}.get(system.kind(), 0)     # (a Mac also shows the two things macOS must allow; Windows, Outlook)
+        count = 18 + {"mac": 2, "windows": 1}.get(system.kind(), 0)     # (a Mac also shows the two things macOS must allow; Windows, Outlook)
         self.assertEqual(len(data["items"]), count)
         self.assertEqual(data["summary"]["of"], count)
         self.assertEqual(self.req("GET", "/api/connections", token=False)[0], 401)

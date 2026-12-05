@@ -64,6 +64,13 @@ DATA_MAP: list[dict] = [
      "off": "There is no switch in the app yet: delete cloud-memory.json in the JARVIS state folder, or remove the supabase-sync key.",
      "gap": "Explicit-links-only notes and all saved conversations are uploaded, and the app has no off switch.",
      "status": "cloud_memory", "hosts": ()},
+    {"key": "hindsight", "name": "Hindsight memory", "where": "The Hindsight server you connected (your own, or Hindsight Cloud), and the AI that server uses",
+     "what": "What you ask JARVIS to remember, and a short record of each finished exchange (what you said and the answer), with keys and "
+             "passwords it recognises blanked out; and the searches JARVIS makes there. Private chats and chats that read outside content "
+             "are not saved.",
+     "when": "Only after you connect it in Settings, Memory.",
+     "off": "Settings, Memory, Hindsight memory: switch off Save conversations, or Disconnect (the key is deleted; memories on the server stay).",
+     "status": "hindsight", "hosts": ()},
     {"key": "vault_git", "name": "Vault backup to GitHub", "where": "A GitHub repository",
      "what": "Your whole vault with no filter: Private/ and notes marked private: true are included.",
      "when": "Only if the backup was set up. Obsidian Git then pushes every 10 minutes.",
@@ -153,6 +160,9 @@ def _live(cfg, which: str) -> str:
         if which == "cloud_memory":
             saved = json.loads((state / "cloud-memory.json").read_text(encoding="utf-8")) if (state / "cloud-memory.json").exists() else {}
             return "On this computer: on." if saved.get("enabled") else "On this computer: off."
+        if which == "hindsight":
+            saved = json.loads((state / "hindsight.json").read_text(encoding="utf-8")) if (state / "hindsight.json").exists() else {}
+            return ("On this computer: on, saving conversations " + ("on." if saved.get("save_chats") is not False else "off.")) if saved.get("enabled") else "On this computer: off."
         if which == "updates":
             from jcc import updates
             return "On this computer: " + str(updates.settings(cfg).get("mode", "auto")) + "."
