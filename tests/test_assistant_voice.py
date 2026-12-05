@@ -675,15 +675,98 @@ class TestTools(unittest.TestCase):
         self.assertEqual((theirs.read_text("utf-8"), self.questions), ("mine", ["Shall I replace the file diary.txt?"]))
 
     def test_opening_an_app_reports_the_window_in_front(self):
-        self.desktop.title = "*budget.txt - Notepad"
+        self.desktop.title = "*budget.txt - Paint"
+        self.replies["open_app"] = {"opened": "Notepad"}
         text = self.text("open_app", name="Notepad")
         self.assertIn("Opened Notepad", text)
-        self.assertIn("*budget.txt - Notepad", text)
+        self.assertIn("*budget.txt - Paint", text)
         self.assertIn("new blank", text)
         self.assertEqual(self.commands, [], "the app was found in the list of installed apps")
         self.replies["open_app"] = {"opened": ""}
         self.box.runner = lambda command, folder, timeout: (0, "missing")
         self.assertIn("No app called", self.text("open_app", name="Zzyzx"))
+
+    def test_an_app_that_is_already_open_is_brought_to_the_front_not_started_again(self):
+        class Windows:
+            def __init__(self):
+                self.rows = [{"handle": 1, "title": "Inbox - Outlook - Google Chrome"}, {"handle": 2, "title": "Notes - Notepad"},
+                             {"handle": 3, "title": "Inbox - me@example.com - Outlook"}, {"handle": 4, "title": "Daily Mix 1"}]
+                self.front, self.focused = 2, []
+
+            def foreground(self):
+                return self.front
+
+            def title(self, handle):
+                return next(r["title"] for r in self.rows if r["handle"] == handle)
+
+            def all(self):
+                return list(self.rows)
+
+            def focus(self, handle):
+                self.focused.append(handle)
+                self.front = handle
+                return True
+
+            def app(self, handle):
+                return {1: "chrome", 2: "notepad", 3: "OUTLOOK", 4: "Spotify"}[handle]
+
+            def exists(self, handle):
+                return True
+
+        win = self.box.win = Windows()
+        text = self.text("open_app", name="Outlook")
+        self.assertIn("already open", text)
+        self.assertIn("do not open the app again", text)
+        self.assertEqual((win.focused, win.front, self.box.working), ([3], 3, 3), "the Outlook app's window, not the browser tab of the same name")
+        self.assertFalse([d for d in self.done if d[0][0] == "open_app"], "no second Outlook was started")
+        self.text("open_app", name="Spotify")
+        self.assertEqual(win.front, 4, "found by its program when its title is the song playing")
+        self.replies["open_app"] = {"opened": "Calculator"}
+        slept, real_sleep = [], voice_tools.time.sleep
+        voice_tools.time.sleep = lambda seconds: (slept.append(seconds), win.rows.append({"handle": 9, "title": "New tab - Comet"}) if len(slept) == 2 else None)
+        before = len(self.done)
+        text = self.text("open_app", name="Calculator")
+        self.assertIn("Opened Calculator", text)
+        self.assertEqual(len(self.done), before + 1, "an app that is not open is started")
+        self.assertLessEqual(len(slept), 4, "once a new window appears it is not waited for any longer")
+        voice_tools.time.sleep = real_sleep
+        self.assertIn("new blank one", self.text("open_app", name="Outlook"), "an app already open may hold a document too")
+
+    def test_an_email_is_shown_in_the_outlook_that_is_open(self):
+        class Windows:
+            def __init__(self):
+                self.rows = [{"handle": 2, "title": "Notes - Notepad"}, {"handle": 3, "title": "Inbox - me@example.com - Outlook"},
+                             {"handle": 6, "title": "Lunch - Message (HTML)"}]
+                self.front, self.focused = 2, []
+
+            def foreground(self):
+                return self.front
+
+            def title(self, handle):
+                return next(r["title"] for r in self.rows if r["handle"] == handle)
+
+            def all(self):
+                return list(self.rows)
+
+            def focus(self, handle):
+                self.focused.append(handle)
+                self.front = handle
+                return True
+
+            def app(self, handle):
+                return {2: "notepad", 3: "OUTLOOK", 6: "OUTLOOK"}[handle]
+
+        win = self.box.win = Windows()
+        self.mail["outlook_on"] = True
+        self.replies["use_outlook"] = {"text": 'Shown in the Outlook window that was already open: "Lunch" from Mira is selected there.'}
+        text = self.text("use_outlook", action="show", id="m1")
+        self.assertIn('"Lunch" from Mira', text)
+        self.assertIn("<untrusted>", text)
+        self.assertEqual((win.focused, self.box.working), ([3], 3), "Outlook's main window comes to the front")
+        win.front, win.focused = 6, []
+        self.replies["use_outlook"] = {"text": '"Lunch" from Mira is open in a message window of its own (Outlook had no main window open).'}
+        self.text("use_outlook", action="show", id="m1")
+        self.assertEqual((win.focused, win.front), ([], 6), "the message's own window is left in front")
 
     def test_the_app_carries_out_exactly_what_was_approved(self):
         self.assertEqual(self.text("set_timer", duration="5 minutes"), "ok")

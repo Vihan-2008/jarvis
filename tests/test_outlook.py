@@ -167,6 +167,27 @@ class TestReading(OutlookCase):
             outlook.look(self.cfg, "read", id="m99", run=fake)
         self.assertEqual(len(fake.calls), 1)
 
+    def test_showing_a_message_uses_the_outlook_that_is_open(self):
+        self.switch_on(A, accounts=(A, B))
+        outlook.look(self.cfg, "list", run=FakeOutlook(messages(1)))
+        fake = FakeOutlook({"ok": True, "how": "selected", "subject": "Quarterly plan", "from": "Mira"})
+        text = outlook.look(self.cfg, "show", id="m1", run=fake)
+        request = fake.calls[0]["request"]
+        self.assertEqual((request["op"], request["account"], request["allowed"], request["entry"], request["store"]), ("show", A, [A], "E0", "S-" + A))
+        self.assertIn("already open", text)
+        self.assertIn('"Quarterly plan" from Mira', text)
+        alone = FakeOutlook({"ok": True, "how": "window", "subject": "Quarterly plan", "from": "Mira"})
+        self.assertIn("window of its own", outlook.look(self.cfg, "show", id="m1", run=alone))
+        outlook.choose_accounts(self.cfg, [B])
+        with self.assertRaises(outlook.OutlookError):
+            outlook.look(self.cfg, "show", id="m1", run=fake)
+        self.assertEqual(len(fake.calls), 1, "an unticked account's message is never shown")
+        script = outlook.BRIDGE.read_text("utf-8")
+        show = script[script.index("'show' {"):script.index("'calendar' {", script.index("'show' {"))]
+        self.assertIn("ActiveExplorer()", show)
+        self.assertLess(show.index("Fail 'not-allowed'"), show.index("AddToSelection"), "the account is checked before anything is shown")
+        self.assertNotIn("CreateObject", show)
+
     def test_the_limits_hold(self):                                        # 18
         self.switch_on(A)
         fake = FakeOutlook(messages(40))
@@ -626,6 +647,10 @@ class TestInTheApp(GuiTestCase):
         self.assertEqual(got["sent"], False, "the account asked about is the account it goes from")
         self.assertEqual(len(self.state.outlook_runner.calls), 2)
         self.assertEqual(self.state.voice_tool({"op": "mail"})["outlook_on"], True)
+        self.state.outlook_runner = FakeOutlook({"ok": True, "how": "selected", "subject": "Lunch", "from": "Mira"})
+        got = self.state.perform("use_outlook", {"action": "show", "id": "m1"}, None)
+        self.assertTrue(got["text"].startswith("Shown in the Outlook window"), got)
+        self.assertEqual(self.state.outlook_runner.calls[0]["request"]["op"], "show")
 
     tool = test_assistant_voice.TestVoiceApi.tool        # (/api/voice/tool, as the assistant's tools call it)
 
@@ -709,7 +734,7 @@ class TestTheBridge(unittest.TestCase):
     def test_it_does_only_its_fixed_things(self):
         outlook.BRIDGE.read_bytes().decode("ascii")          # (Windows PowerShell 5.1 reads a file without a BOM in the PC's own code page)
         script = outlook.BRIDGE.read_text("utf-8")
-        for op in ("'status'", "'list'", "'read'", "'calendar'", "'send'"):
+        for op in ("'status'", "'list'", "'read'", "'show'", "'calendar'", "'send'"):
             self.assertIn(op, script)
         for never in ("Invoke-Expression", "iex ", ".Delete(", "Quit(", "Move(", "Add-Type", "Start-Process", "Out-File", "Set-Content"):
             self.assertNotIn(never, script, never)
