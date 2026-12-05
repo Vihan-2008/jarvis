@@ -202,6 +202,7 @@ function addsNothing(turn, sentence) {
 }
 function speakProgress(turn, final) {
   if (!shouldSpeak(turn)) return;
+  if (judging && turn.id === focus && turn.text.slice(turn.said).trim()) { endJudging(false); speaker.hush(); hint(''); }
   const rest = turn.text.slice(turn.said);
   if (final) { if (rest.trim() && !addsNothing(turn, rest)) speaker.say(rest); turn.said = turn.text.length; return; }
   if ((rest.match(/```/g) || []).length % 2) return;
@@ -217,6 +218,16 @@ function afterSpeech() {
   if (interrupting) return;
   if (capture?.mode === 'barge') { speaker.hold(false); return; }   // you are mid-sentence: let it finish and be handled
   if (leaving) return void leave();
+  // Something was said while it talked that did not plainly stop it (see heard): now that it has finished, that is
+  // weighed with the conversation in mind, as if it had been said just now.
+  if (heldOver.length && voiceMode && !confirmOpen && !(focus && turns.has(focus))) {
+    const held = heldOver; dropHeld();
+    // An answer to its question only if it was said as the question ended; earlier, it was said before the question was.
+    const last = held[held.length - 1], answer = askedSomething && quietSince - last.at <= 3000;
+    const said = held.filter(h => !h.filler || answer);
+    hint(''); capYou.textContent = '';
+    if (said.length && Date.now() - said[0].at < 60000) { setPhase('thinking'); return void heard(said.map(h => h.text).join('\n'), 'command', last.noisy, last.near, last.faint, answer ? 'answer' : 'over'); }
+  }
   if (!voiceMode || confirmOpen && !wantListen) { if (!turns.size && phase === 'speaking') setPhase('idle'); return; }
   if (confirmOpen) { wantListen = false; listen('confirm'); return; }   // the task is waiting for this answer, so this comes before "still working"
   if (focus && turns.has(focus)) { setPhase('thinking'); return; }
@@ -253,6 +264,22 @@ function echoOfMe(text) {   // did the microphone just pick up JARVIS's own voic
   return said.length >= 3 && said.filter(word => mine.has(word)).length / said.length > 0.72;
 }
 const heardName = () => { const name = options.assistant?.name || ''; return /^jarvis$/i.test(name) ? '' : name; };
+// The names JARVIS itself just said ("Rohan Mitter", "Quarterly Plan"): what you say next is most likely about them, so the
+// speech service is told to expect them (untold, it mangles a name said back to it). Kept for the last few replies only.
+let recentNames = [];
+const COMMON = new Set(('I A An The This That These Those It Its He She They We You Your My Our Their There Here What When Where Which Who Why How ' +
+  'Yes No Not Ok Okay Sure Sorry Done Do Does Did Is Are Was Were Be Been Can Could Would Should Will Shall May Might Must Want Let Please Thanks ' +
+  'Hello Hi Hey And But Or So If Then Also Now Just Still All Any Some Each Every One Two Three First Next Last From To Subject Re Fwd Fw Sent ' +
+  'Today Tomorrow Yesterday Monday Tuesday Wednesday Thursday Friday Saturday Sunday Inbox Outlook Email Mail Message JARVIS Jarvis').split(' '));
+function noteNames(text) {
+  const found = [];
+  for (const m of String(text || '').matchAll(/\b[A-Z][\p{L}'\-]{1,}(?:\s+[A-Z][\p{L}'\-]{1,}){0,2}\b/gu)) {
+    const name = m[0].split(/\s+/).filter(w => !COMMON.has(w)).join(' ');
+    if (name.length >= 3 && name.length <= 40 && !found.includes(name)) found.push(name);
+  }
+  recentNames = [...found.reverse(), ...recentNames.filter(n => !found.includes(n))].slice(0, 12);
+}
+const sayHint = () => [heardName(), ...recentNames].filter(Boolean).join(', ').slice(0, 190);
 // Its name alone is not a request (it is also what Whisper tends to write for a noise in the room). In "Hey JARVIS, what
 // time is it?" only the question matters; "Jarvis is a film character, right?" is left as it is.
 function withoutName(text) {
@@ -269,7 +296,7 @@ function withoutName(text) {
 // what it writes down for a noise, and a noise must never wake JARVIS or end up in what you dictate.)
 // Nor for what is said over other sound: asked to expect "JARVIS", Whisper wrote it in front of a film's line (measured),
 // and what begins with its name counts as said to JARVIS.
-const sttPath = (mode, noisy) => '/api/speech/stt?' + (mode === 'dictate' || mode === 'wake' || noisy ? 'plain=1' : 'hint=' + encodeURIComponent(heardName()));
+const sttPath = (mode, noisy) => '/api/speech/stt?' + (mode === 'dictate' || mode === 'wake' || noisy ? 'plain=1' : 'hint=' + encodeURIComponent(sayHint()));
 async function hear(sound, mode, noisy) {   // one retry if the speech service asks us to slow down
   if (!speech.whisper && localWrites()) return E.write(sound);          // no key: written down on this PC
   for (let attempt = 0; ; attempt++) {
@@ -476,17 +503,43 @@ function stopCapture() {
 }
 // noisy: said over other sound in the room; near: by someone plainly nearer than it; faint: it hardly stood out from
 // what surrounded it, so it is most likely that other sound itself (a line of a film)
-function heard(text, mode, noisy, near, faint) {
+function heard(text, mode, noisy, near, faint, over = '') {   // over: said while JARVIS was still talking ('answer': as its question ended)
   text = (text || '').trim();
   if (mode === 'wake') return wakeHeard(text);
   if (mode === 'barge') {
     const wasWorking = overWork; overWork = false;
     // Was that you, or JARVIS's own voice coming back through the microphone? Only real words from you stop it.
     if (!text || echoOfMe(text)) { noteFalseStart(); speaker.hold(false); carryOn(wasWorking); return; }
-    // Said while JARVIS was working (not speaking): it may have been said to someone else in the room. It is taken as
-    // meant for JARVIS when it has its name in it, or is plainly a correction ("no, I meant...", "wait", "not that one").
-    if (wasWorking && !wakeWord().test(text) && !CORRECTS.test(text)) { carryOn(true); return; }
-    return void interrupt(text, noisy);
+    const named = wakeWord().test(text), running = !!(focus && turns.has(focus));
+    // Only its name ("JARVIS."): you want its attention, not to cancel anything. Work in progress carries on, and its voice
+    // pauses where it is, until it hears what you want. (A noise can be written down as its name too: then, with nothing
+    // said after it, it simply carries on from the same word.)
+    if (named && !withoutName(text)) {
+      const at = calledAt = Date.now(); dropHeld();
+      hint('Listening…');
+      if (wasWorking) { carryOn(true); hint('Listening…'); setTimeout(() => { if (calledAt === at) hint(''); }, 10000); return; }
+      speaker.hold(true);
+      setTimeout(() => { if (calledAt === at && capture?.mode !== 'barge' && !interrupting) { speaker.hold(false); hint(''); } }, 5000);
+      return;
+    }
+    // Meant for JARVIS for certain: its name with words, "stop", or what is said just after you called it by name. Then what it
+    // is doing stops and this is taken instead. So is a correction ("no, I meant...") while it is still working on a reply.
+    if (named || STOP_NOW.test(text) || Date.now() - calledAt < 10000 || (running && CORRECTS.test(text))) { dropHeld(); return void interrupt(text, noisy); }
+    // Anything else may be you talking to someone else in the room, or a sound of agreement ("mm-hmm"). Voice assistants
+    // that feel natural (OpenAI's, LiveKit's) do not stop for that. Said while it works, it is left alone.
+    if (wasWorking) { carryOn(true); return; }
+    // Said while it talks: it keeps talking, for a few seconds at most. Then (or at once, for what sounds like a correction:
+    // "no", "wait", "actually") it pauses where it is while what was said is weighed with the conversation in mind: acted
+    // on if it was meant for JARVIS, and otherwise it carries on from the same word.
+    if (Date.now() < nameOnlyUntil) { speaker.hold(false); if (!speaker.active()) { wasSpeaking = false; afterSpeech(); } return; }   // other people are talking
+    const filler = FILLER.test(text);
+    heldOver = [...heldOver, { text, filler, noisy, near, faint, at: Date.now() }].slice(-3);
+    if (!filler) { capYou.textContent = text; hint('Heard that. Say “' + (options.assistant?.name || 'JARVIS') + '” to cut in now.'); }
+    if (!filler && CORRECTS.test(text) && speaker.active()) return void judgeHeld();
+    speaker.hold(false);
+    if (!filler && !holdTimer) holdTimer = setTimeout(judgeHeld, 6000);
+    if (!speaker.active()) { wasSpeaking = false; afterSpeech(); }      // it had finished meanwhile: nothing else will move on
+    return;
   }
   if (mode === 'dictate') { if (text) N.setDraft(($('message').value ? $('message').value.replace(/\s*$/, ' ') : '') + text); endDictation(); return; }
   capYou.textContent = text;
@@ -510,7 +563,8 @@ function heard(text, mode, noisy, near, faint) {
   // Said to JARVIS for certain: by name, in answer to its own question, or straight after you started the listening yourself.
   // Anything else was picked up by the open microphone and may be you talking to someone else; JARVIS judges that itself.
   // (Anything else goes as [heard]: the assistant answers it whenever it could be meant for it, follow-ups above all.)
-  const direct = named || !voiceMode || !options.hands_free || (!faint && (startedByYou || (askedSomething && Date.now() - quietSince < 30000)));
+  const direct = named || (over ? over === 'answer' && !faint
+    : !voiceMode || !options.hands_free || (!faint && (startedByYou || (askedSomething && Date.now() - quietSince < 30000))));
   startedByYou = false;
   text = bare; capYou.textContent = text;
   if (!text) {   // a noise, or only its name: keep listening for as long as it would have anyway, without a sound
@@ -533,9 +587,9 @@ const noteFalseStart = () => { const now = Date.now(); falseStarts = [...falseSt
 const barge = localCapture('barge', { start: 5, minMs: 160, endMs: 600, floor: 0.035, factor: 4.5,
   onStart: () => { if (Date.now() < gentleUntil) A.duck(0.2); else speaker.hold(true); capture = { mode: 'barge', feed: barge }; } });
 // Said over JARVIS, these end what it is saying and doing at the first short pause, without waiting for the sentence to end.
-const STOP_NOW = /^\W*(?:(?:hey|ok|okay)?\s*jarvis\W*)?(?:stop|stop it|stop that|stop now|stop talking|wait|hold on|cancel|cancel that|quiet|be quiet|enough|that's enough|never ?mind|shut up|pause)\W*$/i;
+const STOP_NOW = /^\W*(?:(?:hey|ok|okay|alright|please)\W+)*(?:jarvis\W+)?(?:please\W+)?(?:stop|stop it|stop that|stop now|stop talking|wait|hold on|cancel|cancel that|quiet|be quiet|enough|that's enough|never ?mind|shut up|pause)(?:\W+(?:please|now|jarvis))*\W*$/i;
 async function interrupt(text, noisy) {
-  interrupting = true; speaker.hush(); capYou.textContent = text; hint(''); setPhase('thinking');
+  interrupting = true; dropHeld(); speaker.hush(); capYou.textContent = text; hint(''); setPhase('thinking');
   try {
     const running = focus && turns.get(focus);
     // What it had already done stays done: the AI is told, so it neither repeats it nor claims to have undone it.
@@ -549,7 +603,30 @@ async function interrupt(text, noisy) {
 // begun (what is being done at that instant is finished); once it is known what you said, the work is stopped and the
 // new request taken, or, if that was not meant for JARVIS, the work carries on.
 const CORRECTS = /^\W*(?:no\b|nope\b|wait\b|stop\b|cancel\b|actually\b|not that\b|not this\b|not the\b|i said\b|i meant\b|i mean\b|instead\b|never ?mind\b|hold on\b|wrong\b|that'?s wrong\b|that is wrong\b|go back\b|undo\b|don'?t\b|do not\b)/i;
-let overWork = false;
+let overWork = false, calledAt = 0, heldOver = [], holdTimer = 0, judging = null;
+function dropHeld() { heldOver = []; clearTimeout(holdTimer); holdTimer = 0; if (judging) clearTimeout(judging.timer); judging = null; }
+// What was said over JARVIS is weighed now: its voice pauses where it is, and the AI decides with the conversation in mind
+// ([heard]). Meant for JARVIS: the answer is spoken instead of the rest. Not meant for it: it carries on from the same word.
+// No verdict within 4 seconds: it carries on meanwhile, and the verdict is applied when it comes.
+function judgeHeld() {
+  clearTimeout(holdTimer); holdTimer = 0;
+  const said = heldOver.filter(h => !h.filler);
+  if (!said.length || !voiceMode || confirmOpen) { dropHeld(); return; }
+  if (focus && turns.has(focus)) return;          // a reply is still coming: what was said is weighed once it has been said
+  if (!speaker.active()) return;                  // it has finished: afterSpeech takes it
+  heldOver = [];
+  const last = said[said.length - 1];
+  speaker.hold(true); hint('One moment…');
+  judging = { timer: setTimeout(() => { if (judging) { speaker.hold(false); hint(''); } }, 4000) };
+  send(said.map(h => h.text).join('\n'), true, { heard: true, ...(last.noisy ? { noisy: true } : {}), ...(last.near ? { near: true } : {}) })
+    .catch(() => endJudging(true));
+}
+function endJudging(resume) {
+  if (!judging) return;
+  clearTimeout(judging.timer); judging = null;
+  if (resume) { speaker.hold(false); hint(''); capYou.textContent = ''; }
+}
+const FILLER = /^\W*(?:u+m+|u+h+|h+m+|m+-?h*m+|a+h+|o+h+|aha|uh-?huh|mm-?hmm|hm+)\W*$/i;
 const working = () => { const turn = focus && turns.get(focus); return voiceMode && phase === 'thinking' && turn && turn.spoken ? turn : null; };
 function holdWork(on) { const turn = focus && turns.get(focus); if (turn) api('/api/voice', { action: 'hold', chat: turn.chat, on: !!on }).catch(() => {}); }
 function carryOn(wasWorking) {
@@ -654,7 +731,7 @@ document.addEventListener('visibilitychange', () => micSync());
 /* ---------- voice chat on and off ---------- */
 async function setVoice(on, quiet) {
   if (on === voiceMode) return;
-  voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.();
+  voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.(); dropHeld();
   voiceB.classList.toggle('on', on); voiceB.dataset.tip = on ? 'Leave voice chat' : 'Talk with JARVIS out loud';
   if (on) {
     A.unlock(); muted = false; muteB.classList.remove('on'); capYou.textContent = capMe.textContent = '';
@@ -1118,9 +1195,11 @@ function handle(event) {
     // That was not meant for JARVIS (you were talking to someone else): nothing is said, shown or kept, and listening carries on.
     turns.delete(event.id);
     if (focus === event.id) {
+      const weighed = !!judging; endJudging(true);
       focus = null; capMe.textContent = ''; capYou.textContent = ''; body.classList.remove('nv-working');
       notForMe();
-      if (voiceMode && options.hands_free && !muted && Date.now() < restBy - 500) listen('command', true); else if (voiceMode) setPhase('idle');
+      if (weighed && speaker.active()) setPhase('speaking');
+      else if (voiceMode && options.hands_free && !muted && Date.now() < restBy - 500) listen('command', true); else if (voiceMode) setPhase('idle');
     }
     if (event.gone && event.chat === current) { current = ''; localStorage.removeItem('jcc-chat'); lastMessages = ''; renderChat(null); }
     else if (event.chat === current) api('/api/chat?id=' + encodeURIComponent(current)).then(c => { if (c.id === current) { lastMessages = ''; renderChat(c); } }).catch(() => {});
@@ -1134,9 +1213,11 @@ function handle(event) {
     if (!MINI) N.finished?.({ id: event.id, chat: event.chat, status: event.status, seconds: event.seconds, spoken: !!turn?.spoken || (mine && event.status === 'failed') });
     if (turn) { if (!turn.text) turn.text = event.status === 'done' ? event.text : ''; if (mine && event.status !== 'cancelled') speakProgress(turn, true); turns.delete(event.id); }
     if (mine) {
+      endJudging(true);                       // (a weighed reply that said nothing: what it was saying carries on)
       lastTurnAt = Date.now();
       if (event.status === 'done') N.hook?.('answer');
       askedSomething = /\?\s*$/.test((event.text || '').trim());
+      if (event.status === 'done') noteNames(speakable(event.text || ''));
       focus = null; capMe.textContent = speakable(event.text).slice(-320); hint(''); body.classList.remove('nv-working');
       if (event.status === 'failed') { hint(event.text); chime('error'); if (shouldSpeak(turn)) speaker.say('Sorry, that did not work.'); }
       if (event.status === 'paused') hint(event.text);   // waiting for an AI to be available again: it was said when it happened

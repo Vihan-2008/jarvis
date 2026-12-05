@@ -128,6 +128,26 @@ try {
             Say @{ ok = $true; from = Clip $m.SenderName 120; address = Sender $m; to = Clip $m.To 600; cc = Clip $m.CC 600
                    subject = Clip $m.Subject 300; when = Iso $m.ReceivedTime; body = $body; cut = $cut; attachments = $files }
         }
+        'show' {
+            # Shown in the Outlook that is open: its main window goes to the message's folder and selects it, so it is in
+            # the reading pane, and comes to the front. Never a second Outlook. Only with no main window open (Outlook
+            # was started without one) does the message open in a window of its own.
+            $account = Account $ask.account
+            $m = $ns.GetItemFromID([string]$ask.entry, [string]$ask.store)
+            if ([string]$m.Parent.StoreID -ne [string]$account.DeliveryStore.StoreID) { Fail 'not-allowed' }
+            $how = ''
+            $ex = $ol.ActiveExplorer()
+            if ($null -eq $ex -and $ol.Explorers.Count -gt 0) { $ex = $ol.Explorers.Item(1) }
+            if ($null -ne $ex) {
+                try {
+                    if ([string]$ex.CurrentFolder.EntryID -ne [string]$m.Parent.EntryID) { $ex.CurrentFolder = $m.Parent; Start-Sleep -Milliseconds 500 }
+                    $ex.ClearSelection(); $ex.AddToSelection($m); $how = 'selected'
+                } catch { $how = '' }
+                try { if ($ex.WindowState -eq 1) { $ex.WindowState = 2 }; $ex.Activate() } catch { }
+            }
+            if ($how -ne 'selected') { $m.Display(); $how = 'window' }
+            Say @{ ok = $true; how = $how; subject = Clip $m.Subject 300; from = Clip $m.SenderName 120 }
+        }
         'calendar' {
             $account = Account $ask.account
             $from = Day $ask.from; $to = Day $ask.to

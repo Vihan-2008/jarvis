@@ -431,7 +431,7 @@ def _handle(store: str, entry: str, account: str) -> str:
 
 def look(cfg, action: str, account: str = "", folder: str = "inbox", query: str = "", from_person: str = "", unread: bool = False,
          since: str = "", until: str = "", limit: int = 10, id: str = "", run=None) -> str:   # noqa: A002 - the tool's own word
-    """The use_outlook tool: accounts, list, read or calendar. Returns text for the model (wrapped as untrusted by the caller)."""
+    """The use_outlook tool: accounts, list, read, show or calendar. Returns text for the model (wrapped as untrusted by the caller)."""
     action = str(action or "").strip().lower()
     if action == "accounts":
         allowed = ticked(cfg)
@@ -441,10 +441,12 @@ def look(cfg, action: str, account: str = "", folder: str = "inbox", query: str 
             "No Outlook account is chosen yet. Only the user can choose one: Settings, Email, Outlook on this PC."
     if action == "read":
         return _read(cfg, str(id or "").strip(), run)
+    if action == "show":
+        return _show(cfg, str(id or "").strip(), run)
     if action == "calendar":
         return _calendar(cfg, account, since, until, run)
     if action != "list":
-        raise OutlookError("action is accounts, list, read or calendar.")
+        raise OutlookError("action is accounts, list, read, show or calendar.")
     who = account_for(cfg, account)
     folder = str(folder or "inbox").lower()
     if folder not in FOLDERS:
@@ -490,6 +492,23 @@ def _read(cfg, key: str, run=None) -> str:
            [f"Date: {_when(got.get('when'))}", f"Subject: {_clip(got.get('subject'), 300)}"] + \
            ([f"Attachments (not opened): {', '.join(files)}"] if files else [])
     return ("\n".join(head) + "\n\n" + body[:MOST_BODY].strip() + ("\n(cut short)" if cut else ""))[:MOST_RESULT]
+
+
+def _show(cfg, key: str, run=None) -> str:
+    """Show one message to the user in the Outlook that is open (selected in its main window, which comes to the front)."""
+    if not settings(cfg)["on"]:
+        raise OutlookError(OFF)
+    found = _handles.get(key)
+    if not found:
+        raise OutlookError("That id is not one JARVIS listed. List the folder again and use an id in [brackets].")
+    store, entry, who = found
+    if who not in ticked(cfg):
+        raise OutlookError(PROBLEMS["not-allowed"])
+    got = _checked(_ask({"op": "show", "account": who, "allowed": ticked(cfg), "store": store, "entry": entry}, run, READ_WAIT, cfg))
+    what = f'"{_clip(got.get("subject"), 200)}" from {_clip(got.get("from"), 120)}'
+    if got.get("how") == "selected":
+        return f"Shown in the Outlook window that was already open: {what} is selected there, in its reading pane, and Outlook is in front."
+    return f"{what} is open in a message window of its own (Outlook had no main window open)."
 
 
 def _calendar(cfg, account: str, since: str, until: str, run=None) -> str:

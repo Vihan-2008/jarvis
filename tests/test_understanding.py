@@ -151,6 +151,13 @@ class TestTheAssistantKnowsWhatJarvisDidItself(AssistantCase):
         for must in ("Stay where the user is", "Never give a word like \"it\" to a tool", "A page of search results is not \"playing\"",
                      "only when the report says so", "never ask them to confirm", "Only a [heard] message may be answered with [not for me]"):
             self.assertIn(must, assistant.SYSTEM, must)
+
+    def test_it_hears_names_it_has_said_brings_things_to_the_front_and_offers_to_read_them(self):
+        for must in ('"Roan Miter" or "Ronan" right after you named Rohan Mitter means Rohan', "search again for the closest-sounding name",
+                     '"promote this email" is "forward this email"', "it ends up in front, on the screen", "never start a second copy",
+                     "use_outlook with action show", 'end with "Want me to read it out?"', "This is an offer, not a confirmation",
+                                       "It's a long one. Want the gist, or all of it?", "not addresses, headers, links, signatures"):
+            self.assertIn(must, assistant.SYSTEM, must)
         (self.cfg.state_dir).mkdir(parents=True, exist_ok=True)
         (self.cfg.state_dir / "apps.json").write_text(json.dumps({"at": time.time(), "apps": {"spotify": "a", "comet": "b", "uninstall raptor": "c", "netflix": "d",
                                                                                                "x64 native tools command prompt for vs 2022": "e"}}), "utf-8")
