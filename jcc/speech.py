@@ -678,8 +678,12 @@ def _pieces(name, connection, response) -> Iterator[bytes]:
             connection.close()
 
 
-def usage(cfg) -> dict | None:
-    """How much of this month's ElevenLabs allowance is used, if the key may read it."""
+def usage(cfg, wait: bool = True) -> dict | None:
+    """How much of this month's ElevenLabs allowance is used, if the key may read it.
+
+    wait=False (the window): never waits for ElevenLabs. Just after the computer starts the network may not be up yet,
+    and the window waited up to ten seconds here before it could say it was ready. It gets the last figure known (none
+    the first time) and a fresh one is fetched meanwhile, for the next time it asks."""
     secret = key()
     if not secret:
         return None
@@ -694,7 +698,34 @@ def usage(cfg) -> dict | None:
             return {}
         return {"used": int(used), "limit": int(limit), "percent": round(100 * used / limit, 1), "plan": str(data.get("tier", ""))[:30],
                 "renews": data.get("next_character_count_reset_unix")}
-    return _cached("usage", 300, load) or None
+    if wait:
+        return _cached("usage", 300, load) or None
+    at, value = _cache.get("usage", (0.0, None))
+    if value is None or time.time() - at > 300:
+        _refresh_soon("usage", load)
+    return value or None
+
+
+_refreshing: set[str] = set()
+_refreshing_lock = threading.Lock()
+
+
+def _refresh_soon(name: str, make) -> None:
+    """Fetch a cached figure again in the background (one fetch at a time for each)."""
+    with _refreshing_lock:
+        if name in _refreshing:
+            return
+        _refreshing.add(name)
+
+    def run():
+        try:
+            _cache[name] = (time.time(), make())
+        except Exception:  # noqa: BLE001 - a figure that could not be fetched is simply not shown
+            pass
+        finally:
+            with _refreshing_lock:
+                _refreshing.discard(name)
+    threading.Thread(target=run, daemon=True, name="speech-" + name).start()
 
 
 # ---------------------------------------------------------------------- what the window needs to know
@@ -707,8 +738,8 @@ def engines(cfg) -> tuple[str, str]:
     return listening, speaking
 
 
-def status(cfg, with_usage: bool = False) -> dict:
-    """Never includes a key."""
+def status(cfg, with_usage: bool = False, wait: bool = True) -> dict:
+    """Never includes a key. wait: see usage."""
     listening, speaking = engines(cfg)
     whisper = whisper_provider()
     out = {"configured": bool(key()), "whisper": whisper[0] if whisper else "", "whisper_label": WHISPER[whisper[0]]["label"] if whisper else "",
@@ -716,7 +747,7 @@ def status(cfg, with_usage: bool = False) -> dict:
            "listen": listening, "speak": speaking, "settings": settings(cfg), "models": TTS_MODELS, "languages": LANGUAGES,
            "pcm_rate": PCM_RATE, "mic_rate": MIC_RATE, "socket": base().replace("https://", "wss://").replace("http://", "ws://")}
     if with_usage and out["configured"]:
-        out["usage"] = usage(cfg)
+        out["usage"] = usage(cfg, wait)
     return out
 
 

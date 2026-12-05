@@ -148,21 +148,45 @@ def _helper(python: str, module: str, cfg, log_name: str, env: dict) -> None:
         subprocess.Popen([python, "-m", module], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **_alone())
 
 
+def _helpers(python: str, cfg, env: dict) -> None:
+    """JARVIS's background helpers: the history and memory keepers, the maintenance round, and the tray (Windows: the
+    icon and Ctrl+Alt+J; a Mac: the helper that listens for "Hey JARVIS"). Each exits at once if a copy already runs."""
+    _helper(python, "jcc.local_history", cfg, "local-history.log", env)
+    _helper(python, "jcc.cloud_memory", cfg, "cloud-memory.log", env)
+    _helper(python, "jcc.maintenance", cfg, "maintenance.log", env)
+    if system.kind() in ("windows", "mac"):
+        subprocess.Popen([python, "-m", "jcc.tray"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **_alone())
+
+
+def _window_command(cfg, browser: Path, listen: bool) -> list[str]:
+    from jcc import placement                # the size and place it had last time, made to fit this screen
+    return [str(browser), "--app=" + URL + ("?listen" if listen else ""), *placement.profile(cfg, URL), *placement.arguments(cfg, full=not listen)]
+
+
+def _timed(cfg, **marks) -> None:
+    """How long the last starts took (launch-times.jsonl, the last 30): what to look at when starting feels slow."""
+    import json
+    path = cfg.state_dir / "launch-times.jsonl"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()[-29:] if path.exists() else []
+        lines.append(json.dumps({"at": round(time.time()), **{k: round(v, 2) if isinstance(v, float) else v for k, v in marks.items()}}))
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def main(background: bool = False, listen: bool = False) -> int:
+    began = time.monotonic()
     cfg = load()
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT)
     python = system.background_python()
-    _helper(python, "jcc.local_history", cfg, "local-history.log", env)
-    _helper(python, "jcc.cloud_memory", cfg, "cloud-memory.log", env)
-    _helper(python, "jcc.maintenance", cfg, "maintenance.log", env)
-    if system.kind() in ("windows", "mac"):
-        # Windows: the tray icon and the Ctrl+Alt+J shortcut. A Mac: the helper that listens for "Hey JARVIS".
-        # Either exits at once if another copy is already running.
-        subprocess.Popen([python, "-m", "jcc.tray"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **_alone())
-    if not ready():
+    cold = None
+    if ready():
+        _helpers(python, cfg, env)
+    else:
         # A signed update that was fetched in the background is installed now, before anything of JARVIS runs: the
         # install helper (jcc/update_helper.py) installs it and starts JARVIS again the way it was asked to start.
         try:
@@ -172,19 +196,26 @@ def main(background: bool = False, listen: bool = False) -> int:
                 return 0
         except Exception:  # noqa: BLE001 - an update that cannot be started now must never keep JARVIS from starting
             pass
+        # Starting from cold (after the computer starts, or after JARVIS was quit) is mostly waiting for the disk. So the
+        # service starts first and alone; the helpers follow once it answers. (Starting the window's browser meanwhile,
+        # with no window, was tried: that browser then stays running after the window is closed.)
         with (cfg.state_dir / "service.log").open("a", encoding="utf-8") as log:
             subprocess.Popen([python, "-m", "jcc", "gui", "--no-browser"], cwd=ROOT,
                              env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **_alone())
         # (Its first start on a new computer takes longest: Python prepares every file of the app once.)
-        for _ in range(240):
-            if ready():
-                break
-            time.sleep(0.25)
-        else:
-            if not background:
-                tell(f"Could not start JARVIS. See {cfg.state_dir / 'service.log'}")
-            return 1
+        deadline = time.monotonic() + 60
+        while not ready():
+            if time.monotonic() > deadline:
+                _timed(cfg, failed=True, waited=time.monotonic() - began)
+                if not background:
+                    tell(f"Could not start JARVIS. See {cfg.state_dir / 'service.log'}")
+                return 1
+            time.sleep(0.05)
+        cold = time.monotonic() - began
+        _helpers(python, cfg, env)
     if background:
+        if cold is not None:
+            _timed(cfg, service=cold)
         return 0
     # One JARVIS window: opened again, the window that is open comes to the front (and listens, when that was asked).
     handle = open_window()
@@ -196,14 +227,14 @@ def main(background: bool = False, listen: bool = False) -> int:
         return 0
     browser = window_browser()
     if browser:
-        from jcc import placement                # the size and place it had last time, made to fit this screen
-        subprocess.Popen([str(browser), "--app=" + URL + ("?listen" if listen else ""), *placement.profile(cfg, URL), *placement.arguments(cfg, full=not listen)],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **system.own_group())
+        subprocess.Popen(_window_command(cfg, browser, listen), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, **system.own_group())
+        if cold is not None:
+            _timed(cfg, service=cold, window=time.monotonic() - began)
     else:
         import webbrowser
         webbrowser.open(URL)
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main("--background" in sys.argv, "--listen" in sys.argv))

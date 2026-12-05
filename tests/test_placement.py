@@ -142,6 +142,22 @@ class TestRememberingIt(EngineTestCase):
         self.assertIn("--user-data-dir=" + str(self.cfg.state_dir / "window-profile"), window, "in JARVIS's own browser profile")
         self.assertIn("--autoplay-policy=no-user-gesture-required", window, "so it can speak the moment it opens, without a click")
 
+    def test_from_cold_the_service_starts_first_and_the_helpers_once_it_answers(self):
+        """After the computer starts, the service starts alone; the helpers follow once it answers, then the window."""
+        started, answers = [], iter([False, False, False, True, True])
+
+        class Process:
+            def __init__(self, command, **_):
+                started.append([str(part) for part in command])
+        with mock.patch.object(desktop, "ready", lambda: next(answers)), mock.patch.object(subprocess, "Popen", Process),                 mock.patch.object(placement, "screens", lambda: [BIG]), mock.patch.object(desktop, "window_browser", lambda: Path("C:/Edge/msedge.exe")),                 mock.patch("jcc.updates.install_at_start", lambda cfg: False), mock.patch.object(desktop.time, "sleep", lambda s: None):
+            self.assertEqual(desktop.main(), 0)
+        kinds = ["gui" if "gui" in c else "window" if any(p.startswith("--app=") for p in c) else "helper" for c in started]
+        self.assertEqual(kinds[0], "gui", "the service first")
+        self.assertEqual(kinds[-1], "window")
+        self.assertTrue(all(k == "helper" for k in kinds[1:-1]) and len(kinds) > 3, "the helpers once the service answers")
+        self.assertFalse([c for c in started if "--no-startup-window" in c], "no browser left running without a window")
+        self.assertTrue((self.cfg.state_dir / "launch-times.jsonl").exists(), "how long it took, for when starting feels slow")
+
     def test_opened_again_the_open_window_comes_to_the_front_and_no_second_one_opens(self):
         started, forward, told = [], [], []
 
