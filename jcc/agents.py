@@ -171,16 +171,51 @@ def resolve_command(command: str) -> str | None:
             found_exe = next((str(p) for p in package.rglob("codex.exe") if "vendor" in p.parts), None)
             if found_exe:
                 return found_exe
-        try:
-            result = subprocess.run(["powershell", "-NoProfile", "-Command",
-                "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"], capture_output=True,
-                text=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
-            candidate = Path(result.stdout.strip()) / "app/resources/codex.exe"
+        folders = _app_folders("OpenAI.Codex")
+        if folders is None:                         # (the list of apps could not be read: ask Windows the slow way)
+            try:
+                result = subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"], capture_output=True,
+                    text=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+                folders = [result.stdout.strip()] if result.stdout.strip() else []
+            except (OSError, subprocess.TimeoutExpired):
+                folders = []
+        for folder in folders:
+            candidate = Path(folder) / "app/resources/codex.exe"
             if candidate.is_file():
                 return str(candidate)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
     return None
+
+
+def _app_folders(name: str) -> list[str] | None:
+    """Where this Windows account's copies of a Store app are, newest first, read from the registry (milliseconds;
+    asking PowerShell took a second, and several just after the computer started, while the window waited to show it
+    was ready). None when the registry could not be read."""
+    try:
+        import winreg
+        root = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Local Settings\Software\Microsoft\Windows"
+                                                        r"\CurrentVersion\AppModel\Repository\Packages")
+    except (ImportError, OSError):
+        return None
+    found = []
+    with root:
+        index = 0
+        while True:
+            try:
+                package = winreg.EnumKey(root, index)
+            except OSError:
+                break
+            index += 1
+            if not package.lower().startswith(name.lower() + "_"):
+                continue
+            try:
+                with winreg.OpenKey(root, package) as key:
+                    folder = str(winreg.QueryValueEx(key, "PackageRootFolder")[0])
+            except OSError:
+                continue
+            version = tuple(int(part) for part in re.findall(r"\d+", package.split("_")[1])) if package.count("_") else ()
+            found.append((version, folder))
+    return [folder for _, folder in sorted(found, reverse=True)]
 
 
 @dataclass

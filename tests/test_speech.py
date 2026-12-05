@@ -5,6 +5,7 @@ import os
 import re
 import struct
 import threading
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from jcc import config, secrets, speech
@@ -159,6 +160,27 @@ class TestSpeech(SpeechMixin, EngineTestCase):
             self.assertEqual(speech.engines(self.cfg), ("browser", "browser"))
         finally:
             os.environ["JCC_GROQ_API_KEY"] = groq
+
+    def test_the_window_never_waits_for_elevenlabs_to_say_how_much_is_used(self):
+        """Just after the computer starts the network may not be up: the window gets the last figure known (none the
+        first time) at once, and a fresh one is fetched in the background for next time."""
+        speech.save_key(self.cfg, ELEVEN_KEY)
+        speech._cache.clear()
+        gate, asked = threading.Event(), []
+        real = speech._eleven
+
+        def slow(method, path, *args, **kwargs):
+            if path == "/v1/user/subscription":
+                asked.append(threading.current_thread().name)
+                gate.wait(10)
+            return real(method, path, *args, **kwargs)
+        with mock.patch.object(speech, "_eleven", slow):
+            self.assertIsNone(speech.status(self.cfg, True, wait=False)["usage"], "nothing known yet, and nothing waited for")
+            gate.set()
+            for worker in [t for t in threading.enumerate() if t.name == "speech-usage"]:
+                worker.join(10)
+        self.assertEqual(asked, ["speech-usage"], "asked once, in the background")
+        self.assertEqual(speech.status(self.cfg, True, wait=False)["usage"]["limit"], 30000, "the figure is there the next time")
 
     def test_a_key_is_checked_before_it_is_kept_and_never_shown(self):
         for bad, why in (("short", "does not look like a key"), ("sk_" + "f" * 48, "did not accept the key")):

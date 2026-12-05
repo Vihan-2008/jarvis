@@ -1068,7 +1068,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif url.path == '/api/speech':
                         from jcc import sound
                         from jcc import voicemodels
-                        result = {**speech.status(state.cfg, True), 'mail': mailer.status(state.cfg), 'mic_muted': sound.mic_muted(state.cfg),
+                        result = {**speech.status(state.cfg, True, wait=False), 'mail': mailer.status(state.cfg), 'mic_muted': sound.mic_muted(state.cfg),
                                   'ears': voicemodels.status(state.cfg)}
                         try:   # which of the tray helper's shortcuts are active (another app may already own one)
                             result['shortcuts'] = json.loads((state.cfg.state_dir / 'tray-status.json').read_text('utf-8'))
@@ -2103,6 +2103,8 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
     state.assistant.start()
     # Read the chat list once now, in the background, so the window's first request does not have to wait for it.
     threading.Thread(target=lambda: Chats(cfg).list(), daemon=True, name="chat-list-warm").start()
+    # Which AI programs are installed, likewise (looking along the PATH is slow while the disk is cold after a restart).
+    threading.Thread(target=lambda: _quietly(lambda c: [agents.available(a) for a in c.agents.values()], cfg), daemon=True, name="agents-warm").start()
     for pattern in ("chat-*.lock", "send-*.lock"):   # left behind by earlier versions
         for stale in cfg.state_dir.glob(pattern):
             try:

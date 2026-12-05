@@ -24,13 +24,21 @@ PORT = 47823
 DETAIL = 120                          # characters of detail: the island has room for a line, not a paragraph
 
 # Straight to this computer: a proxy set for the web must never see what JARVIS is doing.
-_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# (Made when first needed: making it loads the certificate list, a tenth of a second at every start otherwise.)
+_opener = None
 _cond = threading.Condition()
 _queue: dict[str, str] = {}           # session -> the newest address to call for it (an older moment is not worth showing)
 _state = {"worker": None, "sending": False}
 _asked: dict[str, str] = {}           # a question put to the owner -> the request it belongs to
 # How a finished request shows. "paused" waits for an AI's allowance to come back, not for the owner, so it leaves the island.
 CHAT_END = {"done": "done", "failed": "error", "cancelled": "end", "ignored": "end", "paused": "end"}
+
+
+def _open(url: str):
+    global _opener
+    if _opener is None:
+        _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return _opener.open(url, timeout=1)
 
 
 def enabled(cfg) -> bool:
@@ -96,7 +104,7 @@ def _send_all() -> None:
             url = _queue.pop(next(iter(_queue)))
             _state["sending"] = True
         try:
-            _opener.open(url, timeout=1).close()
+            _open(url).close()
         except Exception:  # noqa: BLE001 - not running, busy or gone: the island simply misses this moment
             pass
         with _cond:

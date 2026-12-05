@@ -351,7 +351,34 @@ def models(cfg, ident: str, refresh: bool = False) -> list[str]:
     with _lock:
         _models[ident] = (time.time(), found)
         _failed.pop(ident, None)
+    if not CATALOG[ident].get("local"):
+        _remember(cfg, ident, found)
     return found
+
+
+def _remembered_file(cfg):
+    return cfg.state_dir / "ai-models.json"
+
+
+def _remember(cfg, ident: str, found: list[str]) -> None:
+    """The list a service gave, kept on disk too: after a restart the window has it at once (see listing)."""
+    try:
+        with _lock:
+            kept = read_json(_remembered_file(cfg), {})
+            kept = kept if isinstance(kept, dict) else {}
+            kept[ident] = {"at": time.time(), "models": list(found)[:400]}
+            atomic_write(_remembered_file(cfg), json.dumps(kept))
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def _remembered(cfg) -> dict[str, tuple[float, list[str]]]:
+    kept = read_json(_remembered_file(cfg), {})
+    out = {}
+    for ident, row in (kept.items() if isinstance(kept, dict) else ()):
+        if ident in CATALOG and isinstance(row, dict) and isinstance(row.get("models"), list) and isinstance(row.get("at"), (int, float)):
+            out[ident] = (float(row["at"]), [str(name) for name in row["models"] if isinstance(name, str)])
+    return out
 
 
 def default_model(cfg, ident: str, ask: bool = True) -> str:
@@ -413,7 +440,19 @@ def listing(cfg, look: bool = False) -> list[dict]:
     wanted = [(ident, True) for ident, entry in CATALOG.items() if look and entry.get("local") and (settings(cfg).get(ident) or {}).get("off") is not True]
     with _lock:
         known = set(_models)
-    wanted += [(ident, False) for ident in CATALOG if not CATALOG[ident].get("local") and ident not in known and connected(cfg, ident)]
+    unknown = [ident for ident in CATALOG if not CATALOG[ident].get("local") and ident not in known and connected(cfg, ident)]
+    # A service whose list was read before (kept on disk) is shown with that list at once and asked again in the
+    # background: just after the computer starts the network may not be up yet, and the window waited here for it.
+    later = []
+    if unknown:
+        kept = _remembered(cfg)
+        for ident in [i for i in unknown if i in kept]:
+            with _lock:
+                _models.setdefault(ident, kept[ident])
+            later.append(ident)
+    wanted += [(ident, False) for ident in unknown if ident not in later]
+    for ident in later:
+        threading.Thread(target=read, args=(ident, False), daemon=True, name="ai-models-later").start()
     workers = [threading.Thread(target=read, args=item, daemon=True, name="ai-models") for item in wanted]
     for worker in workers:                                  # all at once, and never more than a few seconds of waiting
         worker.start()
