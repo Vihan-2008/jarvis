@@ -167,6 +167,40 @@ def ensure_chat(cfg) -> str:
     return chat
 
 
+HANDED_RECENT = 6              # the messages of a chat handed to the phone that the phone is shown, to pick up from
+
+
+def _said(message) -> str:
+    """A chat message's words, ready for the phone: secrets taken out, at most 20,000 characters."""
+    content = message.get("content") if isinstance(message, dict) else None
+    return redact(content.strip())[:20000] if isinstance(content, str) else ""
+
+
+def continue_on_phone(cfg, chat_id: str, relay: "Relay | None" = None) -> dict:
+    """"Continue on phone": the owner hands one chat on this computer to the phone, which then shows and continues it
+    in place of the chat it showed before. Only the chat the owner hands over ever reaches the phone, and only one at a
+    time. Its last few messages are sent so the phone can pick up where the laptop left off; from then on it is the
+    Phone chat in every way (phone turns are limited, private notes stay out, laptop turns in it are careful)."""
+    from jcc.chats import Chats
+    if not settings(cfg).get("enabled"):
+        raise ValueError("The phone app is not set up on this computer yet. Type /phone to set it up.")
+    chat_id = str(chat_id or "")
+    chat = Chats(cfg).get(chat_id)                 # (an unknown chat, or one marked private, is refused here)
+    if is_phone_chat(cfg, chat_id):
+        return {"ok": True, "chat": chat_id, "already": True}
+    relay = relay or relay_for(cfg)
+    recent = [m for m in chat.get("messages", []) if isinstance(m, dict) and m.get("role") in ("user", "assistant") and _said(m)]
+    title = redact(str(chat.get("title") or "")).strip()[:120] or "a chat"
+    relay.call("send", {"role": "notice", "text": f"Continued from your laptop: \u201c{title}\u201d. Carry on here."})
+    for m in recent[-HANDED_RECENT:]:
+        if m["role"] == "user":
+            relay.call("echo", {"text": _said(m)})
+        else:
+            relay.call("send", {"text": _said(m), "tags": ["done"]})
+    save_settings(cfg, chat=chat_id)               # (only once the phone has it: a relay that cannot be reached changes nothing)
+    return {"ok": True, "chat": chat_id}
+
+
 def keys(cfg) -> dict:
     return _read(cfg.state_dir / KEYS, {})
 
@@ -340,6 +374,7 @@ class Worker:
         self.pairing: dict | None = None           # the open pairing: its code's key, how many wrong tags
         self.waiting_pair: dict | None = None      # a phone whose tag checked out, waiting for the owner's yes
         self.status = "starting"
+        self.running: str | None = None           # the chat a phone message is being answered in (its answer goes back by run)
 
     # ------------------------------------------------------------------ pairing
     def start_pairing(self) -> dict:
@@ -476,6 +511,13 @@ class Worker:
             text = " " + text                         # the owner's own /commands run only from the computer
         LEFT_OUT_TURNS.discard(chat)
         started = self.clock()
+        self.running = chat
+        try:
+            self._answer(item, chat, text, attached, started)
+        finally:
+            self.running = None
+
+    def _answer(self, item: dict, chat: str, text: str, attached: str, started: float) -> None:
         while True:
             try:
                 self.assistant.say(text, chat_id=chat, attached=attached)
@@ -505,6 +547,26 @@ class Worker:
             if isinstance(m, dict) and m.get("role") == "assistant":
                 return redact(str(m.get("content") or ""))[:60_000]
         return ""
+
+    def mirror(self, event: dict) -> None:
+        """A turn typed in the Phone chat on this computer: what was asked and what JARVIS answered show on the phone too,
+        so a chat can go back and forth between the two."""
+        chat = str(event.get("chat") or "")
+        if event.get("status") != "done" or event.get("compact") or not is_phone_chat(self.cfg, chat) or self.running == chat:
+            return
+        from jcc.chats import Chats
+        try:
+            messages = [m for m in Chats(self.cfg).get(chat).get("messages", []) if isinstance(m, dict)]
+        except (ValueError, OSError):
+            return
+        asked = next((m for m in reversed(messages) if m.get("role") == "user"), None)
+        if asked is None or asked.get("msg_id") or asked.get("offline"):
+            return                                   # (asked on the phone: the phone has it already)
+        answer = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
+        if _said(asked):
+            self.relay.call("echo", {"text": _said(asked)})
+        if answer is not None and _said(answer):
+            self.relay.call("send", {"text": _said(answer), "tags": ["done"]})
 
     # ------------------------------------------------------------------ approvals
     def confirm(self, event: dict) -> None:
@@ -670,6 +732,8 @@ class Worker:
                         self.confirm(event)
                     elif event.get("k") == "confirmed":
                         self.confirmed(event)
+                    elif event.get("k") == "done":
+                        self.mirror(event)
                 except (RelayError, OSError, ValueError):
                     pass
 

@@ -806,8 +806,38 @@ const carefulChats = new Set();
 // The Phone chat is shared with the owner's phone (jcc/phone.py): said at the top, with what is left out of it.
 const phoneChip = el('button', { class: 'nv-careful hidden', type: 'button', data: { tip: 'Shared with your phone. Private notes are left out of this chat.' } }, icon('phone') + '<span>Shared with your phone</span>');
 document.querySelector('.topbar')?.append(phoneChip);
-phoneChip.onclick = () => { const d = dialog('<h2>Shared with your phone</h2><p>This chat is the one your phone app shows. Private notes are left out of it. Paying, deleting, installing, trading and system commands can only be approved on this computer.</p><div class="actions"><button class="plain" data-manage>Manage phones</button><button class="primary">OK</button></div>'); d.querySelector('.primary').onclick = () => d.close(); d.querySelector('[data-manage]').onclick = () => { d.close(); N.phoneCommand?.(); }; };
-setInterval(() => { phoneChip.classList.toggle('hidden', !(current && chat?.id === current && chat?.phone === true)); }, 600);
+phoneChip.onclick = () => { const d = dialog('<h2>Shared with your phone</h2><p>This chat is the one your phone app shows. Private notes are left out of it. Paying, deleting, installing, trading and system commands can only be approved on this computer. JARVIS asks before changing anything in this chat.</p><div class="actions"><button class="plain" data-manage>Manage phones</button><button class="primary">OK</button></div>'); d.querySelector('.primary').onclick = () => d.close(); d.querySelector('[data-manage]').onclick = () => { d.close(); N.phoneCommand?.(); }; };
+// "Continue on phone": hands the open chat to the phone app, which then shows and continues it (jcc/phone.py continue_on_phone).
+const handChip = el('button', { class: 'nv-careful hidden', type: 'button', data: { tip: 'Carry on with this chat from your phone.' } }, icon('phone') + '<span>Continue on phone</span>');
+phoneChip.after(handChip);
+handChip.onclick = () => {
+  const handing = current, d = dialog('<h2>Continue this chat on your phone?</h2><p>Your phone will show this chat instead of the one it shows now. That chat stays here on your computer.</p>' +
+    '<p>The last few messages are sent to your phone. Private notes are left out. Paying, deleting, installing, trading and system commands can only be approved on this computer.</p>' +
+    '<p>From then on JARVIS also asks before changing anything in this chat here.</p><div class="actions"><button class="plain" data-cancel>Cancel</button><button class="primary">Continue on phone</button></div>');
+  const go = d.querySelector('.primary'), cancel = d.querySelector('[data-cancel]');
+  let sending = false;
+  d.addEventListener('cancel', event => { if (sending) event.preventDefault(); });
+  cancel.onclick = () => d.close();
+  go.onclick = async () => {
+    sending = true; go.disabled = cancel.disabled = true; go.textContent = 'Sending\u2026'; d.querySelector('[data-error]')?.remove();
+    try {
+      await api('/api/phone', { action: 'continue', chat: handing });
+      sending = false; d.close();
+      if (chat?.id === handing) chat.phone = true;
+      handChip.classList.add('hidden'); phoneChip.classList.remove('hidden'); phoneChip.focus();
+      toast('This chat is on your phone now.');
+    } catch (error) {
+      sending = false; go.disabled = cancel.disabled = false; go.textContent = 'Continue on phone';
+      const said = el('p', { role: 'alert', data: { error: '' } }); said.textContent = 'This chat could not be sent to your phone. ' + error.message;
+      d.querySelector('.actions').before(said);
+    }
+  };
+};
+setInterval(() => {
+  const open = !!(current && chat?.id === current);
+  phoneChip.classList.toggle('hidden', !(open && chat.phone === true));
+  handChip.classList.toggle('hidden', !(open && chat.phone !== true && chat.phone_ready === true && (chat.messages || []).length > 0));
+}, 600);
 setInterval(() => { carefulChip.classList.toggle('hidden', !(current && (chat?.id === current && chat?.careful === true || carefulChats.has(current)))); }, 600);
 
 /* ---------- which AI is answering ----------

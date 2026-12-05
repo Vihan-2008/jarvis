@@ -1165,7 +1165,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     cid = (parse_qs(url.query).get("id") or [""])[0]
                     from jcc import phone
                     got = Chats(state.cfg).get(cid)
-                    self._json(HTTPStatus.OK, {**got, "phone": phone.is_phone_chat(state.cfg, cid)})   # (the window says it is shared with the phone)
+                    self._json(HTTPStatus.OK, {**got, "phone": phone.is_phone_chat(state.cfg, cid),
+                                               "phone_ready": bool(phone.settings(state.cfg).get("enabled"))})   # (the window says it is shared with the phone)
                 except ValueError as e:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
             elif url.path == "/api/sync/pairing":
