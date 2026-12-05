@@ -350,6 +350,8 @@ class WebView:
                 raise ValueError("The built-in browser works on Windows only.")
             self._end_leftover(profile)
             (profile / "DevToolsActivePort").unlink(missing_ok=True)
+            from jcc.placement import no_background
+            no_background(profile)                  # (ends with JARVIS: never left behind in the notification area)
             try:
                 from jcc.assistant import light_mode
                 self.light = light_mode(self.cfg)

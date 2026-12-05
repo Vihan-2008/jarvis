@@ -155,6 +155,27 @@ def _quiet(settings: Path) -> None:
         pass                                        # the window opens all the same
 
 
+def no_background(folder: Path) -> None:
+    """Edge, left to itself, keeps running after its last window closes ("Continue running background extensions and apps
+    when Microsoft Edge is closed", on unless turned off) and puts an icon of its own in the notification area. Each of
+    JARVIS's own profiles is a browser of its own, so each would leave another Edge icon there. In JARVIS's profiles
+    that is turned off: a JARVIS browser ends with its window. (Local State, at the profile's root, holds it; Edge reads
+    it when it starts and keeps what it read, so a profile made before takes it the next time it starts.)"""
+    state = folder / "Local State"
+    try:
+        kept = json.loads(state.read_text("utf-8")) if state.exists() else {}
+        if not isinstance(kept, dict):
+            return
+        mode = kept.get("background_mode") if isinstance(kept.get("background_mode"), dict) else {}
+        if mode.get("enabled") is False:
+            return
+        kept["background_mode"] = {**mode, "enabled": False}
+        folder.mkdir(parents=True, exist_ok=True)
+        atomic_write(state, json.dumps(kept))
+    except (OSError, ValueError):
+        pass                                        # the window opens all the same
+
+
 def profile(cfg, address: str = "http://127.0.0.1:8765", folder_name: str = "window-profile") -> list[str]:
     """Edge's arguments for JARVIS's own browser profile, where its window may speak and listen the moment it opens.
 
@@ -177,6 +198,7 @@ def profile(cfg, address: str = "http://127.0.0.1:8765", folder_name: str = "win
             return []                               # the window still opens, in the everyday profile, as before
     else:
         _quiet(settings)
+    no_background(folder)
     # --disable-sync: nothing in JARVIS's own windows is ever copied to a Microsoft account. (Without it a new profile also
     # opens with Edge's "we've signed you in" notice, which fills the whole of the small listening window.)
     # CalculateNativeWinOcclusion off: Edge works out for itself whether a window is covered by other windows and stops

@@ -179,6 +179,22 @@ class TestRememberingIt(EngineTestCase):
         self.assertFalse(desktop.MAIN_TITLE.match("JARVIS \u00b7 Listening"))
         self.assertFalse(desktop.MAIN_TITLE.match("JARVIS \u00b7 Workspace and 2 more pages - Microsoft Edge"))
 
+    def test_its_browsers_end_with_their_window_and_leave_no_edge_icon_behind(self):
+        for name in ("window-profile", "listening-window-profile"):
+            placement.profile(self.cfg, "http://127.0.0.1:8765/", name)
+            state = json.loads((self.cfg.state_dir / name / "Local State").read_text("utf-8"))
+            self.assertIs(state["background_mode"]["enabled"], False, name)
+        # A profile Edge has used already: only that setting changes, everything Edge keeps there stays.
+        local = self.cfg.state_dir / "window-profile" / "Local State"
+        local.write_text('{"browser": {"kept": 1}, "background_mode": {"enabled": true}}', "utf-8")
+        placement.profile(self.cfg)
+        self.assertEqual(json.loads(local.read_text("utf-8")), {"browser": {"kept": 1}, "background_mode": {"enabled": False}})
+        before = local.stat().st_mtime_ns
+        placement.profile(self.cfg)
+        self.assertEqual(local.stat().st_mtime_ns, before, "once it is off the file is left alone")
+        local.write_text("not json", "utf-8")
+        self.assertTrue(placement.profile(self.cfg), "a file that cannot be read stops nothing")
+
     def test_its_own_profile_lets_it_speak_and_listen_without_a_click(self):
         args = placement.profile(self.cfg, "http://127.0.0.1:8765/")
         folder = self.cfg.state_dir / "window-profile"
