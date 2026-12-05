@@ -333,6 +333,7 @@ function stateLine(m) {
   if (m.local === 'failed') return h('div', { class: 'state' }, h('button', { onclick: () => resend(m) }, 'Not sent. Tap to try again.'));
   if (m.local === 'limit') return h('div', { class: 'state' }, "That's a lot of messages. Try again in a few minutes.");
   if (m.local === 'next') return h('div', { class: 'state' }, 'Next in line');
+  if (m.phone === 'computer') return null;                      // typed on the computer: answered there, shown here
   const replied = S.messages.some(x => x.role === 'assistant' && x.reply_to === m.msg_id && (x.tags || []).includes('done'));
   if (replied) return null;
   if (m.status === 'queued') return h('div', { class: 'state' }, icon('clock'), m.limit ? 'Laptop-off answers reached today’s limit. This is waiting for your computer.' : 'Waiting for your computer');

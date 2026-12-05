@@ -419,6 +419,8 @@ def window(cfg, assistant, body: dict) -> dict:
             return {**state(cfg), "paired": done.get("name", "")}
         elif action == "remove":
             _worker(cfg, assistant).remove_phone(str(body.get("phone") or ""))
+        elif action == "continue":
+            return {**state(cfg), **phone.continue_on_phone(cfg, str(body.get("chat") or ""))}
         elif action == "brains":
             switch_brains(cfg, [str(n) for n in (body.get("names") or [])][:20])
         elif action == "check":

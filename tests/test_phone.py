@@ -230,6 +230,68 @@ class TestMessages(WorkerCase):
         self.assertEqual(self.worker.status, "the relay sent something this computer could not read")
 
 
+class FakeChats:
+    store: dict = {}
+
+    def __init__(self, cfg):
+        pass
+
+    def get(self, cid):
+        if cid not in self.store:
+            raise ValueError("Chat not found.")
+        return self.store[cid]
+
+
+class TestContinueOnPhone(WorkerCase):
+    """"Continue on phone": a laptop chat handed to the phone, and the turns typed on the laptop shown there too."""
+    def setUp(self):
+        super().setUp()
+        laptop = [{"role": "user", "content": f"question {i}"} if i % 2 == 0 else {"role": "assistant", "content": f"answer {i}"} for i in range(9)]
+        FakeChats.store = {"20261205-090000-lapt": {"title": "Trip plans", "messages": [{"role": "system", "content": "x"}, *laptop]}}
+        patch = mock.patch("jcc.chats.Chats", FakeChats)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_handed_chat_becomes_the_phone_chat_with_its_last_messages_on_the_phone(self):
+        with self.assertRaises(ValueError, msg="the phone app not set up"):
+            phone.continue_on_phone(self.cfg, "20261205-090000-lapt", self.relay)
+        phone.save_settings(self.cfg, enabled=True)
+        with self.assertRaises(ValueError):
+            phone.continue_on_phone(self.cfg, "20261205-090000-none", self.relay)
+        self.assertEqual(self.relay.calls, [], "nothing sent for a chat that is not there")
+        self.assertEqual(phone.continue_on_phone(self.cfg, "20261205-090000-lapt", self.relay), {"ok": True, "chat": "20261205-090000-lapt"})
+        self.assertTrue(phone.is_phone_chat(self.cfg, "20261205-090000-lapt"))
+        self.assertFalse(phone.is_phone_chat(self.cfg, "20261128-120000-abcd"), "one chat on the phone at a time")
+        sent = [(a, b.get("role"), b["text"]) for a, b in self.relay.calls]
+        self.assertEqual(sent[0][:2], ("send", "notice"))
+        self.assertIn("Trip plans", sent[0][2])
+        self.assertEqual([t for _, _, t in sent[1:]], ["answer 3", "question 4", "answer 5", "question 6", "answer 7", "question 8"])
+        self.assertEqual([a for a, _, _ in sent[1:]], ["send", "echo", "send", "echo", "send", "echo"])
+        self.assertEqual(phone.continue_on_phone(self.cfg, "20261205-090000-lapt", self.relay)["already"], True)
+
+    def test_a_relay_that_cannot_be_reached_changes_nothing(self):
+        phone.save_settings(self.cfg, enabled=True)
+        self.relay.call = mock.Mock(side_effect=OSError("offline"))
+        with self.assertRaises(OSError):
+            phone.continue_on_phone(self.cfg, "20261205-090000-lapt", self.relay)
+        self.assertTrue(phone.is_phone_chat(self.cfg, "20261128-120000-abcd"), "the phone keeps the chat it had")
+
+    def test_a_turn_typed_on_the_laptop_in_the_phone_chat_shows_on_the_phone(self):
+        phone.save_settings(self.cfg, chat="20261205-090000-lapt")
+        done = {"k": "done", "chat": "20261205-090000-lapt", "status": "done"}
+        self.worker.mirror(done)
+        self.assertEqual([(a, b["text"]) for a, b in self.relay.calls], [("echo", "question 8"), ("send", "answer 7")])
+        self.relay.calls.clear()
+        for event in (dict(done, chat="20261128-120000-abcd"), dict(done, status="failed"), dict(done, compact=True)):
+            self.worker.mirror(event)
+        self.worker.running = "20261205-090000-lapt"        # (a phone message being answered: run sends its answer)
+        self.worker.mirror(done)
+        self.worker.running = None
+        FakeChats.store["20261205-090000-lapt"]["messages"].append({"role": "user", "content": "from the phone", "msg_id": "msg00000009"})
+        self.worker.mirror(done)
+        self.assertEqual(self.relay.calls, [], "only the laptop's own finished turns in the phone chat")
+
+
 class TestApprovals(WorkerCase):
     def ask(self, approvable=True):
         self.worker.confirm({"k": "confirm", "id": "a1b2c3d4e5f6", "question": "Send the email to Sam?", "detail": "To: sam@example.com",
