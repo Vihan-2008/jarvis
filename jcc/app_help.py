@@ -91,8 +91,10 @@ DATA_MAP: list[dict] = [
      "what": "A line JARVIS overheard without its name, the last thing JARVIS said and how long ago, and what it was working on, "
              "so it can tell whether the line was for it; also, for a short command that could mean two things, the command and "
              "the quick actions it might be. With each question go up to eight similar past lines from its record, with whether "
-             "each was for JARVIS, so it learns from your corrections. The record itself (decisions.jsonl in the JARVIS state "
-             "folder) and the levels it tunes to you stay on this computer and are never uploaded or saved to memory.",
+             "each was for JARVIS, so it learns from your corrections. The record itself (decisions.jsonl and your corrections in "
+             "decisions-labels.jsonl, both in the JARVIS state folder) and the levels it tunes to you stay on this computer and "
+             "are never uploaded or saved to memory. Your corrections are kept until you press “Reset what it learned”; "
+             "everything else it heard is deleted after 30 days.",
      "when": "While you talk to JARVIS, only for lines it overheard, said over it while it spoke or worked, or could take two "
              "ways. Lines with its name never ask, and lines that ask for nothing (\"that was a good film\") are dropped on this "
              "PC without asking.",

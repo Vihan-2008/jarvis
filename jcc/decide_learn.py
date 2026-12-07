@@ -1,7 +1,7 @@
 """How the decision about who was spoken to (jcc/decide.py) learns from its owner, without training any model.
 
-1. Examples. The owner's labels (their own corrections, and the AI's confident calls nobody corrected) are kept in the
-   local decision log. With each new question go the 6 to 8 most alike of them, with the right answer: as many said to
+1. Examples. The owner's labels are kept on this PC: their own corrections until they reset what was learned (at most
+   5,000), and the AI's confident calls nobody corrected for 30 days, in the local decision log. With each new question go the 6 to 8 most alike of them, with the right answer: as many said to
    JARVIS as not, and always the newest corrections. Alike means sharing words and bits of words (TF-IDF over character
    n-grams and words), computed here from the standard library.
 2. Levels fitted to the owner. From 100 labels on, the level at which an overheard line is answered, and the one below
@@ -10,11 +10,13 @@
 3. Measured before it is trusted. The newest 20% of the labels are held out; new levels, or a new number of examples,
    replace the old ones only when they do at least as well on those. The ones before are kept, to go back to.
 
-Only the labelled lines in this PC's log are used. "Reset what it learned" forgets everything learned up to now (later
-labels count again); the log itself is untouched (its own switch keeps or stops it).
+Only the labelled lines kept on this PC are used. "Reset what it learned" forgets everything learned up to now: the kept
+corrections are deleted, with the decisions they corrected, and older labels in the 30-day record no longer count (later
+labels count again). The record's own switch keeps or stops it.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import re
@@ -33,6 +35,7 @@ FLOOR = 0.6                   # the answer level is never fitted below this
 SHOTS = (6, 8)                # how many examples go with a question
 RECENT = 14 * 86400.0         # corrections this new are always among the examples
 RECENT_MOST = 2
+KNN_TEST = 250                # at most this many of the newest held-out labels judge the number of examples
 _lock = threading.Lock()
 _refitting = set()
 
@@ -122,6 +125,8 @@ def reset(cfg, now: float | None = None) -> dict:
         fresh = {"reset_at": time.time() if now is None else now, "tuning": old["tuning"], "answer": None, "hint": None, "shots": SHOTS[0],
                  "fitted_at": 0.0, "strong_at_fit": 0, "previous": None, "checked": None}
         _save(cfg, fresh)
+    from jcc import decide
+    decide.DecisionLog(cfg).forget_corrections()
     return fresh
 
 
@@ -169,8 +174,16 @@ def _features(text: str) -> Counter:
 class Index:
     """TF-IDF vectors of the labelled lines, for finding the ones most like a new line."""
 
+    _last: tuple = (None, None, None)       # (the lines it was built from, idf, vectors): kept corrections only change now and then
+
     def __init__(self, rows: list[dict]):
         self.rows = rows
+        key = hash(tuple((r.get("id"), r.get("text", "")) for r in rows))
+        with _lock:
+            built, idf, vectors = Index._last
+        if built == key:
+            self.idf, self.vectors = idf, vectors
+            return
         docs = [_features(r.get("text", "")) for r in rows]
         seen = Counter()
         for doc in docs:
@@ -178,6 +191,8 @@ class Index:
         n = len(docs)
         self.idf = {term: math.log((1 + n) / (1 + count)) + 1.0 for term, count in seen.items()}
         self.vectors = [self._weigh(doc) for doc in docs]
+        with _lock:
+            Index._last = (key, self.idf, self.vectors)
 
     def _weigh(self, doc: Counter) -> dict:
         vector = {term: (1 + math.log(count)) * self.idf.get(term, math.log(1 + len(self.rows)) + 1.0) for term, count in doc.items()}
@@ -192,6 +207,15 @@ class Index:
             small, big = (query, vector) if len(query) < len(vector) else (vector, query)
             scored.append((sum(v * big.get(term, 0.0) for term, v in small.items()), row))
         return sorted(scored, key=lambda pair: -pair[0])
+
+    def top(self, text: str, k: int) -> list[tuple[float, dict]]:
+        """The k rows most like `text`, most alike first."""
+        query = self._weigh(_features(text))
+        scored = []
+        for i, vector in enumerate(self.vectors):
+            small, big = (query, vector) if len(query) < len(vector) else (vector, query)
+            scored.append((sum(v * big.get(term, 0.0) for term, v in small.items()), i))
+        return [(score, self.rows[i]) for score, i in heapq.nlargest(k, scored, key=lambda pair: pair[0])]
 
 
 def choose(rows: list[dict], text: str, k: int, now: float | None = None) -> list[dict]:
@@ -276,14 +300,22 @@ def score(pairs: list[tuple[float, bool]], levels: dict) -> float:
 def knn_accuracy(train: list[dict], test: list[dict], k: int) -> float:
     """A local stand-in for how much k examples help: how often the label most of the k chosen examples carry (weighted
     by how alike they are) is the right one. Measured without asking any AI."""
+    return knn_accuracies(train, test, (k,))[k]
+
+
+def knn_accuracies(train: list[dict], test: list[dict], ks) -> dict:
+    """knn_accuracy for each k in ks, on the newest KNN_TEST test rows, ranking each test row only once."""
+    ks = tuple(ks)
     if not train or not test:
-        return 0.0
-    index, right = Index(train), 0
+        return {k: 0.0 for k in ks}
+    test = test[-KNN_TEST:]
+    index, right = Index(train), Counter()
     for row in test:
-        ranked = index.alike(row.get("text", ""))[:k]
-        vote = sum(score if r["label"] else -score for score, r in ranked)
-        right += (vote > 0) == bool(row["label"])
-    return right / len(test)
+        ranked = index.top(row.get("text", ""), max(ks))
+        for k in ks:
+            vote = sum(score if r["label"] else -score for score, r in ranked[:k])
+            right[k] += (vote > 0) == bool(row["label"])
+    return {k: right[k] / len(test) for k in ks}
 
 
 def due(cfg, rows: list[dict] | None = None, now: float | None = None) -> bool:
@@ -309,6 +341,7 @@ def refit(cfg, log=None, now: float | None = None, force: bool = False) -> dict:
         return {"changed": False, "why": "too few labels"}
     cut = int(len(usable_rows) * (1 - HOLDOUT))
     train, test = usable_rows[:cut], usable_rows[cut:]
+    accuracy = knn_accuracies(train, test, SHOTS)      # (the slow part: measured before anything is locked)
     with _lock:
         learned = state(cfg)
         base = decide.settings(cfg)
@@ -324,7 +357,6 @@ def refit(cfg, log=None, now: float | None = None, force: bool = False) -> dict:
                 new.update(candidate)
                 result["changed"] = True
         # The number of examples: judged the same way, on labels the examples could not have been drawn from.
-        accuracy = {k: knn_accuracy(train, test, k) for k in SHOTS}
         best = max(SHOTS, key=lambda k: (accuracy[k], k == learned["shots"]))
         if accuracy[best] >= accuracy[learned["shots"]] and best != learned["shots"]:
             new["shots"] = best

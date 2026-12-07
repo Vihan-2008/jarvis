@@ -198,7 +198,7 @@ class TestDecisionLog(EngineTestCase):
         self.log.label(wrong, False, "button")
         later = time.time() + decide.UNCORRECTED + 1
         self.assertEqual([(r["label"], r["source"]) for r in self.log.labelled(now=later)], [(False, "owner")])
-        self.assertEqual(json.loads(self.log.path.read_text("utf-8").splitlines()[-1])["source"], "owner")
+        self.assertEqual(json.loads(self.log.labels_path.read_text("utf-8").splitlines()[-1])["source"], "owner")
 
     def test_status_counts_by_kind_source_and_label(self):
         question = decide.noul_question(decide.ADDRESSED, decide.ADDRESSED_CRITERIA)
@@ -219,7 +219,7 @@ class TestDecisionLog(EngineTestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.cmd_decisions("status", None), 0)
-        self.assertIn("1 decisions kept on this PC.", out.getvalue())
+        self.assertIn("1 decisions from the last 30 days and 1 of your corrections kept on this PC.", out.getvalue())
         self.assertIn("Was it said to JARVIS: 1 labelled (1 by you, 0 from Haiku's sure calls). true: 1.", out.getvalue())
         self.assertNotIn("kev", out.getvalue().lower())
 
@@ -351,8 +351,8 @@ class TestTellingItWhenItWasWrong(GateCase):
         said = agent.say("that wasn't for you", info["chat"], spoken=True)
         self.assertTrue(said.get("instant"))
         self.assertEqual(assistant.Chats(self.cfg).get(info["chat"])["messages"][-1]["content"], "Sorry. I'll stay out of it.")
-        labels = [r for r in decide.DecisionLog(self.cfg).rows() if "label_for" in r]
-        self.assertEqual([(l["label_for"], l["label"], l["why"]) for l in labels], [(self.records()[-1]["id"], False, "said")])
+        labels = decide.DecisionLog(self.cfg).corrections()
+        self.assertEqual([(l["id"], l["label"], l["why"]) for l in labels], [(self.records()[-1]["id"], False, "said")])
 
     def test_the_not_for_you_button_labels_it_too(self):
         agent = self.make([[("text", "Owls are birds.")], [("text", "Fine.")]])
@@ -360,7 +360,7 @@ class TestTellingItWhenItWasWrong(GateCase):
         info = agent.say("tell me something about owls", spoken=True, heard=True)
         self.finish(agent, ident=info["id"])
         self.assertEqual(agent.not_for_me(info["chat"], info["id"]), {"ok": True})
-        labels = [r for r in decide.DecisionLog(self.cfg).rows() if "label_for" in r]
+        labels = decide.DecisionLog(self.cfg).corrections()
         self.assertEqual([(l["label"], l["why"]) for l in labels], [(False, "button")])
         typed = agent.say("what is two plus two", info["chat"])
         if typed.get("id") and not typed.get("instant"):
@@ -376,7 +376,7 @@ class TestTellingItWhenItWasWrong(GateCase):
         info = agent.say("JARVIS, I was talking to you", spoken=True)
         self.finish(agent, ident=info["id"])
         self.assertIn("tell me something about owls", self.procs[0].sent[0]["message"]["content"][0]["text"])
-        labels = [r for r in decide.DecisionLog(self.cfg).rows() if "label_for" in r]
+        labels = decide.DecisionLog(self.cfg).corrections()
         self.assertEqual([(l["label"], l["why"]) for l in labels], [(True, "said")])
 
     def test_asking_again_by_name_labels_the_silence_wrong(self):
@@ -385,7 +385,7 @@ class TestTellingItWhenItWasWrong(GateCase):
         agent.say("tell me something about owls", spoken=True, heard=True)
         info = agent.say("jarvis tell me something about owls", spoken=True)
         self.finish(agent, ident=info["id"])
-        labels = [r for r in decide.DecisionLog(self.cfg).rows() if "label_for" in r]
+        labels = decide.DecisionLog(self.cfg).corrections()
         self.assertEqual([(l["label"], l["why"]) for l in labels], [(True, "asked again")])
 
 

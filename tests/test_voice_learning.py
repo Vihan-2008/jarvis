@@ -91,12 +91,12 @@ class TestSaidOverJarvis(GateCase):
         for outcome, label in [("yes", True), ("no", False)]:
             agent, _, got = self.weigh(0.5)
             self.assertTrue(agent.weighed_outcome(got["id"], outcome)["ok"])
-            labels = [r for r in decide.DecisionLog(self.cfg).rows() if r.get("label_for") == got["id"]]
+            labels = [r for r in decide.DecisionLog(self.cfg).corrections() if r.get("id") == got["id"]]
             self.assertEqual([(r["label"], r["source"], r["why"]) for r in labels], [(label, "owner", "asked")])
         agent, _, got = self.weigh(0.5)
         agent.weighed_outcome(got["id"], "silence")
         rows = decide.DecisionLog(self.cfg).rows()
-        self.assertFalse(any(r.get("label_for") == got["id"] for r in rows), "silence is not a label")
+        self.assertFalse(any(r.get("id") == got["id"] for r in decide.DecisionLog(self.cfg).corrections()), "silence is not a label")
         self.assertTrue(any(r.get("outcome_for") == got["id"] and r["outcome"] == "silence" for r in rows), "but it is logged")
         with self.assertRaises(ValueError):
             agent.weighed_outcome(got["id"], "maybe")
@@ -285,13 +285,93 @@ class TestReset(LearningCase):
         after = decide.overview(self.cfg, decider, None, True)
         self.assertEqual((after["corrections"], after["tuned"], after["tuning"]), (0, False, "auto"))
         self.assertEqual(decide_learn.examples(self.cfg, "open thing", self.log), [], "kept record rows are not used again")
-        self.assertEqual(len([r for r in self.log.rows() if "id" in r]), 5, "the record itself is untouched")
+        self.assertEqual(len([r for r in self.log.rows() if "id" in r]), 0, "the corrected decisions go too")
+        self.assertFalse(self.log.labels_path.exists(), "the kept corrections are deleted")
         self.add("open thing new", 0.5, True)
         self.assertEqual(decide_learn.summary(self.cfg, self.log)["corrections"], 1, "new corrections count")
 
     def test_overview_with_nothing_connected(self):
         got = decide.overview(self.cfg, decide.Decider(self.cfg, backends=[Stub("claude", up=False)]), None, False)
         self.assertEqual((got["none"], got["active"], got["options"]), (True, None, []))
+
+
+DAY = 86400
+
+
+class TestRetention(LearningCase):
+    """0.1.49: the owner's corrections are kept until reset (at most 5,000); everything else heard goes after 30 days."""
+
+    def later(self, days=31):
+        return time.time() + days * DAY
+
+    def test_corrections_outlive_the_30_day_record_and_the_rest_does_not(self):
+        kept = self.add("open the downloads folder", 0.5, True)
+        self.add("pass the salt", 0.05, None)                          # a sure call nobody corrected: a weak label
+        self.add("hmm maybe", 0.5, None)                               # unlabelled
+        self.assertEqual(self.log.prune(self.later()), 3, "every line of the record goes after 30 days")
+        self.assertEqual(self.log.rows(), [])
+        got = self.log.labelled(now=self.later())
+        self.assertEqual([(r["id"], r["label"], r["source"]) for r in got], [(kept, True, "owner")])
+        row = got[0]
+        self.assertEqual((row["text"], row["kind"], row["backend"], row["probabilities"]), ("open the downloads folder", "addressed", "haiku", 0.5))
+        self.assertEqual(set(row) - {"source"}, set(decide.LABEL_FIELDS) | {"label", "why", "labelled_at"}, "only what is needed")
+
+    def test_the_corrections_are_capped_oldest_first_and_relabelling_keeps_one(self):
+        from unittest import mock
+        with mock.patch.object(decide, "LABELS_KEEP", 5):
+            ids = [self.add(f"line {i}", 0.5, True) for i in range(8)]
+            self.log.label(ids[-1], False, "button")                   # changed its mind: the latest wins
+            got = self.log.corrections()
+        self.assertEqual([r["text"] for r in got], [f"line {i}" for i in range(3, 8)])
+        self.assertEqual(got[-1]["label"], False)
+        self.assertLessEqual(len(self.log.labels_path.read_text("utf-8").splitlines()), 6)
+
+    def test_reset_deletes_them_and_no_sure_call_comes_back_as_the_opposite(self):
+        wrong = self.add("tell me about owls", 0.95, False)            # the AI was sure; the owner said no
+        decide_learn.reset(self.cfg)
+        later = time.time() + decide.UNCORRECTED + 1
+        self.assertFalse(any(r["id"] == wrong for r in self.log.labelled(now=later)))
+        self.assertEqual(self.log.status()["corrections"], 0)
+        self.assertEqual(self.log.export(self.tmp / "x.jsonl"), 0)
+
+    def test_the_record_switch_stops_corrections_too(self):
+        ident = self.add("open the report", 0.5, None)
+        decide.configure(self.cfg, {"log": False})
+        self.assertFalse(self.log.label(ident, True, "said"))
+        self.assertFalse(self.log.labels_path.exists())
+
+    def test_corrections_from_the_old_record_are_moved_on_first_run(self):
+        q = decide.noul_question("x")
+        old = time.time() - 20 * DAY
+        rows = [{"id": "a", "at": old, "kind": "addressed", "text": "open the report", "context": {}, "backend": "haiku",
+                 "probabilities": 0.4, "action": "hint", "question": q},
+                {"id": "b", "at": old, "kind": "addressed", "text": "pass the salt", "context": {}, "backend": "haiku",
+                 "probabilities": 0.5, "action": "hint", "question": q},
+                {"label_for": "a", "label": True, "source": "owner", "why": "said", "at": old + 5},
+                {"outcome_for": "b", "outcome": "silence", "at": old + 5}]
+        self.log.path.parent.mkdir(parents=True, exist_ok=True)
+        self.log.path.write_text("".join(__import__("json").dumps(r) + chr(10) for r in rows), "utf-8")
+        log = decide.DecisionLog(self.cfg)
+        self.assertEqual(log.migrate(), 1)
+        self.assertEqual([(r["id"], r["label"], r["why"]) for r in log.corrections()], [("a", True, "said")])
+        self.assertFalse(any("label_for" in r for r in log.rows()), "moved, not copied")
+        self.assertEqual(decide.DecisionLog(self.cfg).migrate(), 0, "only once")
+        log.prune(self.later(15))
+        self.assertEqual([r["id"] for r in decide.DecisionLog(self.cfg).corrections()], ["a"], "no longer pruned")
+
+    def test_few_shot_calibration_and_export_read_both_files(self):
+        for i in range(3):
+            self.add(f"open the report {i}", 0.55, True)
+        self.log.prune(self.later(31))                                  # only the kept corrections are left
+        weak = self.add("mum the dinner is ready", 0.05, None)          # a fresh sure call in the 30-day record
+        now = self.later(33)
+        pool = decide_learn.pool(self.cfg, self.log, now)
+        self.assertEqual(sorted(r["source"] for r in pool), ["haiku", "owner", "owner", "owner"])
+        self.assertEqual(len(decide_learn._usable(pool)), 4, "calibration sees both")
+        shots = decide_learn.choose(pool, "open the report", 8, now)
+        self.assertIn("open the report 0", [r["text"] for r in shots], "a kept correction goes with the question")
+        self.assertIn(weak, [r["id"] for r in shots])
+        self.assertEqual(self.log.export(self.tmp / "both.jsonl"), 3, "the weak one is not yet past its wait at real time")
 
 
 if __name__ == "__main__":
