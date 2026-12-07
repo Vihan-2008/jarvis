@@ -18,8 +18,9 @@ class FakeHaiku:
     def __init__(self, reply=None, fail=False):
         self.reply, self.fail, self.asked, self.warmed = reply, fail, [], 0
 
-    def ask(self, state, questions):
+    def ask(self, state, questions, examples=None, timeout=None):
         self.asked.append((state, questions))
+        self.examples = examples
         if self.fail:
             raise decide.Unavailable("haiku: too slow")
         return self.reply(questions)
@@ -54,8 +55,8 @@ class TestDecider(EngineTestCase):
         super().setUp()
         self.cfg = config.load()
 
-    def test_settings_default_to_haiku_and_refuse_what_makes_no_sense(self):
-        self.assertEqual(decide.settings(self.cfg), {"backend": "haiku", "log": True, "answer": 0.7, "hint": 0.4, "quick": 0.7})
+    def test_settings_default_to_automatic_and_refuse_what_makes_no_sense(self):
+        self.assertEqual(decide.settings(self.cfg), {"backend": "auto", "log": True, "answer": 0.7, "hint": 0.4, "quiet": 0.25, "quick": 0.7})
         saved = decide.configure(self.cfg, {"backend": "off", "answer": 0.8})
         self.assertEqual((saved["backend"], saved["answer"]), ("off", 0.8))
         self.assertEqual(decide.settings(self.cfg)["backend"], "off")
@@ -64,7 +65,7 @@ class TestDecider(EngineTestCase):
             with self.assertRaises(ValueError, msg=bad):
                 decide.configure(self.cfg, bad)
         (self.cfg.state_dir / "decider.json").write_text('{"backend": "kev", "answer": 7, "hint": 0.5}', "utf-8")
-        self.assertEqual(decide.settings(self.cfg)["backend"], "haiku", "a broken or older file falls back to the defaults")
+        self.assertEqual(decide.settings(self.cfg)["backend"], "auto", "a broken or older file falls back to the defaults")
 
     def test_the_question_is_asked_in_system_one_shape(self):
         haiku = FakeHaiku(noul(0.4))
@@ -439,7 +440,7 @@ class TestWhichQuickAction(GateCase):
 class TestDeciderSettingsApi(GuiTestCase):
     def test_settings_are_read_and_saved(self):
         status, now = self.req("POST", "/api/voice", {"action": "decider"})
-        self.assertEqual((status, now["backend"]), (200, "haiku"))
+        self.assertEqual((status, now["backend"]), (200, "auto"))
         self.assertNotIn("kev_url", now)
         status, now = self.req("POST", "/api/voice", {"action": "decider", "settings": {"backend": "off", "log": False}})
         self.assertEqual((status, now["backend"], now["log"]), (200, "off", False))
@@ -455,7 +456,7 @@ class TestOneQuestionALine(GateCase):
         again = agent.say("I was talking to you", spoken=True, heard=True)
         self.assertTrue(again["ignored"], "said to someone else: the dropped line is not run")
         self.assertEqual(self.procs, [])
-        self.assertEqual(len(haiku.asked), 2)
+        self.assertEqual(len(haiku.asked), 1, "the second line holds nothing to act on: no AI is asked")
 
     def test_a_command_said_near_the_microphone_over_a_film_is_done_at_once(self):
         assistant.configure(self.cfg, {"pc_control": True})

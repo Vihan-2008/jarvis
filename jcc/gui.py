@@ -1466,7 +1466,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     if action=='say':
                         extra=state.bench.attachment_context(body.get('files') or [],bool(body.get('use_browser')),[u for u in (body.get('uploads') or []) if isinstance(u,dict) and not u.get('image_id') and not u.get('doc_id')])
                         result=state.assistant.say(text,str(body.get('chat') or '') or None,body.get('spoken') is True,body.get('model'),extra,str(body.get('project') or '') or None,body.get('research') is True,body.get('heard') is True,how=str(body.get('research_model') or '')[:60],
-                                                   noisy=body.get('noisy') is True,near=body.get('near') is True,interrupts=body.get('interrupts') if isinstance(body.get('interrupts'),list) else None)
+                                                   noisy=body.get('noisy') is True,near=body.get('near') is True,interrupts=body.get('interrupts') if isinstance(body.get('interrupts'),list) else None,
+                                                   decided=str(body.get('decided') or '')[:40])
+                    elif action=='weigh':result=state.assistant.weigh(str(body.get('text',''))[:2000],str(body.get('chat') or '') or None,str(body.get('doing') or ''),body.get('noisy') is True,body.get('near') is True)   # said over JARVIS: was it for it?
+                    elif action=='weighed':result=state.assistant.weighed_outcome(str(body.get('id','')),str(body.get('outcome','')))   # ...and how that turned out
                     elif action=='stop':result=state.assistant.stop(str(body.get('chat') or '') or None)
                     elif action=='hold':result=state.assistant.hold(str(body.get('chat') or '') or None,body.get('on') is True)     # its owner started to speak while it works: nothing new is begun meanwhile
                     elif action=='confirm':result=state.assistant.decide(str(body.get('id','')),body.get('approve') is True)
@@ -1486,8 +1489,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action=='not_for_me':result=state.assistant.not_for_me(str(body.get('chat','')),str(body.get('rid','')))   # the "Not for you" button on a reply to something overheard
                     elif action=='decider':                 # how JARVIS decides who it is being talked to (jcc/decide.py)
                         from jcc import decide
-                        if isinstance(body.get('settings'),dict):decide.configure(state.cfg,body.get('settings'))
-                        result=decide.settings(state.cfg)
+                        result=decide.overview(state.cfg,state.assistant._get_decider(),body.get('settings') if isinstance(body.get('settings'),dict) else None,body.get('reset') is True)
                     else:raise ValueError('Unknown assistant action.')
                     self._json(HTTPStatus.OK,result);return
                 if self.path == '/api/pairs':                 # a planner and a builder working on one goal (jcc/pairing.py)
