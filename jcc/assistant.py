@@ -281,14 +281,15 @@ _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
 
 
 def limit_until(text: str, now: float | None = None) -> float | None:
-    """When a usage limit ends, read from the message that announced it ("resets 3:50am", "try again in 2 hours")."""
+    """When a usage limit ends, read from the message that announced it ("resets 3:50am", "try again in 2 hours",
+    "try again in 3 days 4 hours": ChatGPT's weekly allowance is counted in days)."""
     from datetime import timedelta
     now = time.time() if now is None else now
     text = " ".join(str(text).split())
-    spans = re.search(r"\bin\s+((?:\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)", text, re.I)
+    spans = re.search(r"\bin\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)", text, re.I)
     if spans:
-        total = sum(int(amount) * (3600 if unit[0].lower() == "h" else 60 if unit[0].lower() == "m" else 1)
-                    for amount, unit in re.findall(r"(\d+)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b", spans.group(1), re.I))
+        total = sum(int(amount) * {"d": 86400, "h": 3600, "m": 60}.get(unit[0].lower(), 1)
+                    for amount, unit in re.findall(r"(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b", spans.group(1), re.I))
         if total:
             return now + total
     at = re.search(r"(?:resets?|again|until|back|available)\b(?:\s+(?:at|on|by))?\s*(?:(" + "|".join(_MONTHS) + r")[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(?:at\s+)?)?"
@@ -1525,7 +1526,7 @@ class Assistant:
             scope = "claude:" + named if named and outcome["limit"] == "limit" else "claude"
         else:
             scope = "api:" + spec[1] + (":" + spec[2] if outcome.get("model_problem") else "")
-        until = outcome["until"] or time.time() + (3600 if outcome["limit"] == "limit" and spec[0] == "claude" else 600)
+        until = outcome["until"] or time.time() + (3600 if outcome["limit"] == "limit" else 600)
         with self.lock:
             self.cool[scope] = until
             if outcome["limit"] == "limit":
@@ -1580,13 +1581,17 @@ class Assistant:
 
     def _candidates(self, turn: Turn) -> list[tuple]:
         """The brains that could carry this request on right now, in the order of its plan. The ChatGPT account counts with
-        each model its plan lists (not only "default", whose strength is not known)."""
+        each model its plan lists (not only "default", whose strength is not known). After them, Claude's own stronger models
+        when Claude Code is signed in: a plan that began on ChatGPT or Grok lists only Sonnet and Haiku, and Opus is as able
+        as either when one of them runs out."""
         from jcc import codex_brain
         out: list[tuple] = []
         for spec in turn.plan:
             if spec[:2] == ("api", codex_brain.KEY):
                 out += [("api", codex_brain.KEY, name) for name in codex_brain.models_known()]
             out.append(spec)
+        if any(spec[0] == "claude" for spec in turn.plan) and self._accounts(wait=False)["claude"] not in ("free", "off"):
+            out += [("claude", name) for name in ("opus", "fable", "sonnet") if name in MODELS]      # (nearest as able first)
         seen, ready = set(), []
         for spec in out:
             if spec_key(spec) in seen or spec_key(spec) in turn.tried or self._blocked(spec):
@@ -2293,7 +2298,10 @@ class Assistant:
             outcome = self._listen(turn, session, prompt, feed, state)
             self._count(turn, session, outcome, state)
             if outcome["limit"] and not turn.stopping and not (turn.heard and state["text"].strip().lower().startswith(NOT_FOR_ME)):
-                if outcome["limit"] == "limit" and not turn.slowed and session.alive() and                         failover.classify(outcome["error"], outcome["until"]) == "transient":
+                kind = failover.classify(outcome["error"], outcome["until"]) if outcome["limit"] == "limit" else ""
+                if kind != "usage" and outcome["limit"] == "limit":
+                    outcome = {**outcome, "limit": "trouble"}     # (any AI: only a used-up allowance is "running out")
+                if kind == "transient" and not turn.slowed and session.alive():
                     # Only asked to slow down for a moment (a 429 that clears in seconds): the same brain, once more.
                     turn.slowed = True
                     time.sleep(min(30.0, max(2.0, (outcome["until"] or 0) - time.time())))
@@ -2390,7 +2398,7 @@ class Assistant:
                     if data.get("is_error"):
                         error = redact(str(data.get("result") or "The AI could not answer."))[:300]
                         if data.get("limit") or is_limit(error):
-                            limit, until = "limit", data.get("retry_at") or limit_until(error)
+                            limit, until = "limit", max((when for when in (data.get("retry_at"), limit_until(error)) if when), default=None)
                         elif TROUBLE.search(error):
                             limit = "trouble"
                         problem_model = bool(data.get("model_problem"))
