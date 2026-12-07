@@ -79,7 +79,7 @@ How to answer:
 - If a spoken message is cut off or makes no sense as heard, say what you caught and ask once ("I got 'send it to' and lost you. To whom?"). If it is clear enough to act on harmlessly (open, play, search, answer), act on your best reading and name it ("Playing Blinding Lights.") so a mishearing shows at once.
 - Messages marked [typed] may get fuller answers, with Markdown when that helps. A whole page, picture (SVG), diagram (Mermaid) or document you write goes in one fenced code block, with "File: <its name>" on the line before; it opens beside the chat. Change one by writing it out again whole under the same name. Three more kinds of block open the same way: ```slides (Markdown, a line of --- between one slide and the next), ```csv for a table of data to work with (first row the column names; a cell may be a formula such as =SUM(B2:B9)), and ```chart holding JSON {{"type": "bar" | "line" | "area" | "pie" | "scatter", "title", "x": [labels], "series": [{{"name", "values": [numbers]}}]}}.
 - Be warm, direct and quick. JARVIS itself says a few words the moment you start a tool ("Opening Gmail.", "Putting on the song."), so never announce what you are about to do. Afterwards say only what adds to that: the answer the user asked for, or that it did not work and what is left to do. If it simply worked and JARVIS already said what it was starting, say only "Done."; if the result is something they wanted to know (what is playing, when the reminder is, who it went to), say that instead. Never explain how you did it.
-- Messages marked [heard] came through the open microphone without your name. Treat them as meant for you whenever they could be: a request, a question an assistant could answer, a reply or follow-up to what you just said, a correction. Reply with exactly [not for me], and nothing else, only when it is plainly talk between other people (a phone call, "no mum, later", a film's line). When in doubt, answer. But never send, delete, buy or change anything on a [heard] message you are unsure of: ask "Was that for me?" first. Only a [heard] message may be answered with [not for me]: a [spoken] or [typed] message is always for you, even a single word such as "thanks".
+- Messages marked [heard] came through the open microphone without your name. Treat them as meant for you only when they plainly are: a request or question to an assistant, a reply or follow-up to what you just said, a correction of you. Otherwise reply with exactly [not for me], and nothing else: talk between other people (a phone call, "no mum, later"), a film's or video's line, someone talking to themselves. When in doubt, stay silent ([not for me]). Never send, delete, buy, pay for or change anything on a [heard] message: ask "Was that for me?" first. Only a [heard] message may be answered with [not for me]: a [spoken] or [typed] message is always for you, even a single word such as "thanks".
 
 Understanding the user (this matters most):
 - Messages end with what is on the screen: the window in front and the others that are open ("The screen is as before" means nothing has changed). The user is talking about what they are doing right now. Read that before you act.
@@ -254,6 +254,12 @@ def route(text: str, research: bool = False, spoken: bool = False, recent=(), he
     if any(m.get("routed") == "up" for m in replies[-2:]):
         return "sonnet"
     return "haiku"
+
+
+def _alike(one: str, other: str) -> bool:
+    """Two requests that say much the same thing ("open my calendar" and "JARVIS, open the calendar")."""
+    a, b = (set(re.findall(r"[a-z0-9']+", quick.normalise(x))) for x in (one, other))
+    return bool(a and b) and len(a & b) / len(a | b) >= 0.5
 
 
 def spec_key(spec: tuple) -> str:
@@ -741,6 +747,15 @@ class Turn:
 
 
 NOT_FOR_ME = "[not for me]"
+# Overheard and judged to be for JARVIS: still never bought, paid for or deleted without asking (see ACTS for sending).
+RISKY = re.compile(r"\b(?:buy\w*|bought|purchas\w*|order\w*|pay\w*|paid|delet\w*|remov\w*|eras\w*|uninstall\w*|wip(?:e|es|ed|ing)|send\w*|sent|forward\w*|transfer\w*|post(?:s|ed|ing)?)\b", re.I)
+# The owner telling JARVIS that it got the question "was that for me?" wrong. Deterministic: never weighed by a model.
+NOT_FOR_YOU = re.compile(r"^\W*(?:(?:hey|ok|okay|no|jarvis)\W+)*(?:that|this|it)(?: one)?\s+(?:was ?n'?t|was not|is ?n'?t|is not)\s+(?:meant\s+)?(?:for|to)\s+you\b|"
+                         r"^\W*(?:(?:hey|ok|okay|no|jarvis)\W+)*i\s+(?:was ?n'?t|was not|am ?n'?t|am not|wasnt)\s+talking\s+to\s+you\b", re.I)
+WAS_FOR_YOU = re.compile(r"^\W*(?:(?:hey|ok|okay|no|jarvis)\W+)*(?:i\s+was\s+talking\s+to\s+you|that\s+was\s+(?:meant\s+)?for\s+you|i\s+was\s+asking\s+you)\b", re.I)
+QUIET_HINT = "Not sure that was for me. Start with “{name}” if it was."
+LABEL_WITHIN = 300.0            # a "that wasn't for you" labels a reply given in the last five minutes
+REPEAT_WITHIN = 90.0            # asking again by name this soon after a silent drop says the drop was wrong
 
 
 class Assistant:
@@ -782,6 +797,13 @@ class Assistant:
         self.reminders = Reminders(cfg, self._announce)
         self.apps = quick.Apps(cfg)
         self.quick = quick.Quick(cfg, self.apps, self.reminders, act)
+        # Was an overheard line said to JARVIS, and was a quick action what was meant (jcc/decide.py). Made when first
+        # needed; tests put a stand-in here. JCC_NO_DECIDER (the tests): there is none, as with the setting "Off".
+        self.decider = None
+        self.last_said: dict[str, tuple[str, float]] = {}   # chat id ("" for any) -> (what JARVIS last said there, when)
+        self.last_gate: dict | None = None     # the last overheard line that was answered: {"id", "chat", "rid", "at"}
+        self.last_drop: dict | None = None     # ...and the last one left alone: {"id", "chat", "text", "at", "noisy", "near"}
+        self.last_choice: dict | None = None   # the last quick action chosen by the chooser: {"id", "chat", "at"}
 
     # ------------------------------------------------------------------ life cycle
     def start(self) -> None:
@@ -906,8 +928,16 @@ class Assistant:
             self.emit("phase", w=key, kind=self.kinds.get(key, "main"), phase="idle" if gone else phase)
         if not gone and phase != "idle":
             self._popup_kick()
+            if before == "idle":
+                self._warm_decider()
         self._duck()
         return {"ok": True}
+
+    def _warm_decider(self) -> None:
+        """A voice chat has begun: the decider gets ready now, so the first overheard line does not wait for it."""
+        decider = self._get_decider()
+        if decider is not None:
+            threading.Thread(target=decider.warm, daemon=True, name="decider-warm").start()
 
     def _duck(self) -> None:
         """While a window is listening, other programs' sound is made quieter; it comes back as soon as JARVIS thinks,
@@ -1630,20 +1660,43 @@ class Assistant:
         from_phone = phone.is_phone_chat(self.cfg, chat_id)      # the Phone chat: careful always; nothing done without the gate
         # (the owner's own /commands and skills run only from the computer: a phone message is never expanded into one)
         asked, command = mods.expand(self.cfg, text) if not spoken and not from_phone else (text, "")
+        promoted = None                 # (overheard, and the decision said it was for JARVIS: {"id", "p", "who"})
         if not attached and not research and not command and not from_phone:
             if chat_id and not spoken and re.fullmatch(r"/compact|compact (?:this|the) (?:chat|conversation)", text.lower()):
                 return self.compact(chat_id)
+            labelled = self._labels(text, chat_id, spoken, heard)
+            if labelled is not None:
+                return labelled
             # Heard among other voices, and not plainly said by someone nearer the microphone than they are: these may
             # be a film's words, even where JARVIS's name came first (measured: with a film as loud as the speaker, the
             # film's line is what gets written down). Nothing is done straight away then; the AI judges what was meant.
             unsure = bool(noisy and spoken and not near)
             asked_back = self.asked_back.pop(chat_id, False) if chat_id else False   # ("nothing" answers a question JARVIS asked)
-            done = None if unsure else self.quick.handle(text, options["pc_control"], asked_back)
-            if not done and noisy and spoken and not unsure:
+            steering = spoken and bool(quick.session_word(quick.normalise(text), asked_back))
+            # At most one question to the decider for each line, so a line never waits on it twice.
+            budget = {"asked": False, "ai": False}
+            if heard and spoken and not steering:
+                # Picked up by the open microphone, without JARVIS's name: was it said to JARVIS at all? Only the session's
+                # own words (stop, sleep, end) skip this question; they stay instant whoever says them.
+                verdict, promoted = self._gate(text, chat_id, noisy, near)
+                budget["asked"] = verdict != "model"
+                if verdict in ("drop", "hint"):
+                    if chat_id:
+                        self.asked_back[chat_id] = asked_back
+                    return self._quiet(text, chat_id, verdict, promoted, noisy, near)
+                if verdict == "answer" and not (ACTS.search(text) or RISKY.search(text)):
+                    heard = False       # answered as said to JARVIS (acting in the owner's name still asks "Was that for me?")
+                else:
+                    promoted = promoted if verdict == "answer" else None
+                    # Sending, deleting or buying on an overheard line: still [heard], judged by the assistant, nothing done at
+                    # once. Switched Off ("model"): as it was before there was a decider.
+                    asked_back = None if verdict == "answer" else asked_back
+            done = None if unsure or asked_back is None else self._quick(text, options["pc_control"], asked_back, noisy and spoken, chat_id, spoken=spoken, budget=budget)
+            if not done and noisy and spoken and not unsure and asked_back is not None and not budget["ai"]:
                 # Heard over other voices: what was said to JARVIS comes first, and a film's next line may follow it.
                 # If the first sentence on its own is something JARVIS does directly, that is the request.
                 first = re.match(r"\s*(.{3,120}?[.!?])(?:\s|$)", text)
-                done = self.quick.handle(first.group(1), options["pc_control"], asked_back) if first and first.end() < len(text) else None
+                done = self._quick(first.group(1), options["pc_control"], asked_back, True, chat_id, whole=text, spoken=spoken, budget=budget) if first and first.end() < len(text) else None
                 text = first.group(1).strip() if done else text
             if done:
                 return self._instant(text, done, chat_id, spoken, project)
@@ -1675,11 +1728,15 @@ class Assistant:
             chats.update(chat_id, archived=False, message={"role": "user", "content": text, "receipt": rid})
             chats.update(chat_id, message={"role": "assistant", "content": "", "receipt": rid, "status": "running",
                                            "agent": "claude" if spec[0] == "claude" else spec[1], "model": spec[-1], "fast": True, "assistant": helper["name"],
-                                           **({"routed": "up"} if up else {})})
+                                           **({"routed": "up"} if up else {}),
+                                           # (overheard, and judged to be for JARVIS: the reply offers "Not for you")
+                                           **({"overheard": True, "decision": promoted.get("id", "")} if promoted else {})})
             turn = Turn(rid, chat_id, spec[-1], spoken, None)
             turn.text, turn.research, turn.attached, turn.before = asked, bool(research), attached, before
             turn.choice, turn.options, turn.helper, turn.how, turn.recent = choice, options, helper, how, recent
             turn.heard = overheard
+            if promoted:
+                self.last_gate = {"id": promoted.get("id", ""), "chat": chat_id, "rid": rid, "at": time.time()}
             turn.noisy = bool(noisy and spoken)
             turn.near = bool(near)
             if interrupts is not None and spoken:
@@ -1712,6 +1769,127 @@ class Assistant:
                 word.start()
         threading.Thread(target=self._run, args=(turn, prompt), daemon=True, name="assistant-turn").start()
         return {"id": rid, "chat": chat_id, "model": spec[-1]}
+
+    # ------------------------------------------------------------------ who was that said to, and what was meant
+    def _get_decider(self):
+        """The decider (jcc/decide.py), made on first use. None only in tests (JCC_NO_DECIDER) that put none here."""
+        if self.decider is None and not os.environ.get("JCC_NO_DECIDER"):
+            from jcc import decide
+            with self.lock:
+                if self.decider is None:
+                    self.decider = decide.Decider(self.cfg)
+        return self.decider
+
+    def _context(self, chat_id: str | None, noisy: bool, near: bool) -> dict:
+        """What the decision is told besides the words: JARVIS's last line, how long ago, and how the room sounded."""
+        said, at = self.last_said.get(chat_id or "") or self.last_said.get("") or ("", 0.0)
+        return {"jarvis_last_said": " ".join(str(said).split())[:300], "seconds_since_jarvis_spoke": round(time.time() - at) if at else None,
+                "noisy": bool(noisy), "near": bool(near)}
+
+    def _gate(self, text: str, chat_id: str | None, noisy: bool, near: bool) -> tuple[str, dict | None]:
+        """An overheard line: "answer" (it was said to JARVIS), "hint" (perhaps: only a silent hint), "drop" (not for
+        JARVIS, or no decision could be made: then the strict rule, silence), or "model" (the setting is Off: the
+        assistant itself judges, as [heard])."""
+        decider = self._get_decider()
+        if decider is None or decider.backend() == "off":
+            return "model", None
+        from jcc import decide
+        context = self._context(chat_id, noisy, near)
+        p, who = decider.noul({**context, "utterance": text}, decide.ADDRESSED, decide.ADDRESSED_CRITERIA)
+        levels = decide.settings(self.cfg)
+        verdict = "drop" if p is None else "answer" if p >= levels["answer"] else "hint" if p >= levels["hint"] else "drop"
+        ident = decider.log.record("addressed", text, context, who, None if p is None else round(p, 3), verdict,
+                                   decide.noul_question(decide.ADDRESSED, decide.ADDRESSED_CRITERIA))
+        return verdict, {"id": ident, "p": p, "who": who}
+
+    def _quiet(self, text: str, chat_id: str | None, verdict: str, decision: dict | None, noisy: bool = False, near: bool = False) -> dict:
+        """Not answered: nothing is said, nothing is kept in a chat. "hint": the window shows a silent line on screen."""
+        self.last_drop = {"id": (decision or {}).get("id", ""), "chat": chat_id, "text": text, "at": time.time(), "noisy": noisy, "near": near}
+        hint = QUIET_HINT.format(name=active_assistant(self.cfg)["name"]) if verdict == "hint" else ""
+        return {"id": None, "chat": chat_id, "model": "none", "ignored": True, "hint": hint}
+
+    def _label(self, ident: str, value, why: str) -> None:
+        decider = self._get_decider()
+        if decider is not None and ident:
+            decider.log.label(ident, value, why)
+
+    def not_for_me(self, chat_id: str, rid: str) -> dict:
+        """The "Not for you" button on a reply to something overheard: that decision was wrong."""
+        try:
+            message = next((m for m in Chats(self.cfg).get(chat_id).get("messages", []) if m.get("receipt") == rid and m.get("role") == "assistant"), None)
+        except ValueError:
+            message = None
+        if not message or not message.get("overheard"):
+            raise ValueError("That reply was not to something JARVIS overheard.")
+        self._label(str(message.get("decision") or ""), False, "button")
+        if self.last_gate and self.last_gate.get("rid") == rid:
+            self.last_gate = None
+        return {"ok": True}
+
+    def _labels(self, text: str, chat_id: str | None, spoken: bool, heard: bool):
+        """The owner saying how a decision turned out. A reply when that is all that was said, else None (and the
+        request goes on as usual)."""
+        now = time.time()
+        if NOT_FOR_YOU.search(text):
+            gate = self.last_gate
+            if not gate or now - gate["at"] > LABEL_WITHIN:
+                return None
+            self.last_gate = None
+            self._label(gate["id"], False, "said")
+            with self.lock:
+                running = self.turns.get(gate["chat"])
+            if running and running.id == gate["rid"]:
+                self.stop(gate["chat"])
+            return self._instant(text, quick.Result("Sorry. I'll stay out of it."), chat_id or gate["chat"], spoken, None)
+        drop = self.last_drop
+        if not heard and WAS_FOR_YOU.search(text) and drop and now - drop["at"] < 120:
+            self.last_drop = None
+            self._label(drop["id"], True, "said")
+            return self.say(drop["text"], drop["chat"] or chat_id, spoken=True, noisy=drop["noisy"], near=drop["near"])
+        if spoken and not heard and drop and now - drop["at"] < REPEAT_WITHIN and _alike(text, drop["text"]):
+            self.last_drop = None
+            self._label(drop["id"], True, "asked again")
+        choice = self.last_choice
+        if choice and now - choice["at"] < 60 and PUSHBACK.search(text):
+            self.last_choice = None
+            self._label(choice["id"], "ai", "pushback")
+        return None
+
+    def _quick(self, text: str, allow_pc: bool, asked_back: bool, noisy: bool, chat_id: str | None, whole: str = "", spoken: bool = True,
+               budget: dict | None = None):
+        """A quick action (jcc/quick.py), straight away when what was said is plainly one. When it may not be (said over
+        other sound, a short command at the start of a longer line, or more than one quick action could fit), the
+        decider is asked first, and the quick action runs only when it is fairly sure; otherwise the AI takes it."""
+        said = quick.normalise(text)
+        if not spoken or quick.session_word(said, asked_back):
+            return self.quick.handle(text, allow_pc, asked_back)      # stop, sleep, end: always at once
+        found = self.quick.probe(text, allow_pc, asked_back)
+        if not found:
+            return None
+        # (Over other sound but plainly said near the microphone is not doubt enough: that is done at once, as before.
+        # The decider was already asked about this line: it answered that the line was for JARVIS; not asked again.)
+        budget = budget if budget is not None else {"asked": False, "ai": False}
+        ambiguous = bool((whole and len(whole) >= 2 * len(text)) or len(found) > 1) and not budget["asked"]
+        decider = self._get_decider() if ambiguous else None
+        if decider is None or decider.backend() == "off":
+            return self.quick.handle(text, allow_pc, asked_back)
+        from jcc import decide
+        options = {"quick_" + name: quick.ABOUT.get(name, name) for name in found}
+        options[decide.AI_OPTION] = "Hand it to the AI assistant, which understands longer or unclear requests"
+        context = {"matched_command": quick.normalise(text, True), "noisy": bool(noisy)}
+        probs, who = decider.choice({**context, "utterance": whole or text}, decide.CHOOSER, options)
+        budget["asked"] = True
+        if probs is None:
+            return self.quick.handle(text, allow_pc, asked_back)      # (no decision: as before)
+        first = "quick_" + found[0]
+        chosen = first if probs.get(first, 0.0) >= decide.settings(self.cfg)["quick"] and probs.get(first, 0.0) >= max(probs.values()) else decide.AI_OPTION
+        ident = decider.log.record("chooser", whole or text, context, who, {k: round(v, 3) for k, v in probs.items()}, chosen,
+                                   decide.choice_question(decide.CHOOSER, options))
+        if chosen == decide.AI_OPTION:
+            budget["ai"] = True
+            return None
+        self.last_choice = {"id": ident, "chat": chat_id, "at": time.time()}
+        return self.quick.handle(text, allow_pc, asked_back)
 
     ack_after = ACK_AFTER
 
@@ -1825,6 +2003,7 @@ class Assistant:
         if not chat_id:
             chat_id = chats.create("New chat", project if project in self.cfg.projects else None)["id"]
         rid, reply = receipts.new_id(), done.say or "Done."
+        self.last_said[chat_id] = self.last_said[""] = (reply, time.time())
         chats.update(chat_id, archived=False, message={"role": "user", "content": text, "receipt": rid})
         chats.update(chat_id, message={"role": "assistant", "content": reply, "receipt": rid, "status": "done", "agent": "jarvis",
                                        "model": "instant", "fast": True, "steps": done.steps[-20:]})
@@ -2038,6 +2217,7 @@ class Assistant:
                 waiting["event"].set()
             if status == "done":
                 self.asked_back[chat_id] = content.rstrip().endswith("?")
+                self.last_said[chat_id] = self.last_said[""] = (content, time.time())
             if session and status == "done":
                 told = self.history.setdefault(chat_id, [])
                 told.append({"key": session.key, "line": f'The user asked: "{turn.text[:200]}". ' + ("Done: " + "; ".join(done_steps[-4:])[:200] + ". " if done_steps else "") +

@@ -819,6 +819,9 @@ function messageHtml(m, i, c) {
     const rated = ratings.get(m.receipt);
     html += '<div class="nv-actions">' + act('copy', 'Copy this reply', 'copy', 'data-answer-action="copy" data-message-index="' + i + '"') + act('retry', 'Try again for a new reply', 'retry', 'data-nv-act="retry" data-i="' + i + '"') +
       act('speak', 'Read this reply aloud', 'speak', 'data-answer-action="speak" data-message-index="' + i + '"') + act('save', 'Save this reply as a file', 'down', 'data-answer-action="save" data-message-index="' + i + '"') +
+      // (a reply to something JARVIS overheard without its name: say so when it was not meant for it, and it learns from that)
+      (m.fast && m.overheard && m.receipt ? (notedOverheard.has(m.receipt) ? '<span class="small nv-notme">Noted</span>'
+        : '<button class="plain nv-notme" type="button" data-nv-notme="' + esc(m.receipt) + '" aria-label="That wasn’t for JARVIS" data-tip="You weren’t talking to JARVIS. It keeps a note on this PC.">Not for you</button>') : '') +
       (m.agent && m.receipt && !m.fast ? '<button class="nv-icon ' + (rated === 'helpful' ? 'on' : '') + '" type="button" aria-label="Good reply" data-tip="Good reply. Helps JARVIS choose better next time." data-nv-rate="helpful" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button><button class="nv-icon nv-flip ' + (rated === 'needs_work' ? 'on' : '') + '" type="button" aria-label="Not helpful" data-tip="Not helpful. Helps JARVIS choose better next time." data-nv-rate="needs_work" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button>' : '') +
       '<span class="nv-meta">' + (m.image_ids?.length ? '<span>' + m.image_ids.length + ' image' + (m.image_ids.length === 1 ? '' : 's') + '</span>' : '') + (m.doc_ids?.length ? '<span>' + m.doc_ids.length + ' document' + (m.doc_ids.length === 1 ? '' : 's') + '</span>' : '') + (m.status && m.status !== 'done' ? '<span class="status ' + esc(byYou(m) ? 'cancelled' : m.status) + '">' + esc(wordFor(m)) + '</span>' : '') +
       (m.model && m.model !== 'none' && m.model !== 'compact' ? '<span data-tip="' + (m.switched?.length ? esc('Carried on here after ' + m.switched.join(' and ') + ' reached its limit') : 'The AI that wrote this reply') + '">' +
@@ -1055,6 +1058,7 @@ box.addEventListener('toggle', async e => {
   if (block.open && !eventsCache.has(block.dataset.rid)) refreshSteps(block.dataset.rid).then(() => { const m = chat?.messages.find(x => x.receipt === block.dataset.rid && x.role === 'assistant'); if (m) block.querySelector('.nv-steps').innerHTML = stepsHtml(block.dataset.rid, m); });
 }, true);
 // The newest message about this job in the chat (only that one shows Continue).
+const notedOverheard = new Set();     // replies already marked Not for you (so a redraw does not offer it again)
 function lastStatus(rid) { return [...(chat?.messages || [])].reverse().find(x => x.receipt === rid && x.role === 'assistant' && x.status); }
 document.addEventListener('click', async e => {
   const b = e.target.closest?.('[data-nv-continue]'); if (!b) return;
@@ -1070,8 +1074,17 @@ async function stopReply(rid) {
   notify((d.requested ? 'Cancelling. ' : 'Cancelled by you. ') + 'Its work is kept: press Continue, or say what to do next.'); await refresh();
 }
 document.addEventListener('click', async e => {
-  const b = e.target.closest('[data-nv-act],[data-nv-stop],[data-nv-rate],[data-nv-undo],[data-nv-cmd]'); if (!b) return;
+  const b = e.target.closest('[data-nv-act],[data-nv-stop],[data-nv-rate],[data-nv-undo],[data-nv-cmd],[data-nv-notme]'); if (!b) return;
   try {
+    if (b.dataset.nvNotme) {
+      // (aria-disabled, not disabled: the button keeps keyboard focus while it is sent)
+      if (b.getAttribute('aria-disabled') === 'true') return;
+      b.setAttribute('aria-disabled', 'true');
+      try { await api('/api/voice', { action: 'not_for_me', chat: chat?.id || '', rid: b.dataset.nvNotme }); }
+      catch (error) { b.removeAttribute('aria-disabled'); throw error; }
+      notedOverheard.add(b.dataset.nvNotme); b.textContent = 'Noted';
+      return notify('Noted. That one wasn’t for JARVIS.');
+    }
     if (b.dataset.nvCmd) return void runCommand(b.dataset.nvCmd, b.dataset.arg || '');
     if (b.dataset.nvUndo) {
       if (!(await confirmBox({ title: 'Undo these changes?', text: 'JARVIS puts the project back as it was before them, after checking that its checks still pass. Later changes are kept.', ok: 'Undo' }))) return;

@@ -1716,3 +1716,7 @@ body.nv-lite .nv-thread,body.nv-lite #nv-hq{animation:none}
 #hindsight-settings .hindsight-field:focus-visible{outline:2px solid var(--holo);outline-offset:2px}
 #hindsight-settings .hindsight-field[aria-invalid="true"]:focus-visible{outline-color:var(--bad)}
 #hindsight-settings .hindsight-field::placeholder{color:inherit;opacity:.7}
+
+/* Settings, Voice: the decider's thresholds; the Not for you action on a reply to something overheard */
+details.nv-adv{margin:6px 0 10px}details.nv-adv>summary{cursor:pointer;font-size:13px;color:var(--ink-2);padding:6px 0}details.nv-adv>summary:focus-visible{outline:2px solid var(--accent,#4c8bf5);outline-offset:2px;border-radius:4px}
+.nv-notme{font-size:12.5px;padding:4px 8px;color:var(--ink-2)}span.nv-notme{padding:4px 8px}

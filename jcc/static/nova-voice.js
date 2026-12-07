@@ -562,7 +562,8 @@ function heard(text, mode, noisy, near, faint, over = '') {   // over: said whil
   const named = wakeWord().test(text), bare = withoutName(text);
   // Said to JARVIS for certain: by name, in answer to its own question, or straight after you started the listening yourself.
   // Anything else was picked up by the open microphone and may be you talking to someone else; JARVIS judges that itself.
-  // (Anything else goes as [heard]: the assistant answers it whenever it could be meant for it, follow-ups above all.)
+  // (Anything else goes as [heard]: a separate decision (jcc/decide.py) says how sure it is that this was said to JARVIS, and
+  // JARVIS answers only when it is fairly sure. Otherwise nothing is said, and at most a silent hint is shown.)
   const direct = named || (over ? over === 'answer' && !faint
     : !voiceMode || !options.hands_free || (!faint && (startedByYou || (askedSomething && Date.now() - quietSince < 30000))));
   startedByYou = false;
@@ -807,6 +808,7 @@ async function send(text, spoken, extra = {}) {
   expecting = true;
   try {
     const started = await api('/api/voice', { action: 'say', text, chat: current || null, spoken: !!spoken, model, project: current ? undefined : (selectedProject || undefined), ...extra });
+    if (started.ignored) { leftAlone(started.hint); return started; }   // overheard and judged not for JARVIS: nothing said, nothing kept
     if (started.ui) { doUi(started.ui, started.say, spoken); return started; }
     if (started.chat !== current) { current = started.chat; localStorage.setItem('jcc-chat', current); }
     lastMessages = ''; const fresh = await api('/api/chat?id=' + encodeURIComponent(started.chat)); if (fresh.id === current) renderChat(fresh);
@@ -1194,13 +1196,7 @@ function handle(event) {
   else if (k === 'done' && event.status === 'ignored') {
     // That was not meant for JARVIS (you were talking to someone else): nothing is said, shown or kept, and listening carries on.
     turns.delete(event.id);
-    if (focus === event.id) {
-      const weighed = !!judging; endJudging(true);
-      focus = null; capMe.textContent = ''; capYou.textContent = ''; body.classList.remove('nv-working');
-      notForMe();
-      if (weighed && speaker.active()) setPhase('speaking');
-      else if (voiceMode && options.hands_free && !muted && Date.now() < restBy - 500) listen('command', true); else if (voiceMode) setPhase('idle');
-    }
+    if (focus === event.id) { focus = null; capMe.textContent = ''; body.classList.remove('nv-working'); leftAlone(''); }
     if (event.gone && event.chat === current) { current = ''; localStorage.removeItem('jcc-chat'); lastMessages = ''; renderChat(null); }
     else if (event.chat === current) api('/api/chat?id=' + encodeURIComponent(current)).then(c => { if (c.id === current) { lastMessages = ''; renderChat(c); } }).catch(() => {});
     refresh().catch(() => {});
@@ -1227,6 +1223,18 @@ function handle(event) {
     if (event.chat === current) api('/api/chat?id=' + encodeURIComponent(current)).then(c => { if (c.id === current) { lastMessages = ''; renderChat(c); } }).catch(() => {});
     refresh().catch(() => {});
   }
+}
+// What was overheard was not for JARVIS: nothing is said or kept, and what it was doing carries on (its voice, if it was
+// paused to weigh what was said over it; otherwise listening). `quietHint`: when it was not sure, a silent line on screen
+// saying how to ask it, which goes away by itself.
+let hintClear = 0;
+function leftAlone(quietHint) {
+  const weighed = !!judging; endJudging(true);
+  capYou.textContent = '';
+  notForMe();
+  if (quietHint) { clearTimeout(hintClear); hint(quietHint); hintClear = setTimeout(() => { if (capHint.textContent === quietHint) hint(''); }, 6000); }
+  if (weighed && speaker.active()) setPhase('speaking');
+  else if (voiceMode && options.hands_free && !muted && Date.now() < restBy - 500) listen('command', true); else if (voiceMode) setPhase('idle');
 }
 // Something was said after "Hey JARVIS", or the Talk shortcut was pressed. The app keeps it until a window comes and takes it,
 // so it reaches exactly one window and is never lost to a window that has just been closed.
@@ -1330,7 +1338,7 @@ const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & a
 const FINDS = { everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'chats import export backup restore memory browser connection history',
   advanced: 'expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
   usage: 'allowance tokens cost spend limits left', assistant: 'mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
-  voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound', email: 'mail gmail outlook send', people: 'assistants personas helpers',
+  voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions', email: 'mail gmail outlook send', people: 'assistants personas helpers',
   skills: 'skills packs scan install', mods: 'commands hooks panels status line slash mods', updates: 'version update install restart signed' };
 async function openSettings(tab = 'assistant') {
   await loadSpeech();
@@ -1350,6 +1358,21 @@ async function openSettings(tab = 'assistant') {
   };
   const setAssistant = async values => { try { options = { ...options, ...(await api('/api/voice', { action: 'settings', settings: values })) }; saved(); N.modelLabel?.(); } catch (error) { toast(error.message); } };
   const bind = (id, read, write, apply) => { const node = pane.querySelector('#' + id); if (!node) return; if (node.type === 'checkbox') node.checked = !!read; else node.value = read ?? ''; node.onchange = () => apply({ [write]: node.type === 'checkbox' ? node.checked : node.value }); };
+  // How JARVIS decides whether something it overheard was said to it (jcc/decide.py): read, then saved as each is changed.
+  async function decisionRows(where) {
+    let now;
+    try { now = await api('/api/voice', { action: 'decider' }); } catch { return; }
+    if (!where.isConnected) return;
+    const show = got => { now = got; };
+    const setDecider = async values => { try { show(await api('/api/voice', { action: 'decider', settings: values })); saved(); } catch (error) { toast(error.message); } };
+    bind('vs-decider', now.backend, 'backend', setDecider); bind('vs-declog', now.log, 'log', setDecider);
+    for (const [id, key] of [['vs-dec-answer', 'answer'], ['vs-dec-hint', 'hint'], ['vs-dec-quick', 'quick']]) {
+      const node = where.querySelector('#' + id); if (!node) continue;
+      const near = [...node.options].map(o => o.value).reduce((a, b) => Math.abs(b - now[key]) < Math.abs(a - now[key]) ? b : a);
+      node.value = near; node.onchange = () => setDecider({ [key]: Number(node.value) });
+    }
+    show(now);
+  }
 
   async function voiceTab() {
     const s = speech.settings, listenNames = { whisper: speech.whisper_label || 'Whisper', eleven: 'ElevenLabs live transcription', browser: 'the listening built into this window' };
@@ -1401,6 +1424,15 @@ async function openSettings(tab = 'assistant') {
         E?.fetching().length ? 'Getting ready to listen (a one-time download of about 30 MB)… ' : '') +
         'While a JARVIS window is open, even minimised, JARVIS listens for its name on this PC, and nothing you say is sent anywhere until it hears it. Close JARVIS and the microphone is off; the Talk and Dictate shortcuts still work and use it only while you use them. Without a Groq or OpenAI key, what you say is also turned into text on this PC (a one-time download of about 70 MB). Windows shows the microphone as in use while JARVIS listens.') +
       check('vs-sounds', 'Soft sounds when listening starts and stops') +
+      '<h3>Who JARVIS is talking to</h3>' +
+      row('Who decides', pick('vs-decider', [['haiku', 'Claude Haiku (recommended)'], ['off', 'Off: JARVIS judges for itself']]),
+        'When you speak without saying its name, JARVIS answers only if it’s fairly sure you were talking to it. Otherwise it stays quiet.') +
+      check('vs-declog', 'Keep a record of these decisions on this PC', 'Kept for 30 days and never uploaded. When JARVIS gets one wrong, say “that wasn’t for you” or press Not for you on the reply.') +
+      '<details class="nv-adv"><summary>Advanced</summary>' +
+      row('Answer when it’s at least', pick('vs-dec-answer', [['0.6', '60% sure'], ['0.7', '70% sure (usual)'], ['0.8', '80% sure'], ['0.9', '90% sure']])) +
+      row('Show a silent hint when it’s at least', pick('vs-dec-hint', [['0.3', '30% sure'], ['0.4', '40% sure (usual)'], ['0.5', '50% sure']]), 'Below this, JARVIS does nothing. From here up to the answer level, it shows a line on screen saying how to ask.') +
+      row('Do a quick command when it’s at least', pick('vs-dec-quick', [['0.6', '60% sure'], ['0.7', '70% sure (usual)'], ['0.85', '85% sure']]), 'Only asked when a short command came with other words or other sound. Clear commands are done at once.') +
+      '</details>' +
       '<h3>From anywhere in Windows</h3><div class="nv-keys">' + [['Talk to JARVIS', 'Ctrl+Alt+Space', 'talk'], ['Dictate into the app you are using', 'Ctrl+Alt+D', 'dictate'], ['Open JARVIS', 'Ctrl+Alt+J', 'open'], ['Stop everything', 'Ctrl+Alt+Backspace', 'stop']]
         .map(([what, usual, name]) => { const now = (speech.shortcuts || {}).keys, missing = now && !now[name]; return '<span>' + what + (missing ? '<small> — not available: other apps use these shortcuts</small>' : '') + '</span><kbd>' + esc(((now && now[name]) || usual).replace(/\+/g, ' + ')) + '</kbd>'; }).join('') + '</div>' +
       '<h3>ElevenLabs natural voice</h3>' + (speech.configured
@@ -1436,6 +1468,7 @@ async function openSettings(tab = 'assistant') {
     bind('vs-speak', options.speak, 'speak', setAssistant); bind('vs-duck', options.duck !== false, 'duck', setAssistant); bind('vs-hands', options.hands_free, 'hands_free', setAssistant);
     const sleep = pane.querySelector('#vs-sleep'); if (sleep) { sleep.value = String(options.sleep_minutes ?? 15); sleep.onchange = () => setAssistant({ sleep_minutes: Number(sleep.value) }); }
     bind('vs-barge', s.barge_in, 'barge_in', setSpeech); bind('vs-wake', s.wake, 'wake', setSpeech); bind('vs-sounds', s.sounds, 'sounds', setSpeech);
+    decisionRows(pane);
     bind('vs-duck', s.duck !== false, 'duck', setSpeech);
     bind('vs-model', s.tts_model, 'tts_model', setSpeech);
     const speed = pane.querySelector('#vs-speed'); if (speed) { speed.value = String(s.speed); speed.onchange = () => setSpeech({ speed: Number(speed.value) }); }

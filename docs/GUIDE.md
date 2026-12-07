@@ -73,6 +73,20 @@ agents instead, as before.
   "end session" leaves voice chat; talking over JARVIS ("stop", "wait") interrupts
   it. An idle session sleeps after 15 minutes (a setting). Questions that
   need a yes ("Shall I send this email?") are answered out loud.
+- **Who JARVIS is talking to** (`jcc/decide.py`): in a session, a line said without the name may be
+  meant for someone else in the room. JARVIS asks Claude Haiku (through your Claude sign-in) how sure
+  it is that the line was for it. At 70% or more it answers; from 40% it shows only a quiet note on
+  screen ("Not sure that was for me. Start with “JARVIS” if it was."); below that it says nothing and adds
+  nothing to the chat. With no way to ask (signed out, or Haiku not answering) it ignores overheard
+  lines without its name. It never sends, deletes, buys or pays on a line it only overheard. The
+  name, a line right after you pressed Talk, and an answer to JARVIS's own question are always taken.
+  Short commands that could mean two things ("weather" in the middle of a long sentence) are checked
+  the same way; clear commands, "stop", "go to sleep" and yes/no stay instant. Choose Haiku or Off under
+  **Voice, Who JARVIS is talking to**; Advanced holds the
+  thresholds. Each decision is recorded on this PC for 30 days (`decisions.jsonl`, never uploaded;
+  switch it off there). Say "that wasn't for you" or press **Not for you** on a reply when it gets
+  one wrong, or "JARVIS, I was talking to you" when it stayed quiet; `jcc decisions status` counts
+  them, and `jcc decisions export <file>` writes them out (one labelled System One request per line).
 - **The PC's own sound is ignored** (`jcc/pcsound.py`): Windows reports how loud everything it plays
   is at each moment. Sound at the microphone that rises and falls in step with that is a video, a
   film or music, not a person, and is dropped before anything is transcribed. While something is
