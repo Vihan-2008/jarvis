@@ -5,16 +5,19 @@ const between = (from, to) => voice.slice(voice.indexOf(from), voice.indexOf(to,
 const line = start => voice.slice(voice.indexOf(start), voice.indexOf('\n', voice.indexOf(start)));
 
 // The barge branch of heard(), afterSpeech() and the weighing of what was said over JARVIS, with the window around them faked.
-function room({ working = false, running = false, talking = true, asked = false } = {}) {
+function room({ working = false, running = false, talking = true, asked = false, verdict = { verdict: 'off' } } = {}) {
   const log = [], timers = [], hints = [];
   let now = 1000000;
   const context = {
     options: { assistant: { name: 'JARVIS' }, hands_free: true }, lastSpoken: '', log, voiceMode: true, confirmOpen: null, wantListen: false,
     interrupting: false, capture: null, leaving: false, phase: 'speaking', quietSince: 0, askedSomething: asked, nameOnlyUntil: 0, startedByYou: false,
-    speaker: { hush: () => log.push('hush'), hold: on => log.push('hold:' + on), active: () => talking }, wasSpeaking: true,
+    speaker: { hush: () => log.push('hush'), hold: on => log.push('hold:' + on), active: () => talking, natural: () => true }, wasSpeaking: true, current: null, window: {},
+    api: (url, body) => { log.push('api:' + body.action + (body.outcome ? ' ' + body.outcome : '')); return body.action === 'weigh' ? (verdict === 'fail' ? Promise.reject(new Error('down')) : Promise.resolve(verdict)) : Promise.resolve({}); },
+    pause: () => new Promise(() => {}), holdWork: on => log.push('hold work:' + on), chime: what => log.push('chime:' + what), capHint: { textContent: '' },
+    stopCapture: () => { context.capture = null; }, forMe: { talking: () => false, reset: () => {} },
     turns: new Map(running ? [['t', {}]] : []), focus: running ? 't' : null, capYou: { textContent: '' },
     noteFalseStart: () => log.push('false start'), carryOn: was => log.push('carry on:' + was), hint: text => hints.push(text), listen: mode => log.push('listen:' + mode),
-    interrupt: text => log.push('stop and take: ' + text), wakeHeard: () => {}, words: t => String(t).toLowerCase().split(/\W+/).filter(Boolean),
+    interrupt: (text, noisy, decided) => log.push('stop and take: ' + text + (decided ? ' #' + decided : '')), wakeHeard: () => {}, words: t => String(t).toLowerCase().split(/\W+/).filter(Boolean),
     setPhase: p => { context.phase = p; }, leave: () => {}, afterSpeechRest: () => {},
     send: (text, spoken, extra) => { log.push('weigh: ' + text + (extra.heard ? ' [heard]' : '')); return Promise.resolve(); },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {},
@@ -22,18 +25,21 @@ function room({ working = false, running = false, talking = true, asked = false 
   };
   vm.createContext(context);
   vm.runInContext([between('const wakeWord', 'const heardName'), between('function withoutName', '// Dictation'),
-    line('const STOP_NOW'), line('const CORRECTS'), 'var overWork = ' + working + ';', between('let overWork', 'const FILLER').replace(/^let overWork = false, /, 'var '), line('const FILLER'),
+    line('const YES'), line('const NO'), line('const STOP_NOW'), line('const CONTROL_NOW'), line('const FIXES'), line('const CORRECTS'), 'var overWork = ' + working + ';', between('let overWork', 'const FILLER').replace(/^let overWork = false, /, 'var '), line('const FILLER'),
     between('function afterSpeech', '/* ---------- the core'),
-    between('function heard(', '  if (mode === \'dictate\')') + '}',
-    'this.say = (text, extra = {}) => heard(text, "barge", extra.noisy, extra.near, extra.faint); this.held = () => heldOver; this.isJudging = () => !!judging; this.called = () => calledAt;'].join('\n'), context);
+    between('function heard(', '  if (mode === \'dictate\')') + '}', between('function legacyOver', 'function commandHeard'), between('const WEIGH_MS', '// While JARVIS is working on something'),
+    'this.say = (text, extra = {}) => heard(text, "barge", extra.noisy, extra.near, extra.faint); this.held = () => heldOver; this.isJudging = () => !!judging; this.called = () => calledAt; this.weighing = () => weighing;'].join('\n'), context);
   const barge = context.heard;
   context.heard = (text, mode, ...rest) => (mode === 'command' ? log.push('heard: ' + text + ' (' + rest[3] + ')') : barge(text, mode, ...rest));
-  return Object.assign(context, { timers, hints, later: ms => { now += ms; }, fire: ms => timers.filter(t => t.ms === ms).forEach(t => t.fn()) });
+  return Object.assign(context, { timers, hints, settle: () => new Promise(done => setImmediate(done)), later: ms => { now += ms; }, fire: ms => timers.filter(t => t.ms === ms).forEach(t => t.fn()) });
 }
 
-test('side talk while JARVIS speaks does not stop it: it keeps talking, and is weighed at most 6 seconds later', () => {
+// With the decision switched off (the server answers "off"), what is said over JARVIS is handled as it was before.
+test('decision off: side talk while JARVIS speaks does not stop it: it keeps talking, and is weighed at most 6 seconds later', async () => {
   const r = room();
   r.say('We can sort the post out later');
+  assert.deepEqual(r.log, ['hold:true', 'api:weigh'], 'its voice pauses while it is asked whether to weigh it');
+  await r.settle(); r.log.splice(0, 2);
   assert.deepEqual(r.log, ['hold:false']);
   assert.equal(r.held()[0].text, 'We can sort the post out later');
   assert.equal(r.capYou.textContent, 'We can sort the post out later');
@@ -47,10 +53,10 @@ test('side talk while JARVIS speaks does not stop it: it keeps talking, and is w
   assert.deepEqual([hum.log, hum.hints, hum.timers.length], [['hold:false'], [], 0], 'a sound of agreement is not weighed');
 });
 
-test('what sounds like a correction is weighed at once, without cancelling anything', () => {
+test('decision off: what sounds like a correction is weighed at once, without cancelling anything', async () => {
   for (const said of ['no mum, later', 'Actually I was thinking we go out', 'wait for me']) {
-    const r = room(); r.say(said);
-    assert.deepEqual(r.log, ['hold:true', 'weigh: ' + said + ' [heard]'], said);
+    const r = room(); r.say(said); await r.settle();
+    assert.deepEqual(r.log, ['hold:true', 'api:weigh', 'hold:true', 'weigh: ' + said + ' [heard]'], said);
   }
   const busy = room({ running: true }); busy.say('no, I meant the other one');
   assert.deepEqual(busy.log, ['stop and take: no, I meant the other one'], 'while a reply is still being worked on, a correction stops it');
@@ -87,20 +93,88 @@ test('its name alone pauses it where it is, without cancelling anything', () => 
   assert.equal(busy.hints.at(-1), '', 'the listening hint goes once the moment has passed');
 });
 
-test('side talk while it works is left alone', () => {
-  const r = room({ working: true, running: true }); r.say('Hey buddy, can you grab the door');
-  assert.deepEqual(r.log, ['carry on:true']);
+test('decision off: side talk while it works is left alone', async () => {
+  const r = room({ working: true, running: true }); r.say('Hey buddy, can you grab the door'); await r.settle();
+  assert.deepEqual(r.log, ['hold work:false', 'api:weigh', 'carry on:true']);
 });
 
-test('once it has finished talking, what was held is looked at: an answer only if said as its question ended', () => {
+test('decision off: once it has finished talking, what was held is looked at: an answer only if said as its question ended', async () => {
   const r = room({ talking: false }); r.say('yeah let\'s go');
   assert.deepEqual(r.log, ['hold:false', 'heard: yeah let\'s go (over)'], 'its voice had ended meanwhile: it moves on, never left deaf');
-  const early = room({ asked: true }); early.say('yeah let\'s go'); early.later(8000); early.afterSpeech();
+  const early = room({ asked: true }); early.say('yeah let\'s go'); await early.settle(); early.later(8000); early.afterSpeech();
   assert.equal(early.log.at(-1), 'heard: yeah let\'s go (over)', 'said 8 seconds before the question: not an answer to it');
   const answer = room({ asked: true }); answer.say('mm-hmm'); answer.later(1000); answer.afterSpeech();
   assert.equal(answer.log.at(-1), 'heard: mm-hmm (answer)', 'a "mm-hmm" as the question ends is a yes');
-  const several = room(); several.say('one'); several.say('two'); several.say('three'); several.say('four'); several.afterSpeech();
+  const several = room(); several.say('one'); several.say('two'); several.say('three'); several.say('four'); await several.settle(); several.afterSpeech();
   assert.equal(several.log.at(-1), 'heard: two\nthree\nfour (over)', 'the last three, in order');
+});
+
+// With the decision on: what is said over JARVIS while it speaks or works, and not plainly for it, is weighed first.
+test('weighed and clearly for JARVIS: taken at once, as if said by name', async () => {
+  const r = room({ verdict: { verdict: 'yes', id: 'd1' } }); r.say('open the second one'); await r.settle();
+  assert.deepEqual(r.log, ['hold:true', 'api:weigh', 'api:weighed taken', 'stop and take: open the second one #d1']);
+  const busy = room({ working: true, running: true, verdict: { verdict: 'yes', id: 'd2' } }); busy.say('add the PDF too'); await busy.settle();
+  assert.deepEqual(busy.log, ['hold work:false', 'api:weigh', 'api:weighed taken', 'stop and take: add the PDF too #d2']);
+});
+
+test('weighed and clearly not for JARVIS: it carries on from the same word, and the work carries on', async () => {
+  const r = room({ verdict: { verdict: 'no', id: 'd1' } }); r.say('pass me the charger'); await r.settle();
+  assert.deepEqual(r.log, ['hold:true', 'api:weigh', 'api:weighed resumed', 'hold:false']);
+  assert.equal(r.phase, 'speaking');
+  assert.equal(r.capYou.textContent, '', 'the words are cleared');
+  const busy = room({ working: true, running: true, verdict: { verdict: 'no', id: 'd2' } }); busy.say('see you at six'); await busy.settle();
+  assert.deepEqual(busy.log, ['hold work:false', 'api:weigh', 'api:weighed resumed', 'carry on:true']);
+  const down = room({ verdict: 'fail' }); down.say('pass me the charger'); await down.settle();
+  assert.deepEqual(down.log, ['hold:true', 'api:weigh', 'hold:false'], 'no answer: the strict rule, it carries on');
+});
+
+async function unsure(extra = {}) {
+  const r = room({ verdict: { verdict: 'unsure', id: 'd9' }, ...extra }); r.say('can you check the weather', extra); await r.settle();
+  r.fire(400);   // "Was that for me?" (here, the soft sound: no voice built into this fake window)
+  return r;
+}
+
+test('not sure: it asks "Was that for me?" and listens, with its voice still paused', async () => {
+  const r = await unsure();
+  assert.deepEqual(r.log, ['hold:true', 'api:weigh', 'chime:notice']);
+  assert.equal(r.capture.mode, 'forme');
+  assert.equal(r.hints.at(-1), 'Say “yes” if that was for JARVIS, “no” if not');
+  assert.ok(r.timers.some(t => t.ms === 6000), 'about six seconds to answer');
+});
+
+test('not sure, then yes: what was said is taken', async () => {
+  const r = await unsure(); r.heard('yes', 'forme');
+  assert.deepEqual(r.log.slice(3), ['api:weighed yes', 'stop and take: can you check the weather #d9']);
+  assert.equal(r.weighing(), null);
+  const named = await unsure(); named.heard('Jarvis, play some jazz instead', 'forme');
+  assert.equal(named.log.at(-1), 'stop and take: play some jazz instead', 'a new ask by name replaces it');
+});
+
+test('not sure, then no: it carries on from the same word', async () => {
+  const r = await unsure(); r.heard('no', 'forme');
+  assert.deepEqual(r.log.slice(3), ['api:weighed no', 'hold:false']);
+  assert.equal(r.hints.at(-1), 'Carrying on.');
+  assert.equal(r.capture, null);
+});
+
+test('not sure, then silence: it carries on after about six seconds', async () => {
+  const r = await unsure(); r.fire(6000);
+  assert.deepEqual(r.log.slice(3), ['api:weighed silence', 'hold:false']);
+  const noisy = await unsure({ noisy: true }); noisy.heard('yes', 'forme');
+  assert.deepEqual(noisy.log.slice(3), ['api:weighed other', 'hold:false'], 'a bare yes over other sound, not plainly the nearest voice: not taken');
+});
+
+test('control words always work at once: over its voice, and as the answer to "Was that for me?"', async () => {
+  for (const said of ['go to sleep', 'stop listening', 'end session', 'Jarvis, leave voice chat']) {
+    const r = room({ verdict: { verdict: 'no' } }); r.say(said);
+    assert.deepEqual(r.log, ['stop and take: ' + said], said);
+  }
+  const r = await unsure(); r.heard('stop', 'forme');
+  assert.deepEqual(r.log.slice(3), ['api:weighed other', 'stop and take: stop']);
+});
+
+test('a noise over its last words does not leave the session deaf', () => {
+  assert.match(voice, /if \(mode === 'barge'\) \{ capture = null; noteFalseStart\(\); speaker\.hold\(false\); if \(overWork\) \{ overWork = false; carryOn\(true\); \} else if \(!speaker\.active\(\)\) \{ wasSpeaking = false; afterSpeech\(\); \} \}/);
 });
 
 test('when other people are talking, nothing said over JARVIS is weighed', () => {

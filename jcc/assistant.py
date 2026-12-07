@@ -754,6 +754,12 @@ NOT_FOR_YOU = re.compile(r"^\W*(?:(?:hey|ok|okay|no|jarvis)\W+)*(?:that|this|it)
                          r"^\W*(?:(?:hey|ok|okay|no|jarvis)\W+)*i\s+(?:was ?n'?t|was not|am ?n'?t|am not|wasnt)\s+talking\s+to\s+you\b", re.I)
 WAS_FOR_YOU = re.compile(r"^\W*(?:(?:hey|ok|okay|no|jarvis)\W+)*(?:i\s+was\s+talking\s+to\s+you|that\s+was\s+(?:meant\s+)?for\s+you|i\s+was\s+asking\s+you)\b", re.I)
 QUIET_HINT = "Not sure that was for me. Start with “{name}” if it was."
+# The words that steer the session that count even when overheard with nothing in progress (quick.normalise'd). "Bye",
+# "see you", "I'm done" and "that's all" are just as often said to someone else in the room, so they do not.
+OVERHEARD_CONTROL = re.compile(r"(?:please )?(?:stop|stop it|stop that|stop talking|stop speaking|be quiet|shut up|go to sleep|go back to sleep|"
+                               r"stop listening|end session|end the session|end this session|end voice chat|end the voice chat|leave voice chat|"
+                               r"exit voice chat)(?: please)?")
+WEIGHED_FOR = 600.0             # how long a decision about something said over JARVIS can still be answered or labelled
 LABEL_WITHIN = 300.0            # a "that wasn't for you" labels a reply given in the last five minutes
 REPEAT_WITHIN = 90.0            # asking again by name this soon after a silent drop says the drop was wrong
 
@@ -802,6 +808,7 @@ class Assistant:
         self.decider = None
         self.last_said: dict[str, tuple[str, float]] = {}   # chat id ("" for any) -> (what JARVIS last said there, when)
         self.last_gate: dict | None = None     # the last overheard line that was answered: {"id", "chat", "rid", "at"}
+        self.weighed: dict[str, dict] = {}     # what was said over JARVIS and weighed: id -> {"verdict", "p", "who", "at", "taken"}
         self.last_drop: dict | None = None     # ...and the last one left alone: {"id", "chat", "text", "at", "noisy", "near"}
         self.last_choice: dict | None = None   # the last quick action chosen by the chooser: {"id", "chat", "at"}
 
@@ -1646,10 +1653,11 @@ class Assistant:
     # ------------------------------------------------------------------ a turn
     def say(self, text: str, chat_id: str | None = None, spoken: bool = False, model: str | None = None, attached: str = "",
             project: str | None = None, research: bool = False, heard: bool = False, how: str = "", noisy: bool = False, interrupts=None,
-            near: bool = False) -> dict:
+            near: bool = False, decided: str = "") -> dict:
         """noisy: this was heard while other voices or a film were sounding, so more than the request may be in it.
         near: ...and it was plainly said by someone nearer the microphone than that other sound.
-        interrupts: it was said while the last request was still being worked on (a list of what had been done by then)."""
+        interrupts: it was said while the last request was still being worked on (a list of what had been done by then).
+        decided: it was said over JARVIS and weighed first (see weigh): that decision's id."""
         text = redact(str(text).strip())
         if not text or len(text) > 400_000:
             raise ValueError("Say or type something first (up to 4,000 characters).")
@@ -1673,8 +1681,19 @@ class Assistant:
             unsure = bool(noisy and spoken and not near)
             asked_back = self.asked_back.pop(chat_id, False) if chat_id else False   # ("nothing" answers a question JARVIS asked)
             steering = spoken and bool(quick.session_word(quick.normalise(text), asked_back))
+            if steering and heard and not self.turns and not OVERHEARD_CONTROL.fullmatch(quick.normalise(text)):
+                # Overheard with nothing being done: "bye", "I'm done", "that's all" said to someone else in the room must
+                # not end or pause the session. Only the plain commands for the session itself count without its name.
+                steering = False
             # At most one question to the decider for each line, so a line never waits on it twice.
             budget = {"asked": False, "ai": False}
+            if heard and spoken and not steering and self._decider_on():
+                # Nothing in it that JARVIS could act on: left alone at once, with no question to any AI (but logged).
+                reason = self._actionable(text, chat_id)
+                if not reason:
+                    if chat_id:
+                        self.asked_back[chat_id] = asked_back
+                    return self._quiet(text, chat_id, "drop", self._filtered(text, chat_id, noisy, near), noisy, near)
             if heard and spoken and not steering:
                 # Picked up by the open microphone, without JARVIS's name: was it said to JARVIS at all? Only the session's
                 # own words (stop, sleep, end) skip this question; they stay instant whoever says them.
@@ -1700,6 +1719,11 @@ class Assistant:
                 text = first.group(1).strip() if done else text
             if done:
                 return self._instant(text, done, chat_id, spoken, project)
+        if decided and spoken and not promoted:
+            # Said over JARVIS, judged (or confirmed with "yes") to be for it: the reply offers "Not for you" too.
+            weighed = self.weighed.get(decided)
+            if weighed and weighed.get("taken"):
+                promoted = {"id": decided, "p": weighed.get("p"), "who": weighed.get("who", "")}
         choice = model if model and valid_choice(model) else (helper["model"] or options["model"])
         how = how if research and valid_research(how) else ""
         recent = []
@@ -1786,6 +1810,42 @@ class Assistant:
         return {"jarvis_last_said": " ".join(str(said).split())[:300], "seconds_since_jarvis_spoke": round(time.time() - at) if at else None,
                 "noisy": bool(noisy), "near": bool(near)}
 
+    def _decider_on(self) -> bool:
+        decider = self._get_decider()
+        return decider is not None and decider.backend() != "off"
+
+    def _actionable(self, text: str, chat_id: str | None) -> str:
+        """Why an overheard line holds something JARVIS could do ("" when it holds nothing): jcc/actionable.py."""
+        from jcc import actionable
+        said, _ = self.last_said.get(chat_id or "") or self.last_said.get("") or ("", 0.0)
+        names = re.findall(r"\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?\b", str(said))
+        with self.apps.lock:
+            apps = list(self.apps.items)
+        # (The session's own words are not "something to do": overheard, they are said to someone else as often as not.)
+        probe = lambda t: [] if quick.session_word(quick.normalise(t)) else self.quick.probe(t, True, False)   # noqa: E731
+        return actionable.check(text, probe=probe, apps=apps, sites=list(quick.SITES), said_names=names)
+
+    def _filtered(self, text: str, chat_id: str | None, noisy: bool, near: bool, extra: dict | None = None) -> dict:
+        """Log a line the local check found nothing to act on in (no AI was asked)."""
+        from jcc import decide
+        decider = self._get_decider()
+        context = {**self._context(chat_id, noisy, near), **(extra or {})}
+        ident = decider.log.record("addressed", text, context, "filter", None, "drop",
+                                   decide.noul_question(decide.ADDRESSED, decide.ADDRESSED_CRITERIA)) if decider else ""
+        return {"id": ident, "p": None, "who": "filter"}
+
+    def _ask_gate(self, text: str, context: dict) -> tuple[float | None, str, int]:
+        """Was this said to JARVIS: (probability, who answered, how many examples went with the question)."""
+        from jcc import decide, decide_learn
+        decider = self._get_decider()
+        try:
+            examples = decide_learn.examples(self.cfg, text, decider.log)
+        except (OSError, ValueError):
+            examples = []
+        p, who = decider.noul({**context, "utterance": text}, decide.ADDRESSED, decide.ADDRESSED_CRITERIA, examples=examples)
+        decide_learn.refit_soon(self.cfg, decider.log)
+        return p, who, len(examples) if p is not None else 0
+
     def _gate(self, text: str, chat_id: str | None, noisy: bool, near: bool) -> tuple[str, dict | None]:
         """An overheard line: "answer" (it was said to JARVIS), "hint" (perhaps: only a silent hint), "drop" (not for
         JARVIS, or no decision could be made: then the strict rule, silence), or "model" (the setting is Off: the
@@ -1795,12 +1855,67 @@ class Assistant:
             return "model", None
         from jcc import decide
         context = self._context(chat_id, noisy, near)
-        p, who = decider.noul({**context, "utterance": text}, decide.ADDRESSED, decide.ADDRESSED_CRITERIA)
-        levels = decide.settings(self.cfg)
+        p, who, shots = self._ask_gate(text, context)
+        levels = decide.levels(self.cfg)
         verdict = "drop" if p is None else "answer" if p >= levels["answer"] else "hint" if p >= levels["hint"] else "drop"
         ident = decider.log.record("addressed", text, context, who, None if p is None else round(p, 3), verdict,
-                                   decide.noul_question(decide.ADDRESSED, decide.ADDRESSED_CRITERIA))
+                                   decide.noul_question(decide.ADDRESSED, decide.ADDRESSED_CRITERIA), shots=shots)
         return verdict, {"id": ident, "p": p, "who": who}
+
+    # ------------------------------------------------------------------ said over JARVIS while it spoke or worked
+    def weigh(self, text: str, chat_id: str | None = None, doing: str = "speaking", noisy: bool = False, near: bool = False) -> dict:
+        """Something was said over JARVIS while it was speaking or working, without its name, a correction or a stop
+        (the window acts on those at once). Was it for JARVIS? {"verdict": "yes" (take it as the new request), "no"
+        (carry on as if nothing was said), "unsure" (ask "Was that for me?"), or "off" (no decision is made here: the
+        window does what it did before there was one), "id", "p"}. Nothing is started or stopped here."""
+        text = redact(" ".join(str(text or "").split()))[:600]
+        if not text:
+            raise ValueError("Nothing was said.")
+        doing = doing if doing in ("speaking", "working") else "speaking"
+        decider = self._get_decider()
+        if decider is None or decider.backend() == "off":
+            return {"verdict": "off", "id": "", "p": None}
+        from jcc import decide
+        with self.lock:
+            running = self.turns.get(chat_id or "") or (next(iter(self.turns.values())) if len(self.turns) == 1 else None)
+        extra = {"jarvis_was": doing, **({"task": " ".join(str(running.text or "").split())[:300]} if running else {})}
+        if not self._actionable(text, chat_id):
+            decision = self._filtered(text, chat_id, noisy, near, extra)
+            verdict, p, who = "no", None, "filter"
+        else:
+            context = {**self._context(chat_id, noisy, near), **extra}
+            p, who, shots = self._ask_gate(text, context)
+            levels = decide.levels(self.cfg)
+            # No answer from any AI: the strict rule (nothing said without the name is taken), so it carries on.
+            verdict = "no" if p is None else "yes" if p >= levels["answer"] else "no" if p <= levels["quiet"] else "unsure"
+            ident = decider.log.record("addressed", text, context, who, None if p is None else round(p, 3),
+                                       {"yes": "interrupt", "no": "resume", "unsure": "ask"}[verdict],
+                                       decide.noul_question(decide.ADDRESSED, decide.ADDRESSED_CRITERIA), shots=shots)
+            decision = {"id": ident}
+        ident = decision["id"]
+        now = time.time()
+        self.weighed = {k: v for k, v in self.weighed.items() if now - v["at"] < WEIGHED_FOR}
+        if ident:
+            self.weighed[ident] = {"verdict": verdict, "p": p, "who": who, "at": now, "taken": verdict == "yes"}
+        return {"verdict": verdict, "id": ident, "p": None if p is None else round(p, 3)}
+
+    def weighed_outcome(self, ident: str, outcome: str) -> dict:
+        """How a weighed interruption turned out. The owner's own "yes" or "no" to "Was that for me?" is a strong label."""
+        if outcome not in ("yes", "no", "silence", "other", "resumed", "taken", "stopped"):
+            raise ValueError("That is not an outcome JARVIS knows.")
+        weighed = self.weighed.get(str(ident or ""))
+        if not weighed:
+            return {"ok": False}
+        decider = self._get_decider()
+        if decider is None:
+            return {"ok": False}
+        decider.log.outcome(ident, outcome)
+        if outcome in ("yes", "no"):
+            decider.log.label(ident, outcome == "yes", "asked")
+            weighed["taken"] = outcome == "yes"
+            from jcc import decide_learn
+            decide_learn.refit_soon(self.cfg, decider.log)
+        return {"ok": True}
 
     def _quiet(self, text: str, chat_id: str | None, verdict: str, decision: dict | None, noisy: bool = False, near: bool = False) -> dict:
         """Not answered: nothing is said, nothing is kept in a chat. "hint": the window shows a silent line on screen."""
@@ -1933,9 +2048,10 @@ class Assistant:
                            "If they do not read as a sensible request to you, do nothing, and say in one short sentence that you could not "
                            "make them out over the sound and ask them to say it again, nearer or with the sound turned down.)")
         if turn.interrupts is not None and not plain:
-            prompt += ("\n(The user said this while you were still working on their last request, to correct or replace it. That work "
-                       "was stopped there. " + ("Before it stopped this had been done, and stays done: " + "; ".join(turn.interrupts) + ". " if turn.interrupts else "")
-                       + "Do what they ask now. Do not repeat what was done, and never say that something already done was undone unless you undo it.)")
+            prompt += ("\n(The user said this while you were still working on their last request, to correct it, replace it or add to it. "
+                       "That work was stopped there. " + ("Before it stopped this had been done, and stays done: " + "; ".join(turn.interrupts) + ". " if turn.interrupts else "")
+                       + "Do what they ask now; if it adds to the last request rather than replacing it, finish that too. Do not repeat what was "
+                       "done, and never say that something already done was undone unless you undo it.)")
         if LASTING.search(text) and not plain:
             # Said so that it holds from now on. The AI is reminded to keep it, so the user never has to say it twice.
             prompt += "\n(This sounds like something the user wants from now on: do it, and save it with remember.)"

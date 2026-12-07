@@ -1720,3 +1720,6 @@ body.nv-lite .nv-thread,body.nv-lite #nv-hq{animation:none}
 /* Settings, Voice: the decider's thresholds; the Not for you action on a reply to something overheard */
 details.nv-adv{margin:6px 0 10px}details.nv-adv>summary{cursor:pointer;font-size:13px;color:var(--ink-2);padding:6px 0}details.nv-adv>summary:focus-visible{outline:2px solid var(--accent,#4c8bf5);outline-offset:2px;border-radius:4px}
 .nv-notme{font-size:12.5px;padding:4px 8px;color:var(--ink-2)}span.nv-notme{padding:4px 8px}
+/* Settings, Voice: who decides, and what it learned */
+#vs-dec-status{margin-top:12px}
+#vs-dec-note:focus{outline:none}

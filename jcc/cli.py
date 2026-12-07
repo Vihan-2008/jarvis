@@ -109,7 +109,17 @@ def cmd_decisions(action: str, target: str | None) -> int:
             print("None labelled yet.")
         for kind, counts in sorted(now["labelled"].items()):
             labels = ", ".join(f"{label}: {n}" for label, n in sorted(counts["labels"].items()))
-            print(f"{names.get(kind, kind)}: {counts['total']} labelled ({counts['owner']} by you, {counts['haiku']} from Haiku's sure calls). {labels}.")
+            other = f", {counts['ai']} from another AI's sure calls" if counts.get("ai") else ""
+            print(f"{names.get(kind, kind)}: {counts['total']} labelled ({counts['owner']} by you, {counts['haiku']} from Haiku's sure calls{other}). {labels}.")
+        if action == "status":
+            from jcc import decide_learn
+            learned = decide_learn.summary(config.load())
+            print(f"Learned from {learned['corrections']} of your corrections" + (
+                f"; levels tuned to you: answer at {learned['answer']:.2f}, hint at {learned['hint']:.2f}." if learned["tuned"] and learned["tuning"] == "auto" else "."))
+        return 0
+    if action == "rollback":
+        from jcc import decide_learn
+        print("Went back to the levels used before the last change." if decide_learn.rollback(config.load()) else "There is nothing earlier to go back to.")
         return 0
     if not target:
         print("Say where to write it: jcc decisions export <file.jsonl>")
@@ -139,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("voice-check", help="check listening and speaking with the saved speech keys (uses a few credits)")
     sub.add_parser("usage")
     d = sub.add_parser("decisions", help="the local log of who-was-that-for and quick-action decisions")
-    d.add_argument("action", choices=["status", "export", "count"])
+    d.add_argument("action", choices=["status", "export", "count", "rollback"])
     d.add_argument("file", nargs="?", help="export: the JSONL file to write (one labelled System One request per line)")
     g = sub.add_parser("gui", help="open the JARVIS control screen (also runs the Inbox watcher)")
     g.add_argument("--port", type=int, default=8765)

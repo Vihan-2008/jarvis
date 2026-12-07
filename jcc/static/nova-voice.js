@@ -361,7 +361,7 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
     // Over other sound, without the untouched listener (see nova-audio.js): you are expected to speak (you pressed the
     // button, or JARVIS asked), or nothing else is listening for its name. Otherwise its name begins what you say.
     guess: () => mode === 'dictate' || mode === 'confirm' || startedByYou || !helperHears(), faintBelow: mode === 'command' ? 4 : 0, ...settings,
-    onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode !== 'wake') { capYou.textContent = '…'; hint(''); } },
+    onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
     // Start transcribing during the first pause, so the answer is ready sooner. Once per sentence, to stay well inside the service's limits.
     onPause: (sofar, when) => {
       if (tried) return; tried = true;
@@ -383,7 +383,9 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
     onResume: () => { stamp++; early = null; },
     onDrop: () => {
       tried = false; early = null;
-      if (mode === 'barge') { capture = null; noteFalseStart(); speaker.hold(false); if (overWork) { overWork = false; carryOn(true); } }
+      // (A noise, not words. Its voice may have finished meanwhile, while this was listening: then nothing else moves
+      // on, so listening starts again here. Left out, a cough over JARVIS's last sentence left the session deaf.)
+      if (mode === 'barge') { capture = null; noteFalseStart(); speaker.hold(false); if (overWork) { overWork = false; carryOn(true); } else if (!speaker.active()) { wasSpeaking = false; afterSpeech(); } }
       else if (mode !== 'wake' && capture) capYou.textContent = '';
     },
     onEnd: async (sound, said, when) => {
@@ -402,7 +404,7 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
         return;
       }
       if (mode === 'barge') capture = null;
-      else if (mode !== 'wake') { capture = null; if (mode !== 'dictate') setPhase('thinking'); }
+      else if (mode !== 'wake') { capture = null; if (mode !== 'dictate' && mode !== 'forme') setPhase('thinking'); }
       try {
         let text = ready ? await ready : null; if (text === null) text = await hear(sound, mode, when.noisy);
         if (when.named && mode === 'wake' && !wakeWord().test(text || '')) text = (options.assistant?.name || 'JARVIS') + ', ' + (text || '');
@@ -417,6 +419,7 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
       catch (error) {
         if (mode === 'wake') { engineDown.whisper = Date.now() + 30000; return; }
         if (mode === 'barge') { speaker.hold(false); if (overWork) { overWork = false; carryOn(true); } else if (!speaker.active() && voiceMode && options.hands_free) listen('command'); return; }
+        if (mode === 'forme') return answerForMe(weighing, '');   // (could not be written down: as if nothing was said)
         engineDown.whisper = Date.now() + (error.busy ? 60000 : 600000);   // step aside for a while, then try Whisper again
         notify(error.message + (engine() ? ' Using the built-in listening for a moment. Please say that again.' : ''));
         if (engine()) listen(mode); else if (mode === 'dictate') endDictation(); else setPhase('idle');
@@ -506,6 +509,7 @@ function stopCapture() {
 function heard(text, mode, noisy, near, faint, over = '') {   // over: said while JARVIS was still talking ('answer': as its question ended)
   text = (text || '').trim();
   if (mode === 'wake') return wakeHeard(text);
+  if (mode === 'forme') return answerForMe(weighing, text);
   if (mode === 'barge') {
     const wasWorking = overWork; overWork = false;
     // Was that you, or JARVIS's own voice coming back through the microphone? Only real words from you stop it.
@@ -524,10 +528,26 @@ function heard(text, mode, noisy, near, faint, over = '') {   // over: said whil
     }
     // Meant for JARVIS for certain: its name with words, "stop", or what is said just after you called it by name. Then what it
     // is doing stops and this is taken instead. So is a correction ("no, I meant...") while it is still working on a reply.
-    if (named || STOP_NOW.test(text) || Date.now() - calledAt < 10000 || (running && CORRECTS.test(text))) { dropHeld(); return void interrupt(text, noisy); }
+    // So are the session's own words ("go to sleep", "end session") and a plain correction ("no, I meant...").
+    if (named || STOP_NOW.test(text) || CONTROL_NOW.test(text) || FIXES.test(text) || Date.now() - calledAt < 10000 || (running && CORRECTS.test(text))) { dropHeld(); return void interrupt(text, noisy); }
     // Anything else may be you talking to someone else in the room, or a sound of agreement ("mm-hmm"). Voice assistants
-    // that feel natural (OpenAI's, LiveKit's) do not stop for that. Said while it works, it is left alone.
-    if (wasWorking) { carryOn(true); return; }
+    // that feel natural (OpenAI's, LiveKit's) do not stop for that. A sound of agreement is not even weighed.
+    if (FILLER.test(text)) return void legacyOver(text, { noisy, near, faint, working: wasWorking });   // (kept: as its question ends, it is a yes)
+    if (Date.now() < nameOnlyUntil) { if (wasWorking) carryOn(true); else { speaker.hold(false); if (!speaker.active()) { wasSpeaking = false; afterSpeech(); } } return; }   // other people are talking
+    // Still speaking or working: it stays paused (the work carries on) while it is weighed whether that was meant for
+    // JARVIS. Its voice had finished meanwhile: that is looked at as what was said as it ended (afterSpeech).
+    if (wasWorking || speaker.active()) return void weighOver(text, { noisy, near, faint, working: wasWorking });
+    return void legacyOver(text, { noisy, near, faint, working: false });
+  }
+  if (mode === 'dictate') { if (text) N.setDraft(($('message').value ? $('message').value.replace(/\s*$/, ' ') : '') + text); endDictation(); return; }
+  return commandHeard(text, mode, noisy, near, faint, over);
+}
+// What was said over JARVIS, as it was handled before anything was weighed first (the decision is switched Off, or its
+// voice ended while it was being said): left alone while it works; while it talks, weighed after a few seconds or once
+// it has finished, with the conversation in mind.
+function legacyOver(text, { noisy, near, faint, working }) {
+  if (working) { carryOn(true); return; }
+  {
     // Said while it talks: it keeps talking, for a few seconds at most. Then (or at once, for what sounds like a correction:
     // "no", "wait", "actually") it pauses where it is while what was said is weighed with the conversation in mind: acted
     // on if it was meant for JARVIS, and otherwise it carries on from the same word.
@@ -539,9 +559,9 @@ function heard(text, mode, noisy, near, faint, over = '') {   // over: said whil
     speaker.hold(false);
     if (!filler && !holdTimer) holdTimer = setTimeout(judgeHeld, 6000);
     if (!speaker.active()) { wasSpeaking = false; afterSpeech(); }      // it had finished meanwhile: nothing else will move on
-    return;
   }
-  if (mode === 'dictate') { if (text) N.setDraft(($('message').value ? $('message').value.replace(/\s*$/, ' ') : '') + text); endDictation(); return; }
+}
+function commandHeard(text, mode, noisy, near, faint, over) {
   capYou.textContent = text;
   if (mode === 'confirm') {
     if (!confirmOpen) return afterSpeech();
@@ -589,23 +609,97 @@ const barge = localCapture('barge', { start: 5, minMs: 160, endMs: 600, floor: 0
   onStart: () => { if (Date.now() < gentleUntil) A.duck(0.2); else speaker.hold(true); capture = { mode: 'barge', feed: barge }; } });
 // Said over JARVIS, these end what it is saying and doing at the first short pause, without waiting for the sentence to end.
 const STOP_NOW = /^\W*(?:(?:hey|ok|okay|alright|please)\W+)*(?:jarvis\W+)?(?:please\W+)?(?:stop|stop it|stop that|stop now|stop talking|wait|hold on|cancel|cancel that|quiet|be quiet|enough|that's enough|never ?mind|shut up|pause)(?:\W+(?:please|now|jarvis))*\W*$/i;
-async function interrupt(text, noisy) {
+// The session's own words, said over JARVIS: they work at once, whoever they seem to be for.
+const CONTROL_NOW = /^\W*(?:(?:hey|ok|okay|please)\W+)*(?:jarvis\W+)?(?:please\W+)?(?:go to sleep|go back to sleep|stop listening|end (?:the |this )?session|end (?:the )?voice chat|leave voice chat|exit voice chat)(?:\W+(?:please|now|jarvis))*\W*$/i;
+// A correction that can only be meant for JARVIS ("no, I meant the other one", "that's not what I asked").
+const FIXES = /^\W*(?:no\W+)?(?:i meant|i mean\b|i said\b|that'?s not what i|that is not what i|not that one\b|wrong one\b)/i;
+async function interrupt(text, noisy, decided) {
   interrupting = true; dropHeld(); speaker.hush(); capYou.textContent = text; hint(''); setPhase('thinking');
   try {
     const running = focus && turns.get(focus);
     // What it had already done stays done: the AI is told, so it neither repeats it nor claims to have undone it.
     const done = running ? running.steps.slice(-8) : null;
     if (running) { await api('/api/voice', { action: 'stop', chat: running.chat }).catch(() => {}); for (let i = 0; i < 60 && turns.has(running.id); i++) await pause(50); }
-    await send(text, true, { ...(done ? { interrupts: done } : {}), ...(noisy ? { noisy: true } : {}) });
+    await send(text, true, { ...(done ? { interrupts: done } : {}), ...(noisy ? { noisy: true } : {}), ...(decided ? { decided } : {}) });
   } catch { if (voiceMode) setPhase('idle'); }
   finally { interrupting = false; }
+}
+/* Said over JARVIS while it speaks or works, and not plainly meant for it: weighed first (jcc/assistant.py weigh). Its
+   voice stays paused where it is (the work carries on) for the moment that takes. For JARVIS: taken, as if said by name.
+   Not for it: it carries on from the same word. Not sure: it asks "Was that for me?" out loud and listens for a few
+   seconds; yes takes it, and no or silence carries on. */
+const WEIGH_MS = 5000, FORME_MS = 6000;
+let weighing = null;
+function outcome(mine, what) { if (mine?.id) api('/api/voice', { action: 'weighed', id: mine.id, outcome: what }).catch(() => {}); }
+async function weighOver(text, o) {
+  const mine = weighing = { text, o, id: '', timer: 0 };
+  if (o.working) holdWork(false); else speaker.hold(true);
+  capYou.textContent = text;
+  const turn = focus && turns.get(focus);
+  let verdict = null;
+  try {
+    verdict = await Promise.race([api('/api/voice', { action: 'weigh', text, chat: turn?.chat || current || null, doing: o.working ? 'working' : 'speaking',
+      ...(o.noisy ? { noisy: true } : {}), ...(o.near ? { near: true } : {}) }), pause(WEIGH_MS).then(() => null)]);
+  } catch { verdict = null; }
+  // (Something newer was said meanwhile, and that is weighed instead. With the decision switched off, each is kept, as before.)
+  if (weighing !== mine) { if (weighing && verdict?.verdict === 'off') legacyOver(text, o); return; }
+  mine.id = verdict?.id || '';
+  if (verdict?.verdict === 'off') { weighing = null; return void legacyOver(text, o); }
+  if (verdict?.verdict === 'yes') { weighing = null; outcome(mine, 'taken'); return void interrupt(text, o.noisy, mine.id); }
+  if (verdict?.verdict === 'unsure') return void askForMe(mine);
+  weighing = null; outcome(mine, 'resumed'); resumeOver(o);   // not for JARVIS, or no answer in time (the strict rule)
+}
+function resumeOver(o) {
+  capYou.textContent = '';
+  if (o.working) { carryOn(true); return; }
+  speaker.hold(false);
+  if (!speaker.active()) { wasSpeaking = false; afterSpeech(); } else if (voiceMode) setPhase('speaking');
+}
+// A few words said aside, while its own voice is paused (that pause holds all of the window's sound, so these go out
+// through the voice built into the window). Without one, a soft sound and the words on screen.
+function sayAside(text, then) {
+  let done = false; const finish = () => { if (!done) { done = true; then(); } };
+  try {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance || (!speaker.natural() && speaker.active()) || !options.speak) throw 0;
+    const line = new SpeechSynthesisUtterance(text); const voice = pickVoice(); if (voice) line.voice = voice;
+    line.onend = line.onerror = () => setTimeout(finish, 150);
+    speechSynthesis.speak(line); setTimeout(finish, 3500);
+  } catch { chime('notice'); setTimeout(finish, 400); }
+}
+function askForMe(mine) {
+  const name = options.assistant?.name || 'JARVIS';
+  sayAside('Was that for me?', () => {
+    if (weighing !== mine) return;
+    hint('Say “yes” if that was for ' + name + ', “no” if not');
+    stopCapture(); capture = { mode: 'forme', feed: forMe }; forMe.reset?.();
+    const wait = () => { mine.timer = setTimeout(() => { if (weighing !== mine) return; if (forMe.talking?.()) return wait(); answerForMe(mine, ''); }, FORME_MS); };
+    wait();
+  });
+}
+function answerForMe(mine, text) {
+  if (!mine || weighing !== mine) return;
+  const said = (text || '').trim();
+  if (said && (/\bwas that for me\b/i.test(said) || echoOfMe(said))) { capture = { mode: 'forme', feed: forMe }; return; }   // its own question, heard back
+  clearTimeout(mine.timer); weighing = null;
+  if (capture?.mode === 'forme') capture = null;
+  const o = mine.o;
+  // The session's own words first ("no" is also in "stop"), then yes and no. A bare "yes" over other sound in the room,
+  // from a voice not plainly the nearest, could be anybody's: then it carries on, as after silence.
+  if (said && (STOP_NOW.test(said) || CONTROL_NOW.test(said))) { outcome(mine, 'other'); hint(''); return void interrupt(said, o.noisy); }
+  const yes = said && YES.test(said) && !NO.test(said) && !(o.noisy && !o.near && !wakeWord().test(said));
+  if (yes) { outcome(mine, 'yes'); hint(''); return void interrupt(mine.text, o.noisy, mine.id); }
+  if (said && wakeWord().test(said) && withoutName(said) && !NO.test(said)) { outcome(mine, 'other'); hint(''); return void interrupt(withoutName(said), o.noisy); }
+  outcome(mine, said && NO.test(said) ? 'no' : said ? 'other' : 'silence');
+  const told = said && YES.test(said) && !NO.test(said) ? 'Carrying on. Say “' + (options.assistant?.name || 'JARVIS') + '” first if that was for it.' : 'Carrying on.';
+  hint(told); setTimeout(() => { if (capHint.textContent === told) hint(''); }, told === 'Carrying on.' ? 2000 : 4000);
+  resumeOver(o);
 }
 // While JARVIS is working on something (not speaking), it still listens. The moment you start to speak, nothing new is
 // begun (what is being done at that instant is finished); once it is known what you said, the work is stopped and the
 // new request taken, or, if that was not meant for JARVIS, the work carries on.
 const CORRECTS = /^\W*(?:no\b|nope\b|wait\b|stop\b|cancel\b|actually\b|not that\b|not this\b|not the\b|i said\b|i meant\b|i mean\b|instead\b|never ?mind\b|hold on\b|wrong\b|that'?s wrong\b|that is wrong\b|go back\b|undo\b|don'?t\b|do not\b)/i;
 let overWork = false, calledAt = 0, heldOver = [], holdTimer = 0, judging = null;
-function dropHeld() { heldOver = []; clearTimeout(holdTimer); holdTimer = 0; if (judging) clearTimeout(judging.timer); judging = null; }
+function dropHeld() { heldOver = []; clearTimeout(holdTimer); holdTimer = 0; if (judging) clearTimeout(judging.timer); judging = null; if (weighing) { clearTimeout(weighing.timer); weighing = null; if (capture?.mode === 'forme') capture = null; } }
 // What was said over JARVIS is weighed now: its voice pauses where it is, and the AI decides with the conversation in mind
 // ([heard]). Meant for JARVIS: the answer is spoken instead of the rest. Not meant for it: it carries on from the same word.
 // No verdict within 4 seconds: it carries on meanwhile, and the verdict is applied when it comes.
@@ -636,6 +730,8 @@ function carryOn(wasWorking) {
 }
 const during = localCapture('barge', { start: 5, minMs: 200, endMs: 700,
   onStart: () => { overWork = true; holdWork(true); capture = { mode: 'barge', feed: during }; capYou.textContent = '…'; hint('Listening…'); } });
+// Listening for the answer to "Was that for me?" (see askForMe): its voice stays paused meanwhile.
+const forMe = localCapture('forme', { endMs: 600 });
 // JARVIS's name was heard by the helper that listens for it, while this window holds a spoken conversation. What is
 // being said is taken from the name on (the last seconds of the microphone are kept for this), whatever else is
 // sounding in the room, and it counts as said to JARVIS. Said while JARVIS speaks or works, it interrupts.
@@ -775,7 +871,7 @@ function doUi(what, say, spoken) {
   else if (kind === 'end') { endSession(spoken); return; }    // "end session": leave voice chat
   if (say && spoken && options.speak) speaker.say(say); else if (voiceMode && options.hands_free) listen('command'); else if (voiceMode) setPhase('idle');
 }
-function stopNow() { N.assistantStop?.().catch(() => {}); speaker.hush(); stopCapture(); wasSpeaking = false; if (confirmOpen) answerConfirm(false); }
+function stopNow() { N.assistantStop?.().catch(() => {}); dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; if (confirmOpen) answerConfirm(false); }
 // Leaving voice chat. A window that "Hey JARVIS" opened by itself, and that nobody has touched, closes again; saying
 // "Hey JARVIS" brings it straight back.
 let leaving = false, leaveTimer = 0, touched = false;
@@ -1338,7 +1434,7 @@ const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & a
 const FINDS = { everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'chats import export backup restore memory browser connection history',
   advanced: 'expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
   usage: 'allowance tokens cost spend limits left', assistant: 'mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
-  voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions', email: 'mail gmail outlook send', people: 'assistants personas helpers',
+  voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
   skills: 'skills packs scan install', mods: 'commands hooks panels status line slash mods', updates: 'version update install restart signed' };
 async function openSettings(tab = 'assistant') {
   await loadSpeech();
@@ -1359,19 +1455,98 @@ async function openSettings(tab = 'assistant') {
   const setAssistant = async values => { try { options = { ...options, ...(await api('/api/voice', { action: 'settings', settings: values })) }; saved(); N.modelLabel?.(); } catch (error) { toast(error.message); } };
   const bind = (id, read, write, apply) => { const node = pane.querySelector('#' + id); if (!node) return; if (node.type === 'checkbox') node.checked = !!read; else node.value = read ?? ''; node.onchange = () => apply({ [write]: node.type === 'checkbox' ? node.checked : node.value }); };
   // How JARVIS decides whether something it overheard was said to it (jcc/decide.py): read, then saved as each is changed.
-  async function decisionRows(where) {
+  async function decisionRows(where, focusAfter) {
+    const $$ = sel => where.querySelector(sel);
+    const status = $$('#vs-dec-status'), note = $$('#vs-dec-note'), reset = $$('[data-dec-reset]');
+    if (!status) return;
+    const ids = ['vs-decider', 'vs-declog', 'vs-dec-tuning', 'vs-dec-answer', 'vs-dec-hint', 'vs-dec-quick'];
+    const controls = () => [...ids.map(id => $$('#' + id)), reset].filter(Boolean);
+    const card = (deciding, learned) => { const [a, b] = status.querySelectorAll('span'); a.textContent = deciding; b.textContent = learned; };
+    controls().forEach(n => { n.disabled = true; });
+    card('Checking…', '…'); note.textContent = '';
     let now;
-    try { now = await api('/api/voice', { action: 'decider' }); } catch { return; }
-    if (!where.isConnected) return;
-    const show = got => { now = got; };
-    const setDecider = async values => { try { show(await api('/api/voice', { action: 'decider', settings: values })); saved(); } catch (error) { toast(error.message); } };
-    bind('vs-decider', now.backend, 'backend', setDecider); bind('vs-declog', now.log, 'log', setDecider);
-    for (const [id, key] of [['vs-dec-answer', 'answer'], ['vs-dec-hint', 'hint'], ['vs-dec-quick', 'quick']]) {
-      const node = where.querySelector('#' + id); if (!node) continue;
-      const near = [...node.options].map(o => o.value).reduce((a, b) => Math.abs(b - now[key]) < Math.abs(a - now[key]) ? b : a);
-      node.value = near; node.onchange = () => setDecider({ [key]: Number(node.value) });
+    try { now = await api('/api/voice', { action: 'decider' }); }
+    catch {
+      if (!where.isConnected) return;
+      card('Couldn’t check', '—');
+      note.innerHTML = 'JARVIS couldn’t read these settings. <button class="plain" type="button" data-dec-retry>Try again</button>';
+      note.querySelector('[data-dec-retry]').onclick = () => decisionRows(where, true);
+      return;
     }
-    show(now);
+    if (!where.isConnected) return;
+    const pct = v => Math.round(Number(v) * 100);
+    const levelRows = [['vs-dec-answer', 'answer', [['0.6', '60% sure'], ['0.7', '70% sure (usual)'], ['0.8', '80% sure'], ['0.9', '90% sure']]],
+      ['vs-dec-hint', 'hint', [['0.3', '30% sure'], ['0.4', '40% sure (usual)'], ['0.5', '50% sure']]],
+      ['vs-dec-quick', 'quick', [['0.6', '60% sure'], ['0.7', '70% sure (usual)'], ['0.85', '85% sure']]]];
+    const draw = () => {
+      // Who decides: Automatic, each connected AI, Off; a saved pick that is no longer connected stays, marked as such.
+      const decider = $$('#vs-decider'), options = now.options || [];
+      const entries = [['auto', 'Automatic (recommended)'], ...options.map(o => [o.id, o.label]), ['off', 'Off: JARVIS judges for itself']];
+      const known = { claude: 'Claude Haiku', chatgpt: 'ChatGPT' }, named = id => known[id] || String(id).replace(/^api:/, '').replace(/^./, c => c.toUpperCase());
+      if (!entries.some(([id]) => id === now.backend)) entries.splice(entries.length - 1, 0, [now.backend, named(now.backend) + ' (not connected)']);
+      decider.innerHTML = entries.map(([value, text]) => '<option value="' + esc(value) + '">' + esc(text) + '</option>').join('');
+      decider.value = now.backend;
+      $$('#vs-declog').checked = !!now.log;
+      $$('#vs-dec-tuning').value = now.tuning === 'hand' ? 'hand' : 'auto';
+      // The levels as they really are: a tuned 0.74 shows as "74% sure (tuned to you)", never as the usual level.
+      const tuned = now.tuning !== 'hand' && now.tuned;
+      for (const [id, key, usual] of levelRows) {
+        const node = $$('#' + id), value = Number(now[key]);
+        const list = usual.map(([v, text]) => [v, text]);
+        let at = list.findIndex(([v]) => Math.abs(Number(v) - value) < 0.001);
+        if (at < 0) { list.push([String(value), pct(value) + '% sure']); list.sort((a, b) => Number(a[0]) - Number(b[0])); at = list.findIndex(([v]) => Number(v) === value); }
+        if (tuned && key !== 'quick') list[at] = [list[at][0], pct(value) + '% sure (tuned to you)'];
+        node.innerHTML = list.map(([v, text]) => '<option value="' + esc(v) + '">' + esc(text) + '</option>').join('');
+        node.value = list[at][0];
+      }
+      // The card and the one live line under it.
+      const n = Number(now.corrections) || 0, picked = entries.find(([id]) => id === now.backend)?.[1] || now.backend;
+      const learned = n === 0 ? 'Nothing yet' : 'From ' + n + (n === 1 ? ' correction' : ' corrections') + (now.tuning === 'hand' ? ' · levels set by hand' : now.tuned ? ' · tuned to you' : '');
+      let deciding, line;
+      if (now.backend === 'off') { deciding = 'JARVIS itself, without an AI'; line = 'JARVIS judges by its own rules on this PC and sends nothing to an AI for this.'; }
+      else if (now.none || !now.active) {
+        deciding = 'JARVIS itself: only its name';
+        line = 'No AI is connected, so JARVIS answers only when you say its name. Connect one under Connections and it will also answer when it’s fairly sure you meant it.' + (n > 0 ? ' Your corrections are kept for then.' : '');
+      } else {
+        deciding = now.backend !== 'auto' && now.active.id !== now.backend ? now.active.label + ' (' + picked.replace(/ \(not connected\)$/, '') + ' isn’t available)' : now.active.label;
+        line = !now.log ? (n === 0 ? 'The record below is off, so JARVIS isn’t learning from corrections. Turn it on and it learns each time you correct it.'
+            : 'The record below is off, so JARVIS isn’t learning from new corrections. It still shows the AI your similar past ones.')
+          : n === 0 ? 'When JARVIS gets one wrong, say “that wasn’t for you” or “I was talking to you”, press Not for you on the reply, or answer when it asks “Was that for me?”. It learns from each correction.'
+          : now.tuning === 'hand' ? 'JARVIS shows the AI your similar past corrections. ' + (document.body.classList.contains('everyday') ? 'The levels are set by hand' : 'The levels under Advanced are set by hand') + ', so it isn’t tuning them.'
+          : now.tuned ? 'JARVIS shows the AI your similar past corrections, and has tuned how sure it must be to you. It never answers below 60% sure.'
+          : n < 100 ? 'JARVIS shows the AI a few of your past corrections that resemble what it just heard. From 100, it also tunes how sure it must be to you.'
+          : 'JARVIS shows the AI your similar past corrections. It changes how sure it must be only when that proves at least as good on your own corrections; so far the usual levels do best.';
+      }
+      card(deciding, learned); note.textContent = line;
+      controls().forEach(node => { node.disabled = false; });
+      reset.textContent = 'Reset what it learned'; reset.disabled = !(n > 0 || now.tuned);
+    };
+    const save = async (values, done = 'Saved.') => {
+      try { now = await api('/api/voice', { action: 'decider', settings: values }); if (!where.isConnected) return; draw(); notify(done); } catch (error) { toast(error.message); }
+    };
+    $$('#vs-decider').onchange = e => save({ backend: e.target.value });
+    $$('#vs-declog').onchange = e => save({ log: e.target.checked });
+    $$('#vs-dec-tuning').onchange = e => save({ tuning: e.target.value });
+    for (const [id, key] of levelRows) {
+      // A level changed by hand: all three are kept exactly as shown, and set by hand from now on.
+      $$('#' + id).onchange = () => {
+        const values = { tuning: 'hand' }; for (const [other, k] of levelRows) values[k] = Number($$('#' + other).value);
+        save(values, 'Saved. JARVIS keeps these levels as you set them.');
+      };
+    }
+    reset.onclick = async () => {
+      const n = Number(now.corrections) || 0;
+      const ok = await N.confirmBox({ title: 'Reset what JARVIS learned?', text: 'It forgets ' + (n === 0 ? 'the levels it tuned to you' : (n === 1 ? 'your 1 correction' : 'your ' + n + ' corrections') + ' and the levels it tuned to you') +
+        ', and starts learning afresh. The 30-day record of its decisions is not touched. This cannot be undone.', ok: 'Reset', danger: true });
+      if (!ok) return;
+      reset.disabled = true; reset.textContent = 'Resetting…';
+      try { now = await api('/api/voice', { action: 'decider', reset: true }); }
+      catch (error) { toast(error.message); reset.disabled = false; reset.textContent = 'Reset what it learned'; reset.focus(); return; }
+      if (!where.isConnected) return;
+      draw(); notify('Forgotten. JARVIS starts learning afresh.'); note.focus();
+    };
+    draw();
+    if (focusAfter) $$('#vs-decider')?.focus();
   }
 
   async function voiceTab() {
@@ -1417,7 +1592,7 @@ async function openSettings(tab = 'assistant') {
         'With nothing being done and nothing new asked. “Hey JARVIS” wakes it again.') +
       '<p class="small">Say <b>stop</b> to end what JARVIS is doing or saying, <b>go to sleep</b> to make it wait for its name, and <b>end session</b> to leave voice chat. ' +
       'While a video, a film or music is playing on this PC, JARVIS ignores that sound and only takes what you say to it by name.</p>' +
-      check('vs-barge', 'Let me interrupt by talking', 'JARVIS falls silent the moment you start, and “stop” ends what it is saying. While it is working, saying its name or a correction (“no, I meant…”) stops the work and takes the new request. Use headphones if it cuts itself off.') +
+      check('vs-barge', 'Let me interrupt by talking', 'JARVIS falls silent the moment you start, and “stop” ends what it is saying. While it speaks or works, saying its name or a correction (“no, I meant…”) takes the new request at once. If it isn’t sure you meant it, it pauses, asks “Was that for me?” and listens for a few seconds: say yes and it does what you said; say no, or nothing, and it carries on where it paused. Use headphones if it cuts itself off.') +
       check('vs-duck', 'Turn the PC’s sound down while I speak', 'After “Hey JARVIS”, a film or music playing on this PC is turned down until you have finished speaking, so it does not drown what you say.') +
       check('vs-wake', 'Wake word: say “Hey JARVIS” while JARVIS is open', (speech.shortcuts && speech.shortcuts.wake_problem ? esc(speech.shortcuts.wake_problem) + ' ' : speech.shortcuts && speech.shortcuts.wake ? 'Listening now' + (speech.shortcuts.wake_mic ? ' on ' + esc(speech.shortcuts.wake_mic) : '') + '. ' :
         E?.wakes() ? 'Listening now. ' : E?.elsewhere() ? 'Another JARVIS window is listening. ' :
@@ -1425,13 +1600,16 @@ async function openSettings(tab = 'assistant') {
         'While a JARVIS window is open, even minimised, JARVIS listens for its name on this PC, and nothing you say is sent anywhere until it hears it. Close JARVIS and the microphone is off; the Talk and Dictate shortcuts still work and use it only while you use them. Without a Groq or OpenAI key, what you say is also turned into text on this PC (a one-time download of about 70 MB). Windows shows the microphone as in use while JARVIS listens.') +
       check('vs-sounds', 'Soft sounds when listening starts and stops') +
       '<h3>Who JARVIS is talking to</h3>' +
-      row('Who decides', pick('vs-decider', [['haiku', 'Claude Haiku (recommended)'], ['off', 'Off: JARVIS judges for itself']]),
-        'When you speak without saying its name, JARVIS answers only if it’s fairly sure you were talking to it. Otherwise it stays quiet.') +
-      check('vs-declog', 'Keep a record of these decisions on this PC', 'Kept for 30 days and never uploaded. When JARVIS gets one wrong, say “that wasn’t for you” or press Not for you on the reply.') +
+      row('Who decides', pick('vs-decider', [['auto', 'Automatic (recommended)']]),
+        'When you speak without saying its name, JARVIS answers only if it’s fairly sure you were talking to it. To judge that, it sends what it heard, with a few similar lines from the record below, to the AI chosen here. Automatic picks the fastest AI you have connected.') +
+      '<div class="nv-status" id="vs-dec-status"><div><b>Deciding now</b><span>Checking…</span></div><div><b>Learned</b><span>…</span></div><button class="plain" type="button" data-dec-reset disabled>Reset what it learned</button></div>' +
+      '<p class="small" id="vs-dec-note" role="status" tabindex="-1"></p>' +
+      check('vs-declog', 'Keep a record of these decisions on this PC', 'Kept on this PC for 30 days. The record itself is never uploaded, but JARVIS learns from it: a few similar past lines go with each question to the AI that decides. With this off, JARVIS stops learning from new corrections.') +
       '<details class="nv-adv"><summary>Advanced</summary>' +
-      row('Answer when it’s at least', pick('vs-dec-answer', [['0.6', '60% sure'], ['0.7', '70% sure (usual)'], ['0.8', '80% sure'], ['0.9', '90% sure']])) +
-      row('Show a silent hint when it’s at least', pick('vs-dec-hint', [['0.3', '30% sure'], ['0.4', '40% sure (usual)'], ['0.5', '50% sure']]), 'Below this, JARVIS does nothing. From here up to the answer level, it shows a line on screen saying how to ask.') +
-      row('Do a quick command when it’s at least', pick('vs-dec-quick', [['0.6', '60% sure'], ['0.7', '70% sure (usual)'], ['0.85', '85% sure']]), 'Only asked when a short command came with other words or other sound. Clear commands are done at once.') +
+      row('These levels', pick('vs-dec-tuning', [['auto', 'Automatic (recommended)'], ['hand', 'Set by hand']]), 'Automatic uses the usual levels until JARVIS has 100 of your corrections, then tunes them to you. It never answers below 60% sure.') +
+      row('Answer when it’s at least', pick('vs-dec-answer', [['0.7', '70% sure (usual)']])) +
+      row('Show a silent hint when it’s at least', pick('vs-dec-hint', [['0.4', '40% sure (usual)']]), 'Below this, JARVIS does nothing. From here up to the answer level, it shows a line on screen saying how to ask.') +
+      row('Do a quick command when it’s at least', pick('vs-dec-quick', [['0.7', '70% sure (usual)']]), 'Only asked when a short command came with other words or other sound. Clear commands are done at once.') +
       '</details>' +
       '<h3>From anywhere in Windows</h3><div class="nv-keys">' + [['Talk to JARVIS', 'Ctrl+Alt+Space', 'talk'], ['Dictate into the app you are using', 'Ctrl+Alt+D', 'dictate'], ['Open JARVIS', 'Ctrl+Alt+J', 'open'], ['Stop everything', 'Ctrl+Alt+Backspace', 'stop']]
         .map(([what, usual, name]) => { const now = (speech.shortcuts || {}).keys, missing = now && !now[name]; return '<span>' + what + (missing ? '<small> — not available: other apps use these shortcuts</small>' : '') + '</span><kbd>' + esc(((now && now[name]) || usual).replace(/\+/g, ' + ')) + '</kbd>'; }).join('') + '</div>' +

@@ -74,17 +74,30 @@ agents instead, as before.
   it. An idle session sleeps after 15 minutes (a setting). Questions that
   need a yes ("Shall I send this email?") are answered out loud.
 - **Who JARVIS is talking to** (`jcc/decide.py`): in a session, a line said without the name may be
-  meant for someone else in the room. JARVIS asks Claude Haiku (through your Claude sign-in) how sure
-  it is that the line was for it. At 70% or more it answers; from 40% it shows only a quiet note on
+  meant for someone else in the room. A quick check on this PC first drops lines that ask for nothing
+  (no command, app, site, file, name, request or question in them) without asking any AI. For the
+  rest, JARVIS asks the fastest AI you have connected (Claude Haiku through your Claude sign-in, a
+  small ChatGPT model through Codex, or a fast model of an API-key provider; pick one or Off under
+  Settings) how sure it is that the line was for it. With each question go up to eight similar lines
+  from the record below, with whether each was for JARVIS, so it learns from your corrections. At 70% or more it answers; from 40% it shows only a quiet note on
   screen ("Not sure that was for me. Start with “JARVIS” if it was."); below that it says nothing and adds
-  nothing to the chat. With no way to ask (signed out, or Haiku not answering) it ignores overheard
-  lines without its name. It never sends, deletes, buys or pays on a line it only overheard. The
+  nothing to the chat. With no way to ask (nothing connected, or no AI answering) it ignores
+  overheard lines without its name. Said over JARVIS while it speaks or works, a line that is not
+  plainly for it pauses its voice (the work goes on) while it is weighed: for JARVIS, it is taken;
+  not, it carries on from the same word; not sure, it asks "Was that for me?" and listens about six
+  seconds (yes takes it; no or silence carries on, and both answers are kept as corrections).
+  Overheard "bye" or "I'm done" no longer ends or pauses the session; "stop", "go to sleep" and
+  "end session" always work at once. It never sends, deletes, buys or pays on a line it only overheard. The
   name, a line right after you pressed Talk, and an answer to JARVIS's own question are always taken.
   Short commands that could mean two things ("weather" in the middle of a long sentence) are checked
-  the same way; clear commands, "stop", "go to sleep" and yes/no stay instant. Choose Haiku or Off under
-  **Voice, Who JARVIS is talking to**; Advanced holds the
-  thresholds. Each decision is recorded on this PC for 30 days (`decisions.jsonl`, never uploaded;
-  switch it off there). Say "that wasn't for you" or press **Not for you** on a reply when it gets
+  the same way; clear commands, "stop", "go to sleep" and yes/no stay instant. Choose who decides
+  under **Voice, Who JARVIS is talking to**; Advanced holds the thresholds. Set to Automatic, they
+  stay at the usual levels until there are 100 corrections, then are tuned to you once a day (or
+  after 25 new corrections): new levels are kept only if they do at least as well on the newest
+  fifth of your corrections, and it never answers below 60% sure. Reset what it learned starts
+  afresh (`jcc decisions rollback` goes back to the levels before the last tuning). Each decision is recorded on this PC for 30 days (`decisions.jsonl`, never uploaded;
+  switch it off there, and it stops learning from new corrections; lines older than 30 days stop
+  counting too). Say "that wasn't for you" or press **Not for you** on a reply when it gets
   one wrong, or "JARVIS, I was talking to you" when it stayed quiet; `jcc decisions status` counts
   them, and `jcc decisions export <file>` writes them out (one labelled System One request per line).
 - **The PC's own sound is ignored** (`jcc/pcsound.py`): Windows reports how loud everything it plays

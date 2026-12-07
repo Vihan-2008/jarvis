@@ -85,12 +85,17 @@ DATA_MAP: list[dict] = [
              "are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
      "when": "While you talk to JARVIS or it talks to you.", "off": "Set listening and speaking to Browser, or remove the keys.",
      "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co")},
-    {"key": "decider", "name": "Who JARVIS is talking to", "where": "Anthropic (Claude Haiku, through your Claude sign-in)",
-     "what": "A line JARVIS overheard without its name, the last thing JARVIS said and how long ago, so it can tell whether the line "
-             "was for it; also, for a short command that could mean two things, the command and the quick actions it might be. "
-             "Its record of these decisions (decisions.jsonl in the JARVIS state folder) stays on this computer and is never "
-             "uploaded or saved to memory.",
-     "when": "While you talk to JARVIS, only for lines it overheard or could take two ways. Lines with its name never ask.",
+    {"key": "decider", "name": "Who JARVIS is talking to",
+     "where": "The fastest AI you have connected, or the one chosen in Settings: Claude Haiku (your Claude sign-in), a small "
+              "ChatGPT model (your ChatGPT sign-in, through Codex) or a fast model of a provider whose API key you added",
+     "what": "A line JARVIS overheard without its name, the last thing JARVIS said and how long ago, and what it was working on, "
+             "so it can tell whether the line was for it; also, for a short command that could mean two things, the command and "
+             "the quick actions it might be. With each question go up to eight similar past lines from its record, with whether "
+             "each was for JARVIS, so it learns from your corrections. The record itself (decisions.jsonl in the JARVIS state "
+             "folder) and the levels it tunes to you stay on this computer and are never uploaded or saved to memory.",
+     "when": "While you talk to JARVIS, only for lines it overheard, said over it while it spoke or worked, or could take two "
+             "ways. Lines with its name never ask, and lines that ask for nothing (\"that was a good film\") are dropped on this "
+             "PC without asking.",
      "off": "Settings, Voice, Who JARVIS is talking to: Off (overheard lines without the name are then judged by the reply brain), "
             "and switch off Keep a record of these decisions on this PC.", "hosts": ()},
     {"key": "web", "name": "Web tools", "where": "The sites asked: web pages, YouTube, JustWatch, Open-Meteo, Pollinations, Google search",
