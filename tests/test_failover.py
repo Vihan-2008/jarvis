@@ -235,3 +235,79 @@ class FailingOverJob(EngineTestCase):
         self.assertEqual(note["status"], "queued", "waiting, not cancelled")
         self.assertGreater(float(note["not_before"]), time.time() + 4 * 3600, "until Claude's limit resets (in five hours)")
         self.assertEqual(failover.job_state(self.work).get("wait", {}).get("to"), ["codex", "gpt-6-luna"])
+
+
+class TestEveryAIRunsOut(FailoverCase):
+    """Not only Claude: ChatGPT, Grok or any service with a key that runs out is carried on with the same way."""
+
+    def with_accounts(self, agent, claude, chatgpt, *scripts):
+        from tests.test_codex_brain import Codexes
+        agent.brains = lambda: {"claude": claude, "chatgpt": chatgpt}
+        self.codexes = Codexes(*scripts)
+        agent.codex_with = {"exe": "codex.exe", "popen": self.codexes}
+        return agent
+
+    def test_a_reset_days_away_is_read(self):
+        said = "You've hit your usage limit. Upgrade to Pro to continue using Codex, or try again in 3 days 4 hours."
+        self.assertEqual(assistant.limit_until(said, now=1000.0), 1000.0 + 3 * 86400 + 4 * 3600)
+        self.assertEqual(failover.classify(said, assistant.limit_until(said)), "usage")
+
+    def test_chatgpt_running_out_is_carried_on_by_claude_opus(self):
+        from unittest import mock
+        from jcc import codex_brain
+        out = "You've hit your usage limit. Upgrade to Pro to continue using Codex, or try again in 3 days 4 hours."
+        failed = [{"type": "thread.started", "thread_id": "t1"}, {"type": "turn.started"},
+                  {"type": "error", "message": out}, {"type": "turn.failed", "error": {"message": out}}]
+        agent = self.with_accounts(self.agent([[("text", "From Claude Opus.")]]), "ok", True, (failed,))
+        with mock.patch.object(codex_brain, "_listed", (time.time(), [])):
+            agent.say("plan the launch", model="chatgpt:gpt-6.2-astra")
+            events = self.finish(agent)
+        self.assertEqual((events[-1]["status"], events[-1]["text"]), ("done", "From Claude Opus."))
+        argv = self.procs[0].argv
+        self.assertEqual(argv[argv.index("--model") + 1], "opus", "as able as GPT-6.2-Astra: not Sonnet, which its plan lists")
+        self.assertEqual(next(e["text"] for e in events if e["k"] == "notice"), "ChatGPT has reached its limit. Claude Opus is finishing this.")
+        self.assertIsNone(agent.poll(0)["confirm"], "nothing was asked")
+        self.assertGreater(agent.limited["api:chatgpt"], time.time() + 3 * 86400, "ChatGPT rests until its own reset, days away")
+        self.assertEqual(self.asked, [], "no paid key was used")
+
+    def test_grok_running_out_with_only_a_weaker_one_left_asks_and_waiting_comes_back_to_grok(self):
+        secrets.store("ai-xai", "xai-test-key-000000000000000000")
+        providers._models["xai"] = (time.time(), ["grok-4.7"])
+        self.addCleanup(secrets.delete, "ai-xai")
+        assistant.configure(self.cfg, {"model": "xai:grok-4.7"})
+        agent = self.with_accounts(self.agent(), "free", False)
+        self.replies = [providers.ProviderError("Grok has reached its limit: you have used this month's credits. Try again in 2 days.",
+                                                limit=True, retry_at=time.time() + 3600, status=429),
+                        [{"text": "From Grok, after the reset."}]]
+        agent.say("write the essay")
+        asked = self.ask_answer(agent, False)
+        self.assertEqual(asked["question"], "Grok has reached its limit. Switch to Groq gpt-oss-120b to finish this?")
+        self.assertEqual(asked["detail"], "It is less capable than Grok, so the result may not be as good.")
+        events = self.finish(agent)
+        self.assertEqual(events[-1]["status"], "paused")
+        saved = json.loads((self.cfg.state_dir / "assistant-waiting.json").read_text("utf-8"))
+        self.assertEqual(saved[0]["for"], ["api", "xai", "grok-4.7"])
+        self.assertGreater(saved[0]["until"], time.time() + 86400, "until Grok's own reset, two days away")
+        self.assertEqual(agent.resume_check(now=True), 0, "Groq is free, but it waits for Grok, as the owner chose")
+        agent.cool.clear()
+        agent.limited.clear()
+        before = agent.poll(0)["next"]
+        self.assertGreaterEqual(agent.resume_check(now=True), 1)
+        done = self.finish(agent, before)
+        self.assertIn("From Grok, after the reset.", [e.get("text") for e in done if e["k"] == "done"])
+        self.assertEqual([(a["service"], a["model"]) for a in self.asked], [("xai", "grok-4.7")] * 2, "Grok, then Grok again: Groq never")
+
+    def test_a_service_having_trouble_is_not_running_out(self):
+        assistant.configure(self.cfg, {"model": "groq:openai/gpt-oss-120b"})
+        agent = self.agent([[("text", "From Claude.")]])
+        trouble = lambda: providers.ProviderError("Groq is having trouble right now. Try again in a moment.", limit=True,
+                                                  retry_at=time.time() + 1, status=503)
+        self.replies = [trouble() for _ in range(6)]
+        agent.say("hello there")
+        events = self.finish(agent, seconds=15)
+        self.assertEqual((events[-1]["status"], events[-1]["text"]), ("done", "From Claude."))
+        self.assertEqual({(a["service"], a["model"]) for a in self.asked}, {("groq", "openai/gpt-oss-120b"), ("groq", "openai/gpt-oss-20b")},
+                         "Groq is tried again before Claude takes over")
+        self.assertIsNone(agent.poll(0)["confirm"])
+        self.assertFalse([e for e in events if "reached its limit" in str(e.get("text"))], "a moment's trouble is not called a limit")
+        self.assertEqual(agent.limited, {})
