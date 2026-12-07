@@ -23,7 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from jcc import live, memory, notch, pcsound, policy, quick, receipts
+from jcc import failover, live, memory, notch, pcsound, policy, quick, receipts
 from jcc.chats import Chats
 from jcc.config import ROOT
 from jcc.redact import redact
@@ -744,6 +744,13 @@ class Turn:
         self.carry: dict = {}         # a request that waited for an allowance to come back: what had been done and said before
         self.upto = 0                 # (compacting) how many messages the summary stands for
         self.compact = False          # not a question: the conversation is being shortened to a summary
+        # (failover, jcc/failover.py) the brain that ran out of allowance and has not been dealt with yet; whether this
+        # request already had its one more try after a "slow down"; why it waits (the brain and until when); the line
+        # said when another brain takes over
+        self.ran_out: tuple | None = None
+        self.slowed = False
+        self.wait_for: tuple | None = None
+        self.note = ""
 
 
 NOT_FOR_ME = "[not for me]"
@@ -783,6 +790,8 @@ class Assistant:
         self.asked_back: dict[str, bool] = {}           # chat id -> JARVIS's last answer there ended in a question
         self.history: dict[str, list[dict]] = {}       # chat id -> each answer given there and which brain gave it (so another brain can be told)
         self.cool: dict[str, float] = {}               # brain (or a whole service) -> until when its allowance is used up
+        self.limited: dict[str, float] = {}            # ... of those, the ones that ran out of allowance (not a moment's trouble)
+        self.chosen: dict[str, dict] = {}              # chat id -> the owner's answer to "switch or wait?", until the limit resets
         self.waiting: list[dict] = []                  # requests that wait for an allowance to come back, and are then carried on with
         self.stream, self.tool_helper = None, None     # (tests put stand-ins here)
         # What the sign-ins say, for choosing a brain (see _accounts), and how ChatGPT's Codex is started. (Tests put stand-ins here.)
@@ -905,7 +914,7 @@ class Assistant:
             running = [{"id": t.id, "chat": t.chat} for t in self.turns.values()]
         helper = active_assistant(self.cfg)
         return {"events": events, "next": upto, "busy": bool(running), "running": running, "waiting": self._waiting(), "brain": self.brain_now(),
-                "confirm": {k: waiting[k] for k in ("id", "question", "detail", "kind", "chat")} if waiting else None,
+                "confirm": {k: waiting.get(k, "") for k in ("id", "question", "detail", "kind", "chat", "yes", "no", "why", "say")} if waiting else None,
                 "settings": {**settings(self.cfg), "light_now": light_mode(self.cfg), "assistant": {"id": helper["id"], "name": helper["name"],
                                                                                                   "voice_id": helper["voice_id"], "model": helper["model"]}}}
 
@@ -1493,6 +1502,8 @@ class Assistant:
         """The next brain that can answer this turn right now, with a session for it: (session, is it new). None: none can."""
         if not turn.plan:
             turn.plan = self._plan(turn)
+        if self._failover(turn) == "wait":
+            return None
         for spec in turn.plan:
             if spec_key(spec) in turn.tried or self._blocked(spec):
                 continue
@@ -1517,6 +1528,8 @@ class Assistant:
         until = outcome["until"] or time.time() + (3600 if outcome["limit"] == "limit" and spec[0] == "claude" else 600)
         with self.lock:
             self.cool[scope] = until
+            if outcome["limit"] == "limit":
+                self.limited[scope] = until
             self._end(session)
             spare, self.spare = (self.spare, None) if spec[0] == "claude" else (None, self.spare)
         if spare:
@@ -1533,8 +1546,125 @@ class Assistant:
 
     def _switch_words(self, turn: Turn, session) -> str:
         """The quiet line shown when another brain takes over: only who answered. Nothing about a limit: the owner hears of
-        limits only when nothing at all can answer (_all_out)."""
+        limits only when nothing at all can answer (_all_out). Except when an allowance ran out part of a task: the owner
+        is told which model is finishing it (_failover)."""
+        if turn.note:
+            words, turn.note = turn.note, ""
+            return words
         return f"{spec_name(self.cfg, session.spec)} answered this."
+
+    # ------------------------------------------------------------------ an allowance runs out (jcc/failover.py)
+    def _limited_until(self, spec: tuple) -> float:
+        """Until when this brain's allowance is used up: a usage limit, not a moment's trouble. 0: it is not."""
+        now = time.time()
+        scopes = ("claude", "claude:" + spec[1]) if spec[0] == "claude" else ("api:" + spec[1], "api:" + spec[1] + ":" + spec[2])
+        with self.lock:
+            until = max((self.limited.get(scope, 0.0) for scope in scopes), default=0.0)
+        if spec[0] == "claude":
+            until = max(until, allowance_out(self.cfg, spec[1], now))
+        return until if until > now else 0.0
+
+    @staticmethod
+    def _maker_model(spec: tuple) -> tuple[str, str]:
+        return ("claude", spec[1]) if spec[0] == "claude" else (spec[1], spec[2])
+
+    def _model_name(self, spec: tuple) -> str:
+        """A brain with its model, as the owner is told it: "Claude Sonnet", "GPT-6.2-Astra", "Groq gpt-oss-120b"."""
+        from jcc import codex_brain
+        if spec[0] == "claude":
+            return spec_name(self.cfg, spec)
+        if spec[1] == codex_brain.KEY:
+            listed = {row["id"]: row["name"] for row in (codex_brain._listed[1] if codex_brain._listed else [])}
+            return listed.get(spec[2]) or (codex_brain.NAME if spec[2] == codex_brain.DEFAULT else spec[2])
+        return spec_name(self.cfg, spec) + " " + spec[2].rsplit("/", 1)[-1]
+
+    def _candidates(self, turn: Turn) -> list[tuple]:
+        """The brains that could carry this request on right now, in the order of its plan. The ChatGPT account counts with
+        each model its plan lists (not only "default", whose strength is not known)."""
+        from jcc import codex_brain
+        out: list[tuple] = []
+        for spec in turn.plan:
+            if spec[:2] == ("api", codex_brain.KEY):
+                out += [("api", codex_brain.KEY, name) for name in codex_brain.models_known()]
+            out.append(spec)
+        seen, ready = set(), []
+        for spec in out:
+            if spec_key(spec) in seen or spec_key(spec) in turn.tried or self._blocked(spec):
+                continue
+            seen.add(spec_key(spec))
+            ready.append(spec)
+        return ready
+
+    def _failover(self, turn: Turn) -> str:
+        """The brain for this request has run out of allowance (part of the way through, or before it began): carry on with
+        another of the same strength or better at once; with only weaker ones, ask the owner whether to switch or wait for
+        the reset; with nothing else, wait. Returns "wait" when the request is to wait (turn.wait_for says for what), else "".
+        The owner's answer holds for the rest of that chat until the limit resets."""
+        from jcc import failover
+        out = turn.ran_out or (turn.plan[0] if turn.plan and not turn.tried else None)
+        turn.ran_out = None
+        if not out or turn.compact:
+            return ""
+        until = self._limited_until(out)
+        if not until:
+            return ""
+        lead = "Claude" if out[0] == "claude" else spec_name(self.cfg, out)
+        held = self.chosen.get(turn.chat)
+        if held and held["until"] <= time.time():
+            self.chosen.pop(turn.chat, None)
+            held = None
+        candidates = self._candidates(turn)
+        choice = failover.choose(self._maker_model(out), candidates, key=self._maker_model)
+        if choice.action == "ask" and held:
+            if held["action"] == "wait":
+                choice = failover.Choice("wait", None, choice.tier)
+            else:
+                kept = next((spec for spec in candidates if spec_key(spec) == held["to"]), None)
+                choice = failover.Choice("switch", kept or choice.to, choice.tier, rest=[c for c in candidates if c is not (kept or choice.to)])
+        if choice.action == "ask":
+            if turn.heard:
+                choice = failover.Choice("wait", None, choice.tier)       # (overheard: never a question about something perhaps not said to JARVIS)
+            else:
+                name, when = self._model_name(choice.to), clock(until)
+                yes = self.ask_owner(turn, f"{lead} has reached its limit. Switch to {name} to finish this?",
+                                     f"It is less capable than {lead}, so the result may not be as good.", kind="switch",
+                                     labels={"yes": f"Switch to {name}", "no": f"Wait until {when}",
+                                             "why": f"If you do not answer, I will wait and carry on by myself at {when}.",
+                                             "say": f"{lead} has reached its limit. Shall I switch to {name}, which is less capable? Otherwise I will wait until {when}."})
+                with self.lock:
+                    self.chosen[turn.chat] = {"action": "switch" if yes else "wait", "to": spec_key(choice.to), "until": until}
+                if not yes:
+                    choice = failover.Choice("wait", None, choice.tier)
+        if choice.action == "wait":
+            # Nothing else at all can answer: the usual wait for whichever comes back first (_all_out), which the owner can
+            # call off. Overheard: nothing is kept waiting for it. Otherwise it waits for the one that ran out.
+            if not candidates and not (held and held["action"] == "wait") or turn.heard:
+                return ""
+            turn.wait_for = (out, until)
+            return "wait"
+        turn.plan = [choice.to] + [spec for spec in turn.plan if spec != choice.to]
+        with self.lock:
+            told = bool(held and held["action"] == "switch" and held["to"] == spec_key(choice.to))
+            self.chosen[turn.chat] = {"action": "switch", "to": spec_key(choice.to), "until": until}
+        if not told:                                     # (said once in a chat, not on every request until the reset)
+            asked = bool(held is None and choice.to_tier < choice.tier)      # (the owner has just said switch: they know why)
+            turn.note = ("" if asked else f"{lead} has reached its limit. ") + f"{self._model_name(choice.to)} is finishing this."
+        return ""
+
+    def _wait_out(self, turn: Turn, state: dict) -> tuple[str, bool]:
+        """The request waits for the brain that ran out (turn.wait_for) to be back, and is then carried on with by itself."""
+        out, until = turn.wait_for
+        if not turn.options.get("resume", True):
+            return f"{'Claude' if out[0] == 'claude' else spec_name(self.cfg, out)} has reached its limit. It is available again at {clock(until)}.", False
+        entry = {"id": turn.id, "chat": turn.chat, "text": turn.text, "spoken": bool(turn.spoken), "choice": turn.choice, "research": bool(turn.research), "how": turn.how,
+                 "until": until + 20, "asked": turn.started, "steps": state["steps"][-20:], "said": state["text"][-600:], "for": list(out)}
+        with self.lock:
+            self.waiting = [w for w in self.waiting if w["id"] != turn.id] + [entry]
+            self._save_waiting()
+        self._wake_at(entry["until"])
+        words = f"This is paused. I will carry on with it by myself at {clock(until)}."
+        self.emit("notice", kind="waiting", say=bool(turn.spoken), text=words)
+        return words, True
 
     def _all_out(self, turn: Turn, state: dict) -> tuple[str, bool]:
         """No brain can answer right now. Returns (what to tell the owner, whether the request now waits to be carried on with)."""
@@ -1570,6 +1700,8 @@ class Assistant:
                 # (Only what concerns the assistant: Claude, and the stand-in services. The coding agents' own allowances are theirs.)
                 self.cool = {scope: until for scope, until in store.cooldowns().items()
                              if until > time.time() and (scope == "claude" or scope.startswith(("claude:", "api:")))}
+                # (a rest longer than a moment's trouble is given is taken to be a used-up allowance)
+                self.limited = {scope: until for scope, until in self.cool.items() if until - time.time() > 900}
             finally:
                 store.close()
         except Exception:  # noqa: BLE001
@@ -1619,6 +1751,10 @@ class Assistant:
         turn.how = str(entry.get("how") or "")
         turn.plan = self._plan(turn)
         blocked = [self._blocked(spec) for spec in turn.plan]
+        if isinstance(entry.get("for"), list) and entry["for"]:
+            # It waits for the brain that ran out, by its owner's choice (or because none as able was there): not for
+            # whichever weaker one may be free sooner.
+            blocked = [self._blocked(tuple(entry["for"]))]
         if blocked and all(blocked):                        # still out: wait for the first one to come back
             with self.lock:
                 entry["until"] = min(blocked) + 20
@@ -2145,21 +2281,29 @@ class Assistant:
             if session is None:
                 picked = None if turn.stopping else self._next(turn)
                 if picked is None:
-                    error, waits = ("", False) if turn.stopping else self._all_out(turn, state)
+                    error, waits = ("", False) if turn.stopping else self._wait_out(turn, state) if turn.wait_for else self._all_out(turn, state)
                     break
                 session, fresh = picked
                 with self.lock:
                     turn.session, turn.model = session, session.spec[-1]
                 prompt = self._compose(turn, session, fresh, state["steps"], state["text"] or state["said"])
                 # (also when the first was resting already: once, as that other brain starts in this chat)
-                if turn.left or (fresh and turn.plan and session.spec != turn.plan[0]):
+                if turn.left or turn.note or (fresh and turn.plan and session.spec != turn.plan[0]):
                     state["switch"] = self._switch_words(turn, session)
             outcome = self._listen(turn, session, prompt, feed, state)
             self._count(turn, session, outcome, state)
             if outcome["limit"] and not turn.stopping and not (turn.heard and state["text"].strip().lower().startswith(NOT_FOR_ME)):
+                if outcome["limit"] == "limit" and not turn.slowed and session.alive() and                         failover.classify(outcome["error"], outcome["until"]) == "transient":
+                    # Only asked to slow down for a moment (a 429 that clears in seconds): the same brain, once more.
+                    turn.slowed = True
+                    time.sleep(min(30.0, max(2.0, (outcome["until"] or 0) - time.time())))
+                    if not turn.stopping:
+                        continue
                 turn.left.append(session.spec)
                 turn.left_why = "has reached its limit" if outcome["limit"] == "limit" else "could not answer just now"
                 self._cooled(turn, session, outcome)
+                if outcome["limit"] == "limit":
+                    turn.ran_out = session.spec        # (the next brain is chosen by its strength: _failover)
                 session = None
                 continue
             error = outcome["error"]
@@ -2511,16 +2655,20 @@ class Assistant:
             chat_id = self.session_chat.get(str(session_id))
             return self.turns.get(chat_id) if chat_id else None
 
-    def ask_owner(self, turn: Turn, question: str, detail: str = "", kind: str = "risky", timeout: float = 150.0, phone_ok: bool = True) -> bool:
+    def ask_owner(self, turn: Turn, question: str, detail: str = "", kind: str = "risky", timeout: float = 150.0, phone_ok: bool = True,
+                  labels: dict | None = None) -> bool:
         """Blocks until the owner answers in the window (or by voice, or, in the Phone chat, with a signed yes on a paired phone,
-        unless phone_ok is False: then only the window can say yes). No answer counts as no."""
+        unless phone_ok is False: then only the window can say yes). No answer counts as no.
+        labels: for a question that is not "do it?": what its two buttons say ("yes", "no"), the line under it ("why"), and
+        what is said out loud instead of the question ("say"). Yes is always the first answer named."""
         entry = {"id": _rand.token_hex(6), "question": redact(question)[:200], "detail": redact(detail)[:700], "kind": kind, "chat": turn.chat, "phone_ok": phone_ok,
-                 "turn": turn.id, "approved": None, "asked": time.time(), "event": threading.Event()}
+                 "turn": turn.id, "approved": None, "asked": time.time(), "event": threading.Event(),
+                 **{name: redact(str((labels or {}).get(name) or ""))[:240] for name in ("yes", "no", "why", "say")}}
         with self.lock:
             if turn.stopping or self.turns.get(turn.chat) is not turn:
                 return False
             self.pending[entry["id"]] = entry
-        self.emit("confirm", **{k: entry[k] for k in ("id", "question", "detail", "kind", "chat", "phone_ok")})
+        self.emit("confirm", **{k: entry[k] for k in ("id", "question", "detail", "kind", "chat", "phone_ok", "yes", "no", "why", "say")})
         entry["event"].wait(timeout)
         with self.lock:
             self.pending.pop(entry["id"], None)

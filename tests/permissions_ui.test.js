@@ -197,3 +197,23 @@ test('an answer that is refused says why, and the card can be answered again', a
   assert.ok(s.said.includes('toast: That question is no longer waiting.'));
   assert.ok(!c.removed); assert.equal(c.buttons.yes.disabled, false);
 });
+
+// A model ran out and only a weaker one is left (jcc/failover.py): the card's two answers say what each does, and waiting is
+// not a "no" to be made sure of.
+const SWITCH = { kind: 'job', id: '20261114-010105-abcd', question: 'Claude has reached its limit. Switch this job to GPT-6-Luna?', detail: 'GPT-6-Luna is less capable than Claude, so the result may not be as good.',
+  why: 'If you wait, the job carries on by itself at 3:50 PM.', yes: 'Switch to GPT-6-Luna', no: 'Wait until 3:50 PM ' + EVIL, mark: 'aa11', title: 'Fix', chat: 'chat-1' };
+test('switch or wait: its own two answers, and waiting is not asked about again', async () => {
+  const s = setup(STATE({ pending: [SWITCH] }), { yes: false });
+  await s.settle();
+  const html = s.Nova.waitingCards([SWITCH]);
+  inert(html);
+  assert.match(html, /data-own="1"/);
+  assert.match(html, /data-no>Wait until 3:50 PM &lt;img/); assert.match(html, /data-yes>Switch to GPT-6-Luna</);
+  assert.ok(!/Yes, carry on|<input /.test(html), 'no words to add, and not a yes or no');
+  s.calls.length = 0;
+  const c = s.card(SWITCH); c.dataset.own = '1';
+  await c.press('no');
+  assert.equal(s.asked.length, 0, 'waiting is not a no that ends the job');
+  same(s.calls[0], ['/api/permissions', { action: 'decide', kind: 'job', id: SWITCH.id, yes: false, text: '' }]);
+  assert.ok(s.said.some(t => /^Waiting\./.test(t)));
+});

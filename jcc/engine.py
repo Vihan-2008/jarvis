@@ -129,6 +129,11 @@ class Engine:
         for fm in queue_rows:
             if fm.get("status") != "queued" or task_queue.blocked(self.cfg,str(fm["id"]),queue_rows):
                 continue
+            try:                                    # (it waits for a usage limit to reset, as its owner chose: jcc/failover.py)
+                if float(fm.get("not_before") or 0) > time.time():
+                    continue
+            except (TypeError, ValueError):
+                pass
             task = str(fm.get("task", ""))
             prefer = str(fm.get("preferred_agent", "auto"))
             plan = agents.plan(self.cfg, task, self.usage.cooldowns(), prefer=prefer)

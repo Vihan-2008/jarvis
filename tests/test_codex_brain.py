@@ -205,8 +205,7 @@ class TestWhoAnswers(BrainCase):
         events = self.finish(agent)
         self.assertEqual(events[-1]["text"], "Carrying on.")
         notice = next(e for e in events if e["k"] == "notice")
-        self.assertEqual((notice["text"], notice["say"]), ("ChatGPT answered this.", False), "a quiet line, not spoken, even to a spoken request")
-        self.assertNotIn("limit", json.dumps([e for e in events if e["k"] == "notice"]).lower(), "limits are only mentioned when nothing can answer")
+        self.assertEqual((notice["text"], notice["say"]), ("Claude has reached its limit. ChatGPT is finishing this.", False), "a quiet line, not spoken, even to a spoken request")
         self.assertEqual(self.asked, [], "the Groq key was not needed")
 
     def test_a_picked_model_that_is_resting_already_is_named_quietly(self):

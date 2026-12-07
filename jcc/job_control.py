@@ -118,7 +118,26 @@ def answer(cfg, rid, yes: bool, text: str = "", mark: str | None = None) -> dict
         now = asked(cfg, rid) or {"text": "", "mark": ""}
         if yes and mark is not None and mark != now["mark"]:
             raise ValueError("This job is asking something else now. Read its question again before you answer.")
-        if yes:
+        from jcc import failover
+        switching = failover.job_state(work).get("pending")
+        if switching:
+            # "Switch to a weaker model, or wait for the limit to reset?" (jcc/failover.py): either way the job carries on,
+            # with that model now or with the one that ran out at the reset. Neither answer is a yes to anything the agent may do.
+            try:
+                (work / ASKED).replace(work / ("asked-%d.md" % int(time.time())))
+            except OSError:
+                pass
+            failover.job_save(work, {"allow" if yes else "wait": switching})
+            name = failover.model_label(cfg, *switching["to"])
+            if yes:
+                atomic_write(work / "control.json", json.dumps({"action": "resume", "at": time.time()}))
+                fm.update(status="queued", asked=False, answered_at=time.time())
+                said = f"Switching this job to {name}. It carries on from where it stopped."
+            else:
+                from jcc.assistant import clock
+                fm.update(status="queued", asked=False, answered_at=time.time(), not_before=float(switching["until"]))
+                said = f"This job is paused. It carries on by itself at {clock(float(switching['until']))}."
+        elif yes:
             atomic_write(work / ANSWER, json.dumps({"yes": True, "text": words, "asked": now["text"], "at": time.time()}))
             atomic_write(work / "control.json", json.dumps({"action": "resume", "at": time.time()}))
             fm.update(status="queued", asked=False, answered_at=time.time())
