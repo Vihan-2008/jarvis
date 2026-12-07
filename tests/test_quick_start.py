@@ -1,7 +1,9 @@
 """Opening JARVIS never waits for the network or for slow look-ups: what the window asks for first comes back at once."""
 import json
+import os
 import threading
 import time
+import unittest
 from unittest import mock
 
 from jcc import agents, config, providers
@@ -41,6 +43,7 @@ class TheFirstModelListDoesNotWaitForTheNetwork(EngineTestCase):
         self.assertEqual(asked, [ident], "asked again, in the background")
 
 
+@unittest.skipUnless(os.name == "nt", "Windows only: elsewhere a Windows path cannot even be made")
 class FindingTheCodexApp(EngineTestCase):
     def test_the_store_app_is_found_without_starting_powershell(self):
         agents.resolve_command.cache_clear()
