@@ -369,12 +369,38 @@ def press(code: int, times: int = 1) -> None:
         ctypes.windll.user32.keybd_event(code, 0, 2, 0)
 
 
+# What each quick action does, for the decision "was this quick action what was meant?" (jcc/decide.py).
+ABOUT = {"time": "Say the time or today's date", "timers": "Set, list or cancel a timer or reminder",
+         "sound": "Change the volume, or pause, play or skip what is playing", "levels": "Set the volume or the screen brightness to a level",
+         "window": "Switch to, move or lock a window, show the desktop, or take a screenshot", "open": "Open an app or website by its name",
+         "search": "Play or search for something on YouTube, Spotify or a named website", "weather": "Say the weather in a named place",
+         "sums": "Work out a sum", "notes": "Save a note, or something to remember", "ui": "Change JARVIS's own window or end, pause or stop the voice session"}
+
+
+def _probe_act(kind: str, value=None):
+    """Stands in for every real action while probe() looks: nothing happens."""
+    return "Somewhere\nToday\nTomorrow" if kind == "weather" else None
+
+
+class _ProbeReminders:
+    def add(self, *args, **kwargs):
+        return None
+
+    def cancel(self, *args, **kwargs):
+        return 0
+
+    def listing(self):
+        return []
+
+
 class Quick:
     def __init__(self, cfg, apps: Apps, reminders: rem.Reminders, act=None, now=None):
         self.cfg, self.apps, self.reminders = cfg, apps, reminders
         self.act = act or self._act       # tests replace this to record actions instead of doing them
         self.now = now or datetime.now
         self.cased = ""
+        self._turn = threading.RLock()   # one request at a time: probe() swaps in stand-ins while it looks
+        self._probing = False
 
     # ------------------------------------------------------------------ real actions
     def _act(self, kind: str, value=None):
@@ -476,22 +502,52 @@ class Quick:
         return None
 
     # ------------------------------------------------------------------ recognising
+    def _steps(self, allow_pc: bool) -> tuple:
+        acting = (self._sound, self._levels, self._window, self._open, self._search) if allow_pc else ()
+        return (self._time, self._timers, *acting, self._weather, self._sums, self._notes, self._ui)
+
     def handle(self, text: str, allow_pc: bool = True, asked: bool = False) -> Result | None:
         """asked: JARVIS's last answer in this chat was a question, so "nothing" or "never mind" answer it."""
         said = normalise(text)
-        self.asked = asked
         if not said or len(said) > 140 or "\n" in text:
             return None
-        self.cased = normalise(text, True)   # the same words with the user's own capital letters, for things that are kept
-        acting = (self._sound, self._levels, self._window, self._open, self._search) if allow_pc else ()
-        for step in (self._time, self._timers, *acting, self._weather, self._sums, self._notes, self._ui):
-            try:
-                result = step(said)
-            except ValueError as problem:
-                return Result(str(problem))
-            if result:
-                return result
+        with self._turn:
+            self.asked = asked
+            self.cased = normalise(text, True)   # the same words with the user's own capital letters, for things that are kept
+            for step in self._steps(allow_pc):
+                try:
+                    result = step(said)
+                except ValueError as problem:
+                    return Result(str(problem))
+                if result:
+                    return result
         return None
+
+    def probe(self, text: str, allow_pc: bool = True, asked: bool = False) -> list[str]:
+        """Which quick actions would take these words (by name, in the order handle tries them), found without doing
+        anything: no key is pressed, nothing is opened, kept or changed."""
+        said = normalise(text)
+        if not said or len(said) > 140 or "\n" in text:
+            return []
+        found = []
+        with self._turn:
+            kept = (self.act, self.reminders, self.cased, getattr(self, "asked", False))
+            self.act, self.reminders, self._probing = _probe_act, _ProbeReminders(), True
+            self.asked, self.cased = asked, normalise(text, True)
+            try:
+                for step in self._steps(allow_pc):
+                    try:
+                        hit = step(said)
+                    except ValueError:
+                        hit = True
+                    except Exception:  # noqa: BLE001 - a stand-in answer a step did not expect: it is not counted
+                        hit = None
+                    if hit:
+                        found.append(step.__name__.lstrip("_"))
+            finally:
+                self.act, self.reminders, self.cased, self.asked = kept
+                self._probing = False
+        return found
 
     def _time(self, said: str) -> Result | None:
         now = self.now()
@@ -734,12 +790,14 @@ class Quick:
             re.fullmatch(r"note(?: down| that)?:? (.+)", self.cased, re.I)
         if match:
             from jcc import memory
-            memory.add_note(self.cfg, match.group(1))
+            if not self._probing:
+                memory.add_note(self.cfg, match.group(1))
             return Result("Noted.", ["Added a note"])
         match = re.fullmatch(r"remember (?:that )?(.+)", self.cased, re.I)
         if match and not re.match(r"(to|when|how|what|where|who|the time|our|last|that time)\b", match.group(1), re.I):
             from jcc import memory
-            memory.remember(self.cfg, match.group(1))
+            if not self._probing:
+                memory.remember(self.cfg, match.group(1))
             return Result("I'll remember that.", ["Saved to memory"])
         return None
 

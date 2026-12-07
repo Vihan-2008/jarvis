@@ -110,7 +110,7 @@ test('when other people are talking, nothing said over JARVIS is weighed', () =>
 
 test('the reply to what was weighed replaces what it was saying; not meant for it, it carries on', () => {
   assert.match(voice, /if \(judging && turn\.id === focus && turn\.text\.slice\(turn\.said\)\.trim\(\)\) \{ endJudging\(false\); speaker\.hush\(\); hint\(''\); \}/);
-  assert.match(voice, /const weighed = !!judging; endJudging\(true\);[\s\S]{0,200}if \(weighed && speaker\.active\(\)\) setPhase\('speaking'\);/);
+  assert.match(voice, /const weighed = !!judging; endJudging\(true\);[\s\S]{0,400}if \(weighed && speaker\.active\(\)\) setPhase\('speaking'\);/);
   assert.match(voice, /interrupting = true; dropHeld\(\);/);
 });
 
@@ -123,4 +123,47 @@ test('the names JARVIS just said are what the speech service is told to expect',
   for (let i = 0; i < 20; i++) context.note('A note from Zed' + 'abcdefghijklmnopqrstuvwxyz'[i] + 'ina Longsurname.');
   assert.ok(context.hint().length <= 190);
   assert.ok(!context.hint().includes('Rohan'), 'only the last few replies');
+});
+
+// Overheard and judged not for JARVIS (jcc/decide.py): nothing is said; a middling line shows only a quiet hint on screen.
+function leftAloneRoom({ judging = null, talking = false, hands = true } = {}) {
+  const log = [], timers = [], hints = [];
+  const context = {
+    judging, voiceMode: true, options: { hands_free: hands }, muted: false, restBy: 10000, capYou: { textContent: 'no mum' }, capHint: { textContent: '' },
+    speaker: { active: () => talking }, endJudging: resume => log.push('end judging:' + resume), notForMe: () => log.push('not for me'),
+    hint: text => { hints.push(text); context.capHint.textContent = text; }, setPhase: p => log.push('phase:' + p), listen: (mode, again) => log.push('listen:' + mode + ':' + again),
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {}, Date: { now: () => 1000 },
+    speak: () => log.push('SPOKE'),
+  };
+  vm.createContext(context);
+  vm.runInContext(between('let hintClear', '// Something was said after'), context);
+  return { context, log, timers, hints, leftAlone: q => vm.runInContext('leftAlone(' + JSON.stringify(q) + ')', context) };
+}
+
+test('a line left alone says nothing and listens again', () => {
+  const room = leftAloneRoom();
+  room.leftAlone('');
+  assert.deepEqual(room.log, ['end judging:true', 'not for me', 'listen:command:true']);
+  assert.deepEqual(room.hints, []);
+  assert.equal(room.context.capYou.textContent, '', 'the words heard are cleared from the screen');
+});
+
+test('a middling line shows the quiet hint for a few seconds, never out loud', () => {
+  const room = leftAloneRoom();
+  room.leftAlone("Not sure that was for me. Start with “JARVIS” if it was.");
+  assert.deepEqual(room.hints, ["Not sure that was for me. Start with “JARVIS” if it was."]);
+  assert.ok(!room.log.includes('SPOKE'));
+  assert.equal(room.timers[0].ms, 6000);
+  room.timers[0].fn();
+  assert.deepEqual(room.hints.at(-1), '', 'and then it goes');
+});
+
+test('weighed while JARVIS was talking: it carries on talking', () => {
+  const room = leftAloneRoom({ judging: {}, talking: true });
+  room.leftAlone('');
+  assert.deepEqual(room.log.at(-1), 'phase:speaking');
+});
+
+test('the server saying a line was left alone ends the turn before it starts', () => {
+  assert.match(voice, /if \(started\.ignored\) \{ leftAlone\(started\.hint\); return started; \}/);
 });

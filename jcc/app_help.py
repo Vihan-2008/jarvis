@@ -85,6 +85,14 @@ DATA_MAP: list[dict] = [
              "are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
      "when": "While you talk to JARVIS or it talks to you.", "off": "Set listening and speaking to Browser, or remove the keys.",
      "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co")},
+    {"key": "decider", "name": "Who JARVIS is talking to", "where": "Anthropic (Claude Haiku, through your Claude sign-in)",
+     "what": "A line JARVIS overheard without its name, the last thing JARVIS said and how long ago, so it can tell whether the line "
+             "was for it; also, for a short command that could mean two things, the command and the quick actions it might be. "
+             "Its record of these decisions (decisions.jsonl in the JARVIS state folder) stays on this computer and is never "
+             "uploaded or saved to memory.",
+     "when": "While you talk to JARVIS, only for lines it overheard or could take two ways. Lines with its name never ask.",
+     "off": "Settings, Voice, Who JARVIS is talking to: Off (overheard lines without the name are then judged by the reply brain), "
+            "and switch off Keep a record of these decisions on this PC.", "hosts": ()},
     {"key": "web", "name": "Web tools", "where": "The sites asked: web pages, YouTube, JustWatch, Open-Meteo, Pollinations, Google search",
      "what": "The address or search words, a film's title and your country (JustWatch), a place name (weather), a picture's "
              "description (in the address, to Pollinations).",

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import sys
+from pathlib import Path
 
 from jcc import config, secrets
 from jcc.engine import Engine
@@ -95,6 +96,28 @@ def cmd_test_providers() -> int:
     return 0 if ok else 1
 
 
+def cmd_decisions(action: str, target: str | None) -> int:
+    """The local log of decisions: how many are labelled (status), or the labelled ones written out (export: one System
+    One request per line, with a label on each question)."""
+    from jcc.decide import DecisionLog
+    log = DecisionLog(config.load())
+    if action in ("status", "count"):
+        now = log.status()
+        print(f"{now['decisions']} decisions kept on this PC" + ("" if now["logging"] else " (keeping new ones is switched off)") + ".")
+        names = {"addressed": "Was it said to JARVIS", "chooser": "Which quick action"}
+        if not now["labelled"]:
+            print("None labelled yet.")
+        for kind, counts in sorted(now["labelled"].items()):
+            labels = ", ".join(f"{label}: {n}" for label, n in sorted(counts["labels"].items()))
+            print(f"{names.get(kind, kind)}: {counts['total']} labelled ({counts['owner']} by you, {counts['haiku']} from Haiku's sure calls). {labels}.")
+        return 0
+    if not target:
+        print("Say where to write it: jcc decisions export <file.jsonl>")
+        return 2
+    print(f"Wrote {log.export(Path(target))} labelled decisions to {target}.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -115,6 +138,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("test-providers")
     sub.add_parser("voice-check", help="check listening and speaking with the saved speech keys (uses a few credits)")
     sub.add_parser("usage")
+    d = sub.add_parser("decisions", help="the local log of who-was-that-for and quick-action decisions")
+    d.add_argument("action", choices=["status", "export", "count"])
+    d.add_argument("file", nargs="?", help="export: the JSONL file to write (one labelled System One request per line)")
     g = sub.add_parser("gui", help="open the JARVIS control screen (also runs the Inbox watcher)")
     g.add_argument("--port", type=int, default=8765)
     g.add_argument("--no-browser", action="store_true")
@@ -159,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
                                                                       if "voice" in spoke else redact(spoke.get("problem", ""))))
         print("Voice check passed." if result["ok"] else "Voice check failed.")
         return 0 if result["ok"] else 1
+    if args.cmd == "decisions":
+        return cmd_decisions(args.action, args.file)
     if args.cmd == "keys":
         return cmd_keys(args.action, args.name)
     if args.cmd == "test-providers":

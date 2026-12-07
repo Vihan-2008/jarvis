@@ -1483,6 +1483,11 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action=='unwait':result=state.assistant.unwait(str(body.get('id','')))          # do not carry on with a request that is waiting
                     elif action=='resume':result={'taken':state.assistant.resume_check(now=True)}        # try the waiting requests now
                     elif action=='compact':result=state.assistant.compact(str(body.get('chat','')))
+                    elif action=='not_for_me':result=state.assistant.not_for_me(str(body.get('chat','')),str(body.get('rid','')))   # the "Not for you" button on a reply to something overheard
+                    elif action=='decider':                 # how JARVIS decides who it is being talked to (jcc/decide.py)
+                        from jcc import decide
+                        if isinstance(body.get('settings'),dict):decide.configure(state.cfg,body.get('settings'))
+                        result=decide.settings(state.cfg)
                     else:raise ValueError('Unknown assistant action.')
                     self._json(HTTPStatus.OK,result);return
                 if self.path == '/api/pairs':                 # a planner and a builder working on one goal (jcc/pairing.py)
