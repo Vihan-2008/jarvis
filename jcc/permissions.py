@@ -25,6 +25,7 @@ how often the owner is asked: what is refused outright stays refused in every mo
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 
 from jcc import policy
@@ -88,6 +89,18 @@ def _waiting_jobs(cfg, turns) -> list[dict]:
         return []
 
 
+def _switching(cfg, ident: str) -> dict | None:
+    """A job that asks whether to switch to a weaker model or wait for a limit to reset: what its card says (jcc/failover.py)."""
+    from jcc import failover
+    if not re.fullmatch(r"[\w-]{1,80}", str(ident or "")):
+        return None
+    pending = failover.job_state(cfg.jobs_root / ident).get("pending")
+    try:
+        return failover.job_words(cfg, pending) if pending else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def _blocked_by(cfg, ident: str) -> str:
     from jcc import review
     try:
@@ -109,10 +122,17 @@ def state(cfg, assistant, turns=()) -> dict:
                             "phone": ("" if not on_phone else "also" if entry.get("phone_ok", True) else "here"),
                             "why": {"send": "It reaches other people or cannot be undone.", "risky": "It changes something on this PC.",
                                     "careful": "This chat has read something from outside, so JARVIS is being careful.", "all": "You chose Manual: JARVIS asks before every change."}
-                            .get(str(entry.get("kind")), "")})
+                            .get(str(entry.get("kind")), "") or str(entry.get("why") or ""),
+                            # (a question with two answers of its own, such as "switch to another AI, or wait?": what its buttons say)
+                            **({"yes": entry["yes"], "no": entry["no"]} if entry.get("yes") and entry.get("no") else {})})
     for row in _waiting_jobs(cfg, turns):
         common = {"id": row["id"], "title": str(row.get("title") or ""), "project": str(row.get("project") or ""), "chat": str(row.get("chat") or "")}
-        if isinstance(row.get("ask"), dict):
+        switching = _switching(cfg, row["id"]) if isinstance(row.get("ask"), dict) else None
+        if switching:
+            # A model ran out and only a weaker one is left: switch or wait (jcc/failover.py). Its own two answers.
+            pending.append({"kind": "job", "question": switching["question"], "detail": switching["detail"], "why": switching["why"],
+                            "yes": switching["yes"], "no": switching["no"], "mark": str(row["ask"].get("mark") or ""), **common})
+        elif isinstance(row.get("ask"), dict):
             pending.append({"kind": "job", "question": "The coding job has a question for you", "detail": str(row["ask"].get("text") or ""),
                             "mark": str(row["ask"].get("mark") or ""), **common})
         elif row.get("review"):

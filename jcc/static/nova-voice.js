@@ -923,24 +923,29 @@ N.assistantStop = async () => {
 };
 
 /* ---------- "shall I?" ---------- */
+// What is shown once a question is answered: for one with two answers of its own (switch or wait), the answer chosen.
+const answered = (open, approve) => open?.own ? (approve ? open.own.yes : open.own.no) + '…' : approve ? 'Doing it…' : 'Okay, I will not.';
 function answerConfirm(approve) {
   const open = confirmOpen; if (!open) return; confirmOpen = null; stopCapture();
   api('/api/voice', { action: 'confirm', id: open.dataset.id, approve }).then(() => N.permissionsChanged?.()).catch(() => {});
-  open.close(); hint(approve ? 'Doing it…' : 'Okay, I will not.'); if (voiceMode) setPhase('thinking');
+  open.close(); hint(answered(open, approve)); if (voiceMode) setPhase('thinking');
 }
 // Answered on its card in the chat (nova-permissions.js): the spoken question is over too.
 N.confirmAnswered = (id, approve) => {
   if (confirmOpen?.dataset.id !== id) return;
   const open = confirmOpen; confirmOpen = null; stopCapture(); open.close();
-  hint(approve ? 'Doing it…' : 'Okay, I will not.'); if (voiceMode) setPhase('thinking');
+  hint(answered(open, approve)); if (voiceMode) setPhase('thinking');
 };
 function askConfirm(event) {
   if (confirmOpen?.dataset.id === event.id) return;
   if (confirmOpen) confirmOpen.close();
+  // A question with two answers of its own ("Switch to …" or "Wait until …"; yes is the first): what is said out loud,
+  // and what its buttons say. Any other is a "shall I?", answered yes or no.
+  const own = event.yes && event.no ? event : null, spoken = (own && own.say) || event.question;
   if (!MINI) {
     // As in Claude: the question is a card at the end of its chat, with its answers on it. Nothing else stops, and the
     // reply carries on as soon as it is answered (by the card, or out loud). The small listening window keeps its box.
-    confirmOpen = { dataset: { id: event.id }, close() {} };
+    confirmOpen = { dataset: { id: event.id }, own, close() {} };
     N.permissionsChanged?.();
     if (event.chat && event.chat !== current) notify('JARVIS asks you something in another chat: ' + event.question, 'Open', () => openChat(event.chat).catch(error => toast(error.message)));
     chime('notice');
@@ -948,14 +953,15 @@ function askConfirm(event) {
     if (shouldSpeak(turn)) {
       stopCapture(); speaker.hush(); wantListen = true;
       const asked = confirmOpen;
-      (speaker.active() || Date.now() - quietSince < 2000 ? Promise.resolve({}) : api('/api/voice', { action: 'playing' }).catch(() => ({}))).then(now => { if (confirmOpen === asked) speaker.say(event.question + (now.playing ? ' Say ' + (options.assistant?.name || 'JARVIS') + ' yes, or ' + (options.assistant?.name || 'JARVIS') + ' no.' : ' Say yes or no.')); });
+      (speaker.active() || Date.now() - quietSince < 2000 ? Promise.resolve({}) : api('/api/voice', { action: 'playing' }).catch(() => ({}))).then(now => { if (confirmOpen === asked) speaker.say(spoken + (now.playing ? ' Say ' + (options.assistant?.name || 'JARVIS') + ' yes, or ' + (options.assistant?.name || 'JARVIS') + ' no.' : ' Say yes or no.')); });
     } else if (voiceMode) listen('confirm');
     return;
   }
   const why = event.kind === 'careful' ? '<p class="nv-careful-note">' + SHIELD + '<span>JARVIS is being extra careful: this chat has read a web page, a file or your screen, which can contain text written to trick an AI.</span></p>' : '';
   const open = confirmOpen = dialog('<h2>' + esc(event.question) + '</h2>' + (event.detail ? '<pre class="easy-technical">' + esc(event.detail) + '</pre>' : '') + why +
-    '<p>JARVIS will only do this if you say yes.</p><div class="actions"><button class="plain" data-no>No</button><button class="primary" data-yes>Yes, do it</button></div>', 'nv-ask');
-  confirmOpen.dataset.id = event.id;
+    (own ? (own.why ? '<p>' + esc(own.why) + '</p>' : '') + '<div class="actions"><button class="plain" data-no>' + esc(own.no) + '</button><button class="primary" data-yes>' + esc(own.yes) + '</button></div>'
+      : '<p>JARVIS will only do this if you say yes.</p><div class="actions"><button class="plain" data-no>No</button><button class="primary" data-yes>Yes, do it</button></div>'), 'nv-ask');
+  confirmOpen.dataset.id = event.id; confirmOpen.own = own;
   confirmOpen.querySelector('[data-yes]').onclick = () => answerConfirm(true);
   confirmOpen.querySelector('[data-no]').onclick = () => answerConfirm(false);
   confirmOpen.addEventListener('cancel', () => answerConfirm(false));
@@ -965,7 +971,7 @@ function askConfirm(event) {
     stopCapture(); speaker.hush(); wantListen = true;
     // While something is playing on the PC, a "yes" only counts with its name in front, so a film cannot say yes for you.
     // (Not asked while JARVIS itself is talking or has only just stopped: that is the PC's sound too.)
-    (speaker.active() || Date.now() - quietSince < 2000 ? Promise.resolve({}) : api('/api/voice', { action: 'playing' }).catch(() => ({}))).then(now => { if (confirmOpen === open) speaker.say(event.question + (now.playing ? ' Say ' + (options.assistant?.name || 'JARVIS') + ' yes, or ' + (options.assistant?.name || 'JARVIS') + ' no.' : ' Say yes or no.')); });
+    (speaker.active() || Date.now() - quietSince < 2000 ? Promise.resolve({}) : api('/api/voice', { action: 'playing' }).catch(() => ({}))).then(now => { if (confirmOpen === open) speaker.say(spoken + (now.playing ? ' Say ' + (options.assistant?.name || 'JARVIS') + ' yes, or ' + (options.assistant?.name || 'JARVIS') + ' no.' : ' Say yes or no.')); });
   }
   else if (voiceMode) listen('confirm');
 }

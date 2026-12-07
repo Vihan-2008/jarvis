@@ -313,6 +313,12 @@ def run_job(cfg: Config, spec: dict[str, Any], workdir: Path,
             candidates = [requested] + [c for c in candidates if c != requested]
         candidates, routing_reason = learning.rank(cfg, {**spec, 'level':res.level}, candidates)
         retried: set[str] = set()                            # agents that have had their one more try in this run
+        slowed: set[str] = set()                             # ... and the ones given a moment after being asked to slow down
+        from jcc import failover
+        chosen = failover.job_state(workdir)                 # its owner's answer to "switch or wait?", if it asked (failover.json)
+        lower_ok = bool(chosen.get("allow"))                 # they said switch: a weaker model may carry this job on to its end
+        if chosen.get("wait"):
+            failover.job_save(workdir, {})                   # (the wait is over: it carries on as it would have)
         activity.emit(cfg,rid,'planned',routing_reason)
         for skipped, reason in plan.skipped.items():
             activity.emit(cfg,rid,'waiting',f'{skipped}: {reason}')
@@ -430,6 +436,48 @@ def run_job(cfg: Config, spec: dict[str, Any], workdir: Path,
                 atomic_write(sessions.path_for(cfg, spec, name, model, cwd), "{}")
                 candidates.insert(candidate_index + 1, (name, model))
                 _checkpoint(workdir, cwd, proj, res, out)
+                continue
+            if limited and not model_limited:
+                # A usage limit (jcc/failover.py): a moment's slow down is waited out; a used-up allowance hands the job to a
+                # model as able on another account, or asks its owner before a weaker one takes it on.
+                from jcc.assistant import limit_until
+                reset = limit_until(tail)
+                if failover.classify(tail, reset) == "transient" and name not in slowed:
+                    slowed.add(name)
+                    activity.emit(cfg,rid,'waiting','Asked to slow down for a moment; trying the same model again.',agent=name,model=model)
+                    res.attempts[-1]["limit"] = False
+                    atomic_write(attempt_path, json.dumps(res.attempts))
+                    candidates.insert(candidate_index + 1, (name, model))
+                    _checkpoint(workdir, cwd, proj, res, out)
+                    time.sleep(min(30.0, max(RETRY_PAUSE_S, (reset or 0) - time.time())))
+                    continue
+                until = reset if reset and reset > time.time() + failover.SHORT else time.time() + cfg.cooldown_hours * 3600
+                usage.set_cooldown(name, until)
+                usage.record_agent_run(name, res.level, "limit", secs)
+                _checkpoint(workdir, cwd, proj, res, out)
+                from jcc.quota import blocked as _blocked_now
+                now_cool = usage.cooldowns()
+                rest = [(other, other_model) for other, other_model in candidates[candidate_index + 1:] if other != name
+                        and now_cool.get(other, 0) <= time.time() and now_cool.get(f"{other}:{other_model}", 0) <= time.time() and not _blocked_now(cfg, other, other_model)]
+                choice = failover.choose((name, model), rest)
+                if choice.action == "ask" and lower_ok:
+                    choice = failover.Choice("switch", choice.to, choice.tier)
+                if choice.action == "switch":
+                    candidates.remove(choice.to)
+                    candidates.insert(candidate_index + 1, choice.to)
+                    activity.emit(cfg,rid,'switching',f"{'Claude' if name == 'claude' else failover.model_label(cfg, name, model)} has reached its limit. "
+                                  f"{failover.model_label(cfg, *choice.to)} is finishing this job.",agent=name,model=model)
+                    continue
+                if choice.action == "ask":
+                    pending = {"from": [name, model], "to": list(choice.to), "until": until, "at": time.time()}
+                    failover.job_save(workdir, {"pending": pending})
+                    words = failover.job_words(cfg, pending)
+                    atomic_write(workdir / job_control.ASKED, words["question"] + "\n\n" + words["detail"])
+                    res.status, res.asked, res.agent, res.model = "needs_approval", True, name, model
+                    res.merge_note = words["question"]
+                    activity.emit(cfg,rid,'waiting',words["question"],agent=name,model=model)
+                    return res
+                activity.emit(cfg,rid,'switching','Usage limit reached; progress is preserved.',agent=name,model=model)
                 continue
             if limited:
                 activity.emit(cfg,rid,'switching','Usage or context limit reached; preserving progress and trying the next available model.',agent=name,model=model)

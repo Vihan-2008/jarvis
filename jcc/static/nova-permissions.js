@@ -93,14 +93,17 @@ function cardHtml(r) {
   if (r.why) html += '<small class="nv-next-why">' + esc(r.why) + '</small>';
   if (r.phone) html += '<small class="nv-next-why">' + (r.phone === 'here' ? 'Only this computer can approve this, not your phone.' : 'You can also answer this on your phone.') + '</small>';
   if (r.kind === 'review') html += '<div class="nv-next-changes" data-changes>Reading the changes…</div>';
-  if (r.kind === 'job') html += '<input class="nv-next-words" placeholder="Add a few words, if you like" aria-label="Your answer">';
+  if (r.kind === 'job' && !(r.yes && r.no)) html += '<input class="nv-next-words" placeholder="Add a few words, if you like" aria-label="Your answer">';
   const buttons = r.kind === 'review' ? B('data-no', 'Throw away') + B('data-yes disabled', 'Keep them', true)
     : r.kind === 'blocked' ? (r.can ? B('data-no', 'Cancel') + B('data-yes', 'Go ahead', true) : B('data-no', 'Cancel', true))
     : r.kind === 'job' ? B('data-no', 'No') + B('data-yes', 'Yes, carry on', true)
     : r.kind === 'plan' ? B('data-no', 'Keep planning') + B('data-yes', 'Yes, go ahead', true)
     : B('data-no', 'No') + B('data-yes', 'Yes, do it', true);
-  return '<div class="nv-next" data-kind="' + esc(r.kind) + '" data-id="' + esc(r.id) + '" data-mark="' + esc(r.mark || '') + '" data-chat="' + esc(r.chat || '') + '">' + html +
-    '<div class="nv-next-buttons">' + buttons + '</div></div>';
+  // A question with two answers of its own ("Switch to …" / "Wait until …"): its buttons say what each one does, and its
+  // second answer is not a no to be made sure of.
+  const own = r.yes && r.no ? B('data-no', r.no) + B('data-yes', r.yes, true) : '';
+  return '<div class="nv-next" data-kind="' + esc(r.kind) + '" data-id="' + esc(r.id) + '" data-mark="' + esc(r.mark || '') + '" data-chat="' + esc(r.chat || '') + '"' + (own ? ' data-own="1"' : '') + '>' + html +
+    '<div class="nv-next-buttons">' + (own || buttons) + '</div></div>';
 }
 
 // What a finished change is, from its diff: how many files, lines added and removed, and the diff itself to look at.
@@ -192,7 +195,7 @@ async function answer(card, yes) {
     return;
   }
   if (kind === 'review' && !yes && !(await confirmBox({ title: 'Throw these changes away?', text: 'Your project stays exactly as it is. The changes stay in git on a branch of their own, in case you want them later.', ok: 'Throw away', danger: true }))) return;
-  if (kind === 'job' && !yes && !(await confirmBox({ title: 'Say no to this?', text: 'The job ends and nothing is changed. If it belongs to a planner and builder, the planner is told you said no.', ok: 'Say no', danger: true }))) return;
+  if (kind === 'job' && !yes && !card.dataset.own && !(await confirmBox({ title: 'Say no to this?', text: 'The job ends and nothing is changed. If it belongs to a planner and builder, the planner is told you said no.', ok: 'Say no', danger: true }))) return;
   buttons.forEach(x => { x.disabled = true; });                // one answer, once
   try {
     const body = { action: 'decide', kind, id, yes };
@@ -200,7 +203,10 @@ async function answer(card, yes) {
     if (kind === 'review' && yes) body.revision = changes.get(id)?.revision || '';
     await api('/api/permissions', body);
     if (kind === 'assistant') N.confirmAnswered?.(id, yes);
-    notify({ assistant: yes ? 'Doing it.' : 'Okay, not that.', job: yes ? 'Answered. The job carries on from where it stopped.' : 'You said no. The job has ended and nothing was changed.',
+    // (switch or wait: the assistant says itself what happens next; a job's card says it here, from its own two answers)
+    if (card.dataset.own) { if (kind !== 'assistant') { const said = card.querySelector(yes ? '[data-yes]' : '[data-no]')?.textContent || '';
+      notify(yes ? said.replace(/^Switch to /, '') + ' is finishing this.' : 'Waiting. I will carry on by myself at ' + said.replace(/^Wait until /, '') + '.'); } }
+    else notify({ assistant: yes ? 'Doing it.' : 'Okay, not that.', job: yes ? 'Answered. The job carries on from where it stopped.' : 'You said no. The job has ended and nothing was changed.',
       review: yes ? 'Kept: the changes are in your project now.' : 'Thrown away. Your project is as it was.', blocked: yes ? 'Started again. It reports in this chat.' : 'Cancelled.' }[kind] || 'Answered.');
     card.remove(); changes.delete(id);
   } catch (error) { toast(error.message); buttons.forEach(x => { x.disabled = false; }); if (kind === 'review') fillChanges(card); }

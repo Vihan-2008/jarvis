@@ -169,7 +169,7 @@ class TestStandIn(BrainCase):
         self.assertEqual((events[-1]["status"], events[-1]["text"]), ("done", "It is four o'clock."))
         notice = next(e for e in events if e["k"] == "notice")
         self.assertEqual(notice["kind"], "switch")
-        self.assertEqual(notice["text"], "Groq answered this.", "only who answered: limits are told only when nothing can answer")
+        self.assertEqual(notice["text"], "Claude has reached its limit. Groq gpt-oss-120b is finishing this.", "the owner is told why and who carries on")
         self.assertFalse(notice["say"], "a quiet line, not said out loud even to a spoken request")
         self.assertEqual((self.asked[0]["service"], self.asked[0]["model"]), ("groq", "openai/gpt-oss-120b"))
         self.assertIn("[spoken] what time is it in Tokyo", self.asked[0]["messages"][-1]["content"])

@@ -273,6 +273,12 @@ Fresh provider-reported allowances can change this order. A model-specific conte
 tries another configured model; an account-wide limit skips that provider. CLI errors and failing
 checks never count as a successful artifact just because a process returned zero.
 
+When an AI runs out of its usage allowance in the middle of a chat or a job, JARVIS carries on with another
+connected AI that is as able (Claude Opus to GPT-6.2 Astra or Grok 4.7, for example) and says so once. If only a
+less able one is connected, it asks first: switch to it, or wait until the allowance resets. With no answer it waits,
+and picks the task up by itself at the reset. A choice holds for that chat until the reset. Which models count as
+equals is one list at the top of `jcc/failover.py`.
+
 ## Memory and project behavior
 
 Chats are under `Conversations/`. Project requirements live in `Projects/<key>/Memory.md` and

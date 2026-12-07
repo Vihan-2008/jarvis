@@ -287,6 +287,7 @@ class TestReset(LearningCase):
         self.assertEqual(decide_learn.examples(self.cfg, "open thing", self.log), [], "kept record rows are not used again")
         self.assertEqual(len([r for r in self.log.rows() if "id" in r]), 0, "the corrected decisions go too")
         self.assertFalse(self.log.labels_path.exists(), "the kept corrections are deleted")
+        time.sleep(0.05)                     # (Windows clock ticks about every 16 ms: a row stamped at the reset itself is not "since")
         self.add("open thing new", 0.5, True)
         self.assertEqual(decide_learn.summary(self.cfg, self.log)["corrections"], 1, "new corrections count")
 
