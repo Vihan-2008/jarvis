@@ -1604,7 +1604,7 @@ async function openSettings(tab = 'assistant') {
         'When you speak without saying its name, JARVIS answers only if it’s fairly sure you were talking to it. To judge that, it sends what it heard, with a few similar lines from the record below, to the AI chosen here. Automatic picks the fastest AI you have connected.') +
       '<div class="nv-status" id="vs-dec-status"><div><b>Deciding now</b><span>Checking…</span></div><div><b>Learned</b><span>…</span></div><button class="plain" type="button" data-dec-reset disabled>Reset what it learned</button></div>' +
       '<p class="small" id="vs-dec-note" role="status" tabindex="-1"></p>' +
-      check('vs-declog', 'Keep a record of these decisions on this PC', 'Kept on this PC for 30 days. The record itself is never uploaded, but JARVIS learns from it: a few similar past lines go with each question to the AI that decides. With this off, JARVIS stops learning from new corrections.') +
+      check('vs-declog', 'Keep a record of these decisions on this PC', 'Your corrections are kept on this PC until you press “Reset what it learned”. Everything else it heard is deleted after 30 days. The record itself is never uploaded, but JARVIS learns from it: a few similar past lines go with each question to the AI that decides. With this off, JARVIS stops keeping new lines and corrections.') +
       '<details class="nv-adv"><summary>Advanced</summary>' +
       row('These levels', pick('vs-dec-tuning', [['auto', 'Automatic (recommended)'], ['hand', 'Set by hand']]), 'Automatic uses the usual levels until JARVIS has 100 of your corrections, then tunes them to you. It never answers below 60% sure.') +
       row('Answer when it’s at least', pick('vs-dec-answer', [['0.7', '70% sure (usual)']])) +

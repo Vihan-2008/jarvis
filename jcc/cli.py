@@ -103,7 +103,8 @@ def cmd_decisions(action: str, target: str | None) -> int:
     log = DecisionLog(config.load())
     if action in ("status", "count"):
         now = log.status()
-        print(f"{now['decisions']} decisions kept on this PC" + ("" if now["logging"] else " (keeping new ones is switched off)") + ".")
+        print(f"{now['decisions']} decisions from the last 30 days and {now['corrections']} of your corrections kept on this PC"
+              + ("" if now["logging"] else " (keeping new ones is switched off)") + ".")
         names = {"addressed": "Was it said to JARVIS", "chooser": "Which quick action"}
         if not now["labelled"]:
             print("None labelled yet.")

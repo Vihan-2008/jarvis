@@ -21,7 +21,9 @@ owner, but only when that does at least as well on the most recent labels as wha
 
 Every decision can be written to a local log (decisions.jsonl in JARVIS's own state folder: never uploaded, never sent
 to the memory server), with a label: a strong one when the owner shows that JARVIS got it right or wrong (source "owner"),
-or a weak one when Haiku was confident and the owner did not correct it (source "haiku"); the owner's always wins.
+or a weak one when Haiku was confident and the owner did not correct it (source "haiku"); the owner's always wins. The
+record is pruned after 30 days; the owner's corrections are kept, with the decision each corrects, in their own file
+(decisions-labels.jsonl, at most 5,000) until the owner resets what was learned.
 `export` turns the labelled rows into kev's fine-tune format (one System One request per line, with its label), and
 `status` counts them, so a decision model can one day be tuned on the owner's own data.
 """
@@ -46,7 +48,10 @@ HAIKU_ROUNDS = 12              # questions one warm Haiku session takes before a
 API_TIMEOUT = 3.0              # an API-key service's small model (they answer in well under a second when they are well)
 CODEX_TIMEOUT = 8.0            # Codex starts afresh for every question, so it is the slowest: kept for when nothing else is there
 FALLBACK = 1.5                 # how much longer than the first one's own time all of them together may take
-KEEP_DAYS = 30
+KEEP_DAYS = 30                 # the record of what was heard: lines older than this are pruned
+LABELS_FILE = "decisions-labels.jsonl"     # the owner's corrections: kept until "Reset what it learned"
+LABELS_KEEP = 5000             # ...at most this many (the oldest go first)
+LABEL_FIELDS = ("id", "at", "kind", "text", "context", "backend", "probabilities", "question")   # what a kept correction keeps of its decision
 SURE = (0.15, 0.85)            # a decision outside this band, not corrected, is a weak label (source "haiku", or "ai" for another AI)
 UNCORRECTED = 300.0            # ...once this many seconds have passed with no correction
 DEFAULTS = {"backend": "auto", "log": True,
@@ -686,12 +691,14 @@ class Decider:
 
 # ---------------------------------------------------------------------- the decision log
 class DecisionLog:
-    """decisions.jsonl in the state folder: one line per decision ({"id", "at", "kind", ...}) and one per label added
-    later ({"label_for", "label", "why", "at"}). Lines older than KEEP_DAYS are pruned once a day. Local only."""
+    """decisions.jsonl in the state folder: one line per decision ({"id", "at", "kind", ...}) and one per outcome added
+    later; lines older than KEEP_DAYS are pruned once a day. The owner's corrections go to decisions-labels.jsonl, each
+    with the decision it corrects ({"id", "at", "kind", "text", ..., "label", "source": "owner", "why", "labelled_at"}),
+    and stay until reset (at most LABELS_KEEP). Local only."""
 
     def __init__(self, cfg):
-        self.cfg, self.lock, self.pruned = cfg, threading.Lock(), 0.0
-        self.counter = 0
+        self.cfg, self.lock, self.pruned = cfg, threading.RLock(), 0.0
+        self.counter, self.migrated = 0, False
 
     @property
     def path(self) -> Path:
@@ -717,12 +724,123 @@ class DecisionLog:
         self._append(row)
         return ident
 
+    @property
+    def labels_path(self) -> Path:
+        return self.cfg.state_dir / LABELS_FILE
+
     def label(self, ident: str, value, why: str) -> bool:
-        """The owner's own correction (a strong label)."""
+        """The owner's own correction (a strong label), kept for good in the corrections file with what it corrects."""
         if not ident or not self.enabled():
             return False
-        self._append({"label_for": str(ident), "label": value, "source": "owner", "why": str(why)[:40], "at": round(time.time(), 2)})
+        self.migrate()
+        decision = next((r for r in reversed(self.rows()) if r.get("id") == str(ident)), None)
+        if decision is None:                       # (no longer in the record: nothing to keep it with)
+            return False
+        row = {k: decision[k] for k in LABEL_FIELDS if k in decision}
+        row.update({"label": value, "source": "owner", "why": str(why)[:40], "labelled_at": round(time.time(), 2)})
+        with self.lock:
+            try:
+                self.labels_path.parent.mkdir(parents=True, exist_ok=True)
+                with self.labels_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+            except OSError:
+                return False
+        self._cap()
         return True
+
+    def _read(self, path: Path) -> list[dict]:
+        try:
+            lines = path.read_text("utf-8").splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                out.append(row)
+        return out
+
+    def corrections(self) -> list[dict]:
+        """The owner's kept corrections, the latest label for each decision, in the order they were given."""
+        self.migrate()
+        latest: dict = {}
+        for row in self._read(self.labels_path):
+            if row.get("id"):
+                latest.pop(str(row["id"]), None)
+                latest[str(row["id"])] = row
+        return list(latest.values())
+
+    def _cap(self) -> None:
+        """At most LABELS_KEEP corrections (one per decision): the oldest go first."""
+        with self.lock:
+            raw = self._read(self.labels_path)
+            if len(raw) <= LABELS_KEEP:
+                return
+            latest: dict = {}
+            for row in raw:
+                if row.get("id"):
+                    latest.pop(str(row["id"]), None)
+                    latest[str(row["id"])] = row
+            kept = list(latest.values())[-LABELS_KEEP:]
+            try:
+                atomic_write(self.labels_path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept))
+            except OSError:
+                pass
+
+    def migrate(self) -> int:
+        """Before 0.1.49 the owner's corrections were lines in the 30-day record ({"label_for", ...}): move them into the
+        corrections file, with the decision each corrects, so they are no longer pruned. Returns how many were moved."""
+        if self.migrated:
+            return 0
+        self.migrated = True
+        with self.lock:
+            rows = self.rows()
+            if not any("label_for" in r for r in rows):
+                return 0
+            from jcc import decide_learn
+            since = decide_learn.state(self.cfg)["reset_at"]
+            decisions = {r["id"]: r for r in rows if "id" in r}
+            moved = []
+            for row in rows:
+                decision = decisions.get(row.get("label_for"))
+                if decision is None or row.get("source", "owner") != "owner" or float(decision.get("at") or 0) <= since:
+                    continue
+                kept = {k: decision[k] for k in LABEL_FIELDS if k in decision}
+                kept.update({"label": row.get("label"), "source": "owner", "why": str(row.get("why") or "")[:40],
+                             "labelled_at": row.get("at", decision.get("at"))})
+                moved.append(kept)
+            try:
+                self.labels_path.parent.mkdir(parents=True, exist_ok=True)
+                existing = self.labels_path.read_text("utf-8") if self.labels_path.exists() else ""
+                atomic_write(self.labels_path, existing + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in moved))
+                atomic_write(self.path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows if "label_for" not in r))
+            except OSError:
+                return 0
+        self._cap()
+        return len(moved)
+
+    def forget_corrections(self) -> None:
+        """"Reset what it learned": the kept corrections go, and so do the decisions they corrected (else an AI's sure
+        call on one would come back as a label, the opposite of the correction)."""
+        self.migrate()
+        with self.lock:
+            corrected = {str(r.get("id")) for r in self._read(self.labels_path)}
+            try:
+                self.labels_path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                atomic_write(self.labels_path, "")
+            rows = self.rows()
+            kept = [r for r in rows if str(r.get("id")) not in corrected and "label_for" not in r]
+            if len(kept) != len(rows):
+                try:
+                    atomic_write(self.path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept))
+                except OSError:
+                    pass
 
     def outcome(self, ident: str, what: str) -> bool:
         """How a decision about something said over JARVIS turned out ("asked", "yes", "no", "silence", "resumed", ...)."""
@@ -743,23 +861,13 @@ class DecisionLog:
             self.prune()
 
     def rows(self) -> list[dict]:
-        try:
-            lines = self.path.read_text("utf-8").splitlines()
-        except OSError:
-            return []
-        out = []
-        for line in lines:
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict):
-                out.append(row)
-        return out
+        """The 30-day record."""
+        return self._read(self.path)
 
     def prune(self, now: float | None = None) -> int:
         """Drop lines older than KEEP_DAYS. Returns how many were dropped."""
         now = time.time() if now is None else now
+        self.migrate()                             # (corrections from before 0.1.49 are moved out first, never pruned)
         self.pruned = now
         with self.lock:
             rows = self.rows()
@@ -776,25 +884,19 @@ class DecisionLog:
         """Each decision with its label and the label's source: the owner's latest correction ("owner"), or else, for a
         gate decision Haiku was sure of and nobody corrected in UNCORRECTED seconds, what Haiku said ("haiku")."""
         now = time.time() if now is None else now
-        rows = self.rows()
-        owner = {}
-        for row in rows:
-            if "label_for" in row:
-                owner[row["label_for"]] = row["label"]
-        out = []
+        kept = self.corrections()
+        owner = {str(r["id"]) for r in kept}
+        out = [{**r, "source": "owner"} for r in kept]
         lo, hi = SURE
-        for row in rows:
-            if "id" not in row:
-                continue
-            if row["id"] in owner:
-                out.append({**row, "label": owner[row["id"]], "source": "owner"})
+        for row in self.rows():
+            if "id" not in row or str(row["id"]) in owner:
                 continue
             p = row.get("probabilities")
             who = str(row.get("backend") or "")
             if (row.get("kind") == "addressed" and who not in NOT_AI and isinstance(p, (int, float))
                     and not isinstance(p, bool) and (p <= lo or p >= hi) and now - float(row.get("at") or now) >= UNCORRECTED):
                 out.append({**row, "label": p >= hi, "source": "haiku" if who == "haiku" else "ai"})
-        return out
+        return sorted(out, key=lambda r: float(r.get("at") or 0))
 
     def status(self) -> dict:
         """How many labelled decisions there are, by kind, source and label."""
@@ -806,7 +908,7 @@ class DecisionLog:
             key = str(row["label"]).lower() if isinstance(row["label"], bool) else str(row["label"])
             kind["labels"][key] = kind["labels"].get(key, 0) + 1
         decisions = sum(1 for row in self.rows() if "id" in row)
-        return {"decisions": decisions, "labelled": counts, "logging": self.enabled()}
+        return {"decisions": decisions, "corrections": len(self.corrections()), "labelled": counts, "logging": self.enabled()}
 
     def export(self, target: Path) -> int:
         """Write the labelled decisions in kev's fine-tune format: one request per line, as sent, plus a label on each

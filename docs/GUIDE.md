@@ -95,9 +95,11 @@ agents instead, as before.
   stay at the usual levels until there are 100 corrections, then are tuned to you once a day (or
   after 25 new corrections): new levels are kept only if they do at least as well on the newest
   fifth of your corrections, and it never answers below 60% sure. Reset what it learned starts
-  afresh (`jcc decisions rollback` goes back to the levels before the last tuning). Each decision is recorded on this PC for 30 days (`decisions.jsonl`, never uploaded;
-  switch it off there, and it stops learning from new corrections; lines older than 30 days stop
-  counting too). Say "that wasn't for you" or press **Not for you** on a reply when it gets
+  afresh (`jcc decisions rollback` goes back to the levels before the last tuning). Each decision is recorded on this PC for 30 days and then deleted (`decisions.jsonl`),
+  including side talk it ignored. Your corrections are kept separately (`decisions-labels.jsonl`)
+  and stay on this PC until you press **Reset what it learned**, which deletes them; it keeps up to
+  about 5,000 and drops the oldest first. Neither file is ever uploaded. Switch the record off there
+  and JARVIS stops keeping new lines and corrections, so it stops learning from them. Say "that wasn't for you" or press **Not for you** on a reply when it gets
   one wrong, or "JARVIS, I was talking to you" when it stayed quiet; `jcc decisions status` counts
   them, and `jcc decisions export <file>` writes them out (one labelled System One request per line).
 - **The PC's own sound is ignored** (`jcc/pcsound.py`): Windows reports how loud everything it plays
