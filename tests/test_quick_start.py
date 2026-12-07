@@ -47,6 +47,7 @@ class FindingTheCodexApp(EngineTestCase):
         self.addCleanup(agents.resolve_command.cache_clear)
         ran = []
         with mock.patch.object(agents.shutil, "which", lambda name: None), mock.patch.object(agents, "_app_folders", lambda name: []), \
-                mock.patch.object(agents.subprocess, "run", lambda *a, **k: ran.append(a)), mock.patch.object(agents.os, "name", "nt"):
+                mock.patch.object(agents.subprocess, "run", lambda *a, **k: ran.append(a)), mock.patch.object(agents.os, "name", "nt"),                 mock.patch.dict(agents.os.environ, {"LOCALAPPDATA": str(self.tmp / "Local"), "APPDATA": str(self.tmp / "Roaming")}):
+            # (stand-in Windows folders: with os.name pretending to be "nt", Linux and macOS cannot work out a home folder)
             self.assertIsNone(agents.resolve_command("codex"))
         self.assertEqual(ran, [], "the registry said it is not installed: PowerShell is not asked")
