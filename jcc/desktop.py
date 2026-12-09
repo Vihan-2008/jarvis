@@ -155,13 +155,37 @@ def _helpers(python: str, cfg, env: dict) -> None:
     _helper(python, "jcc.cloud_memory", cfg, "cloud-memory.log", env)
     _helper(python, "jcc.maintenance", cfg, "maintenance.log", env)
     if system.kind() in ("windows", "mac"):
-        subprocess.Popen([python, "-m", "jcc.tray"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **_alone())
+        _helper(python, "jcc.tray", cfg, "tray.log", env)
 
 
 def _window_command(cfg, browser: Path, listen: bool) -> list[str]:
     from jcc import placement                # the size and place it had last time, made to fit this screen
     return [str(browser), "--app=" + URL + ("?listen" if listen else ""), *placement.profile(cfg, URL), *placement.arguments(cfg, full=not listen)]
+
+
+def launcher() -> str:
+    """The program that started this one (Windows: its file name, such as explorer.exe), or "" when it has already
+    ended or cannot be read. Kept with each start, so that a JARVIS that started when nobody opened it can be traced."""
+    if system.kind() != "windows":
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, os.getppid())       # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ""
+        try:
+            size = wintypes.DWORD(1024)
+            buffer = ctypes.create_unicode_buffer(1024)
+            if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                return ""
+            return Path(buffer.value).name
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - only a note; never in the way of starting
+        return ""
 
 
 def _timed(cfg, **marks) -> None:
@@ -178,6 +202,7 @@ def _timed(cfg, **marks) -> None:
 
 def main(background: bool = False, listen: bool = False) -> int:
     began = time.monotonic()
+    by = launcher()
     cfg = load()
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
@@ -206,7 +231,7 @@ def main(background: bool = False, listen: bool = False) -> int:
         deadline = time.monotonic() + 60
         while not ready():
             if time.monotonic() > deadline:
-                _timed(cfg, failed=True, waited=time.monotonic() - began)
+                _timed(cfg, failed=True, waited=time.monotonic() - began, by=by)
                 if not background:
                     tell(f"Could not start JARVIS. See {cfg.state_dir / 'service.log'}")
                 return 1
@@ -215,7 +240,7 @@ def main(background: bool = False, listen: bool = False) -> int:
         _helpers(python, cfg, env)
     if background:
         if cold is not None:
-            _timed(cfg, service=cold)
+            _timed(cfg, service=cold, by=by, mode="background")
         return 0
     # One JARVIS window: opened again, the window that is open comes to the front (and listens, when that was asked).
     handle = open_window()
@@ -230,7 +255,7 @@ def main(background: bool = False, listen: bool = False) -> int:
         subprocess.Popen(_window_command(cfg, browser, listen), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, **system.own_group())
         if cold is not None:
-            _timed(cfg, service=cold, window=time.monotonic() - began)
+            _timed(cfg, service=cold, window=time.monotonic() - began, by=by, mode="listen" if listen else "window")
     else:
         import webbrowser
         webbrowser.open(URL)

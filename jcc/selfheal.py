@@ -25,7 +25,7 @@ from jcc.vault import Vault, atomic_write, parse_frontmatter
 HELPERS = (("jcc.local_history", "local-history.lock", "local-history.log", "Saving your coding chats"),
            ("jcc.cloud_memory", "cloud-worker.lock", "cloud-memory.log", "Memory sync"),
            ("jcc.maintenance", "maintenance.lock", "maintenance.log", "Maintenance"),
-           ("jcc.tray", "tray.lock", "", "The helper for “Hey JARVIS” and the shortcuts"))
+           ("jcc.tray", "tray.lock", "tray.log", "The helper for “Hey JARVIS” and the shortcuts"))
 TRANSIENT = re.compile(r"timed? ?out|timeout|network|connection (?:reset|refused|aborted|error)|temporar|rate.?limit|\b429\b|\b50[234]\b|"
                        r"overloaded|could not be reached|ECONNRESET|ETIMEDOUT|service unavailable|try again later", re.I)
 RESTARTS_PER_HOUR = 3

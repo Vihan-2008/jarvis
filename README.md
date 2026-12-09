@@ -88,7 +88,7 @@ releases signed by its maker, and goes back to the version you had if a new one 
 | **From source** | `git clone https://github.com/Vihan-2008/jarvis`, then `python -m jcc.firstrun` and `python -m jcc.desktop` (Python 3.11 or newer). |
 
 The installers put the app in your user folder (no administrator rights) with a Python of its own, set up the notes
-vault, start JARVIS when you sign in (you can turn that off) and keep your settings, chats and notes on every update.
+vault, start JARVIS at sign-in only if you turn that on (on Windows: the tray icon's menu) and keep your settings, chats and notes on every update.
 Details: [docs/INSTALL.md](docs/INSTALL.md).
 
 ### What you need
