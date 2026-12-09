@@ -36,10 +36,10 @@ downloaded as a program, so there is nothing to warn about.
 
 1. Open `JARVIS-Setup.exe`. It needs no administrator rights and asks nothing: it checks there is room, unpacks
    JARVIS's own Python, puts the app in `%LOCALAPPDATA%\Programs\JARVIS`, makes your notes vault in
-   `Documents\JARVIS Vault`, adds JARVIS to the Desktop and the Start menu, sets it to start when you sign in, and
-   opens it. A JARVIS that is already running is closed first and opened again. To start JARVIS only yourself,
-   delete **JARVIS (background)** from your Startup folder (press Win+R, type `shell:startup`); updates and running
-   Setup again leave it off.
+   `Documents\JARVIS Vault`, adds JARVIS to the Desktop and the Start menu, and
+   opens it. A JARVIS that is already running is closed first and opened again. JARVIS does not start when you sign
+   in unless you turn that on: right-click its tray icon and tick **Start JARVIS at sign-in**. **Quit JARVIS** in
+   the same menu closes all of it. Updates and running Setup again keep your choice.
 2. Type `open calculator` and press Enter.
 
 To choose places yourself, or to install without the window, unpack `JARVIS-windows.zip` and run:

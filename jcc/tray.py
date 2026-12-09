@@ -1,7 +1,10 @@
 """Tray icon and keyboard shortcuts for JARVIS. Runs as a small background helper.
 
 Windows:
-- Tray icon: left-click opens JARVIS; right-click shows a short menu.
+- Tray icon: left-click opens JARVIS; right-click shows a short menu, with "Start JARVIS at sign-in" (off unless
+  ticked, jcc/autostart.py) and "Quit JARVIS", which ends all of JARVIS (jcc/shutdown.py). The icon is shown whenever
+  this helper runs: added again when it could not be at first (the taskbar was not ready yet, just after sign-in) and
+  whenever Explorer restarts.
 - Ctrl+Alt+J from anywhere opens JARVIS.
 - Ctrl+Alt+Space from anywhere starts talking to JARVIS (the window does not need to be in front).
 - Ctrl+Alt+D from anywhere dictates: speak, and the words are typed where your cursor is.
@@ -30,7 +33,7 @@ from jcc.lock import InstanceLock
 
 WM_DESTROY, WM_COMMAND, WM_HOTKEY, WM_APP_TRAY = 0x0002, 0x0111, 0x0312, 0x8001
 WM_LBUTTONUP, WM_RBUTTONUP = 0x0202, 0x0205
-OPEN, STOP_COMPUTER, QUIT, TALK, DICTATE, CHAT = 1, 2, 3, 4, 5, 6
+OPEN, STOP_COMPUTER, QUIT, TALK, DICTATE, CHAT, AUTOSTART = 1, 2, 3, 4, 5, 6, 7
 HOTKEY_OPEN, HOTKEY_STOP, HOTKEY_TALK, HOTKEY_DICTATE, HOTKEY_CHAT = 1, 2, 3, 4, 5
 PORT = 8765
 # Each shortcut with its choices, best first. Another program may already own one; then the next is tried.
@@ -206,6 +209,39 @@ def open_jarvis() -> None:
     subprocess.Popen([str(python if python.exists() else sys.executable), "-m", "jcc.desktop"], cwd=ROOT,
                      env={**os.environ, "PYTHONPATH": str(ROOT)}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+class _NoEars:
+    """Stands in for "Hey JARVIS" when its listener could not be set up: the icon and the menu still work."""
+    problem, note, engine, waiting = "", "", "", False
+
+    def __init__(self, problem: str = "") -> None:
+        self.problem = problem
+
+    def sync(self) -> bool:
+        return False
+
+    def microphone(self) -> str:
+        return ""
+
+    def stop(self) -> None:
+        pass
+
+
+class _NoDictation:
+    listening = False
+
+    def toggle(self) -> None:
+        pass
+
+
+def _quit_question(jobs: int) -> str:
+    """What "Quit JARVIS" asks while coding jobs run ("" when none do: it quits at once)."""
+    if jobs <= 0:
+        return ""
+    if jobs == 1:
+        return "1 coding job is still running. It will stop now and continue the next time you start JARVIS."
+    return f"{jobs} coding jobs are still running. They will stop now and continue the next time you start JARVIS."
 
 
 class MacMenu:
@@ -457,14 +493,25 @@ def main() -> int:
 
     def beep(pitch: int) -> None:       # on the speakers chosen in Voice and assistant, or the Windows default
         sound.beep(cfg, pitch)
-    dictation = Dictation(cfg, balloon, beep=beep)
+    try:
+        dictation = Dictation(cfg, balloon, beep=beep)
+    except Exception as problem:  # noqa: BLE001 - dictation is optional; the icon must show regardless
+        print("dictation could not be set up:", problem, file=sys.stderr, flush=True)
+        dictation = _NoDictation()
     # "Hey JARVIS" while a JARVIS window is open: spotted on this PC, then handed to JARVIS. Quiet while a spoken conversation
     # is already going on, and off (the microphone free) while no window is open.
-    ears = Ears(cfg, lambda text: say(cfg, text), balloon, beep=beep, busy=lambda: (ask_service(cfg, "status") or {}).get("voice") is True,
-                control=lambda word: ask_service(cfg, "control", word), attend=lambda: attend(cfg), listen=lambda: nudge(cfg), sound=pcsound.shared,
-                name_said=lambda at: ask_service(cfg, "name", str(at)))
+    try:
+        ears = Ears(cfg, lambda text: say(cfg, text), balloon, beep=beep, busy=lambda: (ask_service(cfg, "status") or {}).get("voice") is True,
+                    control=lambda word: ask_service(cfg, "control", word), attend=lambda: attend(cfg), listen=lambda: nudge(cfg), sound=pcsound.shared,
+                    name_said=lambda at: ask_service(cfg, "name", str(at)))
+    except Exception as problem:  # noqa: BLE001 - "Hey JARVIS" is optional; the icon must show regardless
+        print("the wake-word listener could not be set up:", problem, file=sys.stderr, flush=True)
+        ears = _NoEars("The listener for “Hey JARVIS” could not start. Quit JARVIS and open it again.")
     from jcc.wake import restore_volume
-    restore_volume(cfg)                   # (if JARVIS was closed in the few seconds it had turned the sound down to listen)
+    try:
+        restore_volume(cfg)               # (if JARVIS was closed in the few seconds it had turned the sound down to listen)
+    except Exception:  # noqa: BLE001
+        pass
     state = {"wake": None}
 
     def write_status() -> None:
@@ -494,7 +541,10 @@ def main() -> int:
         user32.AppendMenuW(handle, 0, DICTATE, shown("Finish dictating" if dictation.listening else "Dictate into any app", HOTKEY_DICTATE))
         user32.AppendMenuW(handle, 0, STOP_COMPUTER, shown("Stop everything JARVIS is doing", HOTKEY_STOP))
         user32.AppendMenuW(handle, 0x800, 0, None)
-        user32.AppendMenuW(handle, 0, QUIT, "Hide this icon until next sign-in")
+        from jcc import autostart
+        user32.AppendMenuW(handle, 0x8 if autostart.enabled() else 0, AUTOSTART, "Start JARVIS at sign-in")   # (MF_CHECKED)
+        user32.AppendMenuW(handle, 0x800, 0, None)
+        user32.AppendMenuW(handle, 0, QUIT, "Quit JARVIS")
         point = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(point))
         user32.SetForegroundWindow(window)
@@ -513,8 +563,27 @@ def main() -> int:
             chat_bar(cfg)
         elif choice == DICTATE:
             dictation.toggle()
+        elif choice == AUTOSTART:
+            from jcc import autostart
+            autostart.set_enabled(not autostart.enabled())
         elif choice == QUIT:
-            user32.DestroyWindow(window)
+            quit_jarvis(window)
+
+    def quit_jarvis(window) -> None:
+        """End all of JARVIS: asks first only while coding jobs run (they carry on at the next start)."""
+        from jcc import shutdown
+        try:
+            question = _quit_question(shutdown.running_jobs(cfg))
+        except Exception:  # noqa: BLE001
+            question = ""
+        if question and user32.MessageBoxW(window, question, "Quit JARVIS?", 0x4 | 0x30 | 0x100 | 0x10000) != 6:   # Yes/No, warning, No first
+            return
+        remove_icon()
+        try:
+            shutdown.quit_all(cfg)
+        except Exception as problem:  # noqa: BLE001 - this helper still ends
+            print("quitting:", problem, file=sys.stderr, flush=True)
+        user32.DestroyWindow(window)
 
     def procedure(window, message, wparam, lparam):
         if message == WM_APP_TRAY:
@@ -529,8 +598,14 @@ def main() -> int:
                 open_jarvis()
             return 0
         if message == 0x0113:   # the timer: keep the wake-word listener in step with the settings and with JARVIS's window,
-            keep_ears()         # and show what has finished
+            keep_ears()         # and show what has finished; and the icon, if the taskbar was not ready for it before
+            if options["tray"] and not tray_added:
+                add_icon()
             deliver()
+            return 0
+        if message == taskbar_created and taskbar_created:   # Explorer started again: its tray is empty, so the icon is added anew
+            if options["tray"]:
+                add_icon(again=True)
             return 0
         if message == WM_HOTKEY:
             if wparam == HOTKEY_OPEN:
@@ -545,12 +620,29 @@ def main() -> int:
                 stop_computer()
             return 0
         if message == WM_DESTROY:
-            if tray_added:
-                shell32.Shell_NotifyIconW(2, ctypes.byref(data))
+            remove_icon()
             user32.PostQuitMessage(0)
             return 0
         return user32.DefWindowProcW(window, message, wparam, lparam)
 
+    def add_icon(again: bool = False) -> None:
+        nonlocal tray_added
+        if again:
+            tray_added = False
+        tray_added = bool(shell32.Shell_NotifyIconW(0, ctypes.byref(data)))     # NIM_ADD
+        if tray_added:
+            write_status()
+
+    def remove_icon() -> None:
+        nonlocal tray_added
+        if tray_added:
+            shell32.Shell_NotifyIconW(2, ctypes.byref(data))                     # NIM_DELETE
+            tray_added = False
+
+    user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+    user32.RegisterWindowMessageW.restype = wintypes.UINT
+    taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
+    user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
     callback = WNDPROC(procedure)
     instance = kernel32.GetModuleHandleW(None)
     cls = WNDCLASSW()
@@ -572,7 +664,7 @@ def main() -> int:
         data.uFlags, data.uCallbackMessage = 0x1 | 0x2 | 0x4, WM_APP_TRAY
         data.hIcon = icon or user32.LoadIconW(None, ctypes.c_void_p(32512))
         data.szTip = "JARVIS — click to open (Ctrl+Alt+J)"
-        tray_added = bool(shell32.Shell_NotifyIconW(0, ctypes.byref(data)))
+        add_icon()
     if options["hotkey"]:
         active.update(claim(lambda ident, key: bool(user32.RegisterHotKey(window, ident, 0x0001 | 0x0002 | 0x4000, key))))
     registered = list(active)

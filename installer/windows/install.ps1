@@ -80,11 +80,11 @@ if ($Friendly -and -not $PSBoundParameters.ContainsKey('InstallDir')) {
     if ($there) { $InstallDir = $there }
 }
 if ($Friendly -and -not $PSBoundParameters.ContainsKey('Autostart')) {
-    # A first install starts JARVIS in the background at sign-in, for the tray icon and the shortcuts. Setup run again
-    # keeps the owner's choice: if they deleted the Startup shortcut, it stays deleted.
+    # JARVIS starts at sign-in only when its owner turned that on (the tray icon's "Start JARVIS at sign-in"): a first
+    # install never adds it, and Setup run again keeps whatever the owner chose.
     $startupFolder = if ($ShortcutDir) { $ShortcutDir } else { [Environment]::GetFolderPath('Startup') }
     $isUpdate = Test-Path -LiteralPath (Join-Path $InstallDir '.jarvis-files')
-    $Autostart = (-not $isUpdate) -or (Test-Path -LiteralPath (Join-Path $startupFolder 'JARVIS (background).lnk'))
+    $Autostart = $isUpdate -and (Test-Path -LiteralPath (Join-Path $startupFolder 'JARVIS (background).lnk'))
 }
 
 # Files and folders that are never copied into the install folder: the person's own settings, the build and test
