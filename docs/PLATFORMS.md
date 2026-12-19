@@ -42,6 +42,7 @@ Start it on a Mac or on Linux from the folder JARVIS is in, with Python 3.12: `p
 | Assistant: play a film or series on a streaming site | works | not available | not available |
 | Assistant: send an email | works | works, with less: through a connected account; otherwise the draft is opened and you press Send yourself | works, with less: as on a Mac |
 | Assistant: working inside other apps' windows (list, focus and move windows; press buttons; type; keys; scroll; look at the screen) | works | works (the Accessibility interface and the Mac's own keys: Command is `cmd`, Option is `alt`). Logging out, locking and force-quitting are never pressed | not available |
+| Assistant: shown on the screen while it works (a line naming each step, a ring where it clicks, "show me" rings and notes, Esc twice to stop, waiting while you use the mouse) | works | not available | not available |
 | Computer use (the assistant steering the screen step by step) | works | works (Control+Option+Delete stops it from any app, as Ctrl+Alt+Backspace does on Windows) | not available |
 | Screenshots | works | works | not available |
 | The approval rules (what JARVIS asks you about first) | works | works (the same rules, with the Mac's and Linux's own risky commands and secret places added) | works (as on a Mac) |

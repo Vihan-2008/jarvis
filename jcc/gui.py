@@ -281,6 +281,9 @@ class GuiState:
         if op == "turn":       # which request the tools are working on, so they start each one without a window left over from the last
             turn = self.assistant.turn_for(sid)
             return {"turn": turn.id if turn else ""}
+        if op == "stop":       # Esc pressed twice while the tools were at work in another app (jcc/overlay.py): stop that request
+            turn = self.assistant.turn_for(sid)
+            return self.assistant.stop(turn.chat) if turn else {"stopped": False}
         if op == "do":
             with self.lock:
                 grant = self.permits.pop(str(body.get("permit", "")), None)

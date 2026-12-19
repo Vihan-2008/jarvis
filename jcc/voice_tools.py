@@ -59,6 +59,12 @@ TOOLS = [
     _tool("see_screen", "Look at the whole screen: a picture and the name of the window in front. For when list_controls is not enough. With more than "
           "one screen it shows the one with the window being worked in and says which others there are; pass screen (a number) to look at another.",
           {"screen": {"type": "integer"}}),
+    _tool("point_at", "Show the user where something is on their own screen WITHOUT pressing it: a ring is drawn round it, with a short note beside it. "
+          "For 'where is ...', 'which button ...', 'show me how ...', and for walking them through steps they want to do themselves. Give the "
+          "control's name (as for click_control), or x and y from see_screen when it has no name. note: a few words saying what to do there "
+          "('Turn this on'). The ring goes when they click it. Point at one thing, or the next two or three steps in order.",
+          {"name": _S, "x": _N, "y": _N, "note": _S}),
+    _tool("clear_marks", "Take away the rings and notes that point_at drew on the screen."),
     _tool("move_window", "Move a window to another screen (monitor). screen is its number, or 'other', 'main', 'left', 'right', 'above' or 'below'. "
           "Leave title empty for the window being worked in.", {"screen": _S, "title": _S}, ["screen"]),
     _tool("click", "Click a point on the screen (pixels as given by see_screen or list_controls).",
@@ -156,12 +162,13 @@ NOT_A_PROFILE = re.compile(r"manage|add profile|new profile|edit|learn more|sign
 # The tools used every day. The AI is sent these in full on every step; the others it reaches through `more`, which names
 # each of them in a line. That is about two thousand tokens less on every step, and nothing is taken away.
 CORE = frozenset({"open_app", "open_website", "play_music", "play_show", "media", "set_volume", "list_controls", "click_control", "type_into", "press_keys",
-                  "see_screen", "click", "type_text", "scroll", "focus_window", "send_email", "set_timer", "set_reminder", "remember", "read_web_page",
+                  "see_screen", "point_at", "click", "type_text", "scroll", "focus_window", "send_email", "set_timer", "set_reminder", "remember", "read_web_page",
                   "find_videos", "weather"})
 BRIEF = {"find_files": "find_files(name): find files on this PC by part of their name", "open_file": "open_file(path): open a file or folder",
          "read_file": "read_file(path): read a text file", "write_file": "write_file(path, content): create or replace a text file (full path)",
          "run_command": "run_command(command, folder?): run a PowerShell command and get its output", "list_windows": "list_windows(): the open windows",
-         "wait": "wait(seconds): wait up to 10 seconds for something to load", "create_project": "create_project(name, kind: any|web|python|node): a new JARVIS project folder (any: the agents choose the stack)",
+         "wait": "wait(seconds): wait up to 10 seconds for something to load", "clear_marks": "clear_marks(): take away the rings and notes point_at drew",
+         "create_project": "create_project(name, kind: any|web|python|node): a new JARVIS project folder (any: the agents choose the stack)",
          "list_projects": "list_projects(): the user's projects", "build_with_coding_agents": "build_with_coding_agents(project, task, ultra?): hand real coding work in a "
          "project to the coding agents; runs in the background for minutes; ultra true only when the user asks for Ultracode", "make_image": "make_image(description): create a picture and show it in the chat",
          "list_reminders": "list_reminders(): timers and reminders that are waiting", "cancel_reminder": "cancel_reminder(text?): cancel those containing these words, or all",
@@ -189,10 +196,21 @@ BRIEF = {"find_files": "find_files(name): find files on this PC by part of their
 # offered to the model at all, and if one is called anyway it answers with this sentence.
 WINDOW_TOOLS = frozenset({"list_windows", "focus_window", "list_controls", "click_control", "type_into", "see_screen", "move_window", "click",
                           "type_text", "press_keys", "scroll"})
+# What the line at the bottom of the screen says while a tool works in another app (jcc/overlay.py). Never what is typed.
+DOING = {"list_controls": "Reading the window", "see_screen": "Looking at the screen", "click_control": "Pressing “{control}”", "click": "Clicking {control}",
+         "type_into": "Typing", "type_text": "Typing", "press_keys": "Pressing {keys}", "scroll": "Scrolling", "open_app": "Opening an app",
+         "open_website": "Opening a page", "focus_window": "Switching windows", "move_window": "Moving the window", "play_music": "Putting on music",
+         "play_show": "Putting it on", "point_at": "Showing you where it is"}
+# How quickly the pointer moves and letters are typed (the owner's choice: assistant settings, "pace"). glide: seconds for a
+# long move of the pointer; gap: seconds between letters; before: a pause between showing where a click will land and clicking.
+PACES = {"follow": {"glide": 0.55, "gap": 0.018, "before": 0.3}, "balanced": {"glide": 0.22, "gap": 0.004, "before": 0.0},
+         "fast": {"glide": 0.0, "gap": 0.002, "before": 0.0}}
 WINDOWS_ONLY = "Controlling other apps' windows is only available on Windows and macOS for now."
 NOT_ON_MAC = {"play_show": "Pressing Play on a streaming site is only available on Windows for now. Open the title with open_website instead.",
+              "point_at": "Marking the screen is only available on Windows for now. Say in words where it is instead.",
+              "clear_marks": "Marking the screen is only available on Windows for now.",
               "use_outlook": "The Outlook app is reached on Windows only. use_accounts reads Outlook mail when the account is connected there."}
-NOT_ON_LINUX = {**NOT_ON_MAC, **{name: WINDOWS_ONLY for name in WINDOW_TOOLS},
+NOT_ON_LINUX = {**NOT_ON_MAC, **{name: WINDOWS_ONLY for name in WINDOW_TOOLS},     # (point_at and clear_marks: as on a Mac)
                 "set_brightness": "Changing the screen brightness is only available on Windows and macOS for now.",
                 "open_app": "Opening apps by name is not available on Linux yet. Use run_command to start a program.",
                 "read_clipboard": "The clipboard is not available on Linux yet.", "write_clipboard": "The clipboard is not available on Linux yet.",
@@ -379,6 +397,11 @@ class Toolbox:
         self.win = windows or (_OneWindow(self, handle) if handle else _Windows() if system.kind() in ("windows", "mac") else _NoWindows())
         # The window being worked in during this request: the last one the assistant opened, switched to or clicked in.
         self.working, self._turn, self._turn_at = 0, "", 0.0
+        # What is drawn on the screen while JARVIS works, and whether its owner's hand is on the mouse (jcc/overlay.py).
+        # Nothing is drawn and nothing is waited for unless the helper itself switches them on (main, below): a test
+        # never draws on the screen it runs on.
+        from jcc import overlay
+        self.screen, self.hands, self._kept = overlay.Screen(), None, (None, {})
         self.written: set[str] = set()                 # files JARVIS itself wrote in this conversation (they may be rewritten without asking)
         from jcc.config import data_home
         self.state_dir = Path(os.environ.get("JCC_VOICE_STATE") or data_home() / "JarvisCommand")
@@ -401,7 +424,52 @@ class Toolbox:
         answer = self.service("gate", {"tool": tool, "args": args or {}, "window": str(window)[:200], "control": str(control)[:120]})
         if answer.get("ok") is not True:
             raise Refused(answer.get("reason") or "The user said no (or did not answer). Do not do it, and do not try another way.")
+        if tool in DOING:                              # allowed: say on the screen what is being done
+            words = DOING[tool].format(control=str(control)[:40], keys=str((args or {}).get("keys", ""))[:24])
+            self.screen.status(" ".join(words.replace("“”", "").split()))
         return str(answer.get("permit") or "")
+
+    def prefs(self) -> dict:
+        """The owner's choices that the tools themselves follow: how fast to move, and whether to show each step on the screen.
+        Read from their settings whenever those change, so a change counts at once."""
+        path = self.state_dir / "assistant.json"
+        try:
+            found = path.stat()
+            stamp = (found.st_mtime_ns, found.st_size)
+        except OSError:
+            stamp = 0
+        if stamp != self._kept[0]:
+            try:
+                saved = json.loads(path.read_text("utf-8")) if stamp else {}
+            except (OSError, ValueError):
+                saved = {}
+            saved = saved if isinstance(saved, dict) else {}
+            self._kept = (stamp, {"pace": saved.get("pace") if saved.get("pace") in PACES else "balanced", "marks": saved.get("marks", True) is not False})
+        return self._kept[1]
+
+    def _yield(self) -> str:
+        """The owner's own hand comes first. If they are moving the mouse or holding a button, wait until they let go; if
+        they do not, nothing is done. Returns what to add to the tool's report ("" when nothing was waited for)."""
+        if self.hands is None:
+            return ""
+        state = self.hands.wait()
+        if state == "busy":
+            raise Refused("The user is using the mouse themselves right now, so nothing was done: JARVIS does not take the pointer away from them. "
+                          "Say so in a few words and carry on when they ask.")
+        return " (This waited until the user let go of the mouse; they may have changed something, so look before relying on what was there.)" if state else ""
+
+    def _perform(self, step: dict) -> None:
+        """Every click, key and letter the tools send goes through here: at the speed the owner chose, and shown on the screen."""
+        pace, desktop, kind = PACES[self.prefs()["pace"]], self.desktop, step["action"]
+        if hasattr(desktop, "glide"):
+            desktop.glide, desktop.key_gap = pace["glide"], pace["gap"]
+        if kind in ("click", "double_click", "right_click"):
+            self.screen.tap(*self._real(step["x"], step["y"]))
+            if pace["before"] and self.screen.live and self.prefs()["marks"]:
+                time.sleep(pace["before"])             # (time to see where the click is about to land)
+        elif kind == "key":
+            self.screen.own_keys()                     # (an Esc JARVIS presses is not its owner asking it to stop)
+        desktop.perform(step)
 
     def _do(self, tool: str, args: dict) -> dict:
         """Have the JARVIS app carry out a tool, exactly as it was approved."""
@@ -553,10 +621,11 @@ class Toolbox:
         except (OSError, ValueError):
             how = "click"
         if how in (None, "click"):
+            self._yield()
             self._bring(handle, title)                 # a real click lands on whatever is on top, so the right window must be
             self._look(handle)
             at = self._shown(item["x"], item["y"])
-            self.desktop.perform({"action": "click", "x": at[0], "y": at[1]})
+            self._perform({"action": "click", "x": at[0], "y": at[1]})
             how = "clicked"
         return how
 
@@ -765,7 +834,7 @@ class Toolbox:
         self._bring(handle, self.win.title(handle))
         # (delete: whatever the browser added after what was typed, so that exactly this address is opened)
         for step in ({"action": "key", "keys": "ctrl+l"}, {"action": "type", "text": url}, {"action": "key", "keys": "delete"}, {"action": "key", "keys": "enter"}):
-            self.desktop.perform(step)
+            self._perform(step)
             time.sleep(0.15)
 
     # ------------------------------------------------------------------ music and shows: playing, not just found
@@ -1132,14 +1201,18 @@ class Toolbox:
             how = "pressed"   # a button that opens a dialog only answers once the dialog closes; the press itself went through
         except (OSError, ValueError):
             how = "click"
+        waited = ""
         if how in (None, "click"):
+            waited = self._yield()
             self._bring(handle, title)                 # a real click lands on whatever is on top, so the right window must be
             self._look(handle)
             at = self._shown(found["x"], found["y"])
-            self.desktop.perform({"action": "click", "x": at[0], "y": at[1]})
+            self._perform({"action": "click", "x": at[0], "y": at[1]})
             how = "clicked"
+        else:
+            self.screen.tap(found["x"], found["y"])    # pressed without the pointer: still shown, so it can be followed
         time.sleep(0.3)
-        return f'{how.title()} "{label}" in "{title[:60]}".' + self._follow(handle, before)
+        return f'{how.title()} "{label}" in "{title[:60]}".' + self._follow(handle, before) + waited
 
     def type_into(self, text: str, name: str = "", press_enter: bool = False) -> str:
         text = str(text)
@@ -1154,17 +1227,56 @@ class Toolbox:
         if result.get("how") == "secret":
             raise Refused("That is a password box. JARVIS never fills those; ask the user to type it.")
         if result.get("how") != "set":
+            self._yield()
             self._bring(handle, title)                 # typed at the cursor: only ever into the window being worked in
             time.sleep(0.15)
-            self.desktop.perform({"action": "type", "text": text})
+            self._perform({"action": "type", "text": text})
         if press_enter:
             self._bring(handle, title)
             time.sleep(0.1)
-            self.desktop.perform({"action": "key", "keys": "enter"})
+            self._perform({"action": "key", "keys": "enter"})
             time.sleep(0.3)
             self._follow(handle, before)
         box = result["item"].get("n") or "the text box"
         return f'Filled "{box}" in "{title[:80]}".' if result.get("how") == "set" else f'Typed at the cursor in "{box}" of "{title[:80]}".'
+
+    def point_at(self, name: str = "", x=None, y=None, note: str = "") -> str:
+        name, note = " ".join(str(name or "").split()), redact(" ".join(str(note or "").split()))[:90]
+        handle, title = self._target()
+        if name:
+            if len(name) > 120:
+                raise Refused("Say which control to point at.")
+            found = self._uia({"op": "find", "h": handle, "name": name}).get("item")
+            for _ in range(2):                         # a page that is still loading: look again for a moment
+                if found:
+                    break
+                time.sleep(1.2)
+                found = self._uia({"op": "find", "h": handle, "name": name}).get("item")
+            if not found:
+                raise Refused(f'Nothing called "{name}" was found in "{title[:60]}". Use list_controls to see the names, or see_screen and '
+                              "point with x and y.")
+            label = found.get("n") or name
+            wide, high = max(8, int(found.get("w") or 44)), max(8, int(found.get("h") or 32))
+            box = (int(found["x"]) - wide // 2, int(found["y"]) - high // 2, wide, high)
+        else:
+            try:
+                spot = self._real(x, y)                # (on the screen last looked at: see_screen or list_controls)
+            except (TypeError, ValueError):
+                raise Refused("Say what to point at: the control's name, or x and y from see_screen.") from None
+            label, box = "", (spot[0], spot[1], 0, 0)   # (a place with no size: the screen draws a circle there)
+        self.gate("point_at", {"name": label} if name else {"x": x, "y": y}, title, label)
+        try:
+            self._bring(handle, title)                 # what is pointed at has to be where the user can see it
+        except Refused:
+            pass
+        self.screen.point(box, note)
+        return ("A ring is now on the user's screen round " + (f'"{label[:60]}"' if label else "that spot") + f' in "{title[:60]}"' +
+                (f', with the note "{note}"' if note else "") + ". It goes when they click it. Nothing was pressed: say in a few words what to do there.")
+
+    def clear_marks(self) -> str:
+        self.gate("clear_marks", {})
+        self.screen.clear()
+        return "The marks are off the screen."
 
     def see_screen(self, screen=None):
         handle, title = self._target()
@@ -1178,12 +1290,13 @@ class Toolbox:
         except Refused:
             pass
         front = self.win.title(self.win.foreground())
-        if hasattr(self.desktop, "look"):              # the screen that shows that window, or the one asked for by number
-            width, height, shot = self.desktop.capture(handle, number)
-            if number and getattr(self.desktop, "screen", number) != number:
-                raise Refused(f"There is no screen {number}." + self._screens_note())
-        else:
-            width, height, shot = self.desktop.capture()
+        with self.screen.unseen():                     # (the picture is of the user's own things, not of JARVIS's marks on them)
+            if hasattr(self.desktop, "look"):          # the screen that shows that window, or the one asked for by number
+                width, height, shot = self.desktop.capture(handle, number)
+                if number and getattr(self.desktop, "screen", number) != number:
+                    raise Refused(f"There is no screen {number}." + self._screens_note())
+            else:
+                width, height, shot = self.desktop.capture()
         return [{"type": "text", "text": f"Working in: {title[:80] or 'Desktop'}" + ("" if front == title else f" (in front: {front[:60]})") + f". Picture size {width}x{height}." +
                  self._screens_note()},
                 {"type": "image", "data": base64.b64encode(shot).decode(), "mimeType": "image/png"}]
@@ -1206,13 +1319,16 @@ class Toolbox:
         except (TimeoutError, OSError, ValueError, TypeError):
             control = ""
         self.gate("click", {"x": x, "y": y}, title, control)
+        waited = self._yield()
+        if waited and self.win.at(*spot) != under:     # the user changed what is there while JARVIS waited: that was never approved
+            raise Refused("While the user was using the mouse, another window came to that spot, so nothing was clicked. Look again first.")
         before = self._open()
         kind = "right_click" if button == "right" else "double_click" if double else "click"
-        self.desktop.perform({"action": kind, "x": int(x), "y": int(y)})
+        self._perform({"action": kind, "x": int(x), "y": int(y)})
         time.sleep(0.35)
         if under and under != handle and not self._own(self.win.title(under)):
             self.working = handle = under
-        return "Clicked" + (f' "{control[:60]}"' if control else "") + f' in "{title[:60]}".' + self._follow(handle, before)
+        return "Clicked" + (f' "{control[:60]}"' if control else "") + f' in "{title[:60]}".' + self._follow(handle, before) + waited
 
     def type_text(self, text: str, press_enter=False) -> str:
         text = str(text)
@@ -1220,15 +1336,16 @@ class Toolbox:
             raise Refused("Nothing to type, or too much at once.")
         handle, title = self._target()
         self.gate("type_text", {"text": text, "press_enter": bool(press_enter)}, title)
+        waited = self._yield()
         before = self._open()
         self._bring(handle, title)                     # never into whatever happens to be in front
-        self.desktop.perform({"action": "type", "text": text})
+        self._perform({"action": "type", "text": text})
         if press_enter:
             if self.win.foreground() != handle:
                 raise Refused(f'The text was typed into "{title[:60]}", but another window came to the front, so Enter was not pressed.')
-            self.desktop.perform({"action": "key", "keys": "enter"})
+            self._perform({"action": "key", "keys": "enter"})
             time.sleep(0.3)
-        return f'Typed into "{title[:80]}".' + self._follow(handle, before)
+        return f'Typed into "{title[:80]}".' + self._follow(handle, before) + waited
 
     def press_keys(self, keys: str) -> str:
         from jcc.computer import KEYS
@@ -1238,16 +1355,18 @@ class Toolbox:
                           "Unknown key. Use names like enter, tab, esc, ctrl+s, alt+tab, win.")
         handle, title = self._target()
         self.gate("press_keys", {"keys": "+".join(parts)}, title)
+        waited = self._yield()
         before = self._open()
         self._bring(handle, title)
-        self.desktop.perform({"action": "key", "keys": "+".join(parts)})
+        self._perform({"action": "key", "keys": "+".join(parts)})
         time.sleep(0.3)
         moved = self._follow(handle, before, switched=_switches(parts))
-        return "Pressed " + "+".join(parts) + f' in "{title[:60]}".' + moved
+        return "Pressed " + "+".join(parts) + f' in "{title[:60]}".' + moved + waited
 
     def scroll(self, amount) -> str:
         handle, title = self._target()
         self.gate("scroll", {}, title)
+        waited = self._yield()
         self._bring(handle, title)
         spot = self.win.middle(handle)
         if spot and hasattr(self.desktop, "move_pointer"):
@@ -1259,8 +1378,8 @@ class Toolbox:
             with screens.physical():                   # (a true position: the window may be on any screen)
                 ctypes.windll.user32.SetCursorPos(int(spot[0]), int(spot[1]))    # the wheel turns whatever is under the pointer
             time.sleep(0.05)
-        self.desktop.perform({"action": "scroll", "amount": max(-20, min(20, int(amount))) or -3})
-        return f'Scrolled "{title[:60]}".'
+        self._perform({"action": "scroll", "amount": max(-20, min(20, int(amount))) or -3})
+        return f'Scrolled "{title[:60]}".' + waited
 
     def wait(self, seconds) -> str:
         self.gate("wait", {})
@@ -1715,6 +1834,23 @@ def main() -> int:
         from jcc.redact import register_secret
         register_secret(key)
     box = Toolbox(service=lambda op, payload: call_service(op, payload, port, key, session))
+    if system.kind() == "windows" and os.environ.get("JCC_VOICE_PC") != "0":
+        from jcc import overlay
+
+        def stop() -> None:
+            """Esc was pressed twice: the request these tools are working on is stopped, as its Stop button would."""
+            try:
+                box.service("stop", {})
+            except Exception:  # noqa: BLE001 - the app did not answer: at least nothing more is done by these tools
+                try:
+                    (box.state_dir / "computer-stop").write_text("stop", "utf-8")
+                except OSError:
+                    pass
+
+        def alive() -> bool:
+            return bool(box.service("turn", {}).get("turn"))
+
+        box.screen, box.hands = overlay.Live(on_stop=stop, alive=alive, quiet=lambda: not box.prefs()["marks"]), overlay.Hands()
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     try:
         for raw in stdin:
@@ -1727,6 +1863,7 @@ def main() -> int:
                 stdout.write(json.dumps(reply).encode("utf-8") + b"\n")
                 stdout.flush()
     finally:
+        box.screen.close()
         box.uia.close()
     return 0
 

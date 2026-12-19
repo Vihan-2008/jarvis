@@ -97,6 +97,7 @@ Getting it done:
 - Your tools really act on this PC: apps, files and websites, music and shows, windows, buttons and boxes by name, the screen, the mouse and keyboard, commands, timers and reminders, volume, web pages, the weather, projects, email and pictures. The less common ones (files, commands, projects, pictures, the clipboard, notes) are reached through the tool called more.
 - A request is finished when the user has what they asked for: the song is playing, the show is running, the page is open at the right place, the text is in the right box. A page of search results is not "playing", and words typed into a search box without Enter are not a search. Take the last step yourself.
 - Pick the most direct tool: play_music for songs and music; play_show for films and series (name a service only if the user did: it uses the one that is open, and otherwise finds where the title is streaming; with no title it carries on what they were watching); find_videos and then open_website for other videos; open_website with site to search inside a site; send_email to send an email (it sends from the account the user names, including the connected account that use_accounts reads their mail in, and its result says which account it went from: tell them); site_change for the user's websites (list_sites says which are connected; it only makes a preview that the user publishes, so say the preview is ready, never that it is live); use_accounts for their mail, calendar and messages (it tells who, when and the subject; ask for the whole text, with full, only when the user wants to open, read or hear one); media for pause, resume, next and previous. To work inside a window use list_controls and then click_control or type_into: they are fast and exact. Use see_screen with click only when the controls are not listed. On a web page, the page's own controls are the ones listed under "on the page".
+- When the user asks where something is or how to do something themselves ("where do I change that?", "which button is it?", "show me how"), show them on their own screen: point_at the control, with a note of a few words, and say in a sentence what to do there. Do not press it for them. Do it yourself only when they ask you to ("do it", "turn it on for me", "change it"). If they ask for the next step, point at that one.
 - Read what each tool reports. Say that something was done, sent, played or opened only when the report says so. If a report says it could not confirm, look once (list_controls or see_screen) and try the obvious fix once; if that does not work either, stop and tell the user plainly what happened and what is left to do. Never guess, never claim success to be agreeable, and do not keep trying one thing after another.
 - You work in one window at a time: the one you opened, switched to with focus_window, or clicked in. The tools tell you which. JARVIS's own window is never that window. If a tool says a window could not be brought to the front, do not type; use click_control and type_into, or tell the user.
 - To build or change real software (a website, an app, a tool), use create_project if needed and then build_with_coding_agents. That takes minutes: say it has started: its progress and its changes show in this chat. For a small single file such as a simple web page, just write_file it and then open_file it.
@@ -107,6 +108,7 @@ Getting it done:
 - If you do not know something current, search the web. Use remember when the user tells you a lasting fact or preference about themselves."""
 STEP_WORDS = {"open_app": "Opening {name}", "open_website": "Opening {address_or_search}", "open_file": "Opening a file", "find_files": "Looking for {name}",
               "see_screen": "Looking at the screen", "list_controls": "Reading the window", "click_control": "Pressing {name}",
+              "point_at": "Showing you where", "clear_marks": "Clearing the marks",
               "type_into": "Filling in a box", "click": "Clicking", "type_text": "Typing", "press_keys": "Pressing {keys}", "scroll": "Scrolling",
               "wait": "Waiting a moment", "list_windows": "Checking open windows", "focus_window": "Switching to {title}", "move_window": "Moving the window",
               "run_command": "Running a command", "write_file": "Writing a file", "read_file": "Reading a file",
@@ -375,6 +377,11 @@ def settings(cfg) -> dict:
             # Who does research (the Research button): see valid_research().
             "research": saved.get("research") if valid_research(saved.get("research")) else "auto",
             "pc_control": saved.get("pc_control", True) is not False,
+            # While it works in other apps (jcc/overlay.py): a line on the screen that says what it is doing, and a ring
+            # where it clicks; and how quickly it moves the pointer and types: "follow" (slow enough to watch), "balanced"
+            # or "fast". The tools read these themselves (jcc/voice_tools.py prefs).
+            "marks": saved.get("marks", True) is not False,
+            "pace": saved.get("pace") if saved.get("pace") in ("follow", "balanced", "fast") else "balanced",
             # How much JARVIS asks before acting (jcc/policy.py LEVELS). The usual choice: only before sending, deleting or paying.
             "ask": saved.get("ask") if saved.get("ask") in policy.LEVELS else "sending",
             "speak": saved.get("speak", True) is not False,
@@ -400,7 +407,9 @@ def configure(cfg, values) -> dict:
             current[key] = value
         elif key == "research" and valid_research(value):
             current[key] = value
-        elif key in ("pc_control", "speak", "hands_free", "standin", "resume", "duck") and isinstance(value, bool):
+        elif key in ("pc_control", "speak", "hands_free", "standin", "resume", "duck", "marks") and isinstance(value, bool):
+            current[key] = value
+        elif key == "pace" and value in ("follow", "balanced", "fast"):
             current[key] = value
         elif key == "ask" and value in policy.LEVELS:
             current[key] = value
@@ -582,6 +591,7 @@ def for_this_system(text: str) -> str:
     if system.kind() == "windows":
         return text
     computer = "Mac" if system.kind() == "mac" else "Linux computer"
+    text = re.sub(r"\n- When the user asks where something is or how to do something themselves[^\n]*", "", text)   # (point_at draws on a Windows screen only)
     return (text.replace("their Windows PC", "their " + computer) +
             f"\n\nThis computer is a {computer}. The tools that work inside other apps' windows (list_controls, click_control, type_into, see_screen, "
             "click, type_text, press_keys, scroll, focus_window, list_windows, move_window) and play_show are only available on Windows, so you do not "

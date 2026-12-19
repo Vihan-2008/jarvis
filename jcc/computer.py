@@ -191,6 +191,9 @@ class Desktop:
         # The screen that pictures and positions refer to (jcc/screens.py): where its corner is on the whole desktop, how
         # many real pixels one picture pixel stands for, its number, and how many screens there are.
         self.scale, self.origin, self.screen, self.count, self.all = 1.0, (0, 0), 1, 1, []
+        # How it moves (the assistant's tools set these from the owner's choice of speed, jcc/voice_tools.py PACES): the
+        # seconds a long move of the pointer takes (0: it jumps, as it always did here), and the pause between letters.
+        self.glide, self.key_gap = 0.0, 0.004
 
     def window_title(self) -> str:
         handle = self.user32.GetForegroundWindow()
@@ -269,12 +272,29 @@ class Desktop:
                                INPUT(1, UNION(ki=KEYBDINPUT(0, unit, 0x0004 | 0x0002, 0, 0))))
             self.user32.SendInput(2, pair, ctypes.sizeof(INPUT))
 
+    def _glide(self, x: int, y: int) -> None:
+        """Move the pointer to a true position the way a hand does, so the eye can follow: quickly at first, then
+        settling. A short hop takes less time than a move across the screen."""
+        from ctypes import wintypes
+        start = wintypes.POINT()
+        self.user32.GetCursorPos(ctypes.byref(start))
+        far = ((x - start.x) ** 2 + (y - start.y) ** 2) ** 0.5
+        steps = int(self.glide * min(1.0, 0.3 + far / 1200) / 0.008)
+        for index in range(1, steps):
+            eased = 1 - (1 - index / steps) ** 3
+            self.user32.SetCursorPos(round(start.x + (x - start.x) * eased), round(start.y + (y - start.y) * eased))
+            time.sleep(0.008)
+        self.user32.SetCursorPos(x, y)
+
     def perform(self, step: dict) -> None:
         kind = step["action"]
         if kind in ("click", "double_click", "right_click"):
             from jcc import screens
             with screens.physical():                   # a true position: any screen, whatever its scaling
-                self.user32.SetCursorPos(*self.real(step["x"], step["y"]))
+                if self.glide > 0:
+                    self._glide(*self.real(step["x"], step["y"]))
+                else:
+                    self.user32.SetCursorPos(*self.real(step["x"], step["y"]))
             time.sleep(0.08)
             down, up = (0x0008, 0x0010) if kind == "right_click" else (0x0002, 0x0004)
             for _ in range(2 if kind == "double_click" else 1):
@@ -288,7 +308,7 @@ class Desktop:
                     self._key(0x0D, True)
                 else:
                     self._unicode(char)
-                time.sleep(0.004)
+                time.sleep(self.key_gap)
         elif kind == "key":
             codes = [KEYS.get(p) or ord(p.upper()) for p in step["keys"].split("+")]
             for code in codes:

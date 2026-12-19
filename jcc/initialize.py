@@ -84,7 +84,8 @@ def ensure_notes(cfg: Config) -> None:
 - It **asks first** before sending, deleting, installing, shutting down, replacing a file or pressing buttons such as Send, Pay or Delete.
 - It **never** types passwords or card numbers, reads saved passwords, or acts on banking, payment or password-manager windows.
 - **Careful mode**: after a chat has read a web page, a file, your screen or the clipboard, JARVIS asks before changing anything for the rest of that chat. This protects you from text written to trick an AI. A new chat starts normally.
-- **Ctrl+Alt+Backspace** stops everything at once.
+- **Ctrl+Alt+Backspace** stops everything at once. While it works in another app, pressing **Esc twice** stops it too, and moving your mouse makes it wait.
+- Ask **"where is ...?"** or **"show me how"** and it rings the button on your screen instead of pressing it.
 
 ## Voices and listening
 

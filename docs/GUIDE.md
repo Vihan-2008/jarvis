@@ -193,6 +193,30 @@ answer it for you.
   from a one-time permit holding exactly what was approved.
 - Stop, Esc or Ctrl+Alt+Backspace halts everything at once.
 
+### On your screen while it works (Windows)
+
+While the assistant works in another app, JARVIS shows it on the screen itself (`jcc/overlay.py`):
+
+- **A line at the bottom of the screen** names each step ("Pressing “Save”") from the first step
+  of a request until the request is over. What is typed is never shown there.
+- **A ring opens where it clicks**, and the pointer glides there instead of jumping, so a click
+  can be followed.
+- **"Show me"**: ask where something is or how to do it yourself ("where do I turn on dark
+  mode?", "show me how") and JARVIS draws a ring round the button or box, with a note of a few
+  words, and presses nothing. The ring goes when you click it, press Esc twice, or after half a
+  minute.
+- **Your hand comes first.** If you are moving the mouse or holding a button, JARVIS waits until
+  you let go before it clicks, types or presses a key. If you keep the mouse, it does nothing
+  and says so.
+- **Esc twice** (within a second) stops the request while that line shows. Only your own key
+  presses count, and the key still reaches the app you are in.
+
+These windows let every click through, never take the keyboard, and are left out of the pictures
+of the screen that the assistant is shown. **Settings > Assistant** has "Show what JARVIS is
+doing in other apps" and "Speed in other apps" (Easy to follow, Balanced, Fastest).
+The idea comes from ChatGPT's Skydive; JARVIS still looks at the screen one picture at a time,
+so it is not as fast.
+
 ### Side panel
 
 - **Files**: browse a project as a tree, create a file, edit and save it (Ctrl+S), preview a web
@@ -226,6 +250,7 @@ answer it for you.
 | Ctrl+Alt+Space | Start talking to JARVIS (the window does not need to be in front) |
 | Ctrl+Alt+D | Dictate: speak, and the words are typed where your cursor is. Press again, or pause, to finish |
 | Ctrl+Alt+Backspace | Emergency stop for anything JARVIS is doing on the PC |
+| Esc, Esc | Stop the request the assistant is working on in another app (while its line shows at the bottom of the screen) |
 
 Switch the icon or the shortcuts off under `[desktop]` in `config/local.toml`.
 
