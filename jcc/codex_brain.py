@@ -12,11 +12,23 @@ For each request JARVIS runs `codex exec` once, as a talker and not as a coder:
 - without the owner's own Codex settings (--ignore-user-config) and without keeping a copy of the talk (--ephemeral).
 Its events are turned into the same stream Claude Code sends, so the rest of the assistant does not care which brain is at
 work. Codex starts afresh for each request, so the session keeps a short record of the talk and hands it back each time.
+
+That was all of it until 0.1.53, and by voice it was slow: every sentence paid for starting Codex and the tools helper
+again and for reading the whole instructions afresh, and nothing could be said until the answer was complete (about seven
+seconds before the first word, against under one for Claude). So a conversation now keeps one Codex open instead
+(`codex app-server`, the same program its own desktop app talks to): started while the owner is still speaking, it
+remembers the talk itself, keeps the tools helper running, and sends each answer word by word, so JARVIS starts speaking
+as ChatGPT does. The same limits hold (see server_command). That way of running Codex cannot be told to leave the
+owner's own Codex settings out, so each tool server named there is switched off for it by name, and before a word is
+asked JARVIS has Codex list the tools it holds: if any are not JARVIS's own, the conversation is not kept open and each
+request runs the old way, where those settings are ignored outright. The old way is also what happens whenever the
+open one cannot be started or stops.
 """
 from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -36,6 +48,7 @@ QUIET = 300                       # Codex silent this long (no tool of JARVIS's 
 TOOL_QUIET = 900                  # ...and this long while one of JARVIS's tools is at work (it may be asking the owner)
 LONGEST = 3600                    # one request, at most: a request of many steps is not cut off half-way
 LOOK = 2.0                        # how often the watch looks
+STARTING = 30.0                   # how long the Codex that is kept open may take to be ready, before the old way is used instead
 REMEMBERED = 12                   # exchanges of this talk handed back with each request (a spoken talk is many short ones)
 # Codex's own abilities that a talker does not need. (A name an older or newer Codex does not know is only ignored.)
 OFF = ("shell_tool", "unified_exec", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "plugins", "memories",
@@ -56,14 +69,26 @@ def command(exe: str, instructions: Path, work: Path, model: str = DEFAULT, pyth
     """The `codex exec` command for one request (the request itself goes in on stdin).
 
     effort: how hard the model thinks first ("low" for something said out loud, where a second of silence is felt)."""
-    python = python or _python()
     argv = [exe, "exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only", "-C", str(work)]
+    argv += _settings(python, instructions)
+    if effort:
+        argv += ["-c", "model_reasoning_effort=" + _toml(effort)]
+    if model and model != DEFAULT:
+        argv += ["-m", model]
+    return argv + ["-"]
+
+
+def _settings(python: str | None = None, instructions: Path | None = None) -> list[str]:
+    """What makes Codex a talker with JARVIS's tools and nothing of its own, as `-c` settings: the same for a Codex run
+    once for a request and for one kept open."""
+    python, argv = python or _python(), []
     for feature in OFF:
         argv += ["-c", f"features.{feature}=false"]
     argv += ["-c", 'web_search="live"', "-c", 'approval_policy="never"',
-             "-c", "include_permissions_instructions=false", "-c", "include_environment_context=false",
-             "-c", "model_instructions_file=" + _toml(str(instructions)),
-             "-c", "mcp_servers.jarvis.command=" + _toml(python),
+             "-c", "include_permissions_instructions=false", "-c", "include_environment_context=false"]
+    if instructions is not None:
+        argv += ["-c", "model_instructions_file=" + _toml(str(instructions))]
+    argv += ["-c", "mcp_servers.jarvis.command=" + _toml(python),
              "-c", "mcp_servers.jarvis.args=" + _toml(["-m", "jcc.voice_tools"]),
              "-c", "mcp_servers.jarvis.cwd=" + _toml(str(ROOT)),
              # The tools helper's key reaches it through the environment, never on a command line other programs can read.
@@ -72,11 +97,33 @@ def command(exe: str, instructions: Path, work: Path, model: str = DEFAULT, pyth
              # (a tool can take as long as the service lets it, 200 s for online accounts: Codex's own limit is shorter)
              "-c", "mcp_servers.jarvis.tool_timeout_sec=210",
              "-c", 'mcp_servers.jarvis.default_tools_approval_mode="approve"']
-    if effort:
-        argv += ["-c", "model_reasoning_effort=" + _toml(effort)]
-    if model and model != DEFAULT:
-        argv += ["-m", model]
-    return argv + ["-"]
+    return argv
+
+
+def own_servers(home: Path | None = None) -> list[str] | None:
+    """The tool servers named in the owner's own Codex settings (not JARVIS's). None when they cannot be read or one has
+    a name that cannot be switched off from a command line: then no Codex is kept open."""
+    home = home or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    path = home / "config.toml"
+    if not path.exists():
+        return []
+    try:
+        import tomllib
+        named = tomllib.loads(path.read_text("utf-8")).get("mcp_servers") or {}
+    except (OSError, ValueError, ImportError):
+        return None
+    if not isinstance(named, dict) or any(not re.fullmatch(r"[A-Za-z0-9_\-]{1,80}", str(name)) for name in named):
+        return None
+    return [str(name) for name in named if name != "jarvis"]
+
+
+def server_command(exe: str, others: list[str], python: str | None = None) -> list[str]:
+    """The command for a Codex that is kept open for one conversation: the same limits as `command`, with each of the
+    owner's own tool servers switched off by name (this way of running Codex has no "leave my settings out")."""
+    argv = [exe, "app-server"] + _settings(python)
+    for name in others:
+        argv += ["-c", f"mcp_servers.{name}.enabled=false"]
+    return argv
 
 
 def _python() -> str:
@@ -96,7 +143,7 @@ class CodexSession:
     engine = "codex"
 
     def __init__(self, cfg, model: str, system: str, ident: str, port: int, key: str, pc_control: bool, exe: str | None = None,
-                 popen=subprocess.Popen):
+                 popen=subprocess.Popen, live: bool | None = None):
         from jcc.agents import resolve_command
         self.cfg, self.model, self.id, self.popen = cfg, model or DEFAULT, ident, popen
         self.exe = exe or resolve_command("codex")
@@ -114,16 +161,23 @@ class CodexSession:
         self.proc = None
         self.closed, self.lock = False, threading.Lock()
         self.turns, self.used, self.signature, self.key = 0, time.time(), None, KEY + ":" + self.model
+        # The Codex kept open for this conversation (see the top of this file): started now, so it is ready by the time
+        # the request is. None: there is none (a stand-in for Codex in a test, or it could not be had), so each request
+        # runs Codex once, the old way. `live`: True to keep one open, False not to; by itself, only with the real thing.
+        self.system, self.open, self.told = system, None, 0
+        if popen is subprocess.Popen if live is None else live:
+            self.open = _Open(self)
 
     def alive(self) -> bool:
         return not self.closed
 
-    def _asked(self, prompt: str) -> str:
-        """The request, after a short record of the talk so far (Codex starts afresh each time)."""
-        if not self.talk:
+    def _asked(self, prompt: str, since: int = 0) -> str:
+        """The request, after a short record of the talk so far (Codex starts afresh each time). since: how many of the
+        exchanges the Codex that is asked already knows."""
+        if not self.talk[since:]:
             return prompt
         lines = []
-        for asked, answered, *did in self.talk[-REMEMBERED:]:
+        for asked, answered, *did in self.talk[since:][-REMEMBERED:]:
             lines.append("User: " + " ".join(asked.split())[:600])
             if did and did[0]:
                 lines.append("(Tools you used: " + did[0][:400] + ")")
@@ -133,6 +187,130 @@ class CodexSession:
     def events(self, prompt: str) -> Iterator[dict]:
         self.turns, self.used = self.turns + 1, time.time()
         out_loud = bool(re.search(r"^\[(?:spoken|heard)\] ", prompt, re.M))     # (context may come before the request itself)
+        kept = self.open
+        if kept is not None and kept.ready():
+            began = False
+            for event in self._kept(kept, prompt, out_loud):
+                if event is None:                       # it stopped before a word of this answer: the old way answers instead
+                    break
+                began = True
+                yield event
+            else:
+                return
+            self.open = None
+            kept.close()
+            if began or self.closed:
+                return
+        elif kept is not None:
+            self.open = None
+            kept.close()
+        yield from self._once(prompt, out_loud)
+
+    def _kept(self, kept: "_Open", prompt: str, out_loud: bool) -> Iterator[dict | None]:
+        """One request to the Codex that is kept open, as the stream Claude Code sends. Yields None, once and before
+        anything else, if that Codex is gone and nothing of this answer has been given."""
+        # (what it does not know of the talk so far goes with the request: only after it had to be started again)
+        try:
+            kept.send("turn/start", {"threadId": kept.thread, "input": [{"type": "text", "text": self._asked(prompt, kept.knows), "text_elements": []}],
+                                     "effort": "low" if out_loud else "medium"})
+        except (OSError, ValueError):
+            yield None
+            return
+        heard, tools, finished, stalled = [time.monotonic()], [0], threading.Event(), []
+        began = heard[0]
+
+        def watch():
+            while not finished.wait(LOOK):
+                now = time.monotonic()
+                if now - began > LONGEST or now - heard[0] > (TOOL_QUIET if tools[0] > 0 else QUIET):
+                    stalled.append(now - began > LONGEST)
+                    kept.close()
+                    return
+
+        threading.Thread(target=watch, daemon=True, name="codex-watch").start()
+        said, problem, usage, status, index, used, given, streamed, last = "", "", {}, "", 0, [], False, set(), ""
+        try:
+            while True:
+                message = kept.inbox.get()
+                if message is None:
+                    break
+                heard[0] = time.monotonic()
+                method, params = message.get("method"), message.get("params") if isinstance(message.get("params"), dict) else {}
+                if "id" in message and method:          # Codex asks its client something: nothing here is the client's to grant
+                    kept.refuse(message["id"])
+                    continue
+                if params.get("threadId") not in (None, kept.thread):
+                    continue
+                item = params.get("item") if isinstance(params.get("item"), dict) else {}
+                what = item.get("type")
+                if what == "mcpToolCall" and method in ("item/started", "item/completed"):
+                    tools[0] = max(0, tools[0] + (1 if method == "item/started" else -1))
+                if method == "item/agentMessage/delta" and params.get("delta"):
+                    ident = str(params.get("itemId") or "")
+                    piece = ("\n\n" if said and ident != last else "") + str(params["delta"])
+                    last = ident
+                    streamed.add(ident)
+                    said, given = said + piece, True
+                    yield _event({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": piece}})
+                elif method == "item/completed" and what == "agentMessage" and item.get("id") not in streamed and str(item.get("text") or "").strip():
+                    piece = ("\n\n" if said else "") + str(item["text"]).strip()      # (a model that does not send word by word)
+                    said, given = said + piece, True
+                    yield _event({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": piece}})
+                elif method == "item/started" and what == "mcpToolCall":
+                    index, given = index + 1, True
+                    args = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+                    used.append(str(item.get("tool") or "") + "(" + json.dumps(args)[:120] + ")")
+                    yield _event({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "name": "mcp__jarvis__" + str(item.get("tool") or "")}})
+                    yield _event({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": json.dumps(args)}})
+                    yield _event({"type": "content_block_stop", "index": index})
+                elif method == "item/completed" and what == "webSearch":
+                    index, given = index + 1, True
+                    yield _event({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "name": "WebSearch"}})
+                    yield _event({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta",
+                                                                                          "partial_json": json.dumps({"query": str(item.get("query") or "")})}})
+                    yield _event({"type": "content_block_stop", "index": index})
+                elif method == "thread/tokenUsage/updated":
+                    total = (params.get("tokenUsage") or {}).get("total") if isinstance(params.get("tokenUsage"), dict) else None
+                    if isinstance(total, dict):
+                        now = {"input": int(total.get("inputTokens") or 0), "cached": int(total.get("cachedInputTokens") or 0), "output": int(total.get("outputTokens") or 0)}
+                        usage = {key: max(0, now[key] - kept.counted.get(key, 0)) for key in now}
+                        kept.counting = now
+                elif method == "error":
+                    failed = params.get("error") if isinstance(params.get("error"), dict) else {}
+                    if not params.get("willRetry"):
+                        problem = str(failed.get("message") or problem)
+                elif method == "turn/completed":
+                    turn = params.get("turn") if isinstance(params.get("turn"), dict) else {}
+                    status = str(turn.get("status") or "completed")
+                    failed = turn.get("error") if isinstance(turn.get("error"), dict) else {}
+                    problem = str(failed.get("message") or problem)
+                    break
+        finally:
+            finished.set()
+        kept.counted = dict(getattr(kept, "counting", kept.counted))
+        if self.closed:
+            return
+        if not status and not given and not stalled:
+            yield None                                  # gone before it said or did anything: nothing is lost by asking the old way
+            return
+        if stalled and not status:
+            problem = ("ChatGPT (through Codex) worked on this for an hour without finishing, so it was stopped." if stalled[0] else
+                       "ChatGPT (through Codex) stopped responding, so it was stopped.") + " Ask again to carry on."
+        if status == "completed" and (said or not problem):
+            self.talk.append((prompt[-1200:], said, "; ".join(used[-4:])))
+            del self.talk[:-REMEMBERED]
+            kept.knows = len(self.talk)
+            yield {"type": "result", "is_error": False, "result": said, "usage": usage}
+            return
+        if not status:                                  # it went part of the way through: the next request starts another way
+            self.open = None
+            kept.close()
+        problem = problem or ("ChatGPT was stopped." if status == "interrupted" else "")
+        yield {"type": "result", "is_error": True, "result": redact(_plain(problem))[:300] or "ChatGPT (through Codex) stopped without answering.", "usage": usage,
+               "model_problem": bool(REFUSED_MODEL.search(problem))}
+
+    def _once(self, prompt: str, out_loud: bool) -> Iterator[dict]:
+        """One request to a Codex started for it alone (the way every request ran before one was kept open)."""
         argv = command(self.exe, self.instructions, self.work, self.model, effort="low" if out_loud else "")
         try:
             with self.lock:
@@ -242,10 +420,138 @@ class CodexSession:
         with self.lock:
             self.closed = True
         self._kill()
+        kept, self.open = self.open, None
+        if kept is not None:
+            kept.close()
         try:
             self.instructions.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _end(proc) -> None:
+    """Stop a Codex and everything it started (the tools helper)."""
+    if proc is not None and proc.poll() is None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            proc.kill()
+
+
+class _Open:
+    """A Codex kept open for one conversation (`codex app-server`: JSON lines in and out, as its own apps use it).
+
+    It is started in the background the moment the conversation is: by the time something is asked it has its
+    instructions, has started JARVIS's tools helper, and has shown that it holds no tools but JARVIS's."""
+
+    def __init__(self, session: "CodexSession"):
+        self.session, self.proc, self.thread, self.inbox = session, None, "", queue.Queue()
+        self.next, self.write, self.state, self.done = 0, threading.Lock(), "", threading.Event()
+        self.knows = 0                 # how many exchanges of the talk it has itself
+        self.counted: dict = {}        # the tokens it had used when the last request ended
+        self.why = ""
+        threading.Thread(target=self._start, daemon=True, name="codex-open").start()
+
+    def ready(self) -> bool:
+        """Wait (a moment at most) for it to be ready. False: it is not to be used."""
+        self.done.wait(STARTING)
+        return self.state == "ready" and self.proc is not None and self.proc.poll() is None
+
+    def send(self, method: str, params: dict | None = None, reply: bool = True) -> int:
+        with self.write:
+            message = {"method": method, **({"params": params} if params is not None else {})}
+            if reply:
+                self.next += 1
+                message["id"] = self.next
+            self.proc.stdin.write(json.dumps(message) + "\n")
+            self.proc.stdin.flush()
+            return self.next
+
+    def refuse(self, ident) -> None:
+        try:
+            with self.write:
+                self.proc.stdin.write(json.dumps({"id": ident, "error": {"code": -32601, "message": "JARVIS does not answer this."}}) + "\n")
+                self.proc.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def _call(self, method: str, params: dict, patience: float) -> dict:
+        """Ask, and wait for the answer (what it says meanwhile, before any request, is nothing the assistant needs)."""
+        ident, end = self.send(method, params), time.monotonic() + patience
+        while True:
+            try:
+                message = self.inbox.get(timeout=max(0.05, end - time.monotonic()))
+            except queue.Empty:
+                raise OSError(method + ": no answer") from None
+            if message is None:
+                raise OSError(method + ": Codex stopped")
+            if "id" in message and message.get("method"):
+                self.refuse(message["id"])
+            elif message.get("id") == ident:
+                if not isinstance(message.get("result"), dict):
+                    raise OSError(method + ": " + json.dumps(message.get("error"))[:200])
+                return message["result"]
+
+    def _read(self, proc) -> None:
+        try:
+            for raw in proc.stdout:
+                try:
+                    message = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(message, dict):
+                    self.inbox.put(message)
+        except (OSError, ValueError):
+            pass
+        self.inbox.put(None)
+
+    def _start(self) -> None:
+        session = self.session
+        try:
+            others = own_servers()
+            if others is None:
+                raise OSError("the owner's Codex settings could not be read")
+            with session.lock:
+                if session.closed:
+                    return
+                self.proc = session.popen(server_command(session.exe, others), cwd=str(session.work), env=session.env, stdin=subprocess.PIPE,
+                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            threading.Thread(target=self._read, args=(self.proc,), daemon=True, name="codex-open-read").start()
+            from jcc import __version__
+            self._call("initialize", {"clientInfo": {"name": "jarvis", "title": "JARVIS", "version": __version__},
+                                      "capabilities": {"experimentalApi": True, "requestAttestation": False}}, 15)
+            self.send("initialized", reply=False)
+            asked = {"cwd": str(session.work), "approvalPolicy": "never", "sandbox": "read-only", "ephemeral": True, "baseInstructions": session.system}
+            if session.model != DEFAULT:
+                asked["model"] = session.model
+            self.thread = str((self._call("thread/start", asked, 20).get("thread") or {}).get("id") or "")
+            if not self.thread:
+                raise OSError("no conversation was started")
+            # Nothing is asked until Codex has shown what tools it holds: JARVIS's own, and no others. (This also waits
+            # for the tools helper to have started, so the first request does not.)
+            cursor, pages = None, 0
+            while pages < 8:
+                page = self._call("mcpServerStatus/list", {"threadId": self.thread, "detail": "toolsAndAuthOnly", **({"cursor": cursor} if cursor else {})}, 25)
+                for server in page.get("data") or []:
+                    # (only "disabled" is Codex's word that a server is off: one with no tools yet may only be starting)
+                    if not isinstance(server, dict) or (server.get("name") != "jarvis" and (server.get("runtimeStatus") != "disabled" or server.get("tools"))):
+                        raise OSError("it holds tools that are not JARVIS's: " + str(server.get("name") if isinstance(server, dict) else server)[:60])
+                cursor, pages = page.get("nextCursor"), pages + 1
+                if not cursor:
+                    break
+            else:
+                raise OSError("too many tool servers to check")
+            self.state = "ready"
+        except Exception as problem:  # noqa: BLE001 - whatever goes wrong, each request then simply runs Codex once, as before
+            self.why, self.state = redact(str(problem))[:200], "failed"
+            _end(self.proc)
+        finally:
+            self.done.set()
+
+    def close(self) -> None:
+        self.state = "closed"
+        _end(self.proc)
 
 
 # "The 'x' model is not supported when using Codex with a ChatGPT account.", and the like: that one model, not all of ChatGPT.

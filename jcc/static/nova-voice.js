@@ -22,7 +22,7 @@ if (DIRECT && !MINI && 'BroadcastChannel' in window) {
   } catch {}
 }
 const SHIELD = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.6-3.2 8-8 9-4.8-1-8-4.4-8-9V6z"/><path d="M9 12l2.2 2.2L15 10"/></svg>';
-let options = { model: 'haiku', speak: true, hands_free: true, ask: 'sending', pc_control: true, persona: '', light: 'auto', assistant: { id: 'jarvis', name: 'JARVIS', voice_id: '' } };
+let options = { model: 'haiku', speak: true, hands_free: true, ask: 'sending', pc_control: true, marks: true, pace: 'balanced', persona: '', light: 'auto', assistant: { id: 'jarvis', name: 'JARVIS', voice_id: '' } };
 let speech = { listen: Recognition ? 'browser' : '', speak: 'browser', configured: false, whisper: '', keys: {}, pcm_rate: 24000, socket: '', languages: {}, models: {},
   settings: { wake: false, barge_in: true, sounds: true, language: 'en', listen: 'auto', speak: 'auto', words: '', speed: 1, voice_id: '', tts_model: '', stt_model: '' } };
 let since = -1, voiceMode = false, phase = 'idle', muted = false, expecting = false, confirmOpen = null, wantListen = false, dictating = false;
@@ -1688,6 +1688,9 @@ async function openSettings(tab = 'assistant') {
   }
   function assistantTab() {
     pane.innerHTML = '<h3>What JARVIS may do</h3>' + check('as-pc', 'Let JARVIS control this computer', 'Open apps, press buttons, type, run commands and manage files') +
+      check('as-marks', 'Show what JARVIS is doing in other apps', 'A line at the bottom of the screen names each step, and a ring marks each click. Pressing Esc twice stops JARVIS whether this is on or off') +
+      row('Speed in other apps', pick('as-pace', [['follow', 'Easy to follow'], ['balanced', 'Balanced'], ['fast', 'Fastest']]),
+        'How quickly JARVIS moves the pointer and types. While you are using the mouse, JARVIS waits and never takes the pointer from you') +
       row('Mode', pick('as-ask', [['sending', 'Auto (recommended)'], ['all', 'Manual'], ['edits', 'Accept edits'], ['plan', 'Plan'], ['bypass', 'Bypass permissions'],
         ...(options.ask === 'risky' ? [['risky', 'Ask before risky things (older setting)']] : [])]),
         'How much JARVIS asks before it acts, as in Claude Code. Also the chip in the message bar, and Shift+Tab there. You can answer out loud: “yes” or “no”') +
@@ -1695,7 +1698,7 @@ async function openSettings(tab = 'assistant') {
       '<h3>About you</h3><label>Anything JARVIS should always keep in mind<textarea id="as-persona" rows="3" maxlength="1200" placeholder="For example: Call me Sam. Keep answers short. I am learning Python."></textarea></label>' +
       '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> in your vault, where you can read and edit them.</p>' +
       '<h3>This computer</h3>' + row('Light mode', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On — use less memory'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
-    bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
+    bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-marks', options.marks, 'marks', setAssistant); bind('as-pace', options.pace, 'pace', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
     bind('as-persona', options.persona, 'persona', setAssistant); bind('as-light', options.light, 'light', setAssistant);
   }
   async function peopleTab() {
