@@ -89,14 +89,15 @@ function setPhase(next, label) {
 let toldPhase = '', toldAt = 0;
 const WINDOW = Math.random().toString(36).slice(2, 12);   // this window's name for the app, so it knows at once when the window has gone
 function tellPresence() {
-  const now = voiceMode ? phase : 'idle';
-  if (now === toldPhase && Date.now() - toldAt < 2500) return;
-  toldPhase = now; toldAt = Date.now(); api('/api/voice', { action: 'presence', phase: now, w: WINDOW, kind: KIND }).catch(() => {});
+  // (session: this window is in a spoken conversation, whatever it is doing: idle or asleep, it is still this window's)
+  const now = voiceMode ? phase : 'idle', told = now + (voiceMode ? '+' : '');
+  if (told === toldPhase && Date.now() - toldAt < 2500) return;
+  toldPhase = told; toldAt = Date.now(); api('/api/voice', { action: 'presence', phase: now, w: WINDOW, kind: KIND, session: voiceMode }).catch(() => {});
 }
 addEventListener('pagehide', () => {   // closing: say so, or "Hey JARVIS" would be taken for part of a conversation that is over
   try { fetch('/api/voice', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-JCC-Token': TOKEN }, body: JSON.stringify({ action: 'presence', phase: 'idle', w: WINDOW, kind: KIND, gone: true }) }); } catch {}
 });
-setInterval(() => { if (voiceMode && phase !== 'idle') tellPresence(); }, 3000);
+setInterval(() => { if (voiceMode) tellPresence(); }, 3000);
 // Waiting to hear its name in this window (when the background helper is not running). The app is told, so it keeps track
 // of what the PC itself is playing: a film that says "JARVIS" is then not taken for you.
 function tellWaiting() {
@@ -829,7 +830,7 @@ document.addEventListener('visibilitychange', () => micSync());
 /* ---------- voice chat on and off ---------- */
 async function setVoice(on, quiet) {
   if (on === voiceMode) return;
-  voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.(); dropHeld();
+  voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.(); dropHeld(); tellPresence();
   voiceB.classList.toggle('on', on); voiceB.dataset.tip = on ? 'Leave voice chat' : 'Talk with JARVIS out loud';
   if (on) {
     A.unlock(); muted = false; muteB.classList.remove('on'); capYou.textContent = capMe.textContent = '';

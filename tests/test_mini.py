@@ -478,6 +478,26 @@ class TestWhoAnswers(EngineTestCase):
             agent.voices["app"] = ("speaking", time.time() - 25)
         self.assertEqual(agent.voice_holder(), ("", ""), "but one that has said nothing for longer has none")
 
+    def test_a_conversation_that_is_idle_or_asleep_is_still_its_windows(self):
+        """Hands-free, a conversation is idle between sentences and asleep after a while. Its name said then used to count
+        as the start of a new conversation, which went to the small window whenever the app window was behind a program."""
+        agent = self.agent
+        agent.poll(0, 0, "app", "main")
+        agent.presence("idle", "app", kind="main", session=True)
+        self.assertFalse(agent.voice_busy(), "nothing is being said or heard: its name wakes it")
+        self.assertEqual(agent.voice_holder(), ("app", "main"))
+        agent.hand("open the calculator")
+        self.assertEqual(agent.pending_voice[5], "main")
+        self.assertNotIn("show", agent.popup.did)
+        rows = [json.loads(line) for line in (agent.cfg.state_dir / "voice-handoffs.jsonl").read_text("utf-8").splitlines()]
+        self.assertEqual((rows[-1]["what"], rows[-1]["to"], rows[-1]["windows"][0]["held"]), ("request", "main", True), "and why is kept")
+        self.assertNotIn("calculator", json.dumps(rows), "never what was said")
+        agent.presence("idle", "app", kind="main", session=False)       # it left voice chat
+        self.assertEqual(agent.voice_holder(), ("", ""))
+        agent.presence("idle", "app", kind="main", session=True)
+        agent.windows["app"] = time.time() - 60                          # it has gone without a word (ended from Task Manager)
+        self.assertEqual(agent.voice_holder(), ("", ""))
+
     def test_a_second_window_that_starts_a_conversation_is_told_to_step_back(self):
         agent = self.agent
         agent.poll(0, 0, "app", "main")
@@ -491,6 +511,31 @@ class TestWhoAnswers(EngineTestCase):
         agent.presence("speaking", "app", kind="main")
         agent.presence("speaking", "small", kind="mini")
         self.assertFalse([e for e in agent.poll(since, 0, "app", "main")["events"] if e["k"] == "yield"], "told once, as it begins")
+
+    def test_the_app_window_started_by_hand_takes_the_conversation_over_from_the_small_one(self):
+        agent = self.agent
+        agent.poll(0, 0, "app", "main")
+        agent.poll(0, 0, "small", "mini")
+        agent.presence("idle", "small", kind="mini", session=True)       # the small window's conversation is asleep
+        since = agent.poll(0, 0, "app", "main")["next"]
+        agent.presence("listening", "app", kind="main", session=True)    # the owner presses the microphone in the app window
+        told = [e["w"] for e in agent.poll(since, 0, "app", "main")["events"] if e["k"] == "yield"]
+        self.assertEqual(told, ["small"], "the small window steps back, not the one its owner just started")
+
+    def test_a_held_conversation_is_believed_for_longer_and_the_active_window_comes_first(self):
+        agent = self.agent
+        agent.poll(0, 0, "app", "main")
+        agent.poll(0, 0, "small", "mini")
+        agent.presence("speaking", "app", kind="main", session=True)
+        with agent.lock:
+            agent.voices["app"] = ("speaking", time.time() - 40)          # its timer is late (behind another program), but it is alive
+        self.assertTrue(agent.voice_busy(), "so its name is the window's own to hear, not a new request")
+        self.assertEqual(agent.heard("stop"), {"busy": True})
+        agent.presence("idle", "small", kind="mini", session=True)
+        self.assertEqual(agent.voice_holder(), ("app", "main"), "of two, the one that is saying something")
+        with agent.lock:
+            agent.voices["app"] = ("speaking", time.time() - 70)
+        self.assertFalse(agent.voice_busy())
 
     def test_one_window_alone_is_never_told_to_step_back(self):
         agent = self.agent

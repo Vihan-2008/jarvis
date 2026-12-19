@@ -88,10 +88,10 @@ jobs:
           if (Test-Path $startup) { throw 'Setup made JARVIS start at sign-in, which is only for its owner to turn on.' }
           # They turn it on, the way the tray menu does; Setup run again must keep it on.
           Push-Location $app
-          & $python -c "import sys; sys.path.insert(0, '.'); from jcc import autostart; sys.exit(0 if autostart.set_enabled(True) else 1)"
+          $said = & (Join-Path (Split-Path $python) 'python.exe') -c "import sys; sys.path.insert(0, '.'); from jcc import autostart, system; print('python', sys.executable, '| kind', system.kind(), '| link', autostart.link()); on = autostart.set_enabled(True); print('on', on); sys.exit(0 if on else 1)" 2>&1 | Out-String
           $turned = $LASTEXITCODE
           Pop-Location
-          if ($turned -ne 0 -or -not (Test-Path $startup)) { throw 'Start at sign-in could not be turned on.' }
+          if ($turned -ne 0 -or -not (Test-Path $startup)) { throw "Start at sign-in could not be turned on (exit $turned): $said" }
           'JARVIS starts at sign-in once its owner turns that on: ' + $startup
           # Setup run a second time updates that JARVIS; it never installs another.
           $proc = Start-Process -FilePath $setup -ArgumentList '/Q' -PassThru

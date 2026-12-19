@@ -1475,7 +1475,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action=='hold':result=state.assistant.hold(str(body.get('chat') or '') or None,body.get('on') is True)     # its owner started to speak while it works: nothing new is begun meanwhile
                     elif action=='confirm':result=state.assistant.decide(str(body.get('id','')),body.get('approve') is True)
                     elif action=='settings':result=assistant.configure(state.cfg,body.get('settings'))
-                    elif action=='presence':result=state.assistant.presence(str(body.get('phase','')),str(body.get('w','')),body.get('gone') is True,body.get('wake') is True,str(body.get('kind','')))
+                    elif action=='presence':result=state.assistant.presence(str(body.get('phase','')),str(body.get('w','')),body.get('gone') is True,body.get('wake') is True,str(body.get('kind','')),body.get('session') if isinstance(body.get('session'),bool) else None)
                     elif action=='ears':
                         from jcc import wake
                         result=wake.window_listening(state.cfg)     # this window is listening for its name itself: the helper stands down

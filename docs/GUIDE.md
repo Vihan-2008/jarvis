@@ -193,6 +193,20 @@ answer it for you.
   from a one-time permit holding exactly what was approved.
 - Stop, Esc or Ctrl+Alt+Backspace halts everything at once.
 
+### Fewer steps for the same task (Windows)
+
+Every step the AI takes is a few seconds of its thinking, however quick the click itself is. So:
+
+- **One-key commands are done at once**, with no AI: new tab, close this tab, reopen the closed tab,
+  next or previous tab, go back, go forward, reload, scroll down or up, go to the top or bottom.
+  The tab and page ones only in a browser; anything longer ("close all other tabs") goes to the AI.
+- **`read_window`** gives the AI the whole text of a page, email or document in one step, the part
+  scrolled out of view too. Password boxes are left out. (Before, it looked at a picture, scrolled
+  and looked again.)
+- **`do_steps`** lets the AI send up to six steps in one call. Each still passes the same check as
+  when it is done alone, and the rest are dropped the moment one is refused, does not work, or
+  brings up another window.
+
 ### On your screen while it works (Windows)
 
 While the assistant works in another app, JARVIS shows it on the screen itself (`jcc/overlay.py`):

@@ -96,7 +96,7 @@ Understanding the user (this matters most):
 Getting it done:
 - Your tools really act on this PC: apps, files and websites, music and shows, windows, buttons and boxes by name, the screen, the mouse and keyboard, commands, timers and reminders, volume, web pages, the weather, projects, email and pictures. The less common ones (files, commands, projects, pictures, the clipboard, notes) are reached through the tool called more.
 - A request is finished when the user has what they asked for: the song is playing, the show is running, the page is open at the right place, the text is in the right box. A page of search results is not "playing", and words typed into a search box without Enter are not a search. Take the last step yourself.
-- Pick the most direct tool: play_music for songs and music; play_show for films and series (name a service only if the user did: it uses the one that is open, and otherwise finds where the title is streaming; with no title it carries on what they were watching); find_videos and then open_website for other videos; open_website with site to search inside a site; send_email to send an email (it sends from the account the user names, including the connected account that use_accounts reads their mail in, and its result says which account it went from: tell them); site_change for the user's websites (list_sites says which are connected; it only makes a preview that the user publishes, so say the preview is ready, never that it is live); use_accounts for their mail, calendar and messages (it tells who, when and the subject; ask for the whole text, with full, only when the user wants to open, read or hear one); media for pause, resume, next and previous. To work inside a window use list_controls and then click_control or type_into: they are fast and exact. Use see_screen with click only when the controls are not listed. On a web page, the page's own controls are the ones listed under "on the page".
+- Pick the most direct tool: play_music for songs and music; play_show for films and series (name a service only if the user did: it uses the one that is open, and otherwise finds where the title is streaming; with no title it carries on what they were watching); find_videos and then open_website for other videos; open_website with site to search inside a site; send_email to send an email (it sends from the account the user names, including the connected account that use_accounts reads their mail in, and its result says which account it went from: tell them); site_change for the user's websites (list_sites says which are connected; it only makes a preview that the user publishes, so say the preview is ready, never that it is live); use_accounts for their mail, calendar and messages (it tells who, when and the subject; ask for the whole text, with full, only when the user wants to open, read or hear one); media for pause, resume, next and previous. To work inside a window use list_controls and then click_control or type_into: they are fast and exact. Use see_screen with click only when the controls are not listed. Every call to a tool costs the user seconds of waiting, so make as few as you can: when you know two or more steps ahead (press this, type that, press Enter), send them together with do_steps, which also tells you what the window shows afterwards, so do not look again unless something went wrong. To read out or answer from what a window says (an email, an article, a document), use read_window: one call gives the whole text, the part scrolled out of view too. On a web page, the page's own controls are the ones listed under "on the page".
 - When the user asks where something is or how to do something themselves ("where do I change that?", "which button is it?", "show me how"), show them on their own screen: point_at the control, with a note of a few words, and say in a sentence what to do there. Do not press it for them. Do it yourself only when they ask you to ("do it", "turn it on for me", "change it"). If they ask for the next step, point at that one.
 - Read what each tool reports. Say that something was done, sent, played or opened only when the report says so. If a report says it could not confirm, look once (list_controls or see_screen) and try the obvious fix once; if that does not work either, stop and tell the user plainly what happened and what is left to do. Never guess, never claim success to be agreeable, and do not keep trying one thing after another.
 - You work in one window at a time: the one you opened, switched to with focus_window, or clicked in. The tools tell you which. JARVIS's own window is never that window. If a tool says a window could not be brought to the front, do not type; use click_control and type_into, or tell the user.
@@ -108,7 +108,7 @@ Getting it done:
 - If you do not know something current, search the web. Use remember when the user tells you a lasting fact or preference about themselves."""
 STEP_WORDS = {"open_app": "Opening {name}", "open_website": "Opening {address_or_search}", "open_file": "Opening a file", "find_files": "Looking for {name}",
               "see_screen": "Looking at the screen", "list_controls": "Reading the window", "click_control": "Pressing {name}",
-              "point_at": "Showing you where", "clear_marks": "Clearing the marks",
+              "point_at": "Showing you where", "clear_marks": "Clearing the marks", "read_window": "Reading the window", "do_steps": "Doing the steps",
               "type_into": "Filling in a box", "click": "Clicking", "type_text": "Typing", "press_keys": "Pressing {keys}", "scroll": "Scrolling",
               "wait": "Waiting a moment", "list_windows": "Checking open windows", "focus_window": "Switching to {title}", "move_window": "Moving the window",
               "run_command": "Running a command", "write_file": "Writing a file", "read_file": "Reading a file",
@@ -141,6 +141,7 @@ ACK_AFTER = 1.2
 # A window says every few seconds what its spoken conversation is doing; one that has not said so for this long has none.
 # (It was 12 s against a word every 5 to 10 s: one late word, and "Hey JARVIS" was taken for the start of a new conversation.)
 VOICE_FRESH = 20
+VOICE_HELD = 60      # ...unless it has said it is in a conversation and is asking for news all the while: then for this long
 # "Stop", as speech-to-text writes it when it is said over JARVIS's own voice: "STAWG.", "Stap", "Stopp".
 SOUNDS_LIKE_STOP = re.compile(r"sto+p+s?|stob|stock|sta[wu]?[gpb]|stahp|stu[pb]")
 ACKS = ("On it.", "Sure thing.", "Working on it.", "Give me a second.", "Right away.")
@@ -597,6 +598,7 @@ def for_this_system(text: str) -> str:
         return text
     computer = "Mac" if system.kind() == "mac" else "Linux computer"
     text = re.sub(r"\n- When the user asks where something is or how to do something themselves[^\n]*", "", text)   # (point_at draws on a Windows screen only)
+    text = re.sub(r" Every call to a tool costs the user seconds.*?the part scrolled out of view too\.", "", text)   # (do_steps and read_window: Windows only)
     return (text.replace("their Windows PC", "their " + computer) +
             f"\n\nThis computer is a {computer}. The tools that work inside other apps' windows (list_controls, click_control, type_into, see_screen, "
             "click, type_text, press_keys, scroll, focus_window, list_windows, move_window) and play_show are only available on Windows, so you do not "
@@ -823,6 +825,7 @@ class Assistant:
         self.windows: dict[str, float] = {}           # each open window (by the name it gave itself) -> when it last asked for news
         self.sound = pcsound.shared                   # how loud the PC's own sound is, to tell it from the person in the room
         self.voices: dict[str, tuple[str, float]] = {}   # window -> (what its voice chat is doing, when it said so)
+        self.held: set[str] = set()     # the windows that are in a spoken conversation, an idle or sleeping one included
         self._ducker = None                                # other sounds made quieter while JARVIS listens (jcc/ducking.py)
         self.hand_wait = 2.5                          # how long an open window gets to take something before another way is used
         self.reminders = Reminders(cfg, self._announce)
@@ -935,7 +938,7 @@ class Assistant:
                                                                                                   "voice_id": helper["voice_id"], "model": helper["model"]}}}
 
     # ------------------------------------------------------------------ the wake word, heard by the tray helper
-    def presence(self, phase: str, window: str = "", gone: bool = False, wake: bool = False, kind: str = "") -> dict:
+    def presence(self, phase: str, window: str = "", gone: bool = False, wake: bool = False, kind: str = "", session=None) -> dict:
         """A window says what its voice chat is doing, so the wake word never cuts into a conversation (or answers JARVIS's
         own voice). It repeats this every few seconds while a conversation is going on, and says when it closes.
 
@@ -948,8 +951,15 @@ class Assistant:
                 self.windows.pop(key, None)
                 self.voices.pop(key, None)
                 self.kinds.pop(key, None)
+                self.held.discard(key)
             else:
                 self.voices[key] = (phase, time.time())
+                # session: the window is in a spoken conversation (True) or not (False), whatever that conversation is
+                # doing; None from a page that does not say (then only what it is doing counts, as before).
+                if session is True:
+                    self.held.add(key)
+                elif session is False or (session is None and phase == "idle"):
+                    self.held.discard(key)
                 if kind:
                     self.kinds[key] = kind if kind in ("mini", "bar") else "main"
         if not gone and (wake or phase != "idle"):
@@ -962,9 +972,12 @@ class Assistant:
             self._popup_kick()
             if before == "idle":
                 self._warm_decider()
-                # A second window has begun a spoken conversation while another is holding one: it is told to step back.
-                if self.voice_holder(but=key)[0]:
-                    self.emit("yield", w=key)
+                # A second window has begun a spoken conversation while another is holding one. The small window never
+                # takes one from the app window (that is how the second chat began); the app window, which only ever
+                # starts one because its owner asked it to, takes it over from the small one.
+                other, kind_ = self.voice_holder(but=key)
+                if other:
+                    self.emit("yield", w=key if self.kinds.get(key, "main") == "mini" and kind_ != "mini" else other)
         self._duck()
         return {"ok": True}
 
@@ -1058,19 +1071,49 @@ class Assistant:
         now, found = time.time(), "idle"
         with self.lock:
             for key, (phase, at) in self.voices.items():
-                if phase != "idle" and now - at < VOICE_FRESH and now - self.windows.get(key, 0) < 45:
+                # (A window that said it is in a conversation and is plainly alive is believed for longer than one that
+                # has only its repeated word to show: that word comes on a timer, which a window behind others keeps badly.)
+                fresh = VOICE_HELD if key in self.held else VOICE_FRESH
+                if phase != "idle" and now - at < fresh and now - self.windows.get(key, 0) < 45:
                     found = phase if found == "idle" or phase == "listening" else found
         return found
 
     def voice_holder(self, but: str = "") -> tuple[str, str]:
         """The window that is holding a spoken conversation this moment, as (its name, its kind: "main" or "mini");
-        ("", "") when none is. `but`: a window that does not count (the one asking)."""
-        now = time.time()
+        ("", "") when none is. `but`: a window that does not count (the one asking).
+
+        A conversation that is idle or asleep is still that window's: it said it was in one (`held`), and it is alive (it
+        asks for news all the time, which a window behind another program does as well as one in front; what it repeats
+        on a timer is not relied on for this)."""
+        now, asleep = time.time(), ("", "")
         with self.lock:
-            for key, (phase, at) in self.voices.items():
-                if key != but and phase != "idle" and now - at < VOICE_FRESH and now - self.windows.get(key, 0) < 45:
-                    return key, self.kinds.get(key, "main")
-        return "", ""
+            for key in list(self.voices):
+                phase, at = self.voices[key]
+                if key == but or now - self.windows.get(key, 0) >= 45:
+                    continue
+                if phase != "idle" and now - at < (VOICE_HELD if key in self.held else VOICE_FRESH):
+                    return key, self.kinds.get(key, "main")          # the one that is saying or hearing something
+                if key in self.held and not asleep[0]:
+                    asleep = (key, self.kinds.get(key, "main"))
+        return asleep
+
+    def _note_handoff(self, what: str, target: str) -> None:
+        """Keep a line, on this PC only, each time something heard is given to a window: which window, and what every
+        window had last said about its conversation. (When a second conversation began by itself in 0.1.53 there was
+        nothing to say why.)"""
+        try:
+            now = time.time()
+            with self.lock:
+                windows = [{"kind": self.kinds.get(key, "main"), "phase": phase, "said": round(now - at, 1), "asked": round(now - self.windows.get(key, 0), 1),
+                            "held": key in self.held} for key, (phase, at) in self.voices.items()]
+            path = self.cfg.state_dir / "voice-handoffs.jsonl"
+            if path.exists() and path.stat().st_size > 300_000:
+                path.replace(path.with_name("voice-handoffs.old.jsonl"))
+            with path.open("a", encoding="utf-8") as out:
+                out.write(json.dumps({"at": round(now, 1), "what": what, "to": target, "front": bool(self.main_in_front()) if self.popup else None,
+                                      "windows": windows}) + "\n")
+        except Exception:  # noqa: BLE001 - a note that cannot be kept never gets in the way of what was said
+            pass
 
     def voice_busy(self) -> bool:
         return self.voice_phase_now() != "idle"
@@ -1100,6 +1143,7 @@ class Assistant:
         # the app window behind another program, "Hey JARVIS" during a long answer could go to the small window, which
         # then began a second conversation: two chats, and two voices answering every sentence.)
         target = self.voice_holder()[1] or target
+        self._note_handoff("request" if text else "attend" if attend else "listen", target)
         with self.lock:
             self.pending_voice = (text, time.time(), taken, bool(attend) and not text, bool(nudge) and not text, target)
         if target == "mini":
