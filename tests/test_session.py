@@ -62,7 +62,7 @@ class TestWhoIsListening(EngineTestCase):
         agent = self.agent
         agent.poll(0, 0, "one")
         agent.presence("thinking", "one")
-        agent.voices["one"] = ("thinking", time.time() - 13)          # it has not repeated that for longer than it would if it were alive
+        agent.voices["one"] = ("thinking", time.time() - 21)          # it has not repeated that for longer than it would if it were alive
         self.assertFalse(agent.voice_busy())
         agent.presence("nonsense", "one")
         self.assertEqual(agent.voice_phase_now(), "idle")

@@ -363,6 +363,19 @@ class TestInterruptingWhileItWorks(AssistantCase):
             agent.stop(info["chat"])
             self.finish(agent)
 
+    def test_in_a_conversation_a_line_judged_as_plainly_for_jarvis_is_acknowledged_too(self):
+        """0.1.53: hands-free, every line after the first comes without the name, so none got that word, and a task of
+        several steps was 10 to 25 seconds of silence."""
+        for p, wanted in ((0.97, 1), (0.7, 0)):
+            agent = self.make([[("hang", None)]])
+            agent.ack_after = 0.05
+            agent._gate = lambda *a, p=p: ("answer", {"id": "d1", "p": p, "who": "test"})
+            info = agent.say("close all the other tabs", spoken=True, heard=True)
+            time.sleep(0.3)
+            self.assertEqual(len(self.leads(agent)), wanted, p)
+            agent.stop(info["chat"])
+            self.finish(agent)
+
     def test_no_acknowledgement_once_the_ai_has_begun_to_answer_or_the_request_was_stopped(self):
         agent = self.make([[("text", "Opening it now."), ("hang", None)]])
         agent.ack_after = 0.3

@@ -359,7 +359,7 @@ def listen_only(cfg, once: bool = False, pause: float = 4.0, make_ears=None, mak
         sound.beep(cfg, pitch)
 
     ears = (make_ears or Ears)(cfg, lambda text: say(cfg, text), notice, beep=beep,
-                               busy=lambda: (ask_service(cfg, "status") or {}).get("voice") is True, control=lambda word: ask_service(cfg, "control", word),
+                               busy=lambda: (ask_service(cfg, "status") or {"voice": True}).get("voice") is True, control=lambda word: ask_service(cfg, "control", word),
                                attend=lambda: attend(cfg), listen=lambda: nudge(cfg), sound=pcsound.shared,
                                name_said=lambda at: ask_service(cfg, "name", str(at)))
     if make_ears is None:
@@ -500,7 +500,7 @@ def main() -> int:
     # "Hey JARVIS" while a JARVIS window is open: spotted on this PC, then handed to JARVIS. Quiet while a spoken conversation
     # is already going on, and off (the microphone free) while no window is open.
     try:
-        ears = Ears(cfg, lambda text: say(cfg, text), balloon, beep=beep, busy=lambda: (ask_service(cfg, "status") or {}).get("voice") is True,
+        ears = Ears(cfg, lambda text: say(cfg, text), balloon, beep=beep, busy=lambda: (ask_service(cfg, "status") or {"voice": True}).get("voice") is True,
                     control=lambda word: ask_service(cfg, "control", word), attend=lambda: attend(cfg), listen=lambda: nudge(cfg), sound=pcsound.shared,
                     name_said=lambda at: ask_service(cfg, "name", str(at)))
     except Exception as problem:  # noqa: BLE001 - "Hey JARVIS" is optional; the icon must show regardless

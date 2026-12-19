@@ -138,6 +138,11 @@ LEAD_WORDS = {"open_app": "Opening {name}.", "play_music": "Putting on {query}."
 # was heard. Only for what is plainly something to do, said to JARVIS itself: the answer to a question is its own reply,
 # and what was merely overheard may not be answered at all.
 ACK_AFTER = 1.2
+# A window says every few seconds what its spoken conversation is doing; one that has not said so for this long has none.
+# (It was 12 s against a word every 5 to 10 s: one late word, and "Hey JARVIS" was taken for the start of a new conversation.)
+VOICE_FRESH = 20
+# "Stop", as speech-to-text writes it when it is said over JARVIS's own voice: "STAWG.", "Stap", "Stopp".
+SOUNDS_LIKE_STOP = re.compile(r"sto+p+s?|stob|stock|sta[wu]?[gpb]|stahp|stu[pb]")
 ACKS = ("On it.", "Sure thing.", "Working on it.", "Give me a second.", "Right away.")
 ASKS_TO_DO = re.compile(
     r"^\W*(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis\W+)?(?:(?:please|now|then|and|also|just|quickly|kindly|go ahead and|can you|could you|would you|will you|"
@@ -957,6 +962,9 @@ class Assistant:
             self._popup_kick()
             if before == "idle":
                 self._warm_decider()
+                # A second window has begun a spoken conversation while another is holding one: it is told to step back.
+                if self.voice_holder(but=key)[0]:
+                    self.emit("yield", w=key)
         self._duck()
         return {"ok": True}
 
@@ -1050,9 +1058,19 @@ class Assistant:
         now, found = time.time(), "idle"
         with self.lock:
             for key, (phase, at) in self.voices.items():
-                if phase != "idle" and now - at < 12 and now - self.windows.get(key, 0) < 45:
+                if phase != "idle" and now - at < VOICE_FRESH and now - self.windows.get(key, 0) < 45:
                     found = phase if found == "idle" or phase == "listening" else found
         return found
+
+    def voice_holder(self, but: str = "") -> tuple[str, str]:
+        """The window that is holding a spoken conversation this moment, as (its name, its kind: "main" or "mini");
+        ("", "") when none is. `but`: a window that does not count (the one asking)."""
+        now = time.time()
+        with self.lock:
+            for key, (phase, at) in self.voices.items():
+                if key != but and phase != "idle" and now - at < VOICE_FRESH and now - self.windows.get(key, 0) < 45:
+                    return key, self.kinds.get(key, "main")
+        return "", ""
 
     def voice_busy(self) -> bool:
         return self.voice_phase_now() != "idle"
@@ -1078,6 +1096,10 @@ class Assistant:
         # Who answers: the app window when it is the one in use; otherwise the small "listening" window, which appears in
         # a corner without taking the keyboard from the program in front.
         target = "main" if not self.popup or self.main_in_front() else "mini"
+        # One conversation at a time: while a window is holding one, what is heard belongs to it. (0.1.53 and before: with
+        # the app window behind another program, "Hey JARVIS" during a long answer could go to the small window, which
+        # then began a second conversation: two chats, and two voices answering every sentence.)
+        target = self.voice_holder()[1] or target
         with self.lock:
             self.pending_voice = (text, time.time(), taken, bool(attend) and not text, bool(nudge) and not text, target)
         if target == "mini":
@@ -1938,7 +1960,10 @@ class Assistant:
         self.emit("start", id=rid, chat=chat_id, spoken=spoken, model=spec[-1], assistant=helper["name"], say=text[:160] if spoken else "")
         if spoken:
             self._popup_kick()
-            if not turn.heard and not research and ASKS_TO_DO.match(text):
+            # (A line without its name gets that word too, once it has been judged as plainly said to JARVIS: in a
+            # conversation nearly every line is one, and a task of several steps was 10 to 25 seconds of silence.)
+            sure = bool(promoted) and isinstance(promoted.get("p"), (int, float)) and promoted["p"] >= 0.9
+            if (not turn.heard or sure) and not research and ASKS_TO_DO.match(text):
                 word = threading.Timer(self.ack_after, self._acknowledge, args=(turn,))
                 word.daemon = True
                 word.start()
@@ -2023,6 +2048,8 @@ class Assistant:
         if not text:
             raise ValueError("Nothing was said.")
         doing = doing if doing in ("speaking", "working") else "speaking"
+        if doing == "speaking" and SOUNDS_LIKE_STOP.fullmatch(text.strip(" .!?,").lower()):
+            return {"verdict": "stop", "id": "", "p": None}      # one short word over its voice that can only have been "stop"
         decider = self._get_decider()
         if decider is None or decider.backend() == "off":
             return {"verdict": "off", "id": "", "p": None}
