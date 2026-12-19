@@ -59,6 +59,17 @@ TOOLS = [
     _tool("see_screen", "Look at the whole screen: a picture and the name of the window in front. For when list_controls is not enough. With more than "
           "one screen it shows the one with the window being worked in and says which others there are; pass screen (a number) to look at another.",
           {"screen": {"type": "integer"}}),
+    _tool("read_window", "Read the text that the window being worked in shows, all of it in ONE step: a web page, an email, a document, a chat. "
+          "This is the tool for 'read it out', 'what does it say' and for answering from what is on the screen; it reads what is scrolled out "
+          "of view too. Use see_screen only for pictures and layout. start: where to carry on from when a long text was cut short.",
+          {"start": {"type": "integer"}}),
+    _tool("do_steps", "Do several things in the window being worked in, one after another, in ONE call: far quicker than a call for each. Each step "
+          "is one of click_control {name}, type_into {text, name, press_enter}, type_text {text, press_enter}, press_keys {keys}, scroll {amount}, "
+          "wait {seconds}, focus_window {title}, as {tool, arguments}. Use it whenever you already know the next steps (from list_controls, or "
+          "because they are plain: click the box, type, press enter). It stops at the first step that does not work and says which, and ends "
+          "with the controls the window shows now, so there is no need to look again. At most 6 steps.",
+          {"steps": {"type": "array", "maxItems": 6, "items": {"type": "object", "properties": {"tool": _S, "arguments": {"type": "object"}}, "required": ["tool"]}}},
+          ["steps"]),
     _tool("point_at", "Show the user where something is on their own screen WITHOUT pressing it: a ring is drawn round it, with a short note beside it. "
           "For 'where is ...', 'which button ...', 'show me how ...', and for walking them through steps they want to do themselves. Give the "
           "control's name (as for click_control), or x and y from see_screen when it has no name. note: a few words saying what to do there "
@@ -162,7 +173,7 @@ NOT_A_PROFILE = re.compile(r"manage|add profile|new profile|edit|learn more|sign
 # The tools used every day. The AI is sent these in full on every step; the others it reaches through `more`, which names
 # each of them in a line. That is about two thousand tokens less on every step, and nothing is taken away.
 CORE = frozenset({"open_app", "open_website", "play_music", "play_show", "media", "set_volume", "list_controls", "click_control", "type_into", "press_keys",
-                  "see_screen", "point_at", "click", "type_text", "scroll", "focus_window", "send_email", "set_timer", "set_reminder", "remember", "read_web_page",
+                  "see_screen", "read_window", "do_steps", "point_at", "click", "type_text", "scroll", "focus_window", "send_email", "set_timer", "set_reminder", "remember", "read_web_page",
                   "find_videos", "weather"})
 BRIEF = {"find_files": "find_files(name): find files on this PC by part of their name", "open_file": "open_file(path): open a file or folder",
          "read_file": "read_file(path): read a text file", "write_file": "write_file(path, content): create or replace a text file (full path)",
@@ -200,7 +211,11 @@ WINDOW_TOOLS = frozenset({"list_windows", "focus_window", "list_controls", "clic
 DOING = {"list_controls": "Reading the window", "see_screen": "Looking at the screen", "click_control": "Pressing “{control}”", "click": "Clicking {control}",
          "type_into": "Typing", "type_text": "Typing", "press_keys": "Pressing {keys}", "scroll": "Scrolling", "open_app": "Opening an app",
          "open_website": "Opening a page", "focus_window": "Switching windows", "move_window": "Moving the window", "play_music": "Putting on music",
-         "play_show": "Putting it on", "point_at": "Showing you where it is"}
+         "play_show": "Putting it on", "point_at": "Showing you where it is", "read_window": "Reading the window"}
+# What may be one of several steps done in one call (do_steps). Not a click by position: where to click cannot be known
+# before the step before it has landed.
+READ_MOST = 9000                  # characters of a window's text given in one read (about two minutes of reading out)
+STEPS = ("click_control", "type_into", "type_text", "press_keys", "scroll", "wait", "focus_window")
 # How quickly the pointer moves and letters are typed (the owner's choice: assistant settings, "pace"). glide: seconds for a
 # long move of the pointer; gap: seconds between letters; before: a pause between showing where a click will land and clicking.
 PACES = {"follow": {"glide": 0.55, "gap": 0.018, "before": 0.3}, "balanced": {"glide": 0.22, "gap": 0.004, "before": 0.0},
@@ -208,6 +223,8 @@ PACES = {"follow": {"glide": 0.55, "gap": 0.018, "before": 0.3}, "balanced": {"g
 WINDOWS_ONLY = "Controlling other apps' windows is only available on Windows and macOS for now."
 NOT_ON_MAC = {"play_show": "Pressing Play on a streaming site is only available on Windows for now. Open the title with open_website instead.",
               "point_at": "Marking the screen is only available on Windows for now. Say in words where it is instead.",
+              "read_window": "Reading a window's text in one step is only available on Windows for now. Use see_screen.",
+              "do_steps": "Doing several steps in one call is only available on Windows for now. Call each tool by itself.",
               "clear_marks": "Marking the screen is only available on Windows for now.",
               "use_outlook": "The Outlook app is reached on Windows only. use_accounts reads Outlook mail when the account is connected there."}
 NOT_ON_LINUX = {**NOT_ON_MAC, **{name: WINDOWS_ONLY for name in WINDOW_TOOLS},     # (point_at and clear_marks: as on a Mac)
@@ -1238,6 +1255,80 @@ class Toolbox:
             self._follow(handle, before)
         box = result["item"].get("n") or "the text box"
         return f'Filled "{box}" in "{title[:80]}".' if result.get("how") == "set" else f'Typed at the cursor in "{box}" of "{title[:80]}".'
+
+    def read_window(self, start=0) -> str:
+        handle, title = self._target()
+        self.gate("read_window", {}, title)
+        try:
+            start = max(0, int(start or 0))
+        except (TypeError, ValueError):
+            start = 0
+        data = self._uia({"op": "text", "h": handle, "max": start + READ_MOST}, 15.0)
+        for _ in range(3):                             # a browser (or an app built on one) gives its page only once it has been asked
+            if data.get("page") is not False or not (BROWSER.search(title) or len(str(data.get("text") or "")) < 150):
+                break
+            time.sleep(0.6)
+            data = self._uia({"op": "text", "h": handle, "max": start + READ_MOST}, 15.0)
+        text = redact(str(data.get("text") or ""))
+        if not text.strip():
+            raise Refused(f'"{title[:60]}" did not give its text. Use see_screen to look at it instead.')
+        part = text[start:start + READ_MOST]
+        if not part.strip():
+            return f'That was all of "{title[:80]}".'
+        more = len(text) > start + READ_MOST or data.get("cut")
+        return (f'The text of "{(data.get("title") or title)[:80]}"' + (f" from character {start}" if start else "") + ":\n" + part +
+                (f"\n(There is more: read_window with start {start + len(part)}.)" if more else ""))
+
+    def do_steps(self, steps) -> str:
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 6:
+            raise Refused("Give one to six steps.")
+        asked = []
+        for step in steps:
+            name, args = (step.get("tool"), step.get("arguments") or {}) if isinstance(step, dict) else (None, None)
+            if name not in STEPS or not isinstance(args, dict):
+                raise Refused("Each step is {tool, arguments}, and tool is one of: " + ", ".join(STEPS) + ". Nothing was done.")
+            asked.append((name, args))
+        said = []
+        for number, (name, args) in enumerate(asked, 1):
+            # Each step is the tool itself: it asks at the gate with the window and the control as they are at that moment,
+            # waits for the owner's mouse, and is shown on the screen, exactly as when it is called alone.
+            started = time.time()
+            try:
+                before = self._target()[0]             # the window this step is meant for
+            except Refused:
+                before = self.working
+            try:
+                report = str(getattr(self, name)(**args))
+            except Refused as problem:
+                report, failed = str(problem), True
+            except TypeError:
+                report, failed = "Those details do not fit " + name + ".", True
+            else:
+                failed = False
+            self.log({"tool": name, "args": {key: redact(str(value))[:160] for key, value in args.items()}, "ms": int((time.time() - started) * 1000),
+                      "failed": failed, "said": redact(report)[:300], "step": number})
+            said.append(f"{number}. {name}: {report}")
+            left = len(asked) - number
+            if failed:
+                return "\n".join(said) + f"\nStopped there: step {number} did not work" + (f", so the {left} after it were not done." if left else ".")
+            if left and name != "focus_window" and self.working != before and asked[number][0] != "focus_window":
+                # That step brought up another window (a dialog, a new page's window). What was planned for the old one is
+                # not sent into it unseen.
+                return ("\n".join(said) + f"\nStopped there: after step {number} another window is the one being worked in, so the {left} after it "
+                        "were not done. Look at it (list_controls), then carry on.")
+        try:
+            handle, title = self._target()
+            self.gate("list_controls", {}, title)
+            time.sleep(0.4)                            # (what the last step brought up has a moment to appear)
+            names = []
+            for item in self._items(handle, 300):
+                label = f"{item['t']}: {item['n']}" + ("" if item.get("on", True) else " [disabled]")
+                if item.get("n") and label not in names:
+                    names.append(label)
+            now = f'\nAll {len(asked)} done. "{title[:80]}" now shows: ' + ("; ".join(names[:70]) if names else "no named controls") + "."
+        except Refused:
+            now = f"\nAll {len(asked)} done."
+        return "\n".join(said) + now
 
     def point_at(self, name: str = "", x=None, y=None, note: str = "") -> str:
         name, note = " ".join(str(name or "").split()), redact(" ".join(str(note or "").split()))[:90]

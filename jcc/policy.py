@@ -62,9 +62,9 @@ LEVELS = ("sending", "edits", "plan", "all", "bypass", "risky")
 QUIET_TOOLS = frozenset({"see_screen", "list_controls", "list_windows", "find_files", "read_file", "read_web_page", "weather", "list_reminders",
                          "list_projects", "wait", "find_videos", "read_clipboard", "scroll", "set_timer", "set_reminder", "cancel_reminder",
                          "set_volume", "set_brightness", "media", "focus_window", "move_window", "where_to_watch", "list_sites", "site_read",
-                         "site_change", "trading_status", "app_help", "point_at", "clear_marks"})       # (site_change only makes a preview on this computer: nothing reaches the site)
+                         "site_change", "trading_status", "app_help", "point_at", "clear_marks", "read_window"})       # (site_change only makes a preview on this computer: nothing reaches the site)
 # What may still be done in Plan mode besides those: looking things up, which changes nothing.
-PLAN_LOOKS = frozenset({"WebSearch", "WebFetch", "list_projects", "see_screen", "find_files", "read_file", "point_at", "clear_marks"})
+PLAN_LOOKS = frozenset({"WebSearch", "WebFetch", "list_projects", "see_screen", "find_files", "read_file", "point_at", "clear_marks", "read_window"})
 # Windows where Enter sends what was typed (chat apps and public posts). In a mail window only ctrl+enter sends.
 CHAT_WINDOW = re.compile(
     r"whatsapp|telegram|signal|discord|slack|microsoft teams|\bteams\b|messenger|instagram|facebook|twitter|linkedin|\bmessages\b|skype|wechat|"
@@ -279,7 +279,7 @@ def decide(tool: str, args: dict, ctx: Context) -> Decision:
 def _decide(tool: str, args: dict, ctx: Context) -> Decision:
     args = args if isinstance(args, dict) else {}
     careful = ctx.exposed
-    input_tool = tool in ("click", "type_text", "press_keys", "scroll", "click_control", "type_into", "see_screen", "list_controls", "point_at")
+    input_tool = tool in ("click", "type_text", "press_keys", "scroll", "click_control", "type_into", "see_screen", "list_controls", "point_at", "read_window")
     if input_tool and PRIVATE_WINDOW.search(ctx.window or ""):
         return _deny("A private window (banking, payment, passwords or security) is in front. Ask the user to do this part themselves.")
     if input_tool and OWN_WINDOW.search(ctx.window or ""):
@@ -288,7 +288,7 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
     if tool in ("open_app", "list_projects", "create_project", "set_timer", "set_reminder", "list_reminders", "cancel_reminder",
                 "add_note", "scroll", "see_screen", "list_controls", "media", "list_windows", "focus_window", "move_window", "wait", "set_volume",
                 "set_brightness", "lock_pc", "find_files", "read_clipboard", "write_clipboard", "play_music", "play_show", "write_email",
-                "point_at", "clear_marks"):       # (the last two only draw a ring on the screen: nothing is pressed)
+                "point_at", "clear_marks", "read_window"):       # (point_at and clear_marks only draw a ring: nothing is pressed)
         return _allow()
 
     if tool in ("list_sites", "site_read", "site_change"):
@@ -498,7 +498,7 @@ def marks(tool: str, args: dict) -> tuple[bool, bool]:
     short = tool.split("__")[-1]
     if short in ("WebSearch", "WebFetch", "read_web_page", "find_videos", "where_to_watch"):
         return True, False
-    if short in ("read_file", "see_screen", "list_controls", "read_clipboard", "list_windows"):
+    if short in ("read_file", "see_screen", "list_controls", "read_clipboard", "list_windows", "read_window", "do_steps"):
         return True, True
     if short == "find_files":
         return False, True

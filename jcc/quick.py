@@ -368,11 +368,32 @@ def press(code: int, times: int = 1) -> None:
         ctypes.windll.user32.keybd_event(code, 0, 2, 0)
 
 
+# One key in the window in front: (what is said, the key, only in a browser?, what was done).
+_T = r"(?:(?:the|this|that|a|my|current) )?"
+PAGE_KEYS = (
+    (r"(?:open|make|start|give me) " + _T + r"new tab|new tab", "ctrl+t", True, "Opened a new tab"),
+    (r"close " + _T + r"tab", "ctrl+w", True, "Closed the tab"),
+    (r"(?:re-?open|bring back|restore|undo) " + _T + r"(?:closed |last )?tab(?: i (?:just )?closed)?", "ctrl+shift+t", True, "Reopened the tab"),
+    (r"(?:go to |switch to )?" + _T + r"next tab", "ctrl+tab", True, "Went to the next tab"),
+    (r"(?:go to |switch to |go back to )?" + _T + r"(?:previous|last|prior) tab", "ctrl+shift+tab", True, "Went to the previous tab"),
+    # (Not "next page" or "previous page": on a page of results those mean its own page 2. Not a bare "forward": with an
+    # email open that is forwarding it.)
+    (r"go back|go back (?:a|one) page", "alt+left", True, "Went back"),
+    (r"go forward|go forward (?:a|one) page", "alt+right", True, "Went forward"),
+    (r"(?:refresh|reload)(?: " + _T + r"(?:page|tab|site|website))?", "f5", True, "Reloaded the page"),
+    (r"scroll down|page down|scroll down (?:a bit|a little|more)|keep scrolling", "pagedown", False, "Scrolled down"),
+    (r"scroll up|page up|scroll up (?:a bit|a little|more)|scroll back up", "pageup", False, "Scrolled up"),
+    (r"(?:scroll|go) (?:back )?to " + _T + r"(?:very )?top(?: of " + _T + r"page)?|scroll all the way up", "ctrl+home", False, "Went to the top"),
+    (r"(?:scroll|go) to " + _T + r"(?:very )?(?:bottom|end)(?: of " + _T + r"page)?|scroll all the way down", "ctrl+end", False, "Went to the bottom"),
+)
+
+
 # What each quick action does, for the decision "was this quick action what was meant?" (jcc/decide.py).
 ABOUT = {"time": "Say the time or today's date", "timers": "Set, list or cancel a timer or reminder",
          "sound": "Change the volume, or pause, play or skip what is playing", "levels": "Set the volume or the screen brightness to a level",
          "window": "Switch to, move or lock a window, show the desktop, or take a screenshot", "open": "Open an app or website by its name",
          "search": "Play or search for something on YouTube, Spotify or a named website", "weather": "Say the weather in a named place",
+         "page": "Press a browser or page key in the window in front: new, close, next or previous tab, back, forward, reload, scroll",
          "sums": "Work out a sum", "notes": "Save a note, or something to remember", "ui": "Change JARVIS's own window or end, pause or stop the voice session"}
 
 
@@ -455,6 +476,22 @@ class Quick:
             if kind == "volume":
                 return winctl.volume() if value is None else winctl.set_volume(value)
             return winctl.brightness(value)
+        elif kind == "keys":                      # (a shortcut, only in a browser?): pressed in the window in front; its title, or None
+            if not windows:
+                return None                           # (elsewhere the assistant does it with its own tools)
+            from jcc import winctl
+            from jcc.computer import Desktop
+            from jcc.policy import OWN_WINDOW, PRIVATE_WINDOW
+            from jcc.voice_tools import BROWSER
+            rows = [row for row in winctl.windows() if not OWN_WINDOW.search(row["title"])]
+            front = winctl.foreground()
+            target = next((row for row in rows if row["handle"] == front), rows[0] if rows else None)
+            if not target or PRIVATE_WINDOW.search(target["title"]) or (value[1] and not BROWSER.search(target["title"])):
+                return None
+            if winctl.foreground() != target["handle"] and not winctl.focus(target["handle"]):
+                return None                           # never into whatever happens to be in front instead
+            Desktop().perform({"action": "key", "keys": value[0]})
+            return target["title"]
         elif kind == "focus":
             from jcc import winctl
             found = winctl.find_window(value)
@@ -502,7 +539,7 @@ class Quick:
 
     # ------------------------------------------------------------------ recognising
     def _steps(self, allow_pc: bool) -> tuple:
-        acting = (self._sound, self._levels, self._window, self._open, self._search) if allow_pc else ()
+        acting = (self._sound, self._levels, self._window, self._page, self._open, self._search) if allow_pc else ()
         return (self._time, self._timers, *acting, self._weather, self._sums, self._notes, self._ui)
 
     def handle(self, text: str, allow_pc: bool = True, asked: bool = False) -> Result | None:
@@ -696,6 +733,18 @@ class Quick:
         if re.fullmatch(r"(?:take|grab|capture|save) (?:a |one )?(?:screenshot|screen shot|picture of (?:the|my) screen)", said):
             saved = self.act("screenshot")
             return Result("Saved a screenshot to your Pictures folder.", ["Saved " + (Path(saved).name if saved else "a screenshot")], private=True)
+        return None
+
+    def _page(self, said: str) -> Result | None:
+        """What a person does with one key in a browser or on a page, done with that key at once: no AI is asked. (Each of
+        these was three to four seconds of thinking, and "scroll down" is not a thing to think about.) In anything but a
+        browser the tab and page commands are left to the assistant, which can see what the window is."""
+        for pattern, keys, browser, done in PAGE_KEYS:
+            if re.fullmatch(pattern, said):
+                if getattr(self, "_probing", False):
+                    return Result("Done.")
+                title = self.act("keys", (keys, browser))
+                return Result("Done.", [done + " in " + str(title)[:60]]) if title else None
         return None
 
     def _open(self, said: str) -> Result | None:

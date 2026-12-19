@@ -86,6 +86,32 @@ def choose(items: list[dict], name: str, fields_only: bool = False) -> int:
     return best
 
 
+_READ = {"Text", "Hyperlink", "Edit", "ListItem", "DataItem", "TreeItem", "HeaderItem", "Button", "CheckBox", "RadioButton", "TabItem", "MenuItem"}
+_SAID_AS_TEXT = {"Text", "Edit"}
+
+
+def page_text(rows: list[tuple[str, str]], most: int) -> tuple[str, bool]:
+    """The text of a window from its elements in reading order, as [(kind, name)]: (the text, was it cut short).
+
+    A browser lists its own bar first and then the page, which begins at the element of kind Document: only the page is
+    read. A link or a button whose words are also given as a piece of text (which is how a browser lists them) is said
+    once. Each piece is a line."""
+    start = next((index for index, (kind, _) in enumerate(rows) if kind == "Document"), -1)
+    lines, size, last = [], 0, ""
+    for kind, name in rows[start + 1:]:
+        if kind not in _READ or len(name) < 2:
+            continue
+        if name == last or (last and kind in _SAID_AS_TEXT and (name in last or last in name) and min(len(name), len(last)) > 3 and len(name) <= len(last)):
+            continue
+        if last and kind in _SAID_AS_TEXT and last in name and lines:
+            size -= len(lines.pop()) + 1                       # the fuller wording of what was just listed replaces it
+        if size + len(name) + 1 > most:
+            return "\n".join(lines), True
+        lines.append(name)
+        size, last = size + len(name) + 1, name
+    return "\n".join(lines), False
+
+
 class Uia:
     """All calls run on a worker thread, so a window that stops answering can never hang JARVIS."""
 
@@ -266,8 +292,46 @@ class _Session:
         _method(element, 3)(element)   # put the cursor there; the caller types
         return "focus"
 
+    def _texts(self, handle: int, most: int) -> tuple[str, str, bool, bool]:
+        """(window title, the text the window shows, was it cut short): every piece of text, link and heading, in reading
+        order, whether or not it is scrolled into view. In a browser that is the page (what comes after the browser's own
+        bar); never what is in a password box."""
+        window = self._window(handle)
+        request, condition, found = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        try:
+            title = self._text(window, _NAME[0])
+            if _method(self.root, 20, ctypes.POINTER(ctypes.c_void_p))(self.root, ctypes.byref(request)) or not request:
+                raise OSError("no cache")
+            for prop in (30005, 30003, 30019):                # name, kind, is it a password box
+                _method(request, 3, ctypes.c_int)(request, prop)
+            if _method(self.root, 18, ctypes.POINTER(ctypes.c_void_p))(self.root, ctypes.byref(condition)) or not condition:
+                raise OSError("no condition")
+            if _method(window, 8, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(
+                    window, 4, condition, request, ctypes.byref(found)) or not found:
+                raise OSError("The window did not give its text.")
+            count = ctypes.c_int()
+            _method(found, 3, ctypes.POINTER(ctypes.c_int))(found, ctypes.byref(count))
+            rows = []
+            for index in range(min(count.value, 12000)):
+                element = ctypes.c_void_p()
+                if _method(found, 4, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))(found, index, ctypes.byref(element)) or not element:
+                    continue
+                try:
+                    kind = TYPES.get(self._number(element, _TYPE[1]), "Custom")
+                    secret = bool(self._number(element, _PASSWORD[1]))
+                    rows.append((kind, "" if secret else " ".join(self._text(element, _NAME[1]).split())))
+                finally:
+                    _release(element)
+            return (title, *page_text(rows, most), any(kind == "Document" for kind, _ in rows))
+        finally:
+            for pointer in (found, condition, request, window):
+                _release(pointer)
+
     def run(self, payload: dict) -> dict:
         op = payload.get("op")
+        if op == "text":
+            title, text, cut, page = self._texts(int(payload["h"]), max(500, min(40000, int(payload.get("max", 12000)))))
+            return {"title": title, "text": text, "cut": cut, "page": page}      # (page: it holds a document, as a browser's page is)
         if op == "list":
             title, items, elements = self._controls(int(payload["h"]), int(payload.get("max", 140)), payload.get("texts") is True)
             for element in elements:

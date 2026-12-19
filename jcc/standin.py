@@ -27,7 +27,7 @@ from jcc.redact import redact
 ROUNDS = 10                    # how many times a stand-in may use tools and look at the results within one request
 # The tools a stand-in is given. Seeing the screen and clicking by position need a model that takes pictures; the rest are
 # rarely asked for by voice. (Claude gets everything.)
-LEAN = ("open_app", "open_website", "play_music", "play_show", "media", "set_volume", "list_controls", "click_control", "type_into", "press_keys",
+LEAN = ("open_app", "open_website", "play_music", "play_show", "media", "set_volume", "list_controls", "click_control", "type_into", "press_keys", "read_window", "do_steps", "point_at",
         "set_timer", "set_reminder", "weather", "send_email", "remember", "read_web_page", "find_videos")
 PATIENCE = 12.0                # a service that asks for a few seconds' wait (so many tokens a minute) is given them, once per request
 NO_PICTURES = ("see_screen", "click", "approve")
