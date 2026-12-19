@@ -460,6 +460,44 @@ class TestWhoAnswers(EngineTestCase):
         self.agent.close()
         super().tearDown()
 
+    def test_while_the_app_window_holds_a_conversation_nothing_goes_to_the_small_one(self):
+        """0.1.53: the app window was reading an email aloud behind a browser. "Hey JARVIS" went to the small window, which
+        began a second conversation: a new chat, and two voices answering every sentence from then on."""
+        agent = self.agent
+        agent.poll(0, 0, "app", "main")
+        agent.presence("speaking", "app", kind="main")
+        self.assertEqual(agent.voice_holder(), ("app", "main"))
+        agent.hand("", attend=True)
+        self.assertNotIn("show", agent.popup.did, "the small window is not brought out")
+        self.assertEqual(agent.pending_voice[5], "main", "it is the app window's to take")
+        # Its word about the conversation may come a little late (it is behind another program): it still holds it.
+        with agent.lock:
+            agent.voices["app"] = ("speaking", time.time() - 15)
+        self.assertEqual(agent.heard("stop"), {"busy": True})
+        with agent.lock:
+            agent.voices["app"] = ("speaking", time.time() - 25)
+        self.assertEqual(agent.voice_holder(), ("", ""), "but one that has said nothing for longer has none")
+
+    def test_a_second_window_that_starts_a_conversation_is_told_to_step_back(self):
+        agent = self.agent
+        agent.poll(0, 0, "app", "main")
+        agent.poll(0, 0, "small", "mini")
+        agent.presence("listening", "app", kind="main")
+        since = agent.poll(0, 0, "app", "main")["next"]
+        agent.presence("thinking", "small", kind="mini")
+        told = [e for e in agent.poll(since, 0, "app", "main")["events"] if e["k"] == "yield"]
+        self.assertEqual([e["w"] for e in told], ["small"], "the newcomer, never the one that holds the conversation")
+        since = agent.poll(0, 0, "app", "main")["next"]
+        agent.presence("speaking", "app", kind="main")
+        agent.presence("speaking", "small", kind="mini")
+        self.assertFalse([e for e in agent.poll(since, 0, "app", "main")["events"] if e["k"] == "yield"], "told once, as it begins")
+
+    def test_one_window_alone_is_never_told_to_step_back(self):
+        agent = self.agent
+        agent.poll(0, 0, "small", "mini")
+        agent.presence("listening", "small", kind="mini")
+        self.assertFalse([e for e in agent.poll(0, 0, "small", "mini")["events"] if e["k"] == "yield"])
+
     def test_another_program_in_front_the_small_window_takes_it(self):
         agent = self.agent
         agent.poll(0, 0, "app", "main")

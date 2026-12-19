@@ -90,13 +90,13 @@ let toldPhase = '', toldAt = 0;
 const WINDOW = Math.random().toString(36).slice(2, 12);   // this window's name for the app, so it knows at once when the window has gone
 function tellPresence() {
   const now = voiceMode ? phase : 'idle';
-  if (now === toldPhase && Date.now() - toldAt < 4000) return;
+  if (now === toldPhase && Date.now() - toldAt < 2500) return;
   toldPhase = now; toldAt = Date.now(); api('/api/voice', { action: 'presence', phase: now, w: WINDOW, kind: KIND }).catch(() => {});
 }
 addEventListener('pagehide', () => {   // closing: say so, or "Hey JARVIS" would be taken for part of a conversation that is over
   try { fetch('/api/voice', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-JCC-Token': TOKEN }, body: JSON.stringify({ action: 'presence', phase: 'idle', w: WINDOW, kind: KIND, gone: true }) }); } catch {}
 });
-setInterval(() => { if (voiceMode && phase !== 'idle') tellPresence(); }, 5000);
+setInterval(() => { if (voiceMode && phase !== 'idle') tellPresence(); }, 3000);
 // Waiting to hear its name in this window (when the background helper is not running). The app is told, so it keeps track
 // of what the PC itself is playing: a film that says "JARVIS" is then not taken for you.
 function tellWaiting() {
@@ -645,6 +645,7 @@ async function weighOver(text, o) {
   if (weighing !== mine) { if (weighing && verdict?.verdict === 'off') legacyOver(text, o); return; }
   mine.id = verdict?.id || '';
   if (verdict?.verdict === 'off') { weighing = null; return void legacyOver(text, o); }
+  if (verdict?.verdict === 'stop') { weighing = null; return void doUi('rest', '', true); }   // "stop", as it was heard over JARVIS's own voice
   if (verdict?.verdict === 'yes') { weighing = null; outcome(mine, 'taken'); return void interrupt(text, o.noisy, mine.id); }
   if (verdict?.verdict === 'unsure') return void askForMe(mine);
   weighing = null; outcome(mine, 'resumed'); resumeOver(o);   // not for JARVIS, or no answer in time (the strict rule)
@@ -1257,6 +1258,8 @@ N.brainMenu = p => {
 /* ---------- events from the assistant ---------- */
 function handle(event) {
   const k = event.k, turn = turns.get(event.id);
+  // Another window is holding a spoken conversation and this one began a second: it steps back, saying nothing.
+  if (k === 'yield') { if (event.w === WINDOW && voiceMode) { dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; leave(); } return; }
   if (k === 'phase') { if (MINI && !voiceMode && event.w !== WINDOW && event.kind !== 'mini') mirror(event.phase); return; }
   if (k === 'start') {
     const made = { id: event.id, chat: event.chat, spoken: event.spoken, text: '', said: 0, steps: [] }; turns.set(event.id, made);

@@ -467,3 +467,14 @@ class TestEscTwiceStopsTheRequest(GuiTestCase):
         self.assertFalse(other.stopping, "another chat's work carries on")
         self.assertFalse((self.state.cfg.state_dir / "computer-stop").exists(), "nor is everything else held up")
         self.assertEqual(self.state.voice_tool({"op": "stop", "session": "nobody"}), {"stopped": False})
+
+
+class TestSaidOverItsOwnVoice(GuiTestCase):
+    def test_a_lone_word_that_can_only_have_been_stop_stops_it(self):
+        """0.1.53: "Stop", said while JARVIS read an email aloud, was written "STAWG." and dropped, and it read on."""
+        agent = self.state.assistant
+        for heard in ("STAWG.", "Stop", "stap", "Stopp!", "stahp"):
+            self.assertEqual(agent.weigh(heard, doing="speaking")["verdict"], "stop", heard)
+        for heard in ("Stay there for a second", "start the car", "story", "stand up", "what is a stag"):
+            self.assertNotEqual(agent.weigh(heard, doing="speaking")["verdict"], "stop", heard)
+        self.assertNotEqual(agent.weigh("STAWG.", doing="working")["verdict"], "stop", "only over its voice: work is not stopped on a guess")
