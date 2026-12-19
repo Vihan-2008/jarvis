@@ -2,11 +2,8 @@
 import io
 import json
 import os
-import sys
 import time
 import zipfile
-from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 from jcc import config,delivery,evaluations,handoffs,planning,project_policy,projects,validation
 from jcc.jobrunner import run_job

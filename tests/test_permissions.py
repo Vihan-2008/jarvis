@@ -183,7 +183,7 @@ class TestPermissions(GuiTestCase):
 
     def test_everything_that_waits_is_in_one_list_oldest_question_first(self):
         self.held(question="Shall I run this command?", detail="dir", kind="risky")
-        rid = self.asking("20261114-040405-abcd")
+        self.asking("20261114-040405-abcd")
         review = self.job("20261114-040406-abcd")
         (self.state.cfg.jobs_root / review / "repo").mkdir()
         kinds = [a["kind"] for a in self.call(action="state")[1]["pending"]]

@@ -1,7 +1,6 @@
 """Incremental local full-text retrieval. No cloud or model call is required."""
 import re
 import sqlite3
-from jcc.vault import parse_frontmatter
 from jcc.redact import redact
 
 STOP = set('the a an and or to of in on for with my this that is are can you please add fix make run tests test what how why'.split())

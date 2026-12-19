@@ -3,7 +3,7 @@ import json
 import time
 from jcc import activity
 from jcc.lock import InstanceLock
-from jcc.vault import Vault,atomic_write,parse_frontmatter
+from jcc.vault import atomic_write,parse_frontmatter
 
 
 def preferences(cfg):

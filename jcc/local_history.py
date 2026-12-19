@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from jcc.config import Config, load
-from jcc.history import mirror_chat, text_content
+from jcc.history import mirror_chat
 from jcc.lock import InstanceLock
 from jcc.vault import Vault, atomic_write, render_note
 

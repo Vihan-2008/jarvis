@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from jcc import assistant, config, mods
+from jcc import config, mods
 from jcc.chats import Chats
 from tests.test_assistant_voice import AssistantCase
 from tests.test_gui import GuiTestCase

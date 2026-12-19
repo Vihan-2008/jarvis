@@ -9,7 +9,6 @@ heard. Nothing is recorded here: only loudness, a few dozen numbers a second, ke
 from __future__ import annotations
 
 import collections
-import os
 import threading
 import time
 

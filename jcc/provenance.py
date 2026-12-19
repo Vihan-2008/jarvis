@@ -3,7 +3,6 @@ import hashlib
 import json
 import re
 import time
-from pathlib import Path
 from jcc.privacy import note
 from jcc.redact import redact
 from jcc.vault import atomic_write

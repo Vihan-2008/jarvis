@@ -1,6 +1,5 @@
 """Quit JARVIS from the tray ends all of this copy and nothing else (jcc/shutdown.py); starting at sign-in is off unless
 turned on (jcc/autostart.py, installer/windows/install.ps1)."""
-import os
 import tempfile
 import unittest
 from pathlib import Path

@@ -1,6 +1,5 @@
 """The new interface's server side, through the same local HTTP API the app uses."""
 import http.client
-import json
 import os
 import time
 import unittest

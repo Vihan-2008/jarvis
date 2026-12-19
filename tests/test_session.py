@@ -181,7 +181,6 @@ class TestNobodyIsLeftWaiting(unittest.TestCase):
         try:
             self.assertTrue(tray._make_sure(None, told.append, seconds=5))
             self.assertEqual(told, [], "picked up: nothing to say")
-            deadline = [clock.time() + 0.2]
             self.assertFalse(tray._make_sure(None, told.append, seconds=0.2))
             self.assertEqual(len(told), 1)
             self.assertIn("say it again", told[0])

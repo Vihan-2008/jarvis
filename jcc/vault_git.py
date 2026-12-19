@@ -1,11 +1,11 @@
 """Private vault backup. This controller never pushes a coding project's repository."""
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 from jcc.config import Config
 from jcc.lock import InstanceLock

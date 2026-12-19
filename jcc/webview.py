@@ -13,12 +13,9 @@ import os
 import queue
 import re
 import shutil
-import socket
-import struct
 import subprocess
 import threading
 import time
-import urllib.request
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -107,78 +104,6 @@ def target_url(query: str) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("Enter a normal web address, without a password in it.")
     return url
-
-
-class Socket:
-    """The small part of the WebSocket protocol needed to talk to a local browser."""
-
-    def __init__(self, url: str):
-        parsed = urlparse(url)
-        self.sock = socket.create_connection((parsed.hostname, parsed.port), timeout=10)
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall((f"GET {parsed.path} HTTP/1.1\r\nHost: {parsed.hostname}:{parsed.port}\r\nUpgrade: websocket\r\n"
-                           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
-        head = b""
-        while b"\r\n\r\n" not in head:
-            part = self.sock.recv(4096)
-            if not part:
-                raise OSError("browser closed the connection")
-            head += part
-        if b" 101 " not in head.split(b"\r\n", 1)[0]:
-            raise OSError("browser refused the connection")
-        self.rest = head.split(b"\r\n\r\n", 1)[1]
-        self.sock.settimeout(None)
-        self.write_lock = threading.Lock()
-
-    def _frame(self, opcode: int, payload: bytes) -> None:
-        mask, size = os.urandom(4), len(payload)
-        head = bytes([0x80 | opcode]) + (bytes([0x80 | size]) if size < 126 else
-                                         bytes([0x80 | 126]) + struct.pack(">H", size) if size < 65536 else
-                                         bytes([0x80 | 127]) + struct.pack(">Q", size))
-        body = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
-        with self.write_lock:
-            self.sock.sendall(head + mask + body)
-
-    def send(self, text: str) -> None:
-        self._frame(1, text.encode("utf-8"))
-
-    def _take(self, count: int) -> bytes:
-        chunks, have = [self.rest], len(self.rest)
-        while have < count:
-            part = self.sock.recv(max(65536, count - have))
-            if not part:
-                raise OSError("browser closed the connection")
-            chunks.append(part)
-            have += len(part)
-        data = b"".join(chunks)
-        self.rest = data[count:]
-        return data[:count]
-
-    def receive(self) -> str:
-        message = b""
-        while True:
-            first, second = self._take(2)
-            opcode, size = first & 0x0F, second & 0x7F
-            if size == 126:
-                size = struct.unpack(">H", self._take(2))[0]
-            elif size == 127:
-                size = struct.unpack(">Q", self._take(8))[0]
-            payload = self._take(size)
-            if opcode == 8:
-                raise OSError("browser closed the connection")
-            if opcode == 9:
-                self._frame(10, payload)
-                continue
-            if opcode in (0, 1, 2):
-                message += payload
-                if first & 0x80:
-                    return message.decode("utf-8", errors="replace")
-
-    def close(self) -> None:
-        try:
-            self.sock.close()
-        except OSError:
-            pass
 
 
 class Pipe:

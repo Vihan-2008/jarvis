@@ -175,7 +175,7 @@ body.nv-home .sidebar{box-shadow:var(--shadow)}
 body.nv-mini{overflow:hidden;cursor:grab;user-select:none}
 body.nv-mini::after{content:'';position:fixed;inset:0;border:1px solid color-mix(in srgb,var(--text,#fff) 14%,transparent);pointer-events:none;z-index:9}
 body.nv-mini button{cursor:pointer}
-body.nv-mini .sidebar,body.nv-mini .topbar,body.nv-mini .composer-wrap,body.nv-mini #messages,body.nv-mini .nv-suggest,body.nv-mini .nv-guide,body.nv-mini #nv-jump,
+body.nv-mini .sidebar,body.nv-mini .topbar,body.nv-mini .composer-wrap,body.nv-mini #messages,body.nv-mini .nv-suggest,body.nv-mini #nv-jump,
 body.nv-mini .nv-top-right,body.nv-mini .nv-top-left,body.nv-mini .welcome,body.nv-mini .nv-toast,body.nv-mini #offline,body.nv-mini .nv-careful,body.nv-mini .panel,body.nv-mini aside{display:none!important}
 body.nv-mini #nv-stage{z-index:2;transform:translate3d(calc(66px - 50%),calc(50vh - 50%),0) scale(calc(var(--k)*3.7))!important;transition:none}
 body.nv-mini #nv-side-toggle,body.nv-mini #nv-settings,body.nv-mini #nv-account{display:none!important}
@@ -437,8 +437,6 @@ body.everyday .nv-adv{display:none!important}
 #nv-tip.show{opacity:1;transform:none}
 #nv-tip kbd{font:inherit;opacity:.65;margin-left:8px}
 .nv-keys{display:grid;grid-template-columns:1fr auto;gap:10px 24px;margin:16px 0;font-size:14px}.nv-keys kbd{font:12.5px var(--mono);padding:3px 8px;border-radius:6px;background:var(--surface-3);border:1px solid var(--line)}
-.nv-guide{position:fixed;right:22px;bottom:22px;z-index:70;width:min(340px,90vw);padding:18px;border-radius:var(--r-lg);background:var(--surface-2);border:1px solid var(--line-2);box-shadow:var(--shadow);animation:nv-rise .6s var(--ease) .6s both}
-.nv-guide h4{margin:0 0 8px;font-size:15px}.nv-guide ol{margin:0 0 12px;padding-left:18px;font-size:13.5px;color:var(--ink-2);line-height:1.65}.nv-guide .actions{display:flex;gap:8px;justify-content:flex-end}
 
 /* ---------- side panel: files, terminal, browser, activity, preview ---------- */
 #tool-view{position:absolute;right:0;top:0;bottom:0;width:var(--panel-w);z-index:35;display:flex!important;flex-direction:column;background:var(--bg-2);border-left:1px solid var(--line);transform:none;transition:transform var(--mid) var(--ease),visibility 0s;will-change:transform}
@@ -735,10 +733,6 @@ body.nv-coding .nv-suggest [data-easy-start=ask]{display:none}
 .nv-statusline span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .nv-statusline svg.i{width:12px;height:12px}
 body.nv-home:not(.home-expanded) .nv-statusline,body.nv-voice .nv-statusline,body.nv-mini .nv-statusline{display:none}
-.nv-cmds{padding:4px 22px 8px;max-height:60vh;overflow:auto;min-width:min(520px,86vw)}
-.nv-cmd{display:flex;align-items:baseline;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}
-.nv-cmd b{font-weight:600;white-space:nowrap}.nv-cmd span{flex:1;color:var(--ink-2);font-size:13px}.nv-cmd small{color:var(--accent);font-size:11.5px;white-space:nowrap}
-.nv-cmd-foot{padding:10px 22px 18px}
 .nv-mod-form{display:flex;flex-direction:column;gap:8px;margin:10px 0 4px}
 .nv-mod-row{display:flex;gap:8px;flex-wrap:wrap}
 .nv-mod-row>*{flex:1 1 160px;min-width:0}.nv-mod-row>button{flex:0 0 auto}
@@ -1006,14 +1000,6 @@ body.nv-home:not(.home-expanded).nv-perm-waiting .nv-bar{display:flex}
 body.nv-coding .nv-perm .nv-perm-name,body.nv-coding .nv-secure span{display:none}
 .nv-bar{flex-wrap:wrap;row-gap:2px;min-width:0;max-width:100%}
 .nv-pop.nv-perm-pop{width:min(430px,calc(100vw - 24px))}
-.nv-perm-ask{display:flex;flex-direction:column;gap:6px;margin:6px 6px 8px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-radius:var(--r-sm);background:color-mix(in srgb,var(--warn) 7%,var(--surface))}
-.nv-perm-ask>b{font-size:13px;line-height:1.4;color:var(--ink);overflow-wrap:anywhere}
-.nv-perm-ask>small{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
-.nv-perm-ask>p{margin:0;font-size:13px;line-height:1.5;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
-.nv-perm-ask input{width:100%;min-width:0;background:var(--bg-2);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-sm);padding:7px 10px;font:inherit;font-size:13px}
-.nv-perm-ask input:focus{outline:none;border-color:var(--accent)}
-.nv-perm-buttons{display:flex;gap:8px;justify-content:flex-end}
-.nv-perm-buttons button{min-height:32px;padding:5px 14px;border-radius:var(--r-sm);font-size:13px}
 .nv-perm-more{margin:4px 10px 8px}
 body:not(.nv-coding) .nv-secure{display:none}
 @media (max-width:900px){.nv-secure span{display:none}}

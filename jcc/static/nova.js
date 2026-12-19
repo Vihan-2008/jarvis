@@ -1471,14 +1471,6 @@ function runBuiltin(name, words = '') {
   else return false;
   return true;
 }
-function showCommands() {
-  const line = (c, from) => '<div class="nv-cmd"><b>/' + esc(c.name) + '</b><span>' + esc(c.about || '') + '</span>' + (from ? '<small>' + from + '</small>' : '') + '</div>';
-  const d = dialog('<div class="nv-set-head"><h2>Commands</h2><button class="nv-icon" data-close aria-label="Close">' + icon('x') + '</button></div><div class="nv-cmds">' +
-    '<p class="small">Type / in the message box to pick one as you write.</p>' + modsData.commands.map(c => line(c, 'Yours')).join('') + modsData.builtin.map(c => line(c, '')).join('') +
-    modsData.packs.map(c => line(c, 'Skill pack')).join('') + '</div><div class="nv-cmd-foot"><button class="plain" data-mods>Add or change your own</button></div>', 'nv-commands');
-  d.querySelector('[data-close]').onclick = () => d.close();
-  d.querySelector('[data-mods]').onclick = () => { d.close(); window.Nova.voiceSettings?.('mods'); };
-}
 // The status line: what the owner wants in view, under the message box.
 const statusLine = el('div', { class: 'nv-statusline hidden', role: 'status' }); form.after(statusLine);
 let statusTimer = 0;

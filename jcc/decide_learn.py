@@ -297,14 +297,10 @@ def score(pairs: list[tuple[float, bool]], levels: dict) -> float:
     return answered - 10 * max(0.0, side - SIDE_TALK) - 0.5 * dropped
 
 
-def knn_accuracy(train: list[dict], test: list[dict], k: int) -> float:
-    """A local stand-in for how much k examples help: how often the label most of the k chosen examples carry (weighted
-    by how alike they are) is the right one. Measured without asking any AI."""
-    return knn_accuracies(train, test, (k,))[k]
-
-
 def knn_accuracies(train: list[dict], test: list[dict], ks) -> dict:
-    """knn_accuracy for each k in ks, on the newest KNN_TEST test rows, ranking each test row only once."""
+    """A local stand-in for how much k examples help, for each k in ks: how often the label most of the k chosen
+    examples carry (weighted by how alike they are) is the right one, on the newest KNN_TEST test rows, ranking each
+    test row only once. Measured without asking any AI."""
     ks = tuple(ks)
     if not train or not test:
         return {k: 0.0 for k in ks}

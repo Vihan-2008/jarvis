@@ -2,11 +2,9 @@
 import json
 import os
 import time
-from unittest.mock import patch
 from jcc import activity, config, learning, maintenance, onboarding, projects, review
-from jcc.vault import parse_frontmatter, render_note
 from tests.helpers import EngineTestCase
-from tests.test_projects import ProjectJobTest, make_repo, overrides, git
+from tests.test_projects import ProjectJobTest, make_repo, git
 from tests.test_gui import GuiTestCase
 
 

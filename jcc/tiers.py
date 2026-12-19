@@ -15,7 +15,6 @@ from typing import Any
 from jcc import receipts, secrets
 from jcc.config import Config
 from jcc.llm import UNTRUSTED_NOTICE, Models
-from jcc.redact import redact
 from jcc.usage import Usage
 from jcc.vault import PrivateNoteError, Vault
 

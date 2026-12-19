@@ -1,11 +1,8 @@
 """Choosing the microphone and the speakers. Windows' default stays the default; a chosen device is known by its name."""
 import os
-import shutil
-import tempfile
 import threading
 import time
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 
 from jcc import config, dictate, sound, speech, wake

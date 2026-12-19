@@ -1,6 +1,5 @@
 """Native folder selection runs on the main thread of a separate process."""
 import json
-import sys
 
 
 def main():
