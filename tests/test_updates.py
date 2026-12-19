@@ -5,7 +5,6 @@ import hashlib
 import io
 import json
 import shutil
-import sys
 import tempfile
 import time
 import unittest

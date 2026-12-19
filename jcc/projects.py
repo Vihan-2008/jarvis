@@ -45,12 +45,6 @@ def create_worktree(project: ProjectCfg, wt: Path, job_id: str) -> None:
     git(["worktree", "add", "-b", branch_name(job_id), str(wt), project.base_branch], project.path)
 
 
-def reset_worktree(wt: Path) -> None:
-    """Throw away a failed attempt's edits (only inside the job's own branch copy)."""
-    git(["reset", "--hard", "HEAD"], wt)
-    git(["clean", "-fd"], wt)
-
-
 def changed_files(wt: Path) -> list[str]:
     out = git(["status", "--porcelain", "--untracked-files=all"], wt)
     files = []

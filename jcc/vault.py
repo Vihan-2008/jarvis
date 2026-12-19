@@ -122,7 +122,6 @@ class Vault:
 
     @staticmethod
     def is_private_rel(rel: str) -> bool:
-        first = rel.replace("\\", "/").lstrip("/").split("/", 1)[0]
         return any(p.lower()=='private' for p in rel.replace('\\','/').split('/'))
 
     def notes(self) -> list[Note]:

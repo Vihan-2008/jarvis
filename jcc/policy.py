@@ -175,10 +175,6 @@ class Decision:
     money: bool = False          # it may spend money: asked even with "Bypass permissions"
     edit: bool = False           # it only writes or changes a file: done by itself with "Accept edits"
 
-    @property
-    def must_ask(self) -> bool:
-        return self.verdict == CONFIRM
-
 
 def _allow() -> Decision:
     return Decision(ALLOW)

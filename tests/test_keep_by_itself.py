@@ -3,7 +3,6 @@ two, checks them again and keeps the change by itself; when files clash, the sam
 Auto or Bypass a finished change whose checks pass is kept without anyone pressing Keep; Manual waits."""
 import json
 import os
-from pathlib import Path
 
 from jcc import assistant, config, job_control, review
 from jcc.vault import Vault, parse_frontmatter

@@ -2,7 +2,6 @@
 computer first and sent to the site only when the owner publishes it. The four platforms are played by stand-ins that
 answer as their APIs are documented to; nothing here reaches a real site."""
 import json
-import os
 import re
 import urllib.parse
 

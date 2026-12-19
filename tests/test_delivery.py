@@ -3,9 +3,9 @@ import json
 import time
 from dataclasses import replace
 from unittest.mock import patch
-from jcc import config,context_inspector,delivery,learning,projects,review,task_queue,work_history,routing_guard
+from jcc import config,context_inspector,delivery,learning,projects,review,task_queue,work_history
 from jcc.jobrunner import run_job,record
-from jcc.vault import render_note,parse_frontmatter,Vault
+from jcc.vault import render_note,Vault
 from jcc.jobs import JobLauncher
 from tests.helpers import EngineTestCase
 from tests.test_projects import make_repo,overrides

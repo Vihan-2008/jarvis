@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from jcc import secrets
 from jcc.lock import InstanceLock
 from jcc.redact import redact
-from jcc.vault import atomic_write, parse_frontmatter
+from jcc.vault import atomic_write
 
 
 def configure(cfg, endpoint, key):

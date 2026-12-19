@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import codecs
-import collections
 import hashlib
 import json
 import os

@@ -43,19 +43,6 @@ def physical():
                 pass
 
 
-def aware() -> bool:
-    """Make this whole process see every screen in its true pixels. Only possible before it has asked Windows anything
-    about windows or screens (a helper does this as it starts); elsewhere physical() is used around each call."""
-    if os.name != "nt":
-        return False
-    try:
-        user32 = ctypes.windll.user32
-        user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-        return bool(user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(PER_MONITOR)))
-    except (AttributeError, OSError):
-        return False
-
-
 def _builtin() -> set[str]:
     """The names Windows gives the screens that are part of the PC itself (a laptop's own panel), e.g. {"\\\\.\\DISPLAY1"}.
     Empty when that cannot be told."""

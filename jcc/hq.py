@@ -571,16 +571,18 @@ def _work(cfg, pid: str, tid: str, hands) -> dict:
     except _Stopped:
         return _thread(_read(cfg, pid), tid)
     except _Trouble as trouble:
+        why = trouble          # (the name after "as" is gone once this block ends; halt keeps its own)
         def halt(_p, _t, run):
-            run.update(status="halted", now=f"{trouble} The thread can carry on from here.")
+            run.update(status="halted", now=f"{why} The thread can carry on from here.")
         try:
             _update(cfg, pid, tid, halt)
         except _Stopped:
             pass
         return _thread(_read(cfg, pid), tid)
     except Exception as problem:  # noqa: BLE001 - whatever it was, the thread must say it stopped here
+        failure = problem
         def broke(_p, _t, run):
-            run.update(status="halted", now="Something went wrong: " + redact(str(problem))[:200] + ". The thread can carry on from here.")
+            run.update(status="halted", now="Something went wrong: " + redact(str(failure))[:200] + ". The thread can carry on from here.")
         try:
             _update(cfg, pid, tid, broke)
         except Exception:  # noqa: BLE001

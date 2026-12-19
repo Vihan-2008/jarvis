@@ -2,11 +2,9 @@
 import os
 import smtplib
 import socket
-import tempfile
 import time
 import unittest
 from datetime import datetime
-from pathlib import Path
 
 from jcc import config, mailer, memory, policy, quick, reminders, secrets, webread, winctl
 from jcc.uia import _Session

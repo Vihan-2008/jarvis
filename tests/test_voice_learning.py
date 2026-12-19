@@ -4,7 +4,7 @@ jcc/decide_learn.py, jcc/assistant.py). Nothing real is asked: every AI here is 
 import time
 import unittest
 
-from jcc import actionable, assistant, config, decide, decide_learn
+from jcc import actionable, config, decide, decide_learn
 from tests.helpers import EngineTestCase
 from tests.test_decide import FakeHaiku, GateCase, noul
 

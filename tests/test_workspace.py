@@ -7,7 +7,7 @@ import unittest.mock
 import zipfile
 from pathlib import Path
 
-from jcc import config, history, workspace, projects, receipts, watcher
+from jcc import config, history, workspace, projects, receipts
 from jcc.chats import Chats
 from jcc.jobrunner import run_job
 from jcc.usage import Usage

@@ -1,7 +1,6 @@
 """Connectors added without editing a file (jcc/connectors.py): pasted as a link, a command or setup JSON, or brought in from
 Claude; their secrets kept in the key store with placeholders in connectors.json; tested by starting them."""
 import json
-import os
 import sys
 import tempfile
 import textwrap

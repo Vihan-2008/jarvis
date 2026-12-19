@@ -1,7 +1,5 @@
 """Image transport tests: fixed tiny fixture and fake agents, no screen or inference."""
 import base64
-import json
-from pathlib import Path
 from jcc import config,documents,image_inputs,sessions
 from jcc.jobrunner import run_job
 from jcc.jobs import JobLauncher

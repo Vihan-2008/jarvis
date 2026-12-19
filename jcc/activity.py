@@ -1,9 +1,7 @@
 """Durable, bounded activity and local completion alerts."""
 import json
-import os
 import re
 import time
-from pathlib import Path
 from jcc.vault import atomic_write, parse_frontmatter
 from jcc.redact import redact
 from jcc import notch

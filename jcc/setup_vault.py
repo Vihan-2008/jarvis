@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from jcc.config import ROOT, Config
 from jcc.engine import Engine
-from jcc.vault import FOLDERS, Vault
+from jcc.vault import Vault
 
 JCC = str(ROOT / "jcc.cmd")
 

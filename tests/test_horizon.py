@@ -1,10 +1,8 @@
 import json
-import json
 import os
 import time
-from unittest.mock import patch
-from jcc import config,context_inspector,efficiency,insights,learning,maintenance,memory_conflicts,projects,resilience,job_control
-from jcc.jobrunner import run_job,record
+from jcc import config,context_inspector,insights,learning,maintenance,memory_conflicts,projects,resilience,job_control
+from jcc.jobrunner import run_job
 from jcc.vault import parse_frontmatter,render_note
 from jcc.lock import InstanceLock
 from tests.helpers import EngineTestCase

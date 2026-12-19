@@ -95,7 +95,7 @@ class Missing(ValueError):
     """The server answered 404: the bank (or the whole API) is not there."""
 
 
-def _request(endpoint: str, key: str | None, method: str, path: str, body=None, timeout: float = TIMEOUT, opener=None, keyed=True):
+def _request(endpoint: str, key: str | None, method: str, path: str, body=None, timeout: float = TIMEOUT, opener=None):
     headers = {"Accept": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
@@ -140,7 +140,7 @@ def _bank_path(bank: str) -> str:
 
 def _probe(endpoint: str, key: str | None, bank: str, create: bool = False, opener=None) -> str:
     """Really ask the server: the key is accepted and the bank can be read (made first, when `create`). Returns a short status line."""
-    got = _request(endpoint, key, "GET", "/v1/default/banks?limit=1", opener=opener, keyed=bool(key))
+    got = _request(endpoint, key, "GET", "/v1/default/banks?limit=1", opener=opener)
     if not isinstance(got, dict) or "banks" not in got:
         raise ValueError("That address answered, but not like a Hindsight server. Check the address and port.")
     try:

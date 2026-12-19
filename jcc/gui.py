@@ -297,7 +297,6 @@ class GuiState:
         """Bring JARVIS's app window to the front, or open it if it is closed. Returns "front" or "opened"."""
         import os
         import subprocess
-        import sys
         from jcc import policy, winctl
         from jcc.config import ROOT
         for row in winctl.windows():
@@ -674,7 +673,6 @@ class GuiState:
 
     def screenshot(self, body: dict) -> dict:
         """List the open windows, or take a picture of one (or of the whole screen) and keep it as an attachment."""
-        import os
         from jcc import winctl
         from jcc.image_inputs import store
         from jcc.policy import PRIVATE_WINDOW

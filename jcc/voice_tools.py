@@ -1101,7 +1101,6 @@ class Toolbox:
 
     # ------------------------------------------------------------------ windows
     def list_windows(self) -> str:
-        from jcc import winctl
         from jcc.policy import PRIVATE_WINDOW
         self.gate("list_windows", {})
         rows = [row["title"][:90] for row in self.win.all() if not PRIVATE_WINDOW.search(row["title"])]

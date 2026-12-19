@@ -3,11 +3,10 @@ import os
 import sys
 import threading
 import time
-from pathlib import Path
-from jcc import config, agents, efficiency, sessions, job_control, diagnostics, workspace, projects
+from jcc import config, agents, efficiency, sessions, diagnostics, workspace, projects
 from jcc.chats import Chats
 from jcc.jobrunner import run_job, run_process, record
-from jcc.vault import parse_frontmatter, render_note, Vault
+from jcc.vault import render_note, Vault
 from tests.helpers import EngineTestCase
 from tests.test_projects import make_repo, overrides
 from tests.test_gui import GuiTestCase

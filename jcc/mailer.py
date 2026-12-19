@@ -13,7 +13,6 @@ open in front of them does not want the message to appear in Outlook.
 from __future__ import annotations
 
 import json
-import os
 import re
 import smtplib
 import ssl
