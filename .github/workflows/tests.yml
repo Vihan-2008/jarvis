@@ -84,10 +84,15 @@ jobs:
           python scripts/first_command_check.py --app-dir $app
           if ($LASTEXITCODE -ne 0) { throw 'The first command did not work in the JARVIS that Setup installed.' }
           $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'JARVIS (background).lnk'
-          if (-not (Test-Path $startup)) { throw 'Setup did not make JARVIS start at sign-in.' }
-          'JARVIS starts at sign-in: ' + $startup
-          # The owner turns that off by deleting the Startup shortcut; Setup run again must keep it off.
-          Remove-Item -LiteralPath $startup
+          # Starting at sign-in is the owner's choice (the tray menu), off until they make it: Setup does not make it for them.
+          if (Test-Path $startup) { throw 'Setup made JARVIS start at sign-in, which is only for its owner to turn on.' }
+          # They turn it on, the way the tray menu does; Setup run again must keep it on.
+          Push-Location $app
+          & $python -c "import sys; from jcc import autostart; sys.exit(0 if autostart.set_enabled(True) else 1)"
+          $turned = $LASTEXITCODE
+          Pop-Location
+          if ($turned -ne 0 -or -not (Test-Path $startup)) { throw 'Start at sign-in could not be turned on.' }
+          'JARVIS starts at sign-in once its owner turns that on: ' + $startup
           # Setup run a second time updates that JARVIS; it never installs another.
           $proc = Start-Process -FilePath $setup -ArgumentList '/Q' -PassThru
           $null = $proc.Handle
@@ -95,7 +100,7 @@ jobs:
           if ((Get-Content (Join-Path $env:TEMP 'jarvis-install.log') -Raw) -notmatch 'Upgraded the app') { throw 'Setup run again did not update the JARVIS that was there.' }
           $copies = @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Programs') -Directory -Filter 'JARVIS*')
           if ($copies.Count -ne 1) { throw "There are $($copies.Count) JARVIS folders after running Setup again." }
-          if (Test-Path $startup) { throw 'Setup run again put back the start at sign-in that the owner had removed.' }
+          if (-not (Test-Path $startup)) { throw 'Setup run again turned off the start at sign-in that the owner had turned on.' }
           $up = $false
           for ($i = 0; $i -lt 120; $i++) { try { Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing -TimeoutSec 3 | Out-Null; $up = $true; break } catch { Start-Sleep 1 } }
           if (-not $up) { throw 'JARVIS did not open again after Setup updated it.' }
