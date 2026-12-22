@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-from jcc.uia import _FIELDS, _PLAIN, _PRESSABLE, choose, mark_pages
+from jcc.uia import _FIELDS, _PLAIN, _PRESSABLE, choose, mark_pages, page_text
 
 SHOT_WIDTH = 1280
 # What the Mac calls each kind of control, in the words the rest of JARVIS already uses for them.
@@ -41,7 +41,7 @@ KEYCODES = {"enter": 36, "return": 36, "tab": 48, "space": 49, "backspace": 51, 
             "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
             "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
             "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37,
-            "j": 38, "k": 40, "n": 45, "m": 46}
+            "j": 38, "k": 40, "n": 45, "m": 46, "[": 33, "]": 30, "=": 24, "-": 27, "`": 50, ",": 43, ".": 47, "/": 44}
 # The keys held with another: (the key's own number, the mark it puts on every key pressed while it is down).
 # "win" is the Command key: it sits where the Windows key does and does the same job.
 MODIFIERS = {"cmd": (55, 1 << 20), "command": (55, 1 << 20), "win": (55, 1 << 20), "windows": (55, 1 << 20), "ctrl": (59, 1 << 18),
@@ -103,10 +103,14 @@ def describe(node: dict, frame=None) -> dict | None:
     x, y = round(place[0] + size[0] / 2), round(place[1] + size[1] / 2)
     if frame and not (frame[0] - 1 <= x <= frame[0] + frame[2] + 1 and frame[1] - 1 <= y <= frame[1] + frame[3] + 1):
         return None
-    kind = SUBROLES.get(node.get("subrole") or "") or ROLES.get(node.get("role") or "", "Custom")
+    kind = kind_of(node)
     name = node.get("title") or node.get("description") or node.get("value") or node.get("placeholder") or ""
     return {"t": kind, "n": " ".join(str(name).split())[:80], "x": x, "y": y, "w": width, "h": height, "on": bool(node.get("enabled", True)),
             "secret": node.get("subrole") == "AXSecureTextField"}
+
+
+def kind_of(node: dict) -> str:
+    return SUBROLES.get(node.get("subrole") or "") or ROLES.get(node.get("role") or "", "Custom")
 
 
 def _real_mac():
@@ -281,16 +285,50 @@ class Controls:
             item = describe(node, walked.get("frame"))
             # (texts: short pieces of plain text are listed too, for finding a row of a page by its heading)
             if item and (item["n"] or item["t"] in _FIELDS) and (item["t"] not in _PLAIN or (texts and item["t"] == "Text" and 2 < len(item["n"]) <= 60)):
+                if node.get("page"):                   # (a long page's own middle is scrolled out of the window: where it lies says nothing)
+                    item["page"] = True
                 items.append(item)
                 nodes.append(node)
         mark_pages(items)
         return items, nodes
 
+    def _text(self, handle: int, most: int) -> dict:
+        """Everything a window says, what is scrolled out of view too, in the order it lists it."""
+        mac = self.mac
+        walked = mac.walk(handle, 20000, 9.0, True)
+        try:
+            nodes = walked["nodes"]
+            page = any(node["role"] == "AXWebArea" for node in nodes)
+            if not page:
+                mac.ask_page(handle)                   # (a browser gives its page a moment after it has been asked)
+            rows, size = [], 0
+            for node in nodes:
+                kind = kind_of(node)
+                if node.get("subrole") == "AXSecureTextField":
+                    continue                           # (what is in a password box is never read)
+                said = node.get("title") or node.get("description") or node.get("value") or ""
+                if kind == "Edit":                     # a box, or a whole document: what is written in it
+                    said = mac.written(node["el"], most) or said
+                for line in str(said).splitlines() if kind == "Edit" else [str(said)]:
+                    line = " ".join(line.split())
+                    rows.append((kind, line))
+                    size += len(line)
+                if size > most * 3:                    # (more than enough: what repeats is taken out below)
+                    break
+            text, cut = page_text(rows, most)
+            return {"title": walked.get("title") or "", "text": text, "cut": bool(cut or walked.get("cut")), "page": page}
+        finally:
+            mac.done(walked)
+
     def run(self, payload: dict) -> dict:
         op, mac = payload.get("op"), self.mac
+        if op == "text":
+            return self._text(int(payload["h"]), max(500, min(40000, int(payload.get("max", 12000)))))
         if op == "list":
             walked = mac.walk(int(payload["h"]))
             try:
+                if not any(node["role"] == "AXWebArea" for node in walked["nodes"]):
+                    mac.ask_page(int(payload["h"]))
                 items, _ = self._items(walked, int(payload.get("max", 140)), payload.get("texts") is True)
                 return {"title": walked.get("title") or "", "items": items}
             finally:
@@ -436,6 +474,7 @@ class Desktop:
         # picture pixel stands for, its number, and how many screens there are.
         self.scale, self.origin, self.screen, self.count, self.all = 1.0, (0, 0), 1, 1, []
         self.size = (SHOT_WIDTH, 800)
+        self.glide, self.key_gap = 0.0, 0.004          # how quickly the pointer moves and letters are typed (PACES in jcc/voice_tools.py)
 
     @property
     def mac(self):
@@ -500,13 +539,24 @@ class Desktop:
         """Put the pointer at a true position (the wheel turns whatever is under it)."""
         self.mac.move(float(x), float(y))
 
+    def _glide(self, x: float, y: float) -> None:
+        """Move the pointer the way a hand does, so the eye can follow: quickly at first, then settling (as on Windows)."""
+        left, top = self.mac.pointer()
+        steps = int(self.glide * min(1.0, 0.3 + ((x - left) ** 2 + (y - top) ** 2) ** 0.5 / 1200) / 0.012)
+        for index in range(1, steps):
+            eased = 1 - (1 - index / steps) ** 3
+            self.mac.move(left + (x - left) * eased, top + (y - top) * eased)
+            time.sleep(0.012)
+
     def perform(self, step: dict) -> None:
         kind, mac = step["action"], self.mac
         if kind in ("click", "double_click", "right_click"):
             x, y = self.real(step["x"], step["y"])
+            if self.glide > 0:
+                self._glide(x, y)
             mac.click(x, y, right=kind == "right_click", double=kind == "double_click")
         elif kind == "type":
-            mac.type_text(step["text"])
+            mac.type_text(step["text"], self.key_gap)
         elif kind == "key":
             parts = [part.strip().lower() for part in str(step["keys"]).split("+") if part.strip()]
             if never(parts):

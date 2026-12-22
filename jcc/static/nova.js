@@ -68,6 +68,7 @@ function applyTheme() {
   const choice = store.get('nv-theme', 'system'), light = choice === 'light' || (choice === 'system' && !dark.matches);
   if (light) root.dataset.theme = 'light'; else delete root.dataset.theme;
   window.NovaCore?.set({ light });
+  window.jarvisShell?.look('#00000000', light ? '#55556a' : '#a8a8b8');      // (the window's own buttons, over the page's top bar)
 }
 dark.addEventListener('change', applyTheme);
 
@@ -304,7 +305,7 @@ function notify(text, actionLabel, action, options = {}) {
 
 /* ---------- when JARVIS finishes something: the toast and the sound (the rules: finishPlan in nova-audio.js) ---------- */
 const finishedSeen = new Set(), FINISH_WORDS = { done: 'Finished', failed: 'Could not finish', needs_approval: 'Needs your OK', paused: 'Paused' };
-const FINISH_RANK = { needs_approval: 0, failed: 1, paused: 2, done: 3 }, finishWaiting = [];
+const FINISH_RANK = { due: 0, needs_approval: 0, failed: 1, paused: 2, done: 3 }, finishWaiting = [];
 // One at a time, the most urgent first; one that asks for the owner or failed stays until it is clicked or dismissed.
 function finishToast(entry) {
   // A chat has one notice at a time: a newer one takes the place of the older.
@@ -315,7 +316,7 @@ function finishToast(entry) {
 }
 function finishNext() {
   const next = finishWaiting.shift(); if (!next) return;
-  notify(next.text, 'Open', next.open, { entry: next, stay: next.status === 'failed' || next.status === 'needs_approval', then: finishNext });
+  notify(next.text, next.open && 'Open', next.open, { entry: next, stay: ['failed', 'needs_approval', 'due'].includes(next.status), then: finishNext });
 }
 // A chat's name in a toast: on one line, at most 60 characters, cut between words.
 function shortName(text) {
@@ -434,12 +435,15 @@ $('search').placeholder = 'Search chats'; $('search').dataset.tip = 'Find a chat
 sidebar.querySelector('.brand').childNodes.forEach(n => { if (n.nodeType === 1 && n.tagName === 'DIV') n.firstChild.textContent = 'JARVIS'; });
 // A small living mark next to the name. (While a chat is open the real orb sits there instead.)
 sidebar.querySelector('.brand').prepend(el('span', { class: 'nv-mark', 'aria-hidden': 'true' }));
-/* Full screen. JARVIS opens in full screen the first time, and after that the way it was left (jcc/placement.py). */
+/* Full screen. JARVIS's own app window always opens as an ordinary window and is in full screen only when asked for; an app
+   window of the browser opens the way it was left (jcc/placement.py). */
+const OWN = window.jarvisShell;      // JARVIS's own app window (jcc/window), which says itself whether it is in full screen
 const fullScreen = matchMedia('(display-mode: fullscreen)');
-const isFull = () => fullScreen.matches || !!document.fullscreenElement;
+const isFull = () => fullScreen.matches || !!OWN?.full() || !!document.fullscreenElement;
 function setFull(on) {
   if (on === isFull()) return;
   if (document.fullscreenElement && !on) return void document.exitFullscreen();
+  if (OWN) return void OWN.press(on ? 'full' : 'window');
   store.set('nv-open', on ? 'fullscreen' : 'remember');
   // The app presses F11 in this window: that is the full screen Windows itself gives a window, and it stays for next time.
   fetch('/api/window', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-JCC-Token': TOKEN }, body: JSON.stringify({ fullscreen: on }) })
@@ -447,6 +451,17 @@ function setFull(on) {
     .catch(() => { if (on) root.requestFullscreen().catch(() => toast('Press F11 for full screen.')); });
 }
 fullScreen.addEventListener('change', () => store.set('nv-open', fullScreen.matches ? 'fullscreen' : 'remember'));
+/* Windows gives a window in full screen no buttons: the same three stand in the same corner, and the middle one leaves it.
+   (A Mac brings its own back when the pointer goes to the top.) */
+if (OWN?.system === 'win32' && OWN.kind === 'main') {
+  const corner = el('div', { id: 'nv-window-buttons', role: 'group', 'aria-label': 'Window' });
+  for (const [what, name, path] of [['minimize', 'Minimise', 'M1 6h10'], ['window', 'Leave full screen (F11)', 'M3.5 3.5v-2h7v7h-2M1.5 3.5h7v7h-7z'], ['close', 'Close', 'M1.5 1.5l9 9M10.5 1.5l-9 9']]) {
+    const b = el('button', { type: 'button', class: what, 'aria-label': name, title: name }, '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="' + path + '"/></svg>');
+    b.onclick = () => OWN.press(what);
+    corner.append(b);
+  }
+  body.append(corner);
+}
 function goHome() { selectProject(selectedProject || 'all'); if (innerWidth < 900) setSide(false); $('message').focus(); }
 newChat.onclick = () => { closePanel(); goHome(); };
 workNav.onclick = () => window.Nova.command?.('work');
@@ -476,7 +491,7 @@ account.onclick = () => openPop(account, p => {
   item(p, 'Notifications', 'spark', () => $('assistant-updates-button')?.click());
   p.append(el('hr')); p.append(el('h5', {}, 'Appearance')); themeItems(p);
   item(p, 'Use less memory (light mode): ' + ({ auto: 'automatic', on: 'on', off: 'off' }[store.get('nv-light', 'auto')]), 'pulse', () => { const next = { auto: 'on', on: 'off', off: 'auto' }[store.get('nv-light', 'auto')]; store.set('nv-light', next); applyLight(window.Nova.lightHint); api('/api/voice', { action: 'settings', settings: { light: next } }).catch(() => {}); notify('Light mode is now ' + ({ auto: 'automatic', on: 'on', off: 'off' }[next]) + '.'); }, { note: 'Uses less memory and graphics power on modest PCs' });
-  item(p, isFull() ? 'Leave full screen' : 'Full screen', 'full', () => setFull(!isFull()), { note: 'JARVIS opens the way you left it' });
+  item(p, isFull() ? 'Leave full screen' : 'Full screen', 'full', () => setFull(!isFull()), { note: OWN ? 'Press F11 to go in and out of it' : 'JARVIS opens the way you left it' });
   p.append(el('hr'));
   item(p, 'Deleted chats', 'trash', () => legacyButton(document.querySelector('.easy-more-list'), 'Deleted chats')?.click());
   item(p, 'AI accounts and allowance', 'pulse', () => legacyButton(topbar, 'System')?.click());
@@ -493,7 +508,7 @@ $('chat-title').dataset.tip = 'Click to rename this chat'; $('project-pill').dat
 let modesFull = 0;
 function fitTop() {
   if (!topLeft.clientWidth) return;
-  if (!topbar.classList.contains('nv-top-3')) modesFull = modes.offsetWidth || modesFull;
+  topbar.classList.remove('nv-top-3'); modesFull = modes.offsetWidth || modesFull;      // (measured with its words, as wide as this window shows it)
   const cs = getComputedStyle(topLeft), free = topLeft.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - modesFull - 14;
   topbar.classList.toggle('nv-top-1', free < 150); topbar.classList.toggle('nv-top-2', free < 64); topbar.classList.toggle('nv-top-3', free < 0);
 }
@@ -1104,7 +1119,8 @@ document.addEventListener('click', async e => {
 });
 async function stopReply(rid) {
   const target = rid || [...(chat?.messages || [])].reverse().find(m => LIVE.has(m.status) && m.receipt)?.receipt;
-  if (!target) return;
+  if (!target && !await window.Nova.assistantStop?.()) { if (!rid) notify('Nothing is running.'); return; }
+  if (!target) return void notify('Stopped.');
   if (await window.Nova.assistantStop?.()) { notify('Stopped.'); return; }
   const d = await api('/api/job/control', { id: target, action: 'pause' });
   notify((d.requested ? 'Cancelling. ' : 'Cancelled by you. ') + 'Its work is kept: press Continue, or say what to do next.'); await refresh();
@@ -1166,6 +1182,7 @@ renderState = function (d) {
 // own window does this (a tab in a browser says nothing), and only while it can be seen: a covered or minimized window
 // is not kept up to date about itself by the browser.
 (() => {
+  if (OWN) return;                    // (JARVIS's own app window tells the app itself: jcc/window/main.js)
   const own = matchMedia('(display-mode: standalone)');
   let told = '';
   const tell = () => {
@@ -1406,12 +1423,13 @@ async function runCommand(name, words) {
       const [now, waiting] = await Promise.all([api('/api/agents', { action: 'now' }).catch(() => null), Promise.resolve(window.Nova.waiting?.() || [])]);
       const row = r => '<li><span class="nv-dot ' + esc(r.state || '') + '"></span><b>' + esc(r.title || 'Working') + '</b>' + (r.project ? ' <small>' + esc(r.project) + '</small>' : '') + '<small>' + esc(r.doing || '') + '</small>' +
         (r.chat ? '<button class="plain" type="button" data-open-chat="' + esc(r.chat) + '">Open</button>' : '') + '</li>';
-      const working = now?.working || [], recent = (now?.recent || []).slice(0, 6), held = now?.held || [];
+      const later = now?.later || [], working = now?.working || [], recent = (now?.recent || []).slice(0, 6), held = now?.held || [];
       const heldBack = waiting.filter(r => r.kind === 'blocked');
       const node = localReply('Work', (waiting.length ? '<h4>Waiting for you</h4>' + (heldBack.length > 1 ? '<p class="small">' + heldBack.length + ' jobs were held for what they mention. ' +
         '<button class="plain" type="button" data-cancel-held>Cancel all ' + heldBack.length + '</button></p>' : '') + window.Nova.waitingCards(waiting) : '') +
         '<h4>Working now</h4>' + (working.length ? '<ul class="nv-worklist">' + working.map(row).join('') + '</ul>' : '<p class="small">Nothing is running.</p>') +
         (held.length ? '<h4>Waiting to start</h4><ul class="nv-worklist">' + held.map(row).join('') + '</ul>' : '') +
+        (later.length ? '<h4>Set for later</h4><ul class="nv-worklist">' + later.map(r => row({ ...r, doing: r.due ? 'At ' + new Date(r.due * 1000).toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(r.due - Date.now() / 1000 > 43200 ? { weekday: 'short', day: 'numeric', month: 'short' } : {}) }) : '' })).join('') + '</ul>' : '') +
         (recent.length ? '<h4>Finished lately</h4><ul class="nv-worklist">' + recent.map(row).join('') + '</ul>' : ''));
       node.querySelectorAll('.nv-next[data-kind="review"]').forEach(card => window.Nova.fillChanges?.(card));
       // Held jobs often pile up as the same request sent again: they can be cancelled together (nothing was started).
@@ -1597,6 +1615,7 @@ form.onsubmit = async e => {
     else if (BEFORE_COMMANDS[name]) { message.value = words; grow(); if (words) beforeSending(BEFORE_COMMANDS[name]); else arm(BEFORE_COMMANDS[name]); return; }   // what follows stays in the box, unsent
     else if ((name === 'mode' || name === 'permissions' || name === 'model') && words && runBuiltin(name, words)) { emptied(); return; }
     else if (!words && runBuiltin(name)) { emptied(); return; }
+    else if (!words && workMode !== 'code' && modsData.builtin.length && !Object.values(slashLists()).flat().some(c => c.name.toLowerCase() === name)) return notify('No command is called /' + name + '. Type / to see them all.');      // (a slip of the keys; it stays in the box)
   }
   if (workMode === 'code' && !current && !selectedProject) {   // which project is this for? Then it is sent.
     body.classList.add('home-expanded'); message.focus();
@@ -1845,7 +1864,7 @@ setWorkMode(workMode, false);
 const showTop = node => { pinned = false; node.scrollIntoView({ block: 'start' }); };
 // (more than once: what was just put in takes a moment to get its full height, as when a chat is opened)
 const showEnd = () => { for (const ms of [20, 120, 300, 800]) setTimeout(() => { pinned = true; stick(); }, ms); };
-window.Nova = { showTop, showEnd, command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
+window.Nova = { dueToast: text => finishToast({ text, status: 'due' }), showTop, showEnd, command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
   setTheme: name => { store.set('nv-theme', name); applyTheme(); }, get pane() { return currentPane; } };
 applyTheme(); drawTabs(); drawTopButtons();
 body.classList.add('nova', 'nv-home'); body.classList.remove('workspace-open');

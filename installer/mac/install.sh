@@ -12,16 +12,17 @@
 #   3. Writes ".python" in the install folder: one line, the full path of the python3 it found.
 #   4. Optionally sets up "Hey JARVIS": a Python environment of JARVIS's own inside the install folder with the two
 #      packages the wake word needs (numpy, onnxruntime), and the wake word's small model, fetched and checked.
-#   5. Installs JARVIS's two small Mac programs (the one that tells the Mac's own sound from your voice, and the
+#   5. Installs JARVIS's small Mac programs (the one that tells the Mac's own sound from your voice, and the
 #      menu-bar icon with its shortcuts): built here when Apple's command line tools are installed, otherwise the
 #      ready-built ones from the download.
 #   6. Runs "python3 -m jcc.firstrun" to set up the notes vault (an Obsidian vault) and remember where it is.
-#   7. Makes JARVIS.app, a plain app with JARVIS's icon that starts "python3 -m jcc.desktop": in the Applications
+#   7. Makes JARVIS.app, which shows JARVIS in a window of its own (on macOS 12 or older: a plain app that starts JARVIS,
+#      whose page then opens in a window of Chrome, Edge or Brave): in the Applications
 #      folder (/Applications) when this account may write there, as most can without a password, otherwise in
 #      ~/Applications; or in --bundle-dir. An upgrade keeps it where it was.
-#   8. Optionally starts JARVIS in the background when you log in, as on Windows, so the menu-bar icon and the shortcuts
-#      work without opening it first (a LaunchAgent in ~/Library/LaunchAgents; the uninstaller removes it). "Hey JARVIS"
-#      listens only while a JARVIS window is open.
+#   8. With --login: starts JARVIS in the background when you log in, so the menu-bar icon and the shortcuts work without
+#      opening it first (a LaunchAgent in ~/Library/LaunchAgents; the uninstaller removes it). Off unless asked for, as on
+#      Windows: "Start JARVIS at login" in the icon's menu turns it on and off. An upgrade keeps it as it was.
 #   9. Optionally installs Obsidian (Homebrew, or opens its download page).
 #  10. Writes uninstall.sh into the install folder, and offers to open JARVIS.
 #
@@ -62,7 +63,7 @@ while [ $# -gt 0 ]; do
     --open) OPEN_AFTER=1; shift ;;
     --source) SOURCE="${2:?--source needs a folder}"; shift 2 ;;
     --python) PYTHON="${2:?--python needs a path}"; shift 2 ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) fail "unknown option: $1 (try --help)" ;;
   esac
 done
@@ -150,18 +151,22 @@ fi
 
 # Enough room for the app and its own Python?
 free_mb="$(df -Pm "$INSTALL_DIR" | awk 'NR==2 {print $4}')"
-if [ -n "$free_mb" ] && [ "$free_mb" -lt 300 ]; then
-  fail "JARVIS needs about 300 MB free, and there is ${free_mb} MB. Free some space (for example, empty the Trash), then run the installer again."
+need_mb=300
+[ -f "$SOURCE/runtime/DESKTOP" ] && need_mb=800
+if [ -n "$free_mb" ] && [ "$free_mb" -lt "$need_mb" ]; then
+  fail "JARVIS needs about $need_mb MB free, and there is ${free_mb} MB. Free some space (for example, empty the Trash), then run the installer again."
 fi
 # A JARVIS already running from this folder (installing again, or over an older version) is stopped first, so it does
 # not go on running the old files; it is opened again at the end.
 stopped=0
 if [ -f "$INSTALL_DIR/jcc/__init__.py" ]; then
-  for pid in $(pgrep -f 'jcc(\.| )(desktop|gui|tray|local_history|cloud_memory|maintenance)|jarvis-menu|jarvis-sound-level' 2>/dev/null || true); do
+  app_there="$(head -n 1 "$INSTALL_DIR/.app-bundle" 2>/dev/null || true)"
+  app_there="${app_there:-/no JARVIS.app yet}"
+  for pid in $(pgrep -f 'jcc(\.| )(desktop|gui|tray|local_history|cloud_memory|maintenance)|jarvis-menu|jarvis-sound-level|jarvis-marks|JARVIS\.app/Contents/' 2>/dev/null || true); do
     where="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true)"
     program="$(ps -o command= -p "$pid" 2>/dev/null || true)"
     case "$where/ $program" in
-      "$INSTALL_DIR"/*|*"$INSTALL_DIR/"*) kill "$pid" 2>/dev/null || true; stopped=1 ;;
+      "$INSTALL_DIR"/*|*"$INSTALL_DIR/"*|*"$app_there/Contents/"*) kill "$pid" 2>/dev/null || true; stopped=1 ;;
     esac
   done
   if [ "$stopped" = 1 ]; then say "Stopped the JARVIS that was running, so it can be replaced."; sleep 2; fi
@@ -199,7 +204,7 @@ trap 'rm -rf "$work"' EXIT
     ! -path './website/*' ! -path './dist/*' ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '.DS_Store' \
     ! -path './LEDGER.md' ! -path './scripts/deploy.py' ! -path './config/local.toml' ! -path './.python' \
     ! -path './.jarvis-files' ! -path './.app-bundle' ! -path './install.sh' ! -path './uninstall.sh' \
-    ! -path './Install JARVIS.command' ! -path './sound_level.swift' ! -path './menu_bar.swift' ! -path './launcher.swift' ! -path './.venv/*' \
+    ! -path './Install JARVIS.command' ! -path './sound_level.swift' ! -path './menu_bar.swift' ! -path './marks.swift' ! -path './launcher.swift' ! -path './.venv/*' \
     ! -path './.login-agent' ! -path './Read me first.txt' | sed 's|^\./||' | LC_ALL=C sort ) > "$work/files"
 
 if [ "$SOURCE" != "$INSTALL_DIR" ]; then
@@ -262,9 +267,10 @@ if [ "$want_wake" = 1 ]; then
   fi
 fi
 
-# ------------------------------------------------------------------------------- JARVIS's two small Mac programs
+# ------------------------------------------------------------------------------- JARVIS's small Mac programs
 # jarvis-sound-level reports how loud the Mac's own sound is (and nothing else), so a film is not taken for you.
 # jarvis-menu is the icon in the menu bar and the keyboard shortcuts that work from any app.
+# jarvis-marks shows on the screen what JARVIS is doing in other apps, and points at a button when you ask where it is.
 # Each is built here when Apple's command line tools are installed; otherwise the ready-built one from the download
 # is used.
 can_build=0
@@ -294,6 +300,7 @@ install_program() {   # install_program <program> <source file> <what it is for>
 }
 install_program jarvis-sound-level sound_level.swift "the helper that tells the Mac's own sound from your voice"
 install_program jarvis-menu menu_bar.swift "the menu-bar icon and the keyboard shortcuts that work from any app"
+install_program jarvis-marks marks.swift "the line and the marks that show on the screen what JARVIS is doing"
 install_program jarvis-launcher launcher.swift "the program that starts JARVIS when you click its icon"
 
 # ---------------------------------------------------------------------------------------------------------- vault
@@ -312,16 +319,45 @@ fi
 ( cd "$INSTALL_DIR" && "$PY" "${firstrun[@]}" ) || fail "setting up the notes vault did not finish (see the message above)."
 
 # -------------------------------------------------------------------------------------------------------- the app
-if [ "$MAKE_APP" = 1 ]; then
-  if [ -z "$BUNDLE_DIR" ]; then
-    earlier="$(head -n 1 "$INSTALL_DIR/.app-bundle" 2>/dev/null || true)"
-    if [ -n "$earlier" ] && [ -f "$earlier/Contents/MacOS/JARVIS" ]; then BUNDLE_DIR="$(dirname "$earlier")"     # (an upgrade: where it was)
-    elif [ -d /Applications ] && [ -w /Applications ]; then BUNDLE_DIR="/Applications"
-    else BUNDLE_DIR="$HOME/Applications"; fi
+# ---- JARVIS.app, one way or the other
+sign_app() {   # sign_app <bundle>
+  # Signed here, on this Mac ("ad hoc": no Apple certificate is involved), so macOS knows JARVIS as one and the same app
+  # from one opening to the next. What came in the download is not marked as downloaded any more: you chose to install it.
+  xattr -dr com.apple.quarantine "$1" 2>/dev/null || true
+  if ! codesign --force --deep -s - "$1" >/dev/null 2>&1; then
+    say "JARVIS.app could not be signed on this Mac; macOS may ask about it more often."
+    return 1
   fi
-  mkdir -p "$BUNDLE_DIR"
-  bundle="$BUNDLE_DIR/JARVIS.app"
+}
+unpack_desktop() {   # beside the app that is there, then swapped in, so one that is there is never left half-replaced
+  local fresh="$BUNDLE_DIR/.jarvis-new-$$" before="$BUNDLE_DIR/.jarvis-old-$$" app
+  say "Unpacking JARVIS's window program..."
+  rm -rf "$fresh"
+  if ! "$PY" -I -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter="data")' "$desktop" "$fresh" 2>"$work/desktop.err"; then
+    say "JARVIS's window program could not be unpacked, so JARVIS opens in a browser window. $(tail -n 1 "$work/desktop.err" 2>/dev/null || true)"
+    rm -rf "$fresh"
+    return 1
+  fi
+  app="$fresh/JARVIS.app"
+  printf '%s\n' "$INSTALL_DIR" > "$app/Contents/Resources/install-dir"
+  if ! sign_app "$app"; then rm -rf "$fresh"; return 1; fi
+  if [ -e "$bundle" ] && ! mv "$bundle" "$before"; then
+    say "The JARVIS.app that is there could not be replaced, so it is kept."
+    rm -rf "$fresh"
+    return 0
+  fi
+  if ! mv "$app" "$bundle"; then
+    [ -e "$before" ] && mv "$before" "$bundle"
+    rm -rf "$fresh"
+    return 1
+  fi
+  rm -rf "$fresh" "$before"
+  touch "$bundle"                                     # (so Finder shows the new icon at once)
+}
+plain_app() {   # without that program: an app that only starts JARVIS, whose page then opens in a browser's app window
+  local version iconset made_icon size twice
   version="$(head -n 1 "$INSTALL_DIR/VERSION" 2>/dev/null || echo 0.0.0)"
+  rm -rf "$bundle/Contents/Frameworks"
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -386,27 +422,54 @@ PLIST
     say "JARVIS.app holds a small script instead of its own program (Apple's command line tools would build the program)."
   fi
   chmod 755 "$bundle/Contents/MacOS/JARVIS"
-  # Signed here, on this Mac ("ad hoc": no Apple certificate is involved), so macOS knows JARVIS as one and the same app
-  # from one opening to the next. What came in the download is not marked as downloaded any more: you chose to install it.
-  xattr -dr com.apple.quarantine "$bundle" 2>/dev/null || true
-  if ! codesign --force --deep -s - "$bundle" >/dev/null 2>&1; then
-    say "JARVIS.app could not be signed on this Mac; macOS may ask about it more often."
+  sign_app "$bundle" || true
+}
+if [ "$MAKE_APP" = 1 ]; then
+  if [ -z "$BUNDLE_DIR" ]; then
+    earlier="$(head -n 1 "$INSTALL_DIR/.app-bundle" 2>/dev/null || true)"
+    if [ -n "$earlier" ] && [ -f "$earlier/Contents/MacOS/JARVIS" ]; then BUNDLE_DIR="$(dirname "$earlier")"     # (an upgrade: where it was)
+    elif [ -d /Applications ] && [ -w /Applications ]; then BUNDLE_DIR="/Applications"
+    else BUNDLE_DIR="$HOME/Applications"; fi
+  fi
+  mkdir -p "$BUNDLE_DIR"
+  bundle="$BUNDLE_DIR/JARVIS.app"
+  # JARVIS.app is the program that shows JARVIS's window (installer/desktop_runtime.py), made for both kinds of Mac. It
+  # is put in place only when it is not there yet or is another version: left alone, it stays the same app to macOS, and
+  # what you allowed it (the microphone, Accessibility) stays allowed from one update of JARVIS to the next.
+  desktop="" want_desktop="$(head -n 1 "$SOURCE/runtime/DESKTOP" 2>/dev/null || true)"
+  if [ -n "$want_desktop" ]; then
+    chip="$(uname -m)"
+    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ] && chip=arm64
+    desktop="$SOURCE/runtime/desktop-$chip.tar.xz"
+    [ -f "$desktop" ] || desktop=""
+  fi
+  macos="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+  if [ -n "$desktop" ] && [ "${macos:-0}" -lt 13 ]; then
+    say "JARVIS's own window needs macOS 13 or newer. On this Mac JARVIS opens in a window of Chrome, Edge or Brave."
+    desktop=""
+  fi
+  resources="$bundle/Contents/Resources"
+  if [ -n "$desktop" ] && [ "$(head -n 1 "$resources/jarvis-desktop" 2>/dev/null || true)" = "$want_desktop" ] && \
+     [ "$(cat "$resources/install-dir" 2>/dev/null || true)" = "$INSTALL_DIR" ] && codesign --verify --deep "$bundle" >/dev/null 2>&1; then
+    say "JARVIS's window program is already in place."
+  elif [ -n "$desktop" ] && unpack_desktop; then
+    say "JARVIS.app shows JARVIS in a window of its own."
+  else
+    plain_app
   fi
   printf '%s\n' "$bundle" > "$INSTALL_DIR/.app-bundle"
   say "Made $bundle"
 fi
 
 # ----------------------------------------------------------------------------------------------- start at login
-# As on Windows: JARVIS starts in the background when you log in (no window), so the menu-bar icon and the shortcuts
-# are there at once ("Hey JARVIS" listens once a JARVIS window is open). It is started through JARVIS.app, so what macOS allows JARVIS (the microphone,
+# As on Windows: only when its owner turns it on (--login, or "Start JARVIS at login" in the icon's menu, jcc/autostart.py,
+# which writes the same file). JARVIS then starts in the background, without a window, so the menu-bar icon and the
+# shortcuts are there at once ("Hey JARVIS" listens once a JARVIS window is open). It is started through JARVIS.app, so what macOS allows JARVIS (the microphone,
 # Accessibility) is the same either way. It takes effect from the next login.
 agent="$HOME/Library/LaunchAgents/local.jarvis.background.plist"
 want_login=0
 if [ "$LOGIN" = yes ]; then want_login=1
-elif [ "$LOGIN" = ask ] && [ -f "$agent" ]; then want_login=1          # chosen at an earlier install: kept
-elif [ "$LOGIN" = ask ] && [ "$QUIET" = 0 ]; then
-  if ask_yes 'Start JARVIS in the background when you log in, so its menu-bar icon and shortcuts work without opening it?' y; then want_login=1; fi
-elif [ "$LOGIN" = ask ]; then want_login=1                            # --quiet: as on Windows
+elif [ "$LOGIN" = ask ] && [ -f "$agent" ]; then want_login=1          # turned on earlier: kept
 fi
 if [ "$want_login" = 1 ]; then
   mkdir -p "$HOME/Library/LaunchAgents"

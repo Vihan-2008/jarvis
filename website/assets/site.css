@@ -186,6 +186,8 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .get h2{margin-bottom:10px;font-size:32px}
 .get p{color:var(--ink-2)}
 .get .actions{margin:22px 0}
+.get .size{margin:-12px 0 22px;color:var(--ink-3);font-size:15px}
+.get .size:empty{display:none}
 .steps{padding-left:1.4em;color:var(--ink-2)}
 .steps li{padding-left:6px}
 .steps li+li{margin-top:10px}

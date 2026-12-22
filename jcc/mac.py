@@ -100,6 +100,13 @@ def toggle_mute(run=None) -> None:
     _osascript("set volume output muted not (output muted of (get volume settings))", run)
 
 
+def show_desktop(run=None) -> None:
+    """Move every window aside, as the trackpad gesture does. (Mission Control's own program does it when it is given 1.)"""
+    done = _run(run)(["open", "-a", "Mission Control", "--args", "1"], capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+    if done.returncode != 0:
+        raise ValueError("The Mac did not show the desktop.")
+
+
 def lock(run=None) -> None:
     """Put the screen to sleep, which locks the Mac when it asks for the password on waking (its usual setting)."""
     _run(run)(["pmset", "displaysleepnow"], capture_output=True, timeout=10, stdin=subprocess.DEVNULL)

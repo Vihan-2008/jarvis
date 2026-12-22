@@ -50,8 +50,9 @@ class PageStuck(TryoutError):
 
 # ---------------------------------------------------------------------- what there is to open
 def can_open() -> bool:
-    """Whether this computer can open a page in the closed-off browser (Windows only for now)."""
-    return os.name == "nt"
+    """Whether this computer can open a page in the closed-off browser: it has one, or JARVIS can fetch one (a Mac)."""
+    from jcc import ownbrowser
+    return os.name == "nt" or ownbrowser.possible() or bool(system.browsers())
 
 
 def page_in(folder: Path) -> tuple[Path, str] | None:
@@ -300,25 +301,17 @@ class Room:
     def _start(self) -> None:
         from jcc import webview
         if not can_open():
-            raise TryoutError("Trying a page as a user works on Windows only for now.")
+            raise TryoutError("Google Chrome, Chromium or Microsoft Edge is needed to try a page.")
         exe = webview.find_browser()
+        if not exe:
+            from jcc import ownbrowser
+            exe = ownbrowser.wait() if ownbrowser.possible() else None
         if not exe:
             raise TryoutError("Microsoft Edge or Google Chrome is needed to try a page.")
         self.profile = Path(tempfile.mkdtemp(prefix="jarvis-tryout-"))
         from jcc.placement import no_background
         no_background(self.profile)
-        read_fd, write_fd, browser_in, browser_out = webview._open_pipes()
-        startup = subprocess.STARTUPINFO()
-        startup.lpAttributeList = {"handle_list": [browser_in, browser_out]}
-        try:
-            self.proc = subprocess.Popen(browser_argv(exe, self.profile, f"{browser_in},{browser_out}", self.gate_port, urlparse(self.address).port),
-                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startup,
-                                         env=system.browser_env(), creationflags=subprocess.CREATE_NO_WINDOW)
-        finally:
-            import _winapi
-            for handle in (browser_in, browser_out):
-                _winapi.CloseHandle(handle)
-        self.pipe = webview.Pipe(read_fd, write_fd)
+        self.proc, self.pipe = webview.start_browser(exe, browser_options(self.profile, self.gate_port, urlparse(self.address).port))
         self.pipe.events = self._browser_event
         try:
             self.ours = self._first_page()
@@ -654,10 +647,10 @@ class Room:
         return base64.b64decode(self.call("Page.captureScreenshot", {"format": "jpeg", "quality": 70}, timeout=20)["data"])
 
 
-def browser_argv(exe: str, profile: Path, pipes: str, gate_port: int, site_port: int) -> list[str]:
+def browser_options(profile: Path, gate_port: int, site_port: int) -> list[str]:
     """How the room's browser is started. <-loopback> takes away the browser's habit of reaching this computer's own
     addresses directly, so of those only the page being tried is reachable; the rest meet the gate, which refuses them."""
-    return [exe, "--headless=new", "--remote-debugging-pipe", f"--remote-debugging-io-pipes={pipes}", f"--user-data-dir={profile}",
+    return [f"--user-data-dir={profile}", *(["--use-mock-keychain"] if system.kind() == "mac" else []),     # (nothing of it goes to the Keychain)
             f"--proxy-server=http://127.0.0.1:{gate_port}", f"--proxy-bypass-list=<-loopback>;127.0.0.1:{site_port}",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic",
             "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking",

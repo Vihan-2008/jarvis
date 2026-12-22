@@ -34,6 +34,7 @@ import threading
 import time
 from pathlib import Path
 
+from jcc import system
 from jcc.redact import _PATTERNS as _REDACT_PATTERNS, redact
 from jcc.vault import atomic_write, read_json
 
@@ -239,7 +240,7 @@ SCANNERS = [
     ("secrets", "Secrets in files", "Hard-coded passwords, API keys and tokens, and private keys, in any text file of the project."),
     ("config", "Risky settings", "Configuration files (.env, .ini, .cfg, .toml, .yaml, .json): debug switched on, any website allowed (CORS), "
      "certificate checks off, cookies without secure or httponly."),
-    ("bandit", "Bandit (Python)", "A well-known checker for Python code, used only if it is installed on this PC."),
+    ("bandit", "Bandit (Python)", f"A well-known checker for Python code, used only if it is installed on this {system.computer()}."),
 ]
 DEPENDENCIES = {"id": "dependencies", "name": "Known holes in the packages this project uses (pip-audit, npm audit)", "ran": False,
                 "covers": "Packages with published security problems.",
@@ -459,14 +460,14 @@ def run_bandit(folder: str, project: str) -> str:
     """Bandit's report on the folder, as text: never through a shell, at most BANDIT_SECONDS, at most BANDIT_BYTES read."""
     exe = find_bandit(folder, project)
     if not exe:
-        raise _NotRun("Bandit is not installed on this PC.")
+        raise _NotRun(f"Bandit is not installed on this {system.computer()}.")
     import tempfile
     handle, options = tempfile.mkstemp(prefix="jcc-bandit-", suffix=".ini")       # (in this PC's own temporary folder, never in the project)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             out.write("[bandit]\n")
         if any(_inside(os.path.realpath(options), os.path.realpath(str(f))) for f in (folder, project) if f):
-            raise _NotRun("Bandit was not used: this PC's temporary folder is inside the project.")
+            raise _NotRun(f"Bandit was not used: this {system.computer()}'s temporary folder is inside the project.")
         return _run_bandit(exe, folder, options)
     finally:
         try:

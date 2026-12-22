@@ -13,3 +13,6 @@ dist/
 
 # The owner's private trading app, linked beside JARVIS: never tracked, never published.
 /trading
+
+# JARVIS's own app window program, unpacked here to try it from source (python installer/desktop_runtime.py --here)
+/runtime/

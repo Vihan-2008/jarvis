@@ -2,6 +2,7 @@
 import hashlib
 import json
 
+from jcc import system
 from jcc.config import Config
 from jcc.vault import Vault, atomic_write, render_note
 
@@ -52,7 +53,7 @@ def ensure_notes(cfg: Config) -> None:
                 "Add durable project requirements and decisions here. JARVIS retrieves this note for coding tasks.\n\n"
                 f"Source folder: `{project.path}`\n\n"
                 "Coding uses branch copies. Local merges require passing checks. Deployment, secrets and risk limits remain protected.\n"))
-    keep_guide_current(cfg, vault, "System/JARVIS Voice and PC control.md", """# Talking to JARVIS and letting it use the PC
+    keep_guide_current(cfg, vault, "System/JARVIS Voice and PC control.md", system.words("""# Talking to JARVIS and letting it use the PC
 
 ## Talking
 
@@ -94,10 +95,10 @@ Listening uses Whisper. For a natural voice, add an ElevenLabs key under **Voice
 ## Memory
 
 Things you ask JARVIS to remember are in [[System/JARVIS Memory]]. Quick notes go to [[Notes/Quick notes]]. Edit or delete lines freely.
-""")
+"""))
     rel = "System/JARVIS Guide.md"
     if not vault.read(rel):
-        vault.write(rel, """# JARVIS workspace
+        vault.write(rel, system.words("""# JARVIS workspace
 
 Open **JARVIS** from the Desktop or Start menu. Its background service starts at Windows sign-in.
 Closing the app window leaves background work and syncing running.
@@ -157,7 +158,7 @@ Import JSON/ZIP files with the details-panel picker or put them in the watched i
 
 - [Codex account limits](https://learn.chatgpt.com/docs/app-server)
 - [Claude subscription limits](https://code.claude.com/docs/en/statusline)
-""")
+"""))
     dashboard = vault.read("Dashboard.md") or "# Dashboard\n"
     if "[[System/JARVIS Guide]]" not in dashboard:
         vault.write("Dashboard.md", dashboard + "\n\n## JARVIS workspace\n\n"

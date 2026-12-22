@@ -113,7 +113,7 @@
   $('copy').onclick = () => navigator.clipboard.writeText($('text').innerText).then(() => { $('copy').textContent = 'Copied'; setTimeout(() => { $('copy').textContent = 'Copy'; }, 1400); }).catch(() => {});
   addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); away(); }
-    else if (event.key === 'Enter' && event.ctrlKey) { event.preventDefault(); if (chat) open(); }
+    else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (chat) open(); }
   });
   // Clicked somewhere else: put away (after a moment, so a click that only moved the keyboard about does not).
   addEventListener('blur', () => { clearTimeout(hideTimer); hideTimer = setTimeout(() => { if (!document.hasFocus()) away(); }, 250); });

@@ -79,11 +79,13 @@ DATA_MAP: list[dict] = [
     {"key": "history", "name": "Browser history sync", "where": "Nowhere outside: the extension talks only to JARVIS on this computer",
      "what": "Pages you visit become vault notes. Those notes then reach cloud memory and the vault backup if those are on.",
      "when": "Only with the extension installed.", "off": "Remove the extension.", "hosts": ()},
-    {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; your browser's own speech service (often Microsoft or Google)",
-     "what": "Your voice, and a hint made of names and words you added. The wake word and the end of your sentence are heard on "
+    {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; on Windows without an ElevenLabs key, Microsoft's "
+              "online voices (through a hidden Microsoft Edge); in a browser, its own speech service (often Microsoft or Google)",
+     "what": "Your voice, a hint made of names and words you added, and the words JARVIS says to you. The wake word and the end of your sentence are heard on "
              "this computer only, and without a Groq or OpenAI key your words are written down here too. Those listening models "
              "are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
-     "when": "While you talk to JARVIS or it talks to you.", "off": "Set listening and speaking to Browser, or remove the keys.",
+     "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, also choose one without 'natural' in its name "
+             "under Settings, Voice: Windows makes it on this computer.",
      "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co")},
     {"key": "decider", "name": "Who JARVIS is talking to",
      "where": "The fastest AI you have connected, or the one chosen in Settings: Claude Haiku (your Claude sign-in), a small "
@@ -99,7 +101,7 @@ DATA_MAP: list[dict] = [
              "ways. Lines with its name never ask, and lines that ask for nothing (\"that was a good film\") are dropped on this "
              "PC without asking.",
      "off": "Settings, Voice, Who JARVIS is talking to: Off (overheard lines without the name are then judged by the reply brain), "
-            "and switch off Keep a record of these decisions on this PC.", "hosts": ()},
+            "and switch off Keep a record of these decisions.", "hosts": ()},
     {"key": "web", "name": "Web tools", "where": "The sites asked: web pages, YouTube, JustWatch, Open-Meteo, Pollinations, Google search",
      "what": "The address or search words, a film's title and your country (JustWatch), a place name (weather), a picture's "
              "description (in the address, to Pollinations).",
@@ -112,6 +114,9 @@ DATA_MAP: list[dict] = [
      "off": "Remove the site.", "hosts": ("public-api.wordpress.com", "www.wixapis.com", "api.squarespace.com")},
     {"key": "updates", "name": "Updates", "where": "GitHub", "what": "Only what any web request carries: your IP address and the app's name.",
      "when": "Every ten minutes by default.", "off": "Settings, Updates, Off.", "status": "updates", "hosts": ("github.com",)},
+    {"key": "own_browser", "name": "JARVIS's own hidden browser (a Mac without Chrome or Edge)", "where": "Google, which publishes it (Chrome for Testing)",
+     "what": "Only what any web request carries: your IP address.", "when": "Once, when the Browser panel or the reviewer first needs it.",
+     "off": "Install Chrome, Edge or Brave: that one is used instead, and nothing is fetched.", "hosts": ("storage.googleapis.com",)},
     {"key": "skills", "name": "Skills, accounts and page previews", "where": "GitHub (skills you add), claude.ai and chatgpt.com (their install "
      "scripts), and the code libraries pages may load (jsDelivr, cdnjs, unpkg, Tailwind, Google Fonts)",
      "what": "Your IP address and which page asked.", "when": "When you add a skill, sign in, or open a page JARVIS made.",

@@ -1,5 +1,6 @@
 """Quit JARVIS from the tray ends all of this copy and nothing else (jcc/shutdown.py); starting at sign-in is off unless
 turned on (jcc/autostart.py, installer/windows/install.ps1)."""
+import plistlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,6 +56,84 @@ class Targets(unittest.TestCase):
         self.assertEqual(tray._quit_question(0), "")
         self.assertIn("1 coding job is still running", tray._quit_question(1))
         self.assertIn("3 coding jobs are still running", tray._quit_question(3))
+
+
+class OnAMac(unittest.TestCase):
+    PYTHON = "/Users/a/Applications/JARVIS/runtime/python/bin/python3"
+    APP = "/Applications/JARVIS.app/Contents/MacOS/JARVIS"
+
+    def rows(self, state):
+        return [
+            row(10, 1, "python3", self.PYTHON, self.PYTHON + " -m jcc gui --no-browser"),
+            row(11, 10, "node", "/opt/node", "claude"),
+            {**row(12, 1, "Python", "/Library/Frameworks/Python", "/Library/Frameworks/Python -m jcc.maintenance"), "ours": True},     # (its path changed; its folder says whose)
+            row(20, 10, "python3", self.PYTHON, self.PYTHON + " -m jcc.tray"),
+            row(21, 20, "jarvis-menu", "/x/bin/jarvis-menu", "/x/bin/jarvis-menu"),
+            row(30, 1, "JARVIS", self.APP, self.APP + " --background"),
+            row(31, 1, "JARVIS Helper", "", "/Applications/JARVIS.app/Contents/Frameworks/JARVIS Helper.app/Contents/MacOS/JARVIS Helper --type=gpu"),
+            row(40, 1, "Google Chrome", "", f"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --user-data-dir={state}/web-profile"),
+            row(41, 1, "Google Chrome", "", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            row(50, 1, "Python", "/other/python3", "/other/python3 -m jcc gui"),
+        ]
+
+    def test_ends_this_copy_and_nothing_else(self):
+        state = Path("/data/JarvisCommand")
+        ended = shutdown.targets(self.rows(state), [self.PYTHON], state, service=10, me=20, window=self.APP)
+        self.assertEqual((ended[0], set(ended)), (10, {10, 11, 12, 30, 31, 40}))
+
+    def test_the_list_of_processes_and_the_ports_owner_are_read_from_the_mac(self):
+        def run(argv, **k):
+            if argv[0] == "ps":
+                return mock.Mock(stdout="   10     1 /a b/python3\n   11    10 zsh\n" if "comm=" in argv[-1] else
+                                 "   10     1 /a b/python3 -m jcc gui\n   11    10 -zsh\n")
+            return mock.Mock(stdout=f"p10\nfcwd\nn{ROOT}\n" if "cwd" in argv else "10\n")
+        with mock.patch.object(system, "PLATFORM", "darwin"), mock.patch("os.path.isdir", return_value=False):    # (a Mac has no /proc; Linux has, and a process 10 in it)
+            rows = shutdown.processes(run)
+            self.assertEqual([(r["pid"], r["ppid"], r["exe"], r["ours"]) for r in rows], [(10, 1, "/a b/python3", True), (11, 10, "zsh", False)])
+            self.assertEqual(shutdown.port_owner(8765, run), 10)
+
+    def test_each_is_asked_to_stop_and_ended_when_it_does_not(self):
+        left, sent = {1, 2}, []
+
+        def kill(pid, sign):
+            if pid not in left:
+                raise ProcessLookupError
+            sent.append((pid, sign))
+            if pid == 1 and sign:
+                left.discard(1)                        # (this one listens; the other has to be ended)
+        shutdown._end([1, 2, 3], seconds=0.4, kill=kill, pause=lambda s: None)
+        self.assertEqual([p for p, sign in sent if sign], [1, 2, 2])
+
+    def test_starting_at_login_is_one_file_that_opens_the_app(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(system, "PLATFORM", "darwin"):
+            folder, root = Path(tmp) / "LaunchAgents", Path(tmp) / "app"
+            root.mkdir()
+            (root / ".app-bundle").write_text("/Applications/JARVIS.app\n", "utf-8")
+            self.assertFalse(autostart.enabled(folder), "off unless turned on")
+            self.assertTrue(autostart.set_enabled(True, folder, root))
+            path = folder / "local.jarvis.background.plist"
+            made = plistlib.loads(path.read_bytes())
+            self.assertEqual(made["ProgramArguments"], ["/usr/bin/open", "-g", "-j", "-a", "/Applications/JARVIS.app", "--args", "--background"])
+            self.assertIs(made["RunAtLoad"], True)
+            self.assertEqual((root / ".login-agent").read_text("utf-8").strip(), str(path), "the uninstaller finds it here")
+            self.assertFalse(autostart.set_enabled(False, folder, root))
+            self.assertFalse(path.exists() or (root / ".login-agent").exists())
+
+    def test_what_finished_is_shown_by_the_app_or_as_a_plain_notification(self):
+        from jcc import notices
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, asked, said = mock.Mock(state_dir=Path(tmp)), [], []
+            shown = {"shown": True}
+            with mock.patch.object(notices, "take", lambda cfg: [{"status": "done", "chat": "c1"}]), mock.patch.object(tray, "_say_so", said.append), \
+                    mock.patch.object(notices, "words", lambda cfg, waiting: ("JARVIS finished", "JARVIS finished a task.", "c1")), \
+                    mock.patch("jcc.learning.settings", lambda cfg: {}), \
+                    mock.patch.object(tray, "ask_service", lambda cfg, action, text="", **more: asked.append((action, more)) or (shown if action == "notify" else {"app": True})):
+                tray.deliver_on_mac(cfg)
+                self.assertEqual((asked[-1], said), (("notify", {"title": "JARVIS finished", "chat": "c1", "quiet": True}), []))
+                shown["shown"] = False
+                tray.deliver_on_mac(cfg)
+                self.assertEqual(said, ["JARVIS finished a task."])
+            self.assertTrue((Path(tmp) / "tray-alive").exists())
 
 
 class StartAtSignIn(unittest.TestCase):

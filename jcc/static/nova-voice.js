@@ -6,7 +6,8 @@
 const N = window.Nova, A = window.NovaAudio; if (!N || !A) return;
 const E = window.NovaEars;     // the on-device ears (nova-ears.js): used wherever they are ready
 const { icon, el, notify, dialog, store } = N, body = document.body;
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+// (JARVIS's own app window has the browser's recogniser by name only: no service stands behind it there.)
+const Recognition = window.jarvisShell ? undefined : window.SpeechRecognition || window.webkitSpeechRecognition;
 const DIRECT = document.querySelector('meta[name="jcc-direct"]')?.content !== '0';   // opened by you, not by a link on some website
 // The small "listening" window: shown in a corner while another program is in use (jcc/mini.py). Same page, small layout.
 const MINI = DIRECT && new URLSearchParams(location.search).has('mini'), KIND = MINI ? 'mini' : 'main';
@@ -21,6 +22,7 @@ if (DIRECT && !MINI && 'BroadcastChannel' in window) {
     one.postMessage({ opened: me });
   } catch {}
 }
+const LEFT_OVER = DIRECT && !MINI && !window.jarvisShell && !!window.matchMedia?.('(display-mode: standalone)').matches;
 const SHIELD = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.6-3.2 8-8 9-4.8-1-8-4.4-8-9V6z"/><path d="M9 12l2.2 2.2L15 10"/></svg>';
 let options = { model: 'haiku', speak: true, hands_free: true, ask: 'sending', pc_control: true, marks: true, pace: 'balanced', persona: '', light: 'auto', assistant: { id: 'jarvis', name: 'JARVIS', voice_id: '' } };
 let speech = { listen: Recognition ? 'browser' : '', speak: 'browser', configured: false, whisper: '', keys: {}, pcm_rate: 24000, socket: '', languages: {}, models: {},
@@ -88,7 +90,7 @@ function setPhase(next, label) {
 // The microphone is not allowed, not there, or in use. You stay in Talk, where it says what to do; Space tries again.
 const MIC_TROUBLE = /microphone/i;
 function micRefused(why = 'permission') {
-  setPhase('idle', (/permission/i.test(why) ? 'JARVIS cannot use the microphone. Allow it in ' + (/Mac/.test(navigator.platform) ? 'System Settings' : 'Windows')
+  setPhase('idle', (/permission|not allowed/i.test(why) ? 'JARVIS cannot use the microphone. Allow it in ' + (/Mac/.test(navigator.platform) ? 'System Settings' : 'Windows')
     : /No microphone/i.test(why) ? 'No microphone was found. Plug one in' : 'The microphone did not open. Close any app that is using it') + ', then press Space. You can still type.');
   hint(''); body.classList.add('nv-nomic');
 }
@@ -126,6 +128,7 @@ function speakable(text) {
 }
 function pickVoice() {
   const voices = speechSynthesis.getVoices(), wanted = store.get('nv-voice-name', '');
+  if (speechSynthesis.unknown) return wanted ? { name: wanted, lang: navigator.language || 'en-US' } : null;      // (nova-tongue.js)
   const lang = (navigator.language || 'en-US').toLowerCase(), base = lang.split('-')[0];
   return voices.find(v => v.name === wanted) || voices.find(v => /natural/i.test(v.name) && v.lang.toLowerCase() === lang) ||
     voices.find(v => /natural/i.test(v.name) && v.lang.toLowerCase().startsWith(base)) || voices.find(v => v.lang.toLowerCase() === lang) ||
@@ -1303,8 +1306,9 @@ function handle(event) {
   else if (k === 'notice') {
     if (MINI && document.hidden) { if (options.speak && event.say !== false && event.ask) speaker.say(event.text); return; }   // out of sight: said, and Windows shows it
     if (event.ask) api('/api/voice', { action: 'took', id: event.ask }).catch(() => {});   // tell the app it was shown here, so Windows need not show it too
-    chime('notice'); notify(event.text);
-    if (event.kind === 'reminder' || event.kind === 'timer') N.hook?.('reminder');
+    const due = event.kind === 'reminder' || event.kind === 'timer';
+    chime('notice'); if (due && N.dueToast) N.dueToast(event.text); else notify(event.text);      // (each timer and reminder stays until it is dismissed: its owner may be looking elsewhere)
+    if (due) N.hook?.('reminder');
     if (options.speak && (event.say === undefined ? (voiceMode || speech.settings.wake) : (event.say && voiceMode))) speaker.say(event.text);
     if (event.kind === 'switch' || event.kind === 'waiting' || event.kind === 'resumed') N.aiChanged?.();
   }
@@ -1402,7 +1406,9 @@ function pickUp(listenAnyway) {
 async function pump() {
   for (;;) {
     try {
-      const data = await api('/api/voice/events?since=' + Math.max(0, since) + '&wait=' + (since < 0 ? 0 : 20) + '&w=' + WINDOW + '&kind=' + KIND);
+      const data = await api('/api/voice/events?since=' + Math.max(0, since) + '&wait=' + (since < 0 ? 0 : 20) + '&w=' + WINDOW + '&kind=' + (window.jarvisShell && !MINI ? 'own' : KIND));
+      // After an update from 1.0 the window of then, shown by Chrome or Edge, is still there behind JARVIS's own. (A tab you opened yourself stays.)
+      if (data.own_window && LEFT_OVER && !$('message').value.trim()) window.close();
       options = data.settings; showBrain(data.brain); N.modelLabel?.();
       if (N.lightHint !== options.light_now) { N.lightHint = options.light_now; N.applyLight?.(options.light_now); }
       if (since < 0) { since = data.next; if (data.busy) body.classList.add('nv-working'); if (data.confirm) askConfirm(data.confirm); if (data.waiting) pickUp(false); continue; }
@@ -1451,7 +1457,7 @@ const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & a
   [['skills', 'Skills', 'box'], ['mods', 'Customize', 'sliders'], ['updates', 'Updates', 'retry']],
   [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['advanced', 'Advanced', 'code']]];
 const FINDS = { everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'chats import export backup restore memory browser connection history',
-  advanced: 'expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
+  advanced: 'uninstall remove delete getting started expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
   usage: 'allowance tokens cost spend limits left', assistant: 'mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
   voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
   skills: 'skills packs scan install', mods: 'commands hooks panels status line slash mods', updates: 'version update install restart signed' };
@@ -1570,6 +1576,7 @@ async function openSettings(tab = 'assistant') {
 
   async function voiceTab() {
     const s = speech.settings, listenNames = { whisper: speech.whisper_label || 'Whisper', eleven: 'ElevenLabs live transcription', browser: 'the listening built into this window' };
+    if (!speech.configured || speech.speak !== 'eleven') await window.speechSynthesis?.look?.();
     const browserVoices = (window.speechSynthesis ? speechSynthesis.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith((navigator.language || 'en').split('-')[0].toLowerCase()));
     let voices = []; if (speech.configured) { try { voices = (await api('/api/speech/voices')).voices; } catch (error) { toast(error.message); } }
     const usage = speech.usage ? (speech.usage.plan ? speech.usage.plan[0].toUpperCase() + speech.usage.plan.slice(1) + ' plan · ' : '') + speech.usage.percent + '% of this month’s allowance used' : 'Connected';
@@ -1596,7 +1603,7 @@ async function openSettings(tab = 'assistant') {
       row('The language you speak', pick('vs-language', Object.entries(speech.languages || { en: 'English' }))) +
       row('Names and unusual words', '<input id="vs-words" maxlength="300" placeholder="For example: Asha, Jaipur, Zerodha">', 'Helps JARVIS spell them correctly') +
       '<h3>Speaking</h3>' + check('vs-speak', 'Speak replies out loud in voice chat') +
-      check('vs-duck', 'Lower other sounds while you talk to JARVIS', 'Other programs get quieter while JARVIS listens, and go back to normal as soon as it thinks, works or speaks. JARVIS’s own voice is never lowered.') +
+      check('vs-duck', 'Lower other sounds while you talk to JARVIS', 'After “Hey JARVIS” and while JARVIS listens, a film or music playing on this PC gets quieter, and goes back to normal as soon as JARVIS thinks, works or speaks. Its own voice is never lowered.') +
       (speech.configured
         ? row('Voice', pick('vs-voice', [...(s.voice_id && !voices.some(v => v.id === s.voice_id) ? [[s.voice_id, s.voice_name || 'Your chosen voice']] : []), ...voices.map(v => [v.id, v.name + (v.about ? ' — ' + v.about : '')])])) +
           row('Or paste a voice ID', '<input id="vs-voiceid" maxlength="40" spellcheck="false" placeholder="From a voice’s page in ElevenLabs">', 'For a voice that is not in the list') + row('Style', pick('vs-model', Object.entries(speech.models || {}))) +
@@ -1612,7 +1619,6 @@ async function openSettings(tab = 'assistant') {
       '<p class="small">Say <b>stop</b> to end what JARVIS is doing or saying, <b>go to sleep</b> to make it wait for its name, and <b>end session</b> to leave voice chat. ' +
       'While a video, a film or music is playing on this PC, JARVIS ignores that sound and only takes what you say to it by name.</p>' +
       check('vs-barge', 'Let me interrupt by talking', 'JARVIS falls silent the moment you start, and “stop” ends what it is saying. While it speaks or works, saying its name or a correction (“no, I meant…”) takes the new request at once. If it isn’t sure you meant it, it pauses, asks “Was that for me?” and listens for a few seconds: say yes and it does what you said; say no, or nothing, and it carries on where it paused. Use headphones if it cuts itself off.') +
-      check('vs-duck', 'Turn the PC’s sound down while I speak', 'After “Hey JARVIS”, a film or music playing on this PC is turned down until you have finished speaking, so it does not drown what you say.') +
       check('vs-wake', 'Wake word: say “Hey JARVIS” while JARVIS is open', (speech.shortcuts && speech.shortcuts.wake_problem ? esc(speech.shortcuts.wake_problem) + ' ' : speech.shortcuts && speech.shortcuts.wake ? 'Listening now' + (speech.shortcuts.wake_mic ? ' on ' + esc(speech.shortcuts.wake_mic) : '') + '. ' :
         E?.wakes() ? 'Listening now. ' : E?.elsewhere() ? 'Another JARVIS window is listening. ' :
         E?.fetching().length ? 'Getting ready to listen (a one-time download of about 30 MB)… ' : '') +
@@ -1630,7 +1636,7 @@ async function openSettings(tab = 'assistant') {
       row('Show a silent hint when it’s at least', pick('vs-dec-hint', [['0.4', '40% sure (usual)']]), 'Below this, JARVIS does nothing. From here up to the answer level, it shows a line on screen saying how to ask.') +
       row('Do a quick command when it’s at least', pick('vs-dec-quick', [['0.7', '70% sure (usual)']]), 'Only asked when a short command came with other words or other sound. Clear commands are done at once.') +
       '</details>' +
-      '<h3>From anywhere in Windows</h3><div class="nv-keys">' + [['Talk to JARVIS', 'Ctrl+Alt+Space', 'talk'], ['Dictate into the app you are using', 'Ctrl+Alt+D', 'dictate'], ['Open JARVIS', 'Ctrl+Alt+J', 'open'], ['Stop everything', 'Ctrl+Alt+Backspace', 'stop']]
+      '<h3>From anywhere in Windows</h3><div class="nv-keys">' + [['Talk to JARVIS', 'Ctrl+Alt+Space', 'talk'], ['Open the Chat bar', 'Ctrl+Alt+C', 'chat'], ['Dictate into the app you are using', 'Ctrl+Alt+D', 'dictate'], ['Open JARVIS', 'Ctrl+Alt+J', 'open'], ['Stop everything', 'Ctrl+Alt+Backspace', 'stop']]
         .map(([what, usual, name]) => { const now = (speech.shortcuts || {}).keys, missing = now && !now[name]; return '<span>' + what + (missing ? '<small> — not available: other apps use these shortcuts</small>' : '') + '</span><kbd>' + esc(((now && now[name]) || usual).replace(/\+/g, ' + ')) + '</kbd>'; }).join('') + '</div>' +
       '<h3>ElevenLabs natural voice</h3>' + (speech.configured
         ? '<p class="nv-ok">' + icon('check') + esc(usage) + '</p><div class="actions"><button class="plain" data-forget>Remove key</button></div>'
@@ -1662,11 +1668,11 @@ async function openSettings(tab = 'assistant') {
       }, 60);
     };
     pane.querySelector('[data-speaker-test]').onclick = () => { A.unlock(); speaker.hush(); speaker.retry(); chime('notice'); setTimeout(() => speaker.say('This is how I sound on these speakers.'), 700); };
-    bind('vs-speak', options.speak, 'speak', setAssistant); bind('vs-duck', options.duck !== false, 'duck', setAssistant); bind('vs-hands', options.hands_free, 'hands_free', setAssistant);
+    bind('vs-speak', options.speak, 'speak', setAssistant); bind('vs-hands', options.hands_free, 'hands_free', setAssistant);
     const sleep = pane.querySelector('#vs-sleep'); if (sleep) { sleep.value = String(options.sleep_minutes ?? 15); sleep.onchange = () => setAssistant({ sleep_minutes: Number(sleep.value) }); }
     bind('vs-barge', s.barge_in, 'barge_in', setSpeech); bind('vs-wake', s.wake, 'wake', setSpeech); bind('vs-sounds', s.sounds, 'sounds', setSpeech);
     decisionRows(pane);
-    bind('vs-duck', s.duck !== false, 'duck', setSpeech);
+    bind('vs-duck', options.duck !== false && s.duck !== false, 'duck', async values => { await setAssistant(values); await setSpeech(values); });      // (one switch: during a talk, and just after its name)
     bind('vs-model', s.tts_model, 'tts_model', setSpeech);
     const speed = pane.querySelector('#vs-speed'); if (speed) { speed.value = String(s.speed); speed.onchange = () => setSpeech({ speed: Number(speed.value) }); }
     const voice = pane.querySelector('#vs-voice'); if (voice) { voice.value = s.voice_id || voices[0]?.id || ''; voice.onchange = () => setSpeech({ voice_id: voice.value, voice_name: voice.selectedOptions[0].textContent.split(' — ')[0] }); }
@@ -1710,7 +1716,7 @@ async function openSettings(tab = 'assistant') {
       '<p class="small nv-never">' + SHIELD + '<span>Never done, whatever you choose: typing passwords or card numbers, reading saved passwords, and acting on banking, payment or password-manager windows. In every mode but Bypass permissions, JARVIS asks before paying, sending a message or email, deleting, and commands that install or download something. With Bypass permissions it asks nothing.</span></p>' +
       '<h3>About you</h3><label>Anything JARVIS should always keep in mind<textarea id="as-persona" rows="3" maxlength="1200" placeholder="For example: Call me Sam. Keep answers short. I am learning Python."></textarea></label>' +
       '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> in your vault, where you can read and edit them.</p>' +
-      '<h3>This computer</h3>' + row('Light mode', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On — use less memory'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
+      '<h3>This computer</h3>' + row('Use less memory', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
     bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-marks', options.marks, 'marks', setAssistant); bind('as-pace', options.pace, 'pace', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
     bind('as-persona', options.persona, 'persona', setAssistant); bind('as-light', options.light, 'light', setAssistant);
   }

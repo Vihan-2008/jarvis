@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.1.0",
+    "date": "2026-12-23",
+    "new": [
+      "JARVIS is an app of its own, no longer a browser window. It always opens as a normal window, with its minimise, maximise and close buttons.",
+      "The download is bigger, because the app now brings its own window.",
+      "On a Mac: the browser panel, trying out the web pages it builds, the small listening window, typing from any app, and rings that show you where something is.",
+      "On a Mac: Spotify, shows, play and pause, the Mail app, and scanned PDFs.",
+      "On a Mac, macOS may ask once more for what you had already allowed JARVIS, because the app is new to it."
+    ]
+  },
+  {
     "version": "1.0.1",
     "date": "2026-12-23",
     "new": [

@@ -4,7 +4,7 @@ import os
 import time
 import unittest
 
-from jcc import agents, config, connections, mailer, secrets, speech
+from jcc import agents, config, connections, mailer, secrets, speech, system
 from jcc.lock import InstanceLock
 from tests.helpers import EngineTestCase
 from tests.test_gui import GuiTestCase
@@ -36,11 +36,10 @@ class TestConnections(SpeechMixin, EngineTestCase):
     def test_a_new_pc_shows_what_is_needed_and_what_is_optional(self):
         found = self.by_id()
         self.assertEqual((found["claude"]["state"], found["claude"]["status"]), ("ok", "Installed"))
-        self.assertEqual((found["codex"]["state"], found["codex"]["status"]), ("off", "Not installed on this PC"))
+        self.assertEqual((found["codex"]["state"], found["codex"]["status"]), ("off", f"Not installed on this {system.computer()}"))
         self.assertEqual((found["groq"]["state"], found["groq"]["key"], found["groq"]["check"]), ("needed", "groq", False), "listening needs one of the two keys")
         self.assertEqual([found[name]["state"] for name in ("openai", "elevenlabs", "mail", "connectors", "chatgpt", "claude-web", "github", "cloud")], ["off"] * 8)
-        self.assertEqual((found["pc"]["state"], found["sound"]["status"]), ("ok", "Windows default microphone · Windows default speakers"))
-        from jcc import system
+        self.assertEqual((found["pc"]["state"], found["sound"]["status"]), ("ok", system.words("Windows default microphone · Windows default speakers")))
         self.assertEqual(found["helper"]["state"], "off" if system.kind() == "linux" else "problem", "the background helper is not running in this test")
         for item in found.values():
             self.assertTrue(item["name"] and item["about"] and item["status"] and item["group"] in dict(connections.GROUPS), item)
@@ -87,7 +86,6 @@ class TestConnections(SpeechMixin, EngineTestCase):
                      "assistant.json", "outlook.json"):
             (self.cfg.state_dir / name).write_text("{", "utf-8")
         (self.cfg.state_dir / "capture-chatgpt-status.json").write_text('["odd"]', "utf-8")
-        from jcc import system
         # (a Mac also shows the two things macOS must allow; Windows shows Outlook on this PC)
         self.assertEqual(len(self.by_id()), 18 + {"mac": 2, "windows": 1}.get(system.kind(), 0))
 
@@ -131,7 +129,6 @@ class TestConnectionsApi(GuiTestCase):
         status, data = self.req("GET", "/api/connections")
         self.assertEqual(status, 200)
         self.assertEqual([group[0] for group in data["groups"]], ["brain", "voice", "hands", "memory"])
-        from jcc import system
         count = 18 + {"mac": 2, "windows": 1}.get(system.kind(), 0)     # (a Mac also shows the two things macOS must allow; Windows, Outlook)
         self.assertEqual(len(data["items"]), count)
         self.assertEqual(data["summary"]["of"], count)

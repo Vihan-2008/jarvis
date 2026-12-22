@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest import mock
 
-from jcc import config, connections, sound, wake
+from jcc import config, connections, sound, wake, system
 from tests.helpers import EngineTestCase
 from tests.test_gui import GuiTestCase
 from tests.test_wake import FakeListener, FakeRecorder
@@ -21,7 +21,7 @@ class TestItIsSaid(EngineTestCase):
         with mock.patch.object(sound, "mic_muted", lambda cfg: True):
             item = next(i for i in connections.overview(self.cfg) if i["id"] == "sound")
         self.assertEqual(item["state"], "problem")
-        self.assertTrue(item["status"].startswith("Muted in Windows · "))
+        self.assertTrue(item["status"].startswith(f"Muted in {system.name()} · "))
         self.assertIn("Unmute", item["how"])
         for unknown in (False, None):
             with mock.patch.object(sound, "mic_muted", lambda cfg, unknown=unknown: unknown):

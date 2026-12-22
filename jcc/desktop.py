@@ -1,5 +1,7 @@
-"""Launch JARVIS in an app window of its own (Edge on Windows, a Chromium-family browser elsewhere); run the backend
-without a console."""
+"""Launch JARVIS in an app window of its own; run the backend without a console.
+
+The window is JARVIS's own program (jcc/window, started by jcc/shell.py) on Windows and on a Mac. Where this copy does not
+have it (from source, on Linux), or it cannot run, the page opens in an app window of Edge, or of a Chromium-family browser."""
 from __future__ import annotations
 
 import os
@@ -12,7 +14,11 @@ from pathlib import Path
 from jcc import system
 from jcc.config import ROOT, load
 
-URL = "http://127.0.0.1:8765/"
+# A copy that is being tried out runs beside the one in use: JCC_PORT gives it a port of its own, and its helpers (the tray
+# icon, the shortcuts, "Hey JARVIS") are left out, because this computer has only one of each.
+TRIAL = os.environ.get("JCC_PORT", "")
+TRIAL = TRIAL if TRIAL.isdigit() and TRIAL != "8765" else ""
+URL = f"http://127.0.0.1:{TRIAL or 8765}/"
 MAIN_TITLE = re.compile("^JARVIS \u00b7 Workspace$")     # the app window's own title (jcc/static/desktop.html)
 
 
@@ -151,6 +157,8 @@ def _helper(python: str, module: str, cfg, log_name: str, env: dict) -> None:
 def _helpers(python: str, cfg, env: dict) -> None:
     """JARVIS's background helpers: the history and memory keepers, the maintenance round, and the tray (Windows: the
     icon and Ctrl+Alt+J; a Mac: the helper that listens for "Hey JARVIS"). Each exits at once if a copy already runs."""
+    if TRIAL:
+        return
     _helper(python, "jcc.local_history", cfg, "local-history.log", env)
     _helper(python, "jcc.cloud_memory", cfg, "cloud-memory.log", env)
     _helper(python, "jcc.maintenance", cfg, "maintenance.log", env)
@@ -200,7 +208,34 @@ def _timed(cfg, **marks) -> None:
         pass
 
 
-def main(background: bool = False, listen: bool = False) -> int:
+def where() -> str:
+    """What the app window's program asks when its owner opened it directly: which settings folder, and which port."""
+    import json
+    from urllib.parse import urlparse
+    return json.dumps({"state": str(load().state_dir), "port": urlparse(URL).port or 8765})
+
+
+def _app_window(cfg, listen: bool, *more: str):
+    """JARVIS's own program, started (or, when it runs, told to come to the front). None when this copy has none."""
+    from urllib.parse import urlparse
+    from jcc import shell
+    return shell.launch(cfg, urlparse(URL).port or 8765, *(["--listen"] if listen else []), *more)
+
+
+def _held(program, wait: float = 2.5) -> bool:
+    """Did JARVIS's own program take the window? It ends at once, and well, when another one of it already runs; one that
+    ends with an error could not start here, and the browser window is used instead."""
+    if program is None:
+        return False
+    try:
+        return program.wait(timeout=wait) == 0
+    except subprocess.TimeoutExpired:
+        return True
+
+
+def main(background: bool = False, listen: bool = False, service: bool = False) -> int:
+    """background: no window. service: asked by JARVIS's own program, which has the window already and says itself what
+    went wrong; 3 tells it that an update is being installed (which opens JARVIS again)."""
     began = time.monotonic()
     by = launcher()
     cfg = load()
@@ -208,7 +243,7 @@ def main(background: bool = False, listen: bool = False) -> int:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT)
     python = system.background_python()
-    cold = None
+    cold = window = None
     if ready():
         _helpers(python, cfg, env)
     else:
@@ -218,31 +253,43 @@ def main(background: bool = False, listen: bool = False) -> int:
             from jcc import updates
             if updates.install_at_start(cfg):
                 updates.start_install(cfg, start="background" if background else "listen" if listen else "window")
-                return 0
+                return 3 if service else 0
         except Exception:  # noqa: BLE001 - an update that cannot be started now must never keep JARVIS from starting
             pass
         # Starting from cold (after the computer starts, or after JARVIS was quit) is mostly waiting for the disk. So the
         # service starts first and alone; the helpers follow once it answers. (Starting the window's browser meanwhile,
         # with no window, was tried: that browser then stays running after the window is closed.)
         with (cfg.state_dir / "service.log").open("a", encoding="utf-8") as log:
-            subprocess.Popen([python, "-m", "jcc", "gui", "--no-browser"], cwd=ROOT,
+            started = subprocess.Popen([python, "-m", "jcc", "gui", "--no-browser", *(["--port", TRIAL] if TRIAL else [])], cwd=ROOT,
                              env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **_alone())
+        if not (background or service):           # its window comes up at once and says that JARVIS is starting
+            window = _app_window(cfg, listen, "--service-starting")
         # (Its first start on a new computer takes longest: Python prepares every file of the app once.)
-        deadline = time.monotonic() + 60
+        deadline, ended = time.monotonic() + 60, False
         while not ready():
+            if not ended and started.poll() is not None:       # it gave up at once: only another JARVIS that is just starting is waited for
+                ended, deadline = True, min(deadline, time.monotonic() + 8)
             if time.monotonic() > deadline:
                 _timed(cfg, failed=True, waited=time.monotonic() - began, by=by)
-                if not background:
+                if not (background or service or window):
                     tell(f"Could not start JARVIS. See {cfg.state_dir / 'service.log'}")
                 return 1
             time.sleep(0.05)
         cold = time.monotonic() - began
         _helpers(python, cfg, env)
-    if background:
+    if background or service:
         if cold is not None:
-            _timed(cfg, service=cold, by=by, mode="background")
+            _timed(cfg, service=cold, by=by, mode="background" if background else "app")
         return 0
     # One JARVIS window: opened again, the window that is open comes to the front (and listens, when that was asked).
+    # JARVIS's own program sees to that itself; a Mac does not pass on to a running app that it should listen.
+    if _held(window, wait=0.05) or _held(_app_window(cfg, listen)):
+        if cold is not None:
+            _timed(cfg, service=cold, window=time.monotonic() - began, by=by, mode="listen" if listen else "window")
+        elif listen and system.kind() == "mac":
+            from jcc import tray
+            tray.ask_service(cfg, "listen")
+        return 0
     handle = open_window()
     if handle:
         bring_forward(handle)
@@ -262,4 +309,7 @@ def main(background: bool = False, listen: bool = False) -> int:
     return 0
 
 if __name__ == "__main__":
-    raise SystemExit(main("--background" in sys.argv, "--listen" in sys.argv))
+    if "--where" in sys.argv:
+        print(where())
+        raise SystemExit(0)
+    raise SystemExit(main("--background" in sys.argv, "--listen" in sys.argv, "--service" in sys.argv))

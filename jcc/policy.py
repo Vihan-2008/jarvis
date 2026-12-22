@@ -85,7 +85,7 @@ SECRET_PATH = re.compile(
     r"(^|[\\/])(\.ssh|\.aws|\.azure|\.kube|\.gnupg|\.docker|credentials?|secrets?)([\\/]|$)|"
     r"\.(env|pem|key|pfx|p12|kdbx|ppk|ovpn)$|(^|[\\/])\.env(\.[\w-]+)?$|id_(rsa|ed25519|ecdsa|dsa)|\.git-credentials|\.netrc|wallet\.dat|"
     r"(login data|cookies|web data|local state|logins\.json|key[34]\.db)$|microsoft[\\/](credentials|protect)[\\/]|"
-    r"jarviscommand[\\/](browser-sync-key|webview-profile|window-profile|assistant[\\/])|^[a-z]:[\\/]windows([\\/]|$)|"
+    r"jarviscommand[\\/](browser-sync-key|webview-profile|window-profile|voice-profile|desktop-profile|assistant[\\/])|^[a-z]:[\\/]windows([\\/]|$)|"
     r"ntuser\.dat|[\\/]config[\\/](sam|security|system)$|(^|[\\/])library[\\/]keychains([\\/]|$)|^/(system|private/etc|etc)(/|$)|"
     r"(^|[\\/])firefox[\\/]profiles[\\/]", re.I)
 DANGEROUS_PLACE = re.compile(
@@ -98,7 +98,7 @@ BLOCKED_COMMAND = re.compile(
     r"disable-computerrestore|mimikatz|sekurlsa|procdump|lsass|ntds\.dit|cmdkey|vaultcmd|credentialmanager|get-storedcredential|"
     r"convertfrom-securestring|\.ssh[\\/]|id_(rsa|ed25519|ecdsa)|\.git-credentials|\.aws[\\/]credentials|wallet\.dat|"
     r"(google[\\/]chrome|microsoft[\\/]edge|bravesoftware|mozilla[\\/]firefox).{0,80}(login data|cookies|web data|local state|logins\.json|key4\.db)|"
-    r"microsoft[\\/](credentials|protect)\b|jarviscommand[\\/](browser-sync-key|webview-profile|window-profile|assistant)|"
+    r"microsoft[\\/](credentials|protect)\b|jarviscommand[\\/](browser-sync-key|webview-profile|window-profile|voice-profile|desktop-profile|assistant)|"
     r"set-mppreference|add-mppreference|netsh\s+advfirewall|set-netfirewallprofile|enablelua|clear-eventlog|wevtutil\s+cl|"
     r"reg(\.exe)?\s+(add|delete|save)\s+\"?hklm|[\\/]config[\\/](sam|security)\b|"
     r"\bsecurity\s+(find-(generic|internet)-password|dump-keychain|export|delete-(generic|internet)-password|add-(generic|internet)-password|unlock-keychain)|"
@@ -247,7 +247,7 @@ def inside(path: str, folder: str) -> bool:
 def path_problem(path: str, vault: str = "", state_dir: str = "") -> str | None:
     text = str(path)
     if SECRET_PATH.search(text) or SECRET_PATH.search(_norm(text)):
-        return "JARVIS does not open or change password, key, browser-profile or Windows system files."
+        return "JARVIS does not open or change password, key, browser-profile or system files."
     if vault and inside(text, os.path.join(vault, "Private")):
         return "Notes in your Private folder are never shown to an AI."
     if state_dir and inside(text, state_dir):
@@ -385,7 +385,7 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         enter = bool(args.get("press_enter"))
         if TERMINAL_WINDOW.search(ctx.window or ""):
             if command_kind(text) == "blocked":
-                return _deny("JARVIS does not type commands that touch disks, saved passwords, browser profiles or Windows security.")
+                return _deny("JARVIS does not type commands that touch disks, saved passwords, browser profiles or the system's security.")
             return _ask("risky", "Shall I type this into the command window?", text, core=command_core(text))
         if enter and MESSAGING_WINDOW.search(ctx.window or ""):
             # In a chat app Enter sends. In a mail window it only starts a new line (ctrl+enter is what sends there).
@@ -409,7 +409,7 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
             if careful and keys in ({"cmd", "q"}, {"cmd", "w"}, {"cmd", "shift", "w"}):
                 return _ask("careful", "Shall I press " + "+".join(sorted(keys)) + "?", "This closes something.")
         if {"ctrl", "alt"} <= keys and ({"delete", "del"} & keys):
-            return _deny("That shortcut is reserved for Windows.")
+            return _deny("That shortcut is reserved for the system.")
         if "enter" in keys or "return" in keys:
             if TERMINAL_WINDOW.search(ctx.window or ""):
                 return _ask("risky", "Shall I press Enter in the command window?", "This runs whatever is typed there.")
@@ -432,7 +432,7 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         command = str(args.get("command", ""))
         kind = command_kind(command)
         if kind == "blocked":
-            return _deny("JARVIS does not run commands that touch disks, saved passwords, browser profiles or Windows security.")
+            return _deny("JARVIS does not run commands that touch disks, saved passwords, browser profiles or the system's security.")
         low = command.lower().replace("/", "\\")
         for folder, why in ((ctx.state_dir, "JARVIS's own settings"), (ctx.app_dir, "JARVIS's own program")):
             if folder and folder.lower().replace("/", "\\").rstrip("\\") in low and kind != "read":

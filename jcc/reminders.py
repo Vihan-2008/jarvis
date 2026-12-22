@@ -126,11 +126,12 @@ class Reminders:
         with self.lock:
             return self._load()
 
-    def cancel(self, ident: str = "", text: str = "") -> int:
+    def cancel(self, ident: str = "", text: str = "", kind: str = "") -> int:
+        """Cancel one by its id, those whose text has these words, or all of them; with a kind, only timers or only reminders."""
         with self.lock:
             rows = self._load()
             low = text.lower().strip()
-            keep = [r for r in rows if not (r["id"] == ident or (low and low in r["text"].lower()) or (not ident and not low))]
+            keep = [r for r in rows if (kind and r.get("kind") != kind) or not (r["id"] == ident or (low and low in r["text"].lower()) or (not ident and not low))]
             self._save(keep)
             return len(rows) - len(keep)
 

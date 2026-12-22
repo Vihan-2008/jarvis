@@ -335,8 +335,8 @@ class TestBrowserIsStartedPlainly(unittest.TestCase):
         self.assertEqual(env["JCC_KEPT"], "yes", "everything else is passed on")
 
     def test_every_window_jarvis_opens_in_a_browser_is_started_that_way(self):
-        for name in ("webview.py", "mini.py", "desktop.py"):
-            self.assertIn("env=system.browser_env()", (JCC / name).read_text("utf-8"), name)
+        for name in ("webview.py", "mini.py", "desktop.py", "shell.py"):
+            self.assertRegex((JCC / name).read_text("utf-8"), r"(env=|\"env\": |in )system\.browser_env\(\)", name)
 
 if __name__ == "__main__":
     unittest.main()

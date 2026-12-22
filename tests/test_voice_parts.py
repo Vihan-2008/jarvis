@@ -6,7 +6,7 @@ import time
 import unittest
 from datetime import datetime
 
-from jcc import config, mailer, memory, policy, quick, reminders, secrets, webread, winctl
+from jcc import config, mailer, memory, policy, quick, reminders, secrets, webread, winctl, system
 from jcc.uia import _Session
 from tests.helpers import EngineTestCase
 
@@ -253,6 +253,8 @@ class TestQuick(QuickCase):
         self.assertAlmostEqual(rows[0]["due"] - time.time(), 600, delta=3)
         self.assertTrue(self.say("what are my timers").startswith("You have a timer in"))
         self.assertEqual(self.say("cancel all timers"), "Cancelled.")
+        self.assertEqual([r["text"] for r in self.clock.listing()], ["call Asha"], "a reminder is not a timer: it is kept")
+        self.assertEqual(self.say("cancel my reminder"), "Cancelled.")
         self.assertEqual(self.clock.listing(), [])
         self.assertEqual(self.say("what timers do i have") or self.say("list my timers"), "You have no timers or reminders.")
         self.assertIsNone(self.say("what is the best egg timer"))
@@ -656,12 +658,12 @@ class TestMail(EngineTestCase):
         send = {"t": "Button", "n": "Send", "x": 10, "y": 10, "on": True}
         desk, controls = Desk(["Chat - JARVIS", "Hi - Message (HTML)", "Hi - Message (HTML)", "Hi - Message (HTML)", "Inbox - Outlook"]), Controls(send)
         result = send_with_app(desk, controls, lambda: 5, "a@b.co", "Hi", "Hello there", opened.append, pause=lambda s: None)
-        self.assertEqual(result, "Sent to a@b.co from the mail app on this PC.")
+        self.assertEqual(result, f"Sent to a@b.co from {mailer.app_label()}.")
         self.assertEqual(opened, ["mailto:a%40b.co?subject=Hi&body=Hello%20there"])
         self.assertEqual((controls.calls, desk.done), (["find", "press"], []))
         desk, controls = Desk(["Chat - JARVIS", "New message - Mail", "New message - Mail", "New message - Mail", "Inbox - Mail"]), Controls(None)
         self.assertIn("Sent to a@b.co", send_with_app(desk, controls, lambda: 5, "a@b.co", "Hi", "Hello", opened.append, pause=lambda s: None))
-        self.assertEqual(desk.done, [{"action": "key", "keys": "ctrl+enter"}], "no Send button found, so the usual shortcut is used")
+        self.assertEqual(desk.done, [{"action": "key", "keys": system.shortcut("ctrl+enter")}], "no Send button found, so the usual shortcut is used")
         desk = Desk(["Chat - JARVIS"])
         result = send_with_app(desk, Controls(send), lambda: 5, "a@b.co", "Hi", "Hello", opened.append, wait=0.01, pause=lambda s: None)
         self.assertIn("Send was not pressed", result)

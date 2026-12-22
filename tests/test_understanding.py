@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
-from jcc import assistant, config, mailer, music, policy, quick, reminders, uia, voice_tools
+from jcc import assistant, config, mailer, music, policy, quick, reminders, uia, voice_tools, system
 from tests.helpers import EngineTestCase, as_windows
 from tests.test_assistant_voice import AssistantCase, FakeControls, FakeDesktop
 
@@ -167,8 +167,8 @@ class TestTheAssistantKnowsWhatJarvisDidItself(AssistantCase):
         self.assertNotIn("Uninstall", facts)
         self.assertNotIn("Native Tools", facts)
         prompt = assistant.system_prompt(self.cfg, {**assistant.settings(self.cfg), "pc_control": True}, assistant.active_assistant(self.cfg))
-        self.assertIn("This PC:", prompt)
-        self.assertNotIn("This PC:", assistant.system_prompt(self.cfg, {**assistant.settings(self.cfg), "pc_control": False}, assistant.active_assistant(self.cfg)))
+        self.assertIn(f"This {system.computer()}:", prompt)
+        self.assertNotIn(f"This {system.computer()}:", assistant.system_prompt(self.cfg, {**assistant.settings(self.cfg), "pc_control": False}, assistant.active_assistant(self.cfg)))
 
 
 @as_windows

@@ -103,6 +103,17 @@ class AssistantCase(EngineTestCase):
         self.fail("no question was asked")
 
 
+class TestOneWindow(AssistantCase):
+    def test_a_window_in_a_browser_is_told_when_jarviss_own_is_open(self):
+        agent = self.make([])
+        self.assertFalse(agent.poll(0, window="old", kind="main")["own_window"])
+        agent.poll(0, window="new", kind="own")
+        self.assertTrue(agent.poll(0, window="old", kind="main")["own_window"])
+        self.assertTrue(agent.app_window_open(), "its own window counts as the app window")
+        agent.own_window -= 60
+        self.assertFalse(agent.poll(0, window="old", kind="main")["own_window"], "it has closed")
+
+
 class TestFollowingTheConversation(AssistantCase):
     """It asked "which account?", was told "the connected account", and sent from Outlook: the quick model had answered."""
 

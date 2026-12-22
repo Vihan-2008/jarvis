@@ -90,7 +90,7 @@ def jarvis_processes(app_dir: Path, run=subprocess.run) -> list[int]:
         done = run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=30)
         for line in done.stdout.splitlines():
             pid, _, command = line.strip().partition(" ")
-            if not pid.isdigit() or not any(mark in command for mark in (" -m jcc", "jarvis-menu", "jarvis-sound-level")):
+            if not pid.isdigit() or not any(mark in command for mark in (" -m jcc", "jarvis-menu", "jarvis-sound-level", "jarvis-marks")):
                 continue
             if str(app_dir) in command or _cwd(int(pid), run) == str(app_dir):
                 found.append(int(pid))

@@ -3,7 +3,7 @@ a folder a job can look at: the text, and the pages or pictures as image files, 
 reach the AI as well as the words.
 
 Nothing in a document is ever run. On Windows, Windows itself draws each page of a PDF as a picture and reads the words
-off it (jcc/pdf_bridge.ps1). Where it cannot, a small PDF is kept as the file itself, which Claude can read whole.
+off it (jcc/pdf_bridge.ps1); a Mac does the same (jcc/pdf_bridge.js). Where it cannot, a small PDF is kept as the file itself, which Claude can read whole.
 
 Each document lives in state_dir/doc-inputs/<sha256 of the file>/ (never in a backup, the vault or a project), and is
 copied into a job's own folder when a job uses it, as images are (jcc/image_inputs.py). Folders not used for a month,
@@ -22,9 +22,11 @@ import time
 import uuid
 from pathlib import Path
 
+from jcc import system
 from jcc.redact import redact
 
 BRIDGE = Path(__file__).with_name("pdf_bridge.ps1")
+MAC_BRIDGE = Path(__file__).with_name("pdf_bridge.js")
 FOLDER = "doc-inputs"
 DOC_ID = re.compile(r"[a-f0-9]{64}")
 DOCUMENTS = (".pdf", ".docx", ".pptx", ".xlsx", ".odt")
@@ -64,7 +66,7 @@ def megabytes(size: int) -> str:
     return f"{max(1, round(size / 1_000_000))} MB"
 
 
-# ------------------------------------------------------------------ drawing a PDF's pages (Windows)
+# ------------------------------------------------------------------ drawing a PDF's pages (Windows and a Mac)
 _POLICY = re.compile(r"execution polic|running scripts is disabled|AuthorizationManager|blocked by group policy|application control", re.I)
 
 
@@ -76,20 +78,26 @@ def _powershell(argv: list[str], text: str, timeout: float) -> str:
     return done.stdout or ""
 
 
+def _osascript(argv: list[str], text: str, timeout: float) -> str:
+    done = subprocess.run([*argv, text], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="ascii", errors="replace", timeout=timeout)
+    return done.stdout or ""
+
+
 RENDER = None       # (tests put a stand-in here: called as RENDER(argv, payload, timeout), it answers as the bridge does)
 
 
 def render(folder: Path, run=None, timeout: float = WAIT) -> dict:
-    """Have Windows draw the pages of folder/source.pdf beside it, and read their words. The answer as the bridge gave it."""
-    from jcc import system
+    """Have Windows, or macOS, draw the pages of folder/source.pdf beside it, and read their words. The answer as the bridge gave it."""
     run = run or RENDER
-    if run is None and system.kind() != "windows":
+    if run is None and system.kind() == "linux":
         return {"ok": False, "problem": "no-renderer"}
-    argv = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(BRIDGE)]
+    mac = system.kind() == "mac"
+    argv = ["osascript", "-l", "JavaScript", str(MAC_BRIDGE)] if mac else ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                                                            "-File", str(BRIDGE)]
     payload = base64.b64encode(json.dumps({"folder": str(folder), "pages": PAGES, "edge": EDGE, "small": SMALL,
                                            "bytes": PAGE_BYTES}).encode("utf-8")).decode("ascii")
     try:
-        out = (run or _powershell)(argv, payload, timeout)
+        out = (run or (_osascript if mac else _powershell))(argv, payload, timeout)
     except subprocess.TimeoutExpired:
         return {"ok": False, "problem": "late"}
     except OSError:
@@ -109,8 +117,8 @@ def _problem(name: str, problem: str) -> str:
     return {
         "locked": f"{name} is locked with a password. Save a copy without the password and attach that.",
         "late": f"{name} took too long to read. Try attaching a smaller part of it.",
-        "no-renderer": f"This PC cannot turn PDF pages into pictures, so {name} was not attached.",
-        "blocked": f"This PC cannot turn PDF pages into pictures, so {name} was not attached.",
+        "no-renderer": f"This {system.computer()} cannot turn PDF pages into pictures, so {name} was not attached.",
+        "blocked": f"This {system.computer()} cannot turn PDF pages into pictures, so {name} was not attached.",
     }.get(problem, f"{name} could not be opened. The file may be damaged.")
 
 
@@ -152,12 +160,12 @@ def store_pdf(cfg, name: str, data: bytes, run=None) -> dict:
             problem = str(answer.get("problem") or "")
             if problem not in ("no-renderer", "blocked") or len(data) > WHOLE_BYTES:
                 raise DocError(_problem(name, problem))
-            # Windows could not draw it (or this is a Mac): a small PDF is kept as itself, for Claude to read whole.
+            # Windows could not draw it (or this is neither Windows nor a Mac): a small PDF is kept as itself, for Claude to read whole.
             (work / "source.pdf").replace(work / "original.pdf")
-            text = (f"# {name}\n\nPDF. This PC could not turn its pages into pictures, so the file itself is beside this one as "
+            text = (f"# {name}\n\nPDF. This {system.computer()} could not turn its pages into pictures, so the file itself is beside this one as "
                     "original.pdf. Read it whole (never only some pages).\n")
             manifest = {"kind": "pdf", "count": None, "shown": 0, "pages": [], "pictures": [], "original": "original.pdf",
-                        "read": False, "notice": f"{name}: this PC cannot turn its pages into pictures, so only Claude can read it."}
+                        "read": False, "notice": f"{name}: this {system.computer()} cannot turn its pages into pictures, so only Claude can read it."}
         else:
             count = answer.get("count")
             if not isinstance(count, int) or count < 1:
@@ -173,7 +181,9 @@ def store_pdf(cfg, name: str, data: bytes, run=None) -> dict:
                     + (f" (the first {len(pages)} are here)" if len(pages) < count else "") + ". "
                     "Each page is also a picture beside this file (page-001.png and so on): diagrams, charts and photos are only "
                     "in the pictures. ")
-            head += ("The text below was read off those pictures by Windows, so it can be wrong, above all in numbers: check "
+            head += ("The text below was taken from the file, or read off the picture of a page that has none, so it can be wrong there, above "
+                     "all in numbers: check against the page picture. " if read and system.kind() == "mac" else
+                     "The text below was read off those pictures by Windows, so it can be wrong, above all in numbers: check "
                      "against the page picture. " if read else "No text could be read off the pages: look at the pictures. ")
             if whole:
                 head += "original.pdf is the file itself: read it whole (never only some pages) when exact wording or figures matter."
@@ -312,7 +322,7 @@ def validate(cfg, values) -> list[Path]:
             raise DocError("Invalid document attachment.")
         folder = base / value
         if not _read_manifest(folder) or not folder.resolve().is_relative_to(base.resolve()):
-            raise DocError("A document attached earlier is no longer on this PC. Attach it again.")
+            raise DocError(f"A document attached earlier is no longer on this {system.computer()}. Attach it again.")
         folders.append(folder)
     if sum(len(_read_manifest(f).get("pages") or []) + len(_read_manifest(f).get("pictures") or []) for f in folders) > MOST_PICTURES:
         raise DocError("Those documents have too many pages and pictures for one message. Attach fewer.")

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import time
 
+from jcc import system
 from jcc import secrets
 from jcc.vault import read_json
 
@@ -39,7 +40,7 @@ def _agent(cfg, name: str, label: str, about: str, needed: bool, how: str) -> di
     if not agent or not agent.enabled:
         return _item(name, "brain", label, about, "off", "Switched off in JARVIS's settings", how=how)
     if not agents.available(agent):
-        return _item(name, "brain", label, about, "needed" if needed else "off", "Not installed on this PC", how=how)
+        return _item(name, "brain", label, about, "needed" if needed else "off", f"Not installed on this {system.computer()}", how=how)
     fresh = time.time() - float(reading.get("at") or 0) < 3600
     if reading.get("windows") and fresh and not reading.get("error"):
         return _item(name, "brain", label, about, "ok", "Signed in and answering", detail="Allowance last read " + _ago(reading.get("at")) + ".", check=True)
@@ -63,7 +64,7 @@ def overview(cfg) -> list[dict]:
     ]
     from jcc import providers
     others = [providers.label(cfg, ident).split(" (")[0] for ident in providers.CATALOG if providers.connected(cfg, ident)]
-    items.append(_item("ai", "brain", "Other AI services", "Grok, Gemini, ChatGPT's API, Perplexity, DeepSeek, Mistral, models on this PC and more. They stand in when "
+    items.append(_item("ai", "brain", "Other AI services", f"Grok, Gemini, ChatGPT's API, Perplexity, DeepSeek, Mistral, models on this {system.computer()} and more. They stand in when "
                        "Claude has reached its limit, do research, or answer when you pick one.", "ok" if others else "off",
                        (f"{len(others)} connected: " + ", ".join(others))[:140] if others else "None connected", open="models",
                        how="Each one needs its own key, from that service's website. Open AI models & accounts to add them."))
@@ -89,29 +90,29 @@ def overview(cfg) -> list[dict]:
     chosen = speech.settings(cfg)
     items.append(_item("elevenlabs", "voice", "ElevenLabs voice", "A natural, human-sounding voice for JARVIS. Paid plan.",
                        "ok" if keys["elevenlabs"] else "off", ("Connected" + (" · " + chosen["voice_name"] if chosen.get("voice_name") else "")) if keys["elevenlabs"] else "Not connected",
-                       detail="" if keys["elevenlabs"] else "Without it JARVIS speaks with the voice built into Windows.", key="elevenlabs",
+                       detail="" if keys["elevenlabs"] else system.words("Without it JARVIS speaks with the voice built into Windows."), key="elevenlabs",
                        check=keys["elevenlabs"], remove=keys["elevenlabs"],
                        how="Choose a plan at elevenlabs.io, create a key under Developers, API Keys, and paste it here."))
     from jcc import sound
     muted = sound.mic_muted(cfg) is True
     items.append(_item("sound", "voice", "Microphone and speakers", "Which devices JARVIS listens and speaks through.", "problem" if muted else "ok",
-                       ("Muted in Windows · " if muted else "") + (chosen["mic"] or "Windows default microphone") + " · " + (chosen["speaker"] or "Windows default speakers"),
+                       (f"Muted in {system.name()} · " if muted else "") + (chosen["mic"] or system.words("Windows default microphone")) + " · " +
+                       (chosen["speaker"] or system.words("Windows default speakers")),
                        **({"how": sound.MUTED} if muted else {}),
                        detail=f"Listening with {'Whisper' if listening == 'whisper' else 'ElevenLabs' if listening == 'eleven' else 'the built-in recogniser'}, "
                               f"speaking with {'ElevenLabs' if speaking == 'eleven' else 'the built-in voice'}.", open="voice"))
     tray = read_json(cfg.state_dir / "tray-status.json", {})
     helper_running = _held(cfg.state_dir / "tray.lock")
-    from jcc import system
+    from jcc.wake import window_hears
     if not helper_running and system.kind() == "linux":
         items.append(_item("helper", "voice", "\"Hey JARVIS\" and shortcuts", "Listens for its name while JARVIS is open, and for the keyboard shortcuts at any time.",
                            "off", "Not available on Linux yet"))
     elif not helper_running:
         items.append(_item("helper", "voice", "\"Hey JARVIS\" and shortcuts", "Listens for its name while JARVIS is open, and for the keyboard shortcuts at any time.",
-                           "problem", "The background helper is not running",
+                           "problem", "The background helper is not running" + (", so the shortcuts do not work. The JARVIS window is listening for \"Hey JARVIS\"" if window_hears(cfg) else ""),
                            how="It starts with JARVIS. Open JARVIS to start it now." if system.kind() == "mac" else
                            "It starts with JARVIS. Open JARVIS from the Start menu to start it now."))
     else:
-        from jcc.wake import window_hears
         wake = "listening for \"Hey JARVIS\"" if tray.get("wake") else ("\"Hey JARVIS\" is off" if not chosen.get("wake") else
                                                                      "the JARVIS window is listening for \"Hey JARVIS\"" if window_hears(cfg) else
                                                                      "\"Hey JARVIS\" is not listening")
@@ -119,7 +120,7 @@ def overview(cfg) -> list[dict]:
                            "problem" if tray.get("wake_problem") else "ok", "Running, " + wake,
                            detail=str(tray.get("wake_problem") or ", ".join(f"{what} {keys_}" for what, keys_ in (tray.get("keys") or {}).items()))[:200], open="voice"))
     options = assistant.settings(cfg)
-    items.append(_item("pc", "hands", "Control of this PC", "Opening apps, clicking, typing and running commands for you.",
+    items.append(_item("pc", "hands", f"Control of this {system.computer()}", "Opening apps, clicking, typing and running commands for you.",
                        "ok" if options["pc_control"] else "off", "Allowed" if options["pc_control"] else "Switched off",
                        detail={"sending": "Auto: JARVIS asks first only before sending, deleting or paying.", "risky": "JARVIS asks first before anything risky.",
                                "all": "Manual: JARVIS asks first before every action.", "edits": "Accept edits: file changes happen by themselves; other changes ask first.",
@@ -148,7 +149,7 @@ def overview(cfg) -> list[dict]:
     items.append(_item("mail", "hands", "Email", "Sending email for you, after you have said yes to each one.",
                        "ok" if mail["connected"] else "off", ("Connected as " + mail["address"]) if mail["connected"] else "Not connected",
                        detail=by_outlook.strip() if mail["connected"] else {"gmail": "Without an account JARVIS writes the email in Gmail in your browser, shows it to you, and sends it after your yes.",
-                                                            "app": "Without an account JARVIS writes the email in the mail app on this PC, shows it to you, and sends it after your yes."}.get(
+                                                            "app": f"Without an account JARVIS writes the email in the mail app on this {system.computer()}, shows it to you, and sends it after your yes."}.get(
                            options["mail"], "Without an account JARVIS writes the email where you write your mail (Gmail in your browser, or your mail app), shows it to you, and sends it after your yes.") + by_outlook,
                        open="email", check=mail["connected"]))
     if desk:

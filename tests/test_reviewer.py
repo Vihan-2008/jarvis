@@ -393,7 +393,7 @@ class TestTheRoom(EngineTestCase):
         self.assertEqual(hits, [])
 
     def test_the_browser_is_started_with_an_empty_profile_and_the_gate_as_its_only_way_out(self):
-        argv = tryout.browser_argv("edge", Path("empty"), "1,2", 5001, 5002)
+        argv = tryout.browser_options(Path("empty"), 5001, 5002)
         self.assertIn("--proxy-server=http://127.0.0.1:5001", argv)
         self.assertIn("--proxy-bypass-list=<-loopback>;127.0.0.1:5002", argv)
         self.assertIn("--user-data-dir=empty", argv)
@@ -408,12 +408,12 @@ class TestTheRoom(EngineTestCase):
         self.assertEqual(tryout.page_in(self.site), (self.site / "dist", "index.html"))
         self.assertIsNone(tryout.page_in(self.tmp / "nothing"))
 
-    def test_off_windows_it_says_so(self):
-        with mock.patch.object(tryout, "can_open", lambda: False), self.assertRaisesRegex(tryout.TryoutError, "Windows only"):
+    def test_without_a_browser_it_says_so(self):
+        with mock.patch.object(tryout, "can_open", lambda: False), self.assertRaisesRegex(tryout.TryoutError, "is needed to try a page"):
             tryout.Room("http://127.0.0.1:1/", gate_port=2)._start()
 
 
-@unittest.skipUnless(os.environ.get("JCC_REAL_BROWSER") == "1" and os.name == "nt", "drives the real browser: set JCC_REAL_BROWSER=1")
+@unittest.skipUnless(os.environ.get("JCC_REAL_BROWSER") == "1", "drives the real browser: set JCC_REAL_BROWSER=1")
 class TestWithTheRealBrowser(EngineTestCase):
     def test_nothing_leaves_the_room_and_nothing_stays_behind(self):
         hits = []

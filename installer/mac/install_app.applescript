@@ -25,7 +25,7 @@ on run
 	end try
 	if not answered then
 		try
-			display dialog "JARVIS will be installed for you on this Mac:" & return & return & "• the app goes in Applications," & return & "• your notes go in Documents/JARVIS Vault," & return & "• it starts in the background when you log in (you can turn that off in its Settings)." & return & return & "It takes a minute or two, and nothing else needs to be installed." buttons {"Cancel", "Install"} default button "Install" cancel button "Cancel" with title "Install JARVIS" with icon note
+			display dialog "JARVIS will be installed for you on this Mac:" & return & return & "• the app goes in Applications," & return & "• your notes go in Documents/JARVIS Vault." & return & return & "It takes a minute or two, and nothing else needs to be installed." buttons {"Cancel", "Install"} default button "Install" cancel button "Cancel" with title "Install JARVIS" with icon note
 		on error number -128
 			return
 		end try
@@ -37,7 +37,7 @@ on run
 	set extra to system attribute "JARVIS_INSTALL_ARGS"
 	try
 		with timeout of 3600 seconds
-			do shell script "/bin/bash " & quoted form of installer & " --quiet --no-obsidian --wake-word --login --open " & extra & " > " & quoted form of logFile & " 2>&1"
+			do shell script "/bin/bash " & quoted form of installer & " --quiet --no-obsidian --wake-word --open " & extra & " > " & quoted form of logFile & " 2>&1"
 		end timeout
 	on error errText number errNumber
 		if answered then error "install.sh failed (" & errNumber & "); its report: " & logFile

@@ -15,6 +15,8 @@ from __future__ import annotations
 import ssl
 from pathlib import Path
 
+from jcc import system
+
 BUNDLE = Path(__file__).with_name("data") / "cacert.pem"
 _original = ssl.create_default_context
 _bundle: str | None = None
@@ -53,19 +55,20 @@ def reason(problem: BaseException) -> str:
     text = str(getattr(problem, "reason", None) or problem)
     low = text.lower()
     if "certificate" in low and ("not yet valid" in low or "expired" in low):
+        how = "System Settings, General, Date & Time" if system.kind() == "mac" else "Windows: Settings, Time, Set time automatically"
         return ("the site's certificate looked " + ("not yet valid" if "not yet" in low else "expired") +
-                ", which usually means this PC's date or time is wrong. Set the clock right (Windows: Settings, Time, Set time automatically) and try again")
+                f", which usually means this {system.computer()}'s date or time is wrong. Set the clock right ({how}) and try again")
     if "certificate" in low or "ssl" in low and "verify" in low:
         return ("the secure connection could not be checked (" + text[:120] + "). Something on this network may be reading secure "
                 "traffic (a school or company filter, or an antivirus's web shield); allowing JARVIS through it, or another network, fixes it")
     if "getaddrinfo" in low or "name or service not known" in low or "nodename nor servname" in low or "no address associated" in low or "11001" in low:
-        return "its address could not be looked up. Check that this PC is online, or try another DNS server or network"
+        return f"its address could not be looked up. Check that this {system.computer()} is online, or try another DNS server or network"
     if "timed out" in low or "10060" in low or "timeout" in low:
         return "it did not answer in time. A firewall or a slow network may be in the way; try again in a moment"
     if "refused" in low or "10061" in low:
-        return "the connection was refused. A firewall, a VPN or a proxy on this PC may be blocking JARVIS"
+        return f"the connection was refused. A firewall, a VPN or a proxy on this {system.computer()} may be blocking JARVIS"
     if "proxy" in low or "tunnel" in low:
-        return "the proxy this PC uses did not let the connection through (" + text[:100] + ")"
+        return f"the proxy this {system.computer()} uses did not let the connection through (" + text[:100] + ")"
     if "reset" in low or "10054" in low or "aborted" in low or "eof occurred" in low:
         return "the connection was cut. A firewall, antivirus or VPN may be blocking JARVIS; try again, or allow JARVIS through it"
     return text[:160] or "the connection failed"

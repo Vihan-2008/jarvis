@@ -348,8 +348,8 @@ def launch(app_id: str) -> None:
 
 
 def press(code: int, times: int = 1) -> None:
-    """Press a media or volume key. A Mac has no plain way for a program to press those keys: the volume and mute are
-    set directly instead, and play, pause and skip are said to be missing."""
+    """Press a media or volume key. On a Mac the volume and mute are set directly instead; play, pause and skip are
+    pressed as its own keys."""
     kind = system.kind()
     if kind == "mac":
         from jcc import mac
@@ -358,7 +358,14 @@ def press(code: int, times: int = 1) -> None:
         elif code == VK["volume_mute"]:
             mac.toggle_mute()
         else:
-            raise ValueError("Play, pause and skip are not available on a Mac yet. Use the keys on the keyboard, or the app itself.")
+            from jcc import macax
+            try:
+                for _ in range(times):
+                    macax.mac().media_key(next(name for name in macax.MEDIA_KEYS if VK[name] == code))
+            except macax.NotAllowed as problem:
+                raise ValueError(str(problem)) from None
+            except OSError:
+                raise ValueError("The Mac did not take that key. Use the keys on the keyboard, or the app itself.") from None
         return
     if kind != "windows":
         raise ValueError("Media keys are not available on Linux yet.")
@@ -435,13 +442,13 @@ class Quick:
             webbrowser.open(rows[0]["url"])
             return rows[0]["title"], rows[0]["url"]
         if kind == "music":       # (words, where): play them and say what is now playing
-            if system.kind() != "windows":
-                raise ValueError("Playing in the Spotify app is only available on Windows for now. Ask for it on YouTube instead.")
+            if system.kind() == "linux":
+                raise ValueError("Playing in the Spotify app is not available on Linux. Ask for it on YouTube instead.")
             from jcc import music, voice_tools
-            from jcc.computer import Desktop
+            from jcc.computer import real_desktop
             found = self.apps.find("spotify")
-            return music.play(value[0], value[1], voice_tools._Windows(), Desktop(), (lambda: bool(found and (launch(found[1]) or True))), None, bool(found))
-        windows = system.kind() == "windows"
+            return music.play(value[0], value[1], voice_tools._Windows(), real_desktop(), (lambda: bool(found and (launch(found[1]) or True))), None, bool(found))
+        windows, seen = system.kind() == "windows", system.kind() != "linux"      # (seen: other apps' windows can be worked with)
         if kind == "app":
             launch(value)
         elif kind == "run":
@@ -457,16 +464,19 @@ class Quick:
         elif kind == "lock":
             from jcc.voice_tools import lock_screen
             lock_screen()
-        elif not windows and kind in ("desktop", "brightness", "screenshot"):
+        elif not seen and kind in ("desktop", "brightness", "screenshot"):
             raise ValueError({"desktop": "Showing the desktop", "brightness": "Changing the screen brightness",
-                              "screenshot": "Taking a screenshot"}[kind] + " is only available on Windows for now.")
+                              "screenshot": "Taking a screenshot"}[kind] + " is not available on Linux yet.")
         elif not windows and kind == "volume":
             if system.kind() != "mac":
                 raise ValueError("The volume is not available on Linux yet.")
             from jcc import mac
             return mac.volume() if value is None else mac.set_volume(value)
-        elif not windows and kind == "focus":
+        elif not seen and kind == "focus":
             return None                           # other apps' windows cannot be seen here: the app is opened instead
+        elif kind == "desktop" and not windows:
+            from jcc import mac
+            mac.show_desktop()
         elif kind == "desktop":
             import ctypes
             for code, up in ((0x5B, 0), (0x44, 0), (0x44, 2), (0x5B, 2)):
@@ -477,10 +487,10 @@ class Quick:
                 return winctl.volume() if value is None else winctl.set_volume(value)
             return winctl.brightness(value)
         elif kind == "keys":                      # (a shortcut, only in a browser?): pressed in the window in front; its title, or None
-            if not windows:
-                return None                           # (elsewhere the assistant does it with its own tools)
+            if not seen:
+                return None                           # (the assistant says that it cannot)
             from jcc import winctl
-            from jcc.computer import Desktop
+            from jcc.computer import real_desktop
             from jcc.policy import OWN_WINDOW, PRIVATE_WINDOW
             from jcc.voice_tools import BROWSER
             rows = [row for row in winctl.windows() if not OWN_WINDOW.search(row["title"])]
@@ -490,7 +500,10 @@ class Quick:
                 return None
             if winctl.foreground() != target["handle"] and not winctl.focus(target["handle"]):
                 return None                           # never into whatever happens to be in front instead
-            Desktop().perform({"action": "key", "keys": value[0]})
+            try:
+                real_desktop().perform({"action": "key", "keys": system.shortcut(value[0])})
+            except OSError as problem:                # (a Mac that has not allowed it yet says what to switch on)
+                raise ValueError(str(problem)) from None
             return target["title"]
         elif kind == "focus":
             from jcc import winctl
@@ -594,6 +607,9 @@ class Quick:
         return None
 
     def _timers(self, said: str) -> Result | None:
+        match = re.fullmatch(r"(?:cancel|stop|clear|delete|remove) (all (?:my |the )?|the |my |a |an )?(?:(timers and reminders|reminders and timers)|(?:(.+?) )?(timer|reminder)(s?))", said)
+        if match:
+            return self._cancel(*match.groups())
         match = re.fullmatch(r"(?:set|start|put|make) (?:a |an |the )?timer (?:for|of) (.+)", said) or re.fullmatch(r"timer (?:for )?(.+)", said) or \
             re.fullmatch(r"(?:set |start )?(?:a |an )?(.+?) timer", said)
         if match:
@@ -602,6 +618,8 @@ class Quick:
             named = re.fullmatch(r"(.+?) (?:called|named|labelled|labeled|for) (?:the |my )?([\w' -]{2,40})", match.group(1))
             if not seconds and named and not re.search(r"\b(and|then|after|also)\b", named.group(2)):
                 seconds, label = rem.pure_duration(named.group(1)), named.group(2).strip()
+            if re.fullmatch(r"(?:0|zero|no|-\d+|minus \S+) (?:seconds?|minutes?|hours?)", match.group(1)):
+                return Result("A timer needs at least one second.")
             if seconds:
                 self.reminders.add(label[:1].upper() + label[1:] if label else "Timer", time.time() + seconds, "timer")
                 return Result(f"Timer set for {rem.spoken_span(seconds)}.", ["Set a timer"])
@@ -623,16 +641,34 @@ class Quick:
                 day = "" if at.date() == today else " tomorrow" if (at.date() - today).days == 1 else at.strftime(" on %A")
                 return Result(f"I'll remind you to {what} at {at.strftime('%I:%M %p').lstrip('0')}{day}.", ["Set a reminder"])
             return None
-        if re.fullmatch(r"(?:cancel|stop|clear|delete|remove) (?:the |my |all |all my |all the )?(?:timers?|reminders?|alarms?)", said):
-            count = self.reminders.cancel()
-            return Result("Cancelled." if count else "There was nothing to cancel.", ["Cancelled timers and reminders"])
-        if re.fullmatch(r"(?:what|which|list|show|tell me)(?: are| me)?(?: my| the)? (?:timers|reminders)(?: do i have| are set| i have)?", said):
+        if re.fullmatch(r"(?:what|which|list|show|tell me)(?: are| me)?(?: my| the)? (?:timers|reminders)(?: do i have| are set| are running| are on| i have)?", said):
             rows = self.reminders.listing()
             if not rows:
                 return Result("You have no timers or reminders.")
-            parts = [(("a timer" if r["text"] == "Timer" else r["text"]) + " in " + rem.spoken_span(max(1, r["due"] - time.time()))) for r in rows[:5]]
-            return Result("You have " + "; ".join(parts) + ".")
+            return Result("You have " + "; ".join(self._waiting(r) for r in rows[:5]) + ".")
         return None
+
+    def _cancel(self, which: str | None, both: str | None, label: str | None, kind: str | None, many: str | None) -> Result | None:
+        """"Cancel the timer" never takes a reminder with it, and with several set it asks which one."""
+        rows = [r for r in self.reminders.listing() if both or r.get("kind") == kind]
+        if label:
+            seconds = rem.pure_duration(label)
+            hits = [r for r in rows if (abs(r["due"] - r.get("made", 0) - seconds) < 2 if seconds else label in r["text"].lower())]
+            if not hits:
+                return Result(f"There is no {label} {kind}.") if seconds else None      # (other words: the assistant works out what was meant)
+            rows = hits
+        elif len(rows) > 1 and not both and not many and not (which or "").startswith("all"):
+            return Result(f"You have {len(rows)} {kind}s: " + "; ".join(self._waiting(r) for r in rows[:5]) + f". Say which one, or \u201ccancel all {kind}s\u201d.")
+        if not rows:
+            return Result("There was nothing to cancel.")
+        for row in rows:
+            self.reminders.cancel(ident=row["id"])
+        what = "timers and reminders" if both else kind + ("s" if len(rows) != 1 else "")
+        return Result("Cancelled." if len(rows) == 1 else f"Cancelled {len(rows)} {what}.", ["Cancelled " + (what if both or len(rows) != 1 else f"a {kind}")])
+
+    @staticmethod
+    def _waiting(row: dict) -> str:
+        return ("a timer" if row["text"] == "Timer" else row["text"]) + " in " + rem.spoken_span(max(1, row["due"] - time.time()))
 
     def _sound(self, said: str) -> Result | None:
         if re.fullmatch(r"(?:turn (?:it |the volume |the sound )?up|volume up|louder|make it louder|increase (?:the )?volume|raise (?:the )?volume|turn up the volume)", said):
@@ -654,7 +690,7 @@ class Quick:
             # (a voice chat has been listening), the key is only pressed when it does what was asked.
             playing = self.act("playing")
             if playing is False and stops:
-                return Result("Nothing is playing on this PC, so there is nothing for me to " + ("stop" if stops.group(0) == "stop" else "pause") + ".")
+                return Result(f"Nothing is playing on this {system.computer()}, so there is nothing for me to " + ("stop" if stops.group(0) == "stop" else "pause") + ".")
             if playing is True and not stops:
                 return Result("It is already playing.")
             self.act("key", ("play_pause", 1))
@@ -711,7 +747,7 @@ class Quick:
             return self._open("open " + match.group(1))
         if re.fullmatch(r"lock(?: (?:the|my|this))?(?: (?:pc|computer|laptop|screen|device))?", said):
             self.act("lock")
-            return Result("Locked.", ["Locked the PC"])
+            return Result("Locked.", ["Locked the " + system.computer()])
         if re.fullmatch(r"show (?:me )?(?:the |my )?desktop|minimi[sz]e (?:everything|all|all (?:the )?windows)", said):
             self.act("desktop")
             return Result("Done.", ["Showed the desktop"])
@@ -824,12 +860,17 @@ class Quick:
 
     def _sums(self, said: str) -> Result | None:
         match = re.fullmatch(r"(?:what(?:'s| is)|calculate|compute|work out|how much is|what does) (.+?)(?: equal| equals| make| come to)?", said)
+        if not match and re.fullmatch(r"[\d\s.,+\-*/x×÷^()%]+(?: of [\d.,]+)?", said) and re.search(r"[+*×÷^]|\d\s*x\s*\d|\s[-/]\s|% of ", said):
+            match = re.fullmatch(r"(.+)", said)      # just the sum itself (not a date, a phone number or "24/7")
         if not match:
             return None
         if not re.search(r"[-+*/^%x×÷]|\b(?:plus|minus|times|divided|multiplied|over|squared|cubed|percent|of|root|power)\b", match.group(1)):
             return None        # (a number on its own is a question for the assistant)
-        value = calculate(match.group(1))
+        root = re.fullmatch(r"(?:the )?(?:square )?root of ([\d.,]+)", match.group(1))
+        value = calculate(match.group(1)) if not root else calculate(root.group(1).rstrip(".,") + "**0.5")
         if value is None:
+            if re.search(r"(?:/|÷|divided by|over)\s*0+(?:\.0+)?\s*$", match.group(1)):
+                return Result("Nothing can be divided by zero.")
             return None
         return Result(f"{match.group(1).strip()} is {value:,}." if isinstance(value, int) else f"{match.group(1).strip()} is {value}.")
 

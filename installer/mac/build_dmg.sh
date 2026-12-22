@@ -13,4 +13,5 @@ python3 "$here/build.py" --stage "$work/JARVIS Installer"
 mkdir -p "$repo/dist"
 rm -f "$repo/dist/JARVIS.dmg"
 hdiutil create -volname "JARVIS" -srcfolder "$work/JARVIS Installer" -ov -format UDZO "$repo/dist/JARVIS.dmg"
+( cd "$repo/installer" && python3 -c 'import payload, pathlib, sys; payload.fits(pathlib.Path(sys.argv[1]))' "$repo/dist/JARVIS.dmg" )
 echo "Made $repo/dist/JARVIS.dmg"

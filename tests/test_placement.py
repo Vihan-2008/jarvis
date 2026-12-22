@@ -149,6 +149,9 @@ class TestRememberingIt(EngineTestCase):
         class Process:
             def __init__(self, command, **_):
                 started.append([str(part) for part in command])
+
+            def poll(self):
+                return None
         with mock.patch.object(desktop, "ready", lambda: next(answers)), mock.patch.object(subprocess, "Popen", Process),                 mock.patch.object(placement, "screens", lambda: [BIG]), mock.patch.object(desktop, "window_browser", lambda: Path("C:/Edge/msedge.exe")),                 mock.patch("jcc.updates.install_at_start", lambda cfg: False), mock.patch.object(desktop.time, "sleep", lambda s: None):
             self.assertEqual(desktop.main(), 0)
         kinds = ["gui" if "gui" in c else "window" if any(p.startswith("--app=") for p in c) else "helper" for c in started]

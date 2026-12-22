@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
+from jcc import system
 from jcc import agents, config, receipts, secrets, watcher, workspace
 from jcc.chats import Chats
 from jcc.lock import InstanceLock
@@ -46,7 +47,7 @@ STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
            "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js",
-           "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
+           "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
@@ -68,6 +69,11 @@ PREVIEW_ONLINE = ("sandbox allow-scripts allow-forms allow-modals allow-popups; 
                   "style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; "
                   "connect-src https:; frame-ancestors 'self'")
 
+
+@functools.lru_cache(maxsize=64)
+def _mac_script(name: str, content: bytes) -> bytes:
+    """One of the page's own scripts, in a Mac's words (system.words; kept, as each is asked for again and again)."""
+    return system.words(content.decode("utf-8")).encode("utf-8")
 
 @functools.lru_cache(maxsize=1)
 def _guard() -> str:
@@ -114,12 +120,15 @@ class GuiState:
             atomic_write(cfg.state_dir / "tray-key", self.tray_key)
         except OSError:
             pass
+        self.shell = None                            # JARVIS's own app window program, where this copy has it (jcc/shell.py)
         self.previews: collections.OrderedDict[str, tuple[str, bool]] = collections.OrderedDict()      # id -> (the page, may it load from the internet)
         self.bench = Workbench(cfg)
         from jcc.pty_terminal import PtyManager
         self.ptys = PtyManager(cfg)
         from jcc.webview import WebView
         self.web = WebView(cfg)
+        from jcc.edgevoice import EdgeVoice
+        self.tongue = EdgeVoice(cfg.state_dir)
         from jcc.assistant import Assistant
         self.assistant = Assistant(cfg)
         try:
@@ -270,17 +279,40 @@ class GuiState:
             return self.perform(grant[1], grant[2], turn)
         raise ValueError("Unknown request.")
 
+    def shell_says(self, body) -> dict:
+        """A request of JARVIS's own app window program: its news, and its next orders (jcc/shell.py)."""
+        if not self.shell or not isinstance(body, dict):
+            raise ValueError("Invalid request.")
+        if isinstance(body.get("open"), str):                     # a "JARVIS finished" notification was clicked
+            if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", body["open"]):
+                self.assistant.emit("open_chat", chat=body["open"])
+            return {"ok": True}
+        if isinstance(body.get("unseen"), dict):                  # a notification the system would not show: shown another way
+            from jcc.assistant import notify_native
+            text = str(body["unseen"].get("body") or "")
+            if text:
+                notify_native(text)
+            return {"ok": True}
+        answer = self.shell.ask(body)
+        placed = getattr(self.assistant.popup, "placed", None)
+        if placed and "state" in body:
+            placed()
+        return answer
+
     def show_main(self) -> str:
         """Bring JARVIS's app window to the front, or open it if it is closed. Returns "front" or "opened"."""
         import os
         import subprocess
         from jcc import policy, winctl
         from jcc.config import ROOT
+        if self.shell and self.shell.alive():
+            was = self.shell.main_open()
+            if self.shell.tell("main"):
+                return "front" if was else "opened"
         for row in winctl.windows():
             if policy.MAIN_WINDOW.search(row["title"]):
                 winctl.focus(row["handle"])
                 return "front"
-        from jcc import system
         subprocess.Popen([system.background_python(), "-m", "jcc.desktop"], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)},
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=system.no_window())
         return "opened"
@@ -620,7 +652,7 @@ class GuiState:
             return {"message": "\n".join(f"{r['kind']}: {r['text']} — " + time.strftime("%a %d %b %I:%M %p", time.localtime(r["due"])) for r in rows)
                     or "There are no timers or reminders."}
         if tool == "cancel_reminder":
-            count = helper.reminders.cancel(text=str(args.get("text", "")))
+            count = helper.reminders.cancel(text=str(args.get("text", "")), kind=str(args.get("kind") or ""))
             return {"message": f"Cancelled {count}." if count else "Nothing matched, so nothing was cancelled."}
         if tool == "remember":
             fact = memory.remember(cfg, str(args.get("fact", "")))
@@ -660,7 +692,6 @@ class GuiState:
         from jcc import winctl
         from jcc.image_inputs import store
         from jcc.policy import PRIVATE_WINDOW
-        from jcc import system
         if system.kind() not in ("windows", "mac"):
             raise ValueError("Screenshots work on Windows and on a Mac.")
         rows = winctl.windows()
@@ -894,7 +925,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             kept = placement.prefs(state.cfg)
             if "nv-welcomed" not in kept and any((state.cfg.state_dir / name).exists() for name in ("assistant.json", "speech.json", "conversation-index.json")):
                 kept["nv-welcomed"] = "1"           # someone who has used JARVIS before is not shown the first-run guide again
-            page = (STATIC.with_name("bar.html") if bar else STATIC).read_text("utf-8")
+            page = system.words((STATIC.with_name("bar.html") if bar else STATIC).read_text("utf-8"))
             if bar:
                 from jcc import mini
                 page = page.replace("<title>JARVIS · Chat bar</title>", "<title>" + mini.title_for(f"http://127.0.0.1:{self.server.server_address[1]}", mini.ChatBar.TITLE) + "</title>", 1)
@@ -980,7 +1011,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 return
             if url.path in ("/", "/index.html", "/bar"):
                 if not self._same_user():
-                    self._json(HTTPStatus.FORBIDDEN, {"error": "JARVIS belongs to another Windows account on this PC."})
+                    self._json(HTTPStatus.FORBIDDEN, {"error": "JARVIS belongs to another account on this computer."})
                     return
                 self._page(url.path == "/bar")
                 return
@@ -1004,6 +1035,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 except OSError:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                     return
+                if system.kind() == "mac" and url.path.endswith(".js"):
+                    content = _mac_script(url.path, content)
                 self._send(HTTPStatus.OK, content, ("text/css" if url.path.endswith(".css") else "text/javascript") + "; charset=utf-8",
                            WORKER_POLICY if url.path == "/nova-ears-worker.js" else None)
                 return
@@ -1188,6 +1221,21 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 except (ValueError, TypeError, AttributeError) as e:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)[:200]})
                 return
+            if route in ("/api/shell/hello", "/api/shell"):      # JARVIS's own app window program (jcc/shell.py)
+                from jcc import shell
+                known = hmac.compare_digest(self.headers.get("X-JCC-Tray", "").encode(), state.tray_key.encode())
+                if self.headers.get("Host") not in allowed_hosts or self.headers.get("Origin") or (route == "/api/shell" and not known):
+                    self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+                    return
+                try:
+                    body = json.loads(raw or b"{}")
+                    if route == "/api/shell/hello":
+                        self._json(HTTPStatus.OK, {"proof": shell.proof(state.tray_key, body.get("word"))})
+                    else:
+                        self._json(HTTPStatus.OK, state.shell_says(body))
+                except (ValueError, TypeError, AttributeError) as e:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)[:200]})
+                return
             if route == "/api/tray":
                 if (self.headers.get("Host") not in allowed_hosts or self.headers.get("Origin") or
                         not hmac.compare_digest(self.headers.get("X-JCC-Tray", "").encode(), state.tray_key.encode())):
@@ -1222,6 +1270,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", chat):
                         state.assistant.emit("open_chat", chat=chat)
                     self._json(HTTPStatus.OK, {"window": window})
+                elif action == "notify":      # what finished, shown by JARVIS's own app program (a Mac: jcc/tray.py)
+                    told = json.loads(raw)
+                    self._json(HTTPStatus.OK, {"shown": bool(state.shell) and state.shell.alive() and state.shell.tell(
+                        "notify", wake=False, title=str(told.get("title", ""))[:80], body=str(told.get("text", ""))[:300], chat=str(told.get("chat", ""))[:80], quiet=told.get("quiet") is not False)})
                 elif action == "chatbar":     # its shortcut (Ctrl+Alt+C): the Chat bar comes up, or is put away
                     chatbar = getattr(state.assistant, "chatbar", None)
                     self._json(HTTPStatus.OK, {"window": True, "shown": chatbar.toggle()} if chatbar else {"window": False})
@@ -1276,7 +1328,6 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.TOO_MANY_REQUESTS if busy else HTTPStatus.BAD_REQUEST, {"error": redact(str(e))[:300], "busy": busy})
                 return
             if route == "/api/open-imports":
-                from jcc import system
                 folder = state.cfg.state_dir / "imports"
                 folder.mkdir(parents=True, exist_ok=True)
                 system.open_path(folder)
@@ -1287,11 +1338,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.OK, {"refreshing": True})
                 return
             if route == "/api/open-browser-sync":
-                from jcc import system
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/review','/api/permissions','/api/routines'):
+            if self.path not in ("/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/review','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1316,6 +1366,14 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         self._stream('audio/L16;rate=' + str(speech.PCM_RATE), (piece for piece in (made,)));return
                     kind, pieces = speech.tts_stream(state.cfg, str(body.get('text', '')), str(body.get('voice') or '') or None, None, str(body.get('previous', '')))
                     self._stream('audio/mpeg' if kind == 'mp3' else 'audio/L16;rate=' + str(speech.PCM_RATE), pieces);return
+                if self.path == '/api/speech/window':     # the voice of JARVIS's own window (jcc/edgevoice.py)
+                    if body.get('action') == 'say':
+                        said = state.tongue.say(str(body.get('id', '')), str(body.get('text', '')), str(body.get('voice') or ''), str(body.get('lang') or ''), body.get('rate', 1), body.get('volume', 1))
+                        self._stream('text/plain; charset=utf-8', ((what + '\n').encode() for what in said));return
+                    if body.get('action') == 'voices':
+                        self._json(HTTPStatus.OK, {'voices': state.tongue.voices()});return
+                    state.tongue.steer(str(body.get('action')))
+                    self._json(HTTPStatus.OK, {'ok': True});return
                 if self.path == '/api/updates':
                     self._json(HTTPStatus.OK, state.update_action(body));return
                 if self.path == '/api/speech':
@@ -1347,7 +1405,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         self._json(HTTPStatus.OK, placement.set_pref(state.cfg, body.get('pref'), body.get('value')));return
                     if 'fullscreen' in body:                 # into or out of full screen, and that is how it opens next time
                         placement.set_pref(state.cfg, 'nv-open', 'fullscreen' if body.get('fullscreen') is True else 'remember')
-                        self._json(HTTPStatus.OK, {'ok': True, 'done': placement.press_full_screen()});return
+                        self._json(HTTPStatus.OK, {'ok': True, 'done': bool(state.shell and state.shell.full(body.get('fullscreen') is True)) or placement.press_full_screen()});return
                     if 'bar' in body:                        # the Chat bar (jcc/mini.py ChatBar): put away, made taller for a reply, or its chat opened in the app
                         chatbar = getattr(state.assistant, 'chatbar', None)
                         what = body.get('bar')
@@ -1392,7 +1450,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                             result = {**outlook.public(state.cfg), 'problem': str(problem)}
                         self._json(HTTPStatus.OK, {**result, 'card': outlook.card(state.cfg)});return
                     if body.get('action') == 'mac_settings':       # the page of System Settings where a permission is switched on
-                        from jcc import macdesk, system
+                        from jcc import macdesk
                         if system.kind() != 'mac': raise ValueError('That is on a Mac only.')
                         self._json(HTTPStatus.OK, {'opened': macdesk.open_settings(str(body.get('which', '')))});return
                     if body.get('action') != 'check': raise ValueError('Unknown request.')
@@ -1717,7 +1775,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 if self.path == '/api/skills':                # the skills library: packs of playbooks for the coding agents (jcc/skills.py)
                     from jcc import skills
                     action, ident = body.get('action'), str(body.get('id', ''))
-                    if action == 'list': result = {**skills.listing(state.cfg), 'adding': state.skill_job()}
+                    if action == 'list': job = state.skill_job(); result = {**skills.listing(state.cfg), 'adding': job}      # (the job first: "done" never comes with a list from before it)
                     elif action == 'pack': result = skills.describe(state.cfg, ident)
                     elif action == 'add': result = state.add_skills(str(body.get('source', '')), str(body.get('name', '')), body.get('deep') is True)
                     elif action == 'rescan': result = state.add_skills('', '', body.get('deep') is True, again=ident)
@@ -2084,7 +2142,7 @@ def listener(port: int, handler, wait: float = 8.0, pause: float = 0.4) -> Liste
             taken = getattr(problem, "winerror", None) in (10048, 10013) or problem.errno in (errno.EADDRINUSE, errno.EACCES)
             if not taken or time.monotonic() >= until:
                 if taken:
-                    raise OSError(problem.errno, f"Port {port} on this PC is held by another program, so JARVIS was not started here. "
+                    raise OSError(problem.errno, f"Port {port} on this {system.computer()} is held by another program, so JARVIS was not started here. "
                                                  "If JARVIS is already running, use that one.") from None
                 raise
             time.sleep(pause)
@@ -2110,10 +2168,18 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
     state = GuiState(cfg)
     httpd.RequestHandlerClass = make_handler(state, port)
     desk = cfg.raw.get("desktop", {}) if isinstance(cfg.raw.get("desktop"), dict) else {}
-    if os.name == "nt" and not os.environ.get("JCC_NO_SCREEN") and desk.get("listening_window", True) is not False:
+    from jcc import shell
+    if shell.program() and not os.environ.get("JCC_NO_SCREEN"):
+        state.shell = shell.Shell(cfg, port)
+        state.assistant.shell = state.shell
+        if desk.get("listening_window", True) is not False:
+            state.assistant.popup = shell.Panel(cfg, state.shell)
+        if desk.get("chat_bar", True) is not False:
+            state.assistant.chatbar = shell.Bar(cfg, state.shell)
+    elif os.name == "nt" and not os.environ.get("JCC_NO_SCREEN") and desk.get("listening_window", True) is not False:
         from jcc.mini import Mini
         state.assistant.popup = Mini(cfg, f"http://127.0.0.1:{port}")     # the small window that shows JARVIS is listening while another program is in use
-    if os.name == "nt" and not os.environ.get("JCC_NO_SCREEN") and desk.get("chat_bar", True) is not False:
+    if not state.shell and os.name == "nt" and not os.environ.get("JCC_NO_SCREEN") and desk.get("chat_bar", True) is not False:
         from jcc.mini import ChatBar
         state.assistant.chatbar = ChatBar(cfg, f"http://127.0.0.1:{port}")  # a line to type to JARVIS from anywhere (Ctrl+Alt+C)
     state.assistant.start()
@@ -2132,6 +2198,7 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
         while not state.stop.is_set():
             state.refresh_quota()
             state.web.idle_check()
+            state.tongue.idle_check()
             state.assistant.idle_check()
             try:
                 from jcc import speech
@@ -2197,6 +2264,7 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
         state.stop.set()
         state.ptys.stop_all()
         state.web.stop()
+        state.tongue.close()
         state.computer.stop('JARVIS is closing.')
         state.assistant.close()
         httpd.server_close()

@@ -1,0 +1,27 @@
+/* What JARVIS's own page may ask of the window it is in. Nothing else of this program can be reached from a page. */
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+const kind = (process.argv.find(a => a.startsWith('--jarvis-kind=')) || '').slice(14) || 'main';
+const listeners = [];
+let full = false;
+ipcRenderer.on('full', (_, on) => { full = !!on; mark(); listeners.forEach(tell => { try { tell(full); } catch {} }); });
+ipcRenderer.on('active', (_, on) => document.documentElement?.classList.toggle('nv-away', !on));
+function mark() {
+  const root = document.documentElement; if (!root) return;
+  root.dataset.shell = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux';
+  root.classList.toggle('nv-full', full);
+}
+contextBridge.exposeInMainWorld('jarvisShell', {
+  system: process.platform, kind,
+  full: () => full,
+  onFull: tell => { if (typeof tell === 'function') listeners.push(tell); },
+  look: (background, ink) => ipcRenderer.send('look', String(background), String(ink)),   // the window's own buttons take the page's colours
+  press: what => ipcRenderer.send('press', String(what)),       // full, window, minimize, close
+  retry: () => ipcRenderer.send('retry'),
+});
+// (The page's first style must already know which kind of window it is in, or it would jump once.)
+if (document.documentElement) mark();
+else new MutationObserver((_, watch) => { if (document.documentElement) { watch.disconnect(); mark(); } }).observe(document, { childList: true });
+if (kind === 'mini') {        // it is being moved (see main.js follow): the button was let go, wherever the pointer is
+  for (const what of ['pointerup', 'pointercancel', 'mouseup']) addEventListener(what, () => ipcRenderer.send('let-go'), true);
+}

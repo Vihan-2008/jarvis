@@ -1,8 +1,8 @@
 # JARVIS website
 
 The public website, live at https://vihan-2008.github.io/jarvis/: four static pages (`index.html`, `features.html`,
-`download.html`, `404.html`), with one stylesheet, one script and the pictures in `assets/`. There is no build step and
-nothing is loaded from other hosts. The pages have no inline scripts or styles, so the Content-Security-Policy in
+`download.html`, `404.html`), with one stylesheet, one script and the pictures in `assets/`. There is no build step but
+the download sizes, and nothing is loaded from other hosts. The pages have no inline scripts or styles, so the Content-Security-Policy in
 `vercel.json` can allow only the site's own files. `.github/workflows/pages.yml` puts the folder live when it changes on main.
 
 ## For every release
@@ -13,7 +13,8 @@ nothing is loaded from other hosts. The pages have no inline scripts or styles, 
 3. If a feature came, went or changed, change its words in `features.html` (and `index.html` if it is told there).
 4. If the app looks different, take the four `assets/app-*.webp` pictures again, with made-up content only.
 
-The download buttons always point to the latest release on GitHub, so they need no change.
+The download buttons always point to the latest release on GitHub, so they need no change. The size under each is written in
+when the site is put live (`scripts/site_sizes.py`, run by `pages.yml`, also after every release); the source names none.
 
 ## Good to know
 

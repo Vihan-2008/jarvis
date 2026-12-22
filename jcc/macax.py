@@ -14,6 +14,7 @@ Privacy & Security:
 from __future__ import annotations
 
 import ctypes
+import re
 import threading
 import time
 
@@ -26,6 +27,8 @@ LEAVES = frozenset({"AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopU
                     "AXSlider", "AXIncrementor", "AXDisclosureTriangle", "AXComboBox", "AXScrollBar", "AXValueIndicator"})
 # The modifier keys: (the mark each puts on what is pressed while it is down, the key's own number). Command, Shift, Option, Control.
 MODIFIER_KEYS = ((1 << 20, 55), (1 << 17, 56), (1 << 19, 58), (1 << 18, 59))
+BROWSERS = re.compile(r"chrome|chromium|edge|brave|vivaldi|opera|\barc\b|comet", re.I)
+MEDIA_KEYS = {"play_pause": 16, "next": 17, "previous": 18}      # the keys above the numbers, as macOS counts them
 NOT_ALLOWED = -25211             # kAXErrorAPIDisabled: Accessibility has not been allowed
 ACCESSIBILITY = ("macOS has not yet allowed JARVIS to control other apps. Open System Settings, Privacy & Security, Accessibility, "
                  "and switch on JARVIS (or Terminal, if you started it from there). Then try again.")
@@ -134,6 +137,7 @@ class _Libraries:
         declare(app, "CGEventKeyboardSetUnicodeString", None, v, ctypes.c_ulong, ctypes.POINTER(ctypes.c_uint16))
         declare(app, "CGEventPost", None, u32, v)
         declare(app, "CGEventSourceKeyState", u8, i32, ctypes.c_uint16)
+        declare(app, "CGEventSourceButtonState", u8, i32, u32)
         for name in ("CGPreflightScreenCaptureAccess", "CGRequestScreenCaptureAccess", "CGPreflightPostEventAccess", "CGRequestPostEventAccess"):
             declare(app, name, u8, needed=False)
         self.kinds = {"string": self.CFStringGetTypeID(), "array": self.CFArrayGetTypeID(), "boolean": self.CFBooleanGetTypeID(),
@@ -163,6 +167,7 @@ class Mac:
         self._system = None
         self._attributes = None
         self._eased: set[int] = set()
+        self._stiff: set[int] = set()                  # apps that did not take the usual way of asking for their pages
 
     # ------------------------------------------------------------------ CoreFoundation values
     def _string(self, text: str) -> int:
@@ -362,8 +367,27 @@ class Mac:
         lib.AXUIElementSetMessagingTimeout(app, 2.0)
         if pid not in self._eased:
             self._eased.add(pid)
-            lib.AXUIElementSetAttributeValue(app, self._name("AXManualAccessibility"), lib.true)
+            if lib.AXUIElementSetAttributeValue(app, self._name("AXManualAccessibility"), lib.true):
+                self._stiff.add(pid)
         return app
+
+    def ask_page(self, handle: int) -> None:
+        """Ask a browser that listed no page for it in the way screen readers do. Only a browser that did not take the
+        usual way (see _app) is asked, and once: it makes that app's windows a little slower to move."""
+        row = next((r for r in self.rows(every=True) if r["handle"] == int(handle)), None)
+        if not row or row["pid"] not in self._stiff or not BROWSERS.search(row.get("app") or ""):
+            return
+        self._stiff.discard(row["pid"])
+        app = self._app(row["pid"])
+        try:
+            self.lib.AXUIElementSetAttributeValue(app, self._name("AXEnhancedUserInterface"), self.lib.true)
+        finally:
+            self.lib.CFRelease(app)
+
+    def written(self, element, most: int) -> str:
+        """What is written in a text box."""
+        value = self._plain(element, "AXValue")
+        return value[:most] if isinstance(value, str) else ""
 
     def _windows_of(self, app) -> list[int]:
         """The app's windows as Accessibility elements, each kept alive for the caller to release."""
@@ -507,12 +531,13 @@ class Mac:
                 "size": got[SIZE] if isinstance(got[SIZE], tuple) else None, "enabled": got[ENABLED] is not False, "children": children}
         if node["role"] in ("AXStaticText", "AXHeading") and not node["title"] and not node["description"]:
             value = self._plain(element, "AXValue")
-            node["value"] = value[:200] if isinstance(value, str) else ""
+            node["value"] = value[:4000] if isinstance(value, str) else ""
         return node
 
-    def walk(self, handle: int, limit: int = 6000, seconds: float = 6.0) -> dict:
+    def walk(self, handle: int, limit: int = 6000, seconds: float = 6.0, inside: bool = False) -> dict:
         """Every control of a window, in the order it lists them: {"title", "frame": (left, top, width, height),
-        "nodes": [...], "keep": [...]}. Give the result to done() afterwards."""
+        "nodes": [...], "keep": [...], "cut": was it stopped before the end}. Give the result to done() afterwards.
+        inside: look inside a link or a button that has no name of its own, for the words on it."""
         window, row = self.window(handle)
         keep, nodes, until = [window], [], time.monotonic() + seconds
         try:
@@ -521,15 +546,17 @@ class Mac:
                 raise OSError("The window did not list its controls.")
             left, upper, right, lower = row["box"]
             frame = (top["position"] + top["size"]) if top["position"] and top["size"] else (left, upper, right - left, lower - upper)
-            waiting = list(reversed(top["children"]))
+            waiting = [(child, False) for child in reversed(top["children"])]
             while waiting and len(nodes) < limit and time.monotonic() < until:
-                node = self.read(waiting.pop(), keep)
+                element, page = waiting.pop()
+                node = self.read(element, keep)
                 if node is None:
                     continue
+                node["page"] = page                        # (inside a web page, not one of the program's own bars)
                 nodes.append(node)
-                if node["role"] not in LEAVES:
-                    waiting.extend(reversed(node["children"]))
-            return {"title": top["title"], "frame": frame, "nodes": nodes, "keep": keep}
+                if node["role"] not in LEAVES or (inside and node["role"] in ("AXLink", "AXButton") and not node["title"] and not node["description"]):
+                    waiting.extend((child, page or node["role"] == "AXWebArea") for child in reversed(node["children"]))
+            return {"title": top["title"], "frame": frame, "nodes": nodes, "keep": keep, "cut": bool(waiting)}
         except BaseException:
             self.release(keep)
             raise
@@ -594,6 +621,14 @@ class Mac:
         the marks that events carry: a mark can outlast the key that set it."""
         return any(self.lib.CGEventSourceKeyState(1, key) for key in (55, 54, 56, 60, 58, 61, 59, 62))
 
+    def key_down(self, code: int) -> bool:
+        """Is this key (macOS's number for it) down right now?"""
+        return bool(self.lib.CGEventSourceKeyState(1, int(code)))
+
+    def button_down(self, button: int) -> bool:
+        """Is this mouse button down right now? 0 is the left one, 1 the right, 2 the middle."""
+        return bool(self.lib.CGEventSourceButtonState(1, int(button)))
+
     def _send(self, event) -> None:
         if not event:
             raise OSError("macOS did not make the event.")
@@ -652,6 +687,34 @@ class Mac:
             held &= ~mark
             self._key_event(own, False, held)
 
+    def media_key(self, name: str) -> None:
+        """Press play/pause, next or previous, as the key on the keyboard would: whatever plays (Music, Spotify, a video in
+        a browser) hears it. Such a key is not one of the numbered ones: AppKit makes the event for it."""
+        self.need_trust()
+        key = MEDIA_KEYS[name]
+        v, long, double = ctypes.c_void_p, ctypes.c_long, ctypes.c_double
+        ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+
+        def function(symbol, result, *arguments):
+            return ctypes.CFUNCTYPE(result, *arguments)((symbol, objc))
+        class_of, word = function("objc_getClass", v, ctypes.c_char_p), function("sel_registerName", v, ctypes.c_char_p)
+        push, pop = function("objc_autoreleasePoolPush", v), function("objc_autoreleasePoolPop", None, v)
+        make = function("objc_msgSend", v, v, v, ctypes.c_ulong, CGPoint, ctypes.c_ulong, double, long, v, ctypes.c_short, long, long)
+        plain = function("objc_msgSend", v, v, v)
+        pool = push()
+        try:
+            for state in (0xA, 0xB):                   # down, then up
+                event = make(class_of(b"NSEvent"), word(b"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+                             14, CGPoint(0.0, 0.0), state << 8, 0.0, 0, None, 8, (key << 16) | (state << 8), -1)
+                inner = plain(event, word(b"CGEvent")) if event else None
+                if not inner:
+                    raise OSError("macOS did not make the event.")
+                self.lib.CGEventPost(0, inner)
+                time.sleep(0.03)
+        finally:
+            pop(pool)
+
     def type_character(self, character: str) -> None:
         """Type one character exactly as given, whatever the keyboard layout."""
         units = character.encode("utf-16-le")
@@ -664,7 +727,7 @@ class Mac:
                 self.lib.CGEventKeyboardSetUnicodeString(event, count, buffer)
             self._send(event)
 
-    def type_text(self, text: str) -> None:
+    def type_text(self, text: str, gap: float = 0.004) -> None:
         self.need_trust()
         for character in str(text):
             if character == "\n":
@@ -673,7 +736,7 @@ class Mac:
                 self.key(48)
             elif character >= " ":
                 self.type_character(character)
-            time.sleep(0.004)
+            time.sleep(gap)
 
 
 _mac: Mac | None = None

@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-latest, macos-15-intel]
+        machine: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.machine }}
     continue-on-error: true
     steps:
@@ -81,7 +81,7 @@ jobs:
           path: mac
       - name: Take one Mac build
         run: |
-          for one in mac/mac-macos-latest mac/mac-macos-15-intel; do
+          for one in mac/mac-macos-15 mac/mac-macos-15-intel; do
             if [ -f "$one/JARVIS-mac.zip" ] && [ -f "$one/JARVIS.dmg" ]; then
               cp "$one/JARVIS-mac.zip" "$one/JARVIS.dmg" dist/
               echo "The Mac packages come from $one."

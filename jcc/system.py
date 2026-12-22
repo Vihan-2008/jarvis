@@ -11,6 +11,7 @@ that one attribute. Nothing here reaches a Windows-only name unless the system r
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -34,6 +35,76 @@ def kind() -> str:
 def name() -> str:
     """This system in plain words, for sentences the owner reads."""
     return {"windows": "Windows", "mac": "macOS", "linux": "Linux"}[kind()]
+
+
+def computer() -> str:
+    """What its owner calls this computer: "PC", "Mac" or "computer"."""
+    return {"windows": "PC", "mac": "Mac", "linux": "computer"}[kind()]
+
+
+# JARVIS's own wording is written for Windows. These are the places where a Mac says it another way, in order. Used on
+# text that ships with JARVIS (its pages, its guide, its tools' descriptions), never on anything a person wrote.
+MAC_WORDS = [(re.compile(pattern), instead) for pattern, instead in (
+    (r"Ctrl( ?)\+ ?Alt ?\+ ?Backspace", r"Control\1+\1Option\1+\1Delete"),
+    (r"Ctrl( ?)\+ ?Alt ?\+ ?Space", r"Control\1+\1Option\1+\1T"),
+    (r"Ctrl( ?)\+ ?Alt ?\+ ?", r"Control\1+\1Option\1+\1"),
+    (r"Ctrl( ?)\+ ?(?=`|Space\b)", r"Control\1+\1"),          # (Cmd+` and Cmd+Space belong to macOS)
+    (r"Ctrl( ?)\+ ?", r"Cmd\1+\1"),
+    (r"(?<=\['Full screen', ')F11(?=')", "Control + Cmd + F"),
+    (r"From anywhere in Windows", "From anywhere on your Mac"),
+    (r"check Windows sound settings", "look in System Settings, Sound"),
+    (r"nmute it in Windows: Settings, System, Sound, Input", "nmute it in System Settings, Sound, Input"),
+    (r"Windows Credential Manager or the Keychain", "the Mac’s Keychain"),
+    (r"in Windows Credential Manager on this PC", "in this Mac’s Keychain"),
+    (r"Windows Credential Manager", "the Mac’s Keychain"),
+    (r"Windows’ own secure store", "the Mac’s Keychain"),
+    (r"Windows(’|') own voice", r"the Mac\1s own voice"),
+    (r"\b([Tt]he )Windows default\b", r"\1Mac’s default"),
+    (r"\bWindows default\b", "Mac default"),
+    (r"microphone Windows uses by default", "microphone the Mac uses by default"),
+    (r"\bthe ones Windows uses\b", "the ones the Mac uses"),
+    (r"built into Windows( and Edge)?", "built into the Mac"),
+    (r"\bWindows has (the|this) microphone muted", r"Your Mac has \1 microphone muted"),
+    (r"\bWindows did not unmute", "Your Mac did not unmute"),
+    (r"\bWindows shows the microphone", "macOS shows the microphone"),
+    (r"light or dark from Windows", "light or dark from the Mac"),
+    (r"'Follow Windows, or", "'Follow the Mac, or"),
+    (r"PowerShell · runs as your Windows user", "Terminal · runs as you"),
+    (r"A real PowerShell window", "A real Terminal window"),
+    (r"a PowerShell command", "a command"),
+    (r"'PowerShell · '", "'Terminal · '"),
+    (r"a Windows notification when", "a notification when"),
+    (r"<kbd>Ctrl</kbd>", "<kbd>Cmd</kbd>"),
+    (r"the Desktop or the Start menu", "Applications or Launchpad"),
+    (r"Dictate a prompt, or use Windows voice typing with Win\+H", "Dictate a prompt"),
+    (r"Use Windows voice typing: focus the message box and press Win\+H\.", "Use macOS Dictation: click in the message box and press the Mac’s dictation key."),
+    (r"Windows voice typing \(Win\+H\)", "macOS Dictation (its own key)"),
+    (r"\bpress Win\+H\b", "press the Mac’s dictation key"),
+    (r"right-click its icon by the clock", "click its icon in the menu bar"),
+    (r"sign in to Windows", "log in to your Mac"),
+    (r"from the Desktop or Start menu\. Its background service starts at Windows sign-in\.", "from Applications or Launchpad."),
+    (r"\bWindows PC\b", "Mac"),
+    (r"\bPC(?=\b)(?! control\.md)", "Mac"),
+)]
+
+
+def words(text: str) -> str:
+    """A text of JARVIS's own, written for Windows, as this system says it."""
+    if kind() == "mac":
+        for pattern, instead in MAC_WORDS:
+            text = pattern.sub(instead, text)
+    return text
+
+
+# The shortcuts JARVIS presses by itself, as Windows has them, and what does the same on a Mac. Only what is listed changes:
+# Control-Tab goes to the next tab on both. (A shortcut its owner or the assistant names is pressed exactly as named.)
+MAC_KEYS = {"ctrl+l": "cmd+l", "ctrl+t": "cmd+t", "ctrl+w": "cmd+w", "ctrl+shift+t": "cmd+shift+t", "ctrl+k": "cmd+k", "ctrl+n": "cmd+n",
+            "ctrl+enter": "cmd+enter", "f5": "cmd+r", "alt+left": "cmd+[", "alt+right": "cmd+]", "ctrl+home": "cmd+up", "ctrl+end": "cmd+down"}
+
+
+def shortcut(keys: str) -> str:
+    """A shortcut JARVIS presses by itself (written as on Windows), as this system has it."""
+    return MAC_KEYS.get(keys, keys) if kind() == "mac" else keys
 
 
 def no_window() -> int:

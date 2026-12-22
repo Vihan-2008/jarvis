@@ -120,8 +120,10 @@ def test(tmp: Path) -> None:
     check((app / "uninstall.ps1").is_file(), "uninstall.ps1 is in the install folder")
     check((app / "jarvis.ico").is_file(), "the icon was written")
     target, arguments, start_in = shortcut(links / "JARVIS.lnk", env)
-    check(Path(target) == Path(pythonw), "the shortcut starts pythonw.exe")
-    check(arguments == "-m jcc.desktop", "the shortcut's arguments are -m jcc.desktop")
+    program = app / "runtime" / "desktop" / "JARVIS.exe"
+    check(program.is_file(), "JARVIS's own window program is in place")
+    check((app / "jcc" / "window" / "main.js").is_file(), "and so is what it shows")
+    check(Path(target) == program and arguments == "", "the shortcut opens that program")
     check(Path(start_in) == app, "the shortcut starts in the install folder")
     local = tomllib.loads((app / "config" / "local.toml").read_text("utf-8"))
     check(local["paths"]["vault"] == str(vault), "config/local.toml names the vault")
@@ -145,7 +147,16 @@ def test(tmp: Path) -> None:
     (app / "jcc" / "retired_module.py").write_text("# shipped by an older version", "utf-8")
     with open(app / ".jarvis-files", "a", encoding="utf-8") as f:
         f.write("jcc\\retired_module.py\r\n")
+    # As version 1.0 left it: no window program, and a shortcut that starts Python.
+    shutil.rmtree(app / "runtime" / "desktop")
+    run(POWERSHELL + ["-Command", "$l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:JARVIS_LINK); $l.TargetPath = $env:JARVIS_PYTHON; "
+                      "$l.Arguments = '-m jcc.desktop'; $l.Save()"], {**env, "JARVIS_LINK": str(links / "JARVIS.lnk"), "JARVIS_PYTHON": pythonw})
+    print(run(install + ["-NoShortcuts"], env))
+    check(program.is_file(), "an update from a version without the window program brings it")
+    check(Path(shortcut(links / "JARVIS.lnk", env)[0]) == program, "and the shortcut that was there now opens it")
+    made = program.stat().st_mtime_ns
     print(run(install, env))
+    check(program.stat().st_mtime_ns == made, "the same window program is not unpacked again")
     local = tomllib.loads(settings.read_text("utf-8"))
     check(local["safety"]["private_terms"] == ["kept-term"] and local["paths"]["vault"] == str(vault), "config/local.toml survived the upgrade")
     check((app / "my own notes.txt").read_text("utf-8") == "mine", "a file of the person's own survived the upgrade")

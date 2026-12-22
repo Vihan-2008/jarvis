@@ -48,6 +48,7 @@
       <h2 id="windows-title">Windows</h2>
       <p>Windows 10 or 11.</p>
       <div class="actions"><a class="btn primary" href="https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS-Setup.exe"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>Download for Windows</a></div>
+      <p class="size"><!-- size:JARVIS-Setup.exe --><!-- /size --></p>
       <ol class="steps">
         <li>Open <b>JARVIS-Setup.exe</b>.</li>
         <li>If Windows says it protected your PC, press <b>More info</b>, then <b>Run anyway</b>.</li>
@@ -56,8 +57,9 @@
     </section>
     <section id="mac" aria-labelledby="mac-title">
       <h2 id="mac-title">Mac</h2>
-      <p>macOS 12 or later.</p>
+      <p>macOS 13 or later. On macOS 12 it opens in your browser.</p>
       <div class="actions"><a class="btn primary" href="https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS.dmg"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>Download for Mac</a></div>
+      <p class="size"><!-- size:JARVIS.dmg --><!-- /size --></p>
       <ol class="steps">
         <li>Open <b>JARVIS.dmg</b>, double-click <b>Install JARVIS</b>, then press <b>Install</b>.</li>
         <li>If macOS says it cannot be opened, press <b>Done</b>, go to System Settings, <b>Privacy &amp; Security</b>, press <b>Open Anyway</b>, and open it again.</li>
@@ -78,7 +80,7 @@
     <div><dt>Talk to it</dt><dd>Test your microphone, then say “Hey JARVIS” and what you need. Say “Sleep JARVIS” when you are done.</dd></div>
     <div><dt>Allow it on a Mac</dt><dd>On a Mac, one more step shows what macOS has to allow.</dd></div>
       </dl>
-      <img class="window" src="assets/getting-started.png" width="1280" height="800" loading="lazy" alt="The Getting started card in JARVIS: choose ChatGPT, Claude or Gemini as the AI that answers you, or skip for now.">
+      <img class="window" src="assets/getting-started.png" width="1728" height="1080" loading="lazy" alt="The Getting started card in JARVIS: choose ChatGPT, Claude or Gemini as the AI that answers you, or skip for now.">
     </div>
   </section>
 
@@ -86,6 +88,14 @@
     <div class="wrap">
       <div class="over"><h2 id="new-title">What is new</h2></div>
       <dl class="rows news"><!-- release:news -->
+        <div><dt>1.1.0 <small>23 December 2026</small></dt><dd>
+          <ul>
+            <li>JARVIS is an app of its own, no longer a browser window. It always opens as a normal window, with its minimise, maximise and close buttons.</li>
+            <li>The download is bigger, because the app now brings its own window.</li>
+            <li>On a Mac: the browser panel, trying out the web pages it builds, the small listening window, typing from any app, and rings that show you where something is.</li>
+            <li>On a Mac: Spotify, shows, play and pause, the Mail app, and scanned PDFs.</li>
+            <li>On a Mac, macOS may ask once more for what you had already allowed JARVIS, because the app is new to it.</li>
+          </ul></dd></div>
         <div><dt>1.0.1 <small>23 December 2026</small></dt><dd>
           <ul>
             <li>JARVIS no longer connects to a trading app. The /trading panel, its connection and its spoken status are gone.</li>
@@ -97,14 +107,6 @@
             <li>Without an AI connected, a question says so and offers to connect one.</li>
             <li>A wrong Gemini key is refused instead of being called connected.</li>
             <li>A message you sent no longer comes back in the box.</li>
-          </ul></dd></div>
-        <div><dt>0.1.58 <small>22 December 2026</small></dt><dd>
-          <ul>
-            <li>A finished look, with calmer and quicker motion across the app.</li>
-            <li>Without a microphone, Talk stays open and says what to do.</li>
-            <li>A reply that fails offers Try again.</li>
-            <li>The window no longer opens with parts missing on a busy PC.</li>
-            <li>The browser panel opens again after Microsoft Edge’s latest update.</li>
           </ul></dd></div>
       <!-- /release:news --></dl>
       <p class="after"><a class="text-link" href="https://github.com/Vihan-2008/jarvis/releases" rel="noopener">Every release on GitHub</a></p>
@@ -118,8 +120,9 @@
         <p>The Mac version is newer. It is tested automatically and has been installed on a real Mac, but it has had much less everyday use than the Windows one.</p>
       </div>
       <dl class="rows">
-    <div><dt>Not on Mac yet</dt><dd>The browser panel, trying out the web pages it builds, the small listening window, the bar for typing from any app, the rings and status line drawn over other apps, and Esc twice to stop.</dd></div>
-    <div><dt>Shortcuts</dt><dd>Control and Option take the place of Ctrl and Alt. For example, <kbd>Control Option J</kbd> opens JARVIS and <kbd>Control Option T</kbd> starts talking.</dd></div>
+    <div><dt>Only on Windows</dt><dd>Reading the mail and calendar of the Outlook app.</dd></div>
+    <div><dt>On macOS 12</dt><dd>JARVIS opens in a window of Chrome, Edge or Brave, or in a tab of your own browser if you have none of them. The small listening window and the rings drawn over other apps are missing there. macOS 13 or later has them.</dd></div>
+    <div><dt>Shortcuts</dt><dd>Control and Option take the place of Ctrl and Alt, so <kbd>Control Option J</kbd> opens JARVIS. Talking is the exception: it is <kbd>Control Option T</kbd>, because macOS uses the Space one itself.</dd></div>
   </dl>
     </div>
   </section>

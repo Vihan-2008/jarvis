@@ -32,14 +32,11 @@ class OnAMac(unittest.TestCase):
 
     def setUp(self):
         self.run = Recorder({"osascript": "35\n", "pbpaste": "copied words"})
-        self.patches = [mock.patch.object(system, "PLATFORM", self.platform), mock.patch("subprocess.run", self.run),
-                        mock.patch("subprocess.Popen", self.run)]
-        for patch in self.patches:
+        # (undone as cleanups, last one first: a test that stands in for the same thing again is then undone before these)
+        for patch in (mock.patch.object(system, "PLATFORM", self.platform), mock.patch("subprocess.run", self.run),
+                      mock.patch("subprocess.Popen", self.run)):
             patch.start()
-
-    def tearDown(self):
-        for patch in reversed(self.patches):
-            patch.stop()
+            self.addCleanup(patch.stop)
 
     def toolbox(self, opened=""):
         self.asked = []
@@ -90,7 +87,11 @@ class TestTheToolsOffered(OnAMac):
         names = {tool["name"] for tool in voice_tools.offered(full=True)}
         self.assertTrue(voice_tools.WINDOW_TOOLS <= names, "working inside other apps' windows (the Mac's Accessibility interface)")
         self.assertIn("set_brightness", names)
-        self.assertNotIn("play_show", names)
+        self.assertTrue({"play_show", "read_window", "do_steps"} <= names)
+        self.assertNotIn("use_outlook", names)
+        mail = next(tool for tool in voice_tools.offered(full=True) if tool["name"] == "send_email")["description"]
+        self.assertIn("from the Mail app", mail)
+        self.assertNotIn("PC", mail)
         keys = next(tool for tool in voice_tools.offered(full=True) if tool["name"] == "press_keys")
         self.assertIn("cmd+s", keys["description"])
         self.assertNotIn("win", keys["description"].replace("window", ""))
@@ -157,11 +158,18 @@ class TestMacTools(OnAMac):
             box.set_volume('40" & do shell script "say hi')
         self.assertFalse(any("shell script" in " ".join(argv) for argv in self.run.argvs), "model text never reaches AppleScript")
 
-    def test_media_keys_say_what_a_mac_cannot_do(self):
-        box = self.toolbox()
-        with self.assertRaises(voice_tools.Refused) as told:
-            box.media("play_pause")
-        self.assertIn("not available on a Mac", str(told.exception))
+    def test_media_keys(self):
+        from jcc import macax
+        box, pressed = self.toolbox(), []
+        keyboard = mock.Mock(media_key=pressed.append)
+        with mock.patch.object(macax, "mac", lambda: keyboard):
+            for name in ("play_pause", "next", "previous"):
+                self.assertEqual(box.media(name), "Done.")
+            self.assertEqual(pressed, ["play_pause", "next", "previous"])
+            keyboard.media_key = mock.Mock(side_effect=macax.NotAllowed(macax.ACCESSIBILITY))
+            with self.assertRaises(voice_tools.Refused) as told:
+                box.media("next")
+            self.assertIn("Accessibility", str(told.exception))
         self.assertEqual(box.media("mute"), "Done.")
         self.assertEqual(self.run.argvs[-1], ["osascript", "-e", "set volume output muted not (output muted of (get volume settings))"])
 
@@ -221,10 +229,38 @@ class TestMacTools(OnAMac):
             (root / name).mkdir()
         self.assertEqual(mac.installed_apps([str(root)]), {"safari": str(root / "Safari.app"), "visual studio code": str(root / "Visual Studio Code.app")})
 
-    def test_music_off_windows_plays_on_youtube(self):
-        box = self.toolbox()
-        with mock.patch("jcc.music.play_on_youtube", lambda query: f"Now playing on YouTube: {query}") as _:
-            self.assertEqual(box.play_music("Clair de Lune Debussy"), "Now playing on YouTube: Clair de Lune Debussy")
+    def test_music_without_spotify_plays_on_youtube(self):
+        for platform in ("darwin", "linux"):
+            with mock.patch.object(system, "PLATFORM", platform), \
+                    mock.patch("jcc.music.play_on_youtube", lambda query, *rest: f"Now playing on YouTube: {query}"):
+                self.assertEqual(self.toolbox().play_music("Clair de Lune Debussy"), "Now playing on YouTube: Clair de Lune Debussy")
+
+    def test_music_plays_in_spotify_and_spotify_says_so_itself(self):
+        from jcc import music
+        from tests.test_understanding import Keys, Windows
+        windows, keys, said = Windows({5: ("Spotify Premium", "spotify")}), Keys(), iter(["", "", "Drake - One Dance"])
+        with mock.patch.object(music, "spotify_now", lambda: next(said)):
+            told = music.play("One Dance", "", windows, keys, pause=lambda seconds: None)
+        self.assertEqual(told, 'Now playing in Spotify: "Drake - One Dance".')
+        self.assertEqual(keys.done[0], {"action": "key", "keys": "cmd+k"})
+
+    def test_what_spotify_answers(self):
+        from jcc import music
+        for out, code, meant in (("song Drake - One Dance\n", 0, "Drake - One Dance"), ("nothing\n", 0, ""), ("", 1, None), ("odd", 0, None)):
+            self.assertEqual(music.spotify_now(lambda argv, **kw: subprocess.CompletedProcess(argv, code, out, "")), meant)
+
+    def test_a_show_is_started_in_safari(self):
+        from tests.test_understanding import Page, PAGE, Windows, control
+        bar = [control("Edit", "Address", 700, 40, 900, 30)]
+        page = Page([bar + [PAGE, control("Hyperlink", "Dark")], bar + [PAGE, control("Button", "Play")], bar + [PAGE, control("Button", "Pause")]])
+        box, done = self.toolbox(), []
+        box.win, box.uia = Windows({7: ("Netflix - Safari", "safari")}), page
+        box._desktop = mock.Mock(perform=done.append)
+        with mock.patch("jcc.voice_tools.time.sleep", lambda seconds: None):
+            told = box.play_show("Dark", on="netflix")
+        self.assertTrue(told.startswith('Now playing "Dark" on Netflix'), told)
+        self.assertEqual(done[0], {"action": "key", "keys": "cmd+l"}, "in the tab that is already open")
+        self.assertEqual(page.pressed, ["Dark", "Play"])
 
 
 class TestQuickOnAMac(OnAMac, EngineTestCase):
@@ -259,10 +295,24 @@ class TestQuickOnAMac(OnAMac, EngineTestCase):
         q = quick.Quick(self.cfg, quick.Apps(self.cfg), reminders.Reminders(self.cfg))
         self.assertEqual(q.handle("volume up").say, "Louder.")
         self.assertIn(["osascript", "-e", "set volume output volume 65"], self.run.argvs)      # 35 and five steps of 6, as five presses of the key
-        self.assertIn("only available on Windows", q.handle("show the desktop").say)
-        self.assertIn("only available on Windows", q.handle("brightness 50").say)
+        self.assertEqual(q.handle("show the desktop").say, "Done.")
+        self.assertEqual(self.run.argvs[-1], ["open", "-a", "Mission Control", "--args", "1"])
+        with mock.patch("jcc.winctl.brightness", lambda level: level):
+            self.assertIn("50", q.handle("brightness 50").say)
+        with mock.patch.object(system, "PLATFORM", "linux"):
+            self.assertIn("not available on Linux", q.handle("show the desktop").say)
+            self.assertIn("not available on Linux", q.handle("brightness 50").say)
         self.assertEqual(q.handle("lock the pc").say, "Locked.")
         self.assertEqual(self.run.argvs[-1], ["pmset", "displaysleepnow"])
+
+    def test_a_page_is_reloaded_with_the_macs_key(self):
+        done = []
+        rows = [{"handle": 3, "title": "News - Safari"}]
+        q = quick.Quick(self.cfg, quick.Apps(self.cfg), reminders.Reminders(self.cfg))
+        with mock.patch("jcc.winctl.windows", lambda: rows), mock.patch("jcc.winctl.foreground", lambda: 3), \
+                mock.patch("jcc.computer.real_desktop", lambda: mock.Mock(perform=done.append)):
+            self.assertIsNotNone(q.handle("reload the page"))
+        self.assertEqual(done[0], {"action": "key", "keys": "cmd+r"})
 
 
 class TestTheWindowOnAMac(OnAMac, EngineTestCase):

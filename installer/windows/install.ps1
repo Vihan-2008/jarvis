@@ -10,7 +10,8 @@ What it does, in order:
      and every other file the installer did not put there are kept.
   3. Writes ".python" in the install folder: one line, the full path of pythonw.exe.
   4. Runs "python -m jcc.firstrun" to set up the notes vault (an Obsidian vault) and remember where it is.
-  5. Makes "JARVIS" shortcuts (Desktop and Start menu, or -ShortcutDir) that start pythonw.exe -m jcc.desktop.
+  5. Puts the program that shows JARVIS's window in runtime\desktop and makes "JARVIS" shortcuts to it (Desktop and
+     Start menu, or -ShortcutDir).
   6. Optionally installs Obsidian (winget, or opens its download page) and starts JARVIS at sign-in (-Autostart).
   7. Writes uninstall.ps1 into the install folder.
 
@@ -261,6 +262,43 @@ function Install-Runtime([string]$From, [string]$To) {
     return (Join-Path $target 'python.exe')
 }
 
+function Get-DesktopMark([string]$File) {
+    # Which app window program this is: one line, the same in the package (runtime\DESKTOP) and in the unpacked program.
+    if (Test-Path -LiteralPath $File) { return [string](Get-Content -LiteralPath $File | Select-Object -First 1) }
+    return ''
+}
+
+function Install-Desktop([string]$From, [string]$To, [string]$PythonExe) {
+    # The program that shows JARVIS's window (installer/desktop_runtime.py): unpacked beside the one in place, by the
+    # Python just installed, then swapped in. One that says the same is left as it is. If it cannot be unpacked, JARVIS
+    # still works: its page then opens in a window of Edge, as it did before it had a program of its own.
+    $archive = Join-Path $From 'runtime\desktop.tar.xz'
+    if (-not (Test-Path -LiteralPath $archive)) { return }
+    $want = Get-DesktopMark (Join-Path $From 'runtime\DESKTOP')
+    $home_ = Join-Path $To 'runtime'
+    $target = Join-Path $home_ 'desktop'
+    if ($want -and (Get-DesktopMark (Join-Path $target 'resources\jarvis-desktop')) -eq $want -and (Test-Path -LiteralPath (Join-Path $target 'JARVIS.exe'))) {
+        Say "JARVIS's window program is already in place."
+    } else {
+        Say "Unpacking JARVIS's window program..."
+        $fresh = Join-Path $home_ 'desktop.new'
+        try {
+            New-Item -ItemType Directory -Force -Path $home_ | Out-Null
+            if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
+            & $PythonExe -I -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter=sys.argv[3])' $archive $fresh 'data'
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $fresh 'JARVIS.exe'))) { throw 'it could not be unpacked' }
+            if (Test-Path -LiteralPath $target) { Rename-Item -LiteralPath $target -NewName ('desktop.old-' + [DateTime]::Now.Ticks) -ErrorAction Stop }
+            Rename-Item -LiteralPath $fresh -NewName 'desktop' -ErrorAction Stop
+        } catch {
+            Say "JARVIS's window program was not put in place ($($_.Exception.Message)). JARVIS works without it, in a window of Edge; run Setup again to add it."
+            Remove-Item -LiteralPath $fresh -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($old in @(Get-ChildItem -LiteralPath $home_ -Directory -Filter 'desktop.old-*' -ErrorAction SilentlyContinue)) {
+        try { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction Stop } catch { }
+    }
+}
+
 # ------------------------------------------------------------------------------------------------------- Python
 Say 'Installing JARVIS for this Windows user (no administrator rights needed).'
 $sourceDir = Find-Source
@@ -283,7 +321,10 @@ if (-not $pythonExe) {
 }
 # ---------------------------------------------------------------------------------------------------- the files
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
-Assert-Space $InstallDir ($(if ($bundled) { 250 } else { 60 }))
+$need = if ($bundled) { 250 } else { 60 }
+$mark = Get-DesktopMark (Join-Path $sourceDir 'runtime\DESKTOP')
+if ($mark -and $mark -ne (Get-DesktopMark (Join-Path $InstallDir 'runtime\desktop\resources\jarvis-desktop'))) { $need += 450 }
+Assert-Space $InstallDir $need
 $restart = Stop-RunningJarvis $InstallDir
 $upgrade = Test-Path -LiteralPath (Join-Path $InstallDir 'jcc\__init__.py')
 if ((Test-Path -LiteralPath $InstallDir) -and -not $upgrade -and (Get-ChildItem -LiteralPath $InstallDir -Force | Select-Object -First 1)) {
@@ -323,6 +364,7 @@ if ($bundled) { $pythonExe = Install-Runtime $sourceDir $InstallDir }
 $pythonw = Join-Path (Split-Path -Parent $pythonExe) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $pythonw)) { $pythonw = $pythonExe }
 Say "Using Python: $pythonExe"
+Install-Desktop $sourceDir $InstallDir $pythonExe
 Write-TextFile (Join-Path $InstallDir '.python') ($pythonw + "`r`n")
 
 # --------------------------------------------------------------------------------------------------- the vault
@@ -358,13 +400,17 @@ try {
     if ($LASTEXITCODE -ne 0) { $icon = '' }
 } catch { $icon = '' } finally { Pop-Location }
 
+# JARVIS opens from its own program where that is in place, and through Python (which finds a browser for it) otherwise.
+$opens = Join-Path $InstallDir 'runtime\desktop\JARVIS.exe'
+$opensWith = ''
+if (-not (Test-Path -LiteralPath $opens)) { $opens = $pythonw; $opensWith = '-m jcc.desktop' }
 $made = @()
 if (-not $NoShortcuts) {
     $places = if ($ShortcutDir) { @($ShortcutDir) } else { @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')) }
     foreach ($place in $places) {
         New-Item -ItemType Directory -Force -Path $place | Out-Null
         $link = Join-Path $place 'JARVIS.lnk'
-        New-Shortcut $link $pythonw '-m jcc.desktop' $InstallDir $icon
+        New-Shortcut $link $opens $opensWith $InstallDir $icon
         $made += $link
         Say "Made a JARVIS shortcut in $place"
     }
@@ -381,6 +427,17 @@ $shortcutList = Join-Path $InstallDir '.shortcuts'
 $known = @()
 if (Test-Path -LiteralPath $shortcutList) { $known = @(Get-Content -LiteralPath $shortcutList | Where-Object { $_.Trim() }) }
 $all = @($known + $made | Select-Object -Unique)
+# An update makes no shortcuts, but the ones an earlier version made, and that are still as it made them, open JARVIS the
+# way this version does: the program itself, so that what is pinned and what is running are one icon in the taskbar.
+if (-not $opensWith) {
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($old in $known) {
+        if ((Split-Path -Leaf $old) -ne 'JARVIS.lnk' -or -not (Test-Path -LiteralPath $old -PathType Leaf)) { continue }
+        $link = $shell.CreateShortcut($old)
+        if ($link.Arguments.Trim() -ne '-m jcc.desktop' -or -not $link.TargetPath.StartsWith($InstallDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        try { New-Shortcut $old $opens '' $InstallDir $icon } catch { }
+    }
+}
 Write-TextFile $shortcutList (($all -join "`r`n") + "`r`n")
 
 # ------------------------------------------------------------------------------------------------------ Obsidian

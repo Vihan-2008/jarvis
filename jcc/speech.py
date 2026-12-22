@@ -21,12 +21,15 @@ import re
 import secrets as _rand
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
+import wave
 from collections.abc import Iterator
+from pathlib import Path
 
-from jcc import secrets
+from jcc import secrets, system
 from jcc.redact import redact, register_secret
 from jcc.vault import atomic_write
 
@@ -449,8 +452,35 @@ def hear(cfg, pcm: bytes, prompt: str = "", names: bool = True) -> dict:
     return transcribe(cfg, wav(tidy(pcm[:len(pcm) // 2 * 2])), "speech.wav", prompt=prompt, names=names)
 
 
+def mac_speech(text: str, rate: int, speed: float = 1.0, language: str = "") -> bytes:
+    """`text` in the Mac's own voice, as raw 16-bit mono sound (`say`, which writes a file instead of playing it)."""
+    text = " ".join(str(text).replace("[[", " ").replace("]]", " ").split())[:5000]      # ([[...]] are orders to `say`, not words)
+    if not text:
+        return b""
+    argv = ["/usr/bin/say", "-f", "-", "--file-format=WAVE", f"--data-format=LEI16@{int(rate)}", "-r", str(round(175 * max(0.5, min(2.0, speed))))]
+    if language:
+        known = subprocess.run(["/usr/bin/say", "-v", "?"], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout
+        for line in known.splitlines():                          # "Thomas              fr_FR    # Bonjour, ..."
+            found = re.match(r"(.+?)\s+([a-z]{2,3})[_-](\w+)\s+#", line)
+            if found and found[2] == language.split("-")[0].lower():
+                argv += ["-v", found[1]]
+                break
+    with tempfile.TemporaryDirectory(prefix="jarvis-say-") as folder:
+        made = Path(folder) / "said.wav"
+        done = subprocess.run([*argv, "-o", str(made)], input=text, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        if done.returncode or not made.is_file():
+            raise SpeechError("The Mac's own voice could not say that: " + " ".join((done.stderr or "").split())[:200])
+        with wave.open(str(made), "rb") as sound:
+            return sound.readframes(sound.getnframes())
+
+
 def sample_speech(text: str, run=None, rate: int = MIC_RATE) -> bytes:
-    """A spoken sentence made by Windows' own voice, as raw 16-bit sound. Used to check listening end to end."""
+    """A spoken sentence made by the system's own voice, as raw 16-bit sound. Used to check listening end to end."""
+    if not run and system.kind() == "mac":
+        try:
+            return mac_speech(str(text)[:400], rate)
+        except (SpeechError, OSError, subprocess.SubprocessError, wave.Error):
+            return b""
     encoded = base64.b64encode(str(text)[:400].encode("utf-16-le")).decode()
     script = ("Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$m=New-Object System.IO.MemoryStream;"
               f"$f=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo({int(rate)},[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,"
@@ -585,9 +615,11 @@ local_voice = LocalVoice()
 
 
 def local_speech(cfg, text: str) -> bytes:
-    """`text` in Windows' own voice, at the speed chosen in the settings, as raw 16-bit 24 kHz mono sound."""
+    """`text` in the system's own voice, at the speed chosen in the settings, as raw 16-bit 24 kHz mono sound."""
     current = settings(cfg)
     spoken = current["language"] if current["language"] not in ("auto", "en") else ""
+    if system.kind() == "mac":
+        return mac_speech(text, PCM_RATE, current["speed"], spoken)
     return local_voice.say(text, round((current["speed"] - 1.0) * 10), spoken)
 
 
@@ -758,7 +790,7 @@ def self_test(cfg) -> dict:
         sentence = "Hello JARVIS, please open the calculator."
         sound = sample_speech(sentence)
         if len(sound) < MIC_RATE:
-            report["listening"] = {"ok": False, "problem": "Windows could not make a test sentence."}
+            report["listening"] = {"ok": False, "problem": system.name() + " could not make a test sentence."}
         else:
             try:
                 heard = hear(cfg, sound)

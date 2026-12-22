@@ -40,7 +40,7 @@ async function loadTree() {
   newFileB.classList.toggle('hidden', !key); reloadB.classList.toggle('hidden', !key);
   if (!key) {
     tree.innerHTML = '<div class="nav-empty">Choose a project to see its files.</div>' + (state?.projects || []).map(p => '<button class="nv-node" type="button" data-pick="' + esc(p.key) + '">' + icon('folder') + '<span>' + esc(p.name) + '</span></button>').join('');
-    blank('Files live inside projects.<br>Pick a project on the left, or make a new one.<button class="plain" data-action="project">' + icon('plus') + 'New project</button>');
+    blank('Files live inside projects.<br>' + (state?.projects?.length ? 'Pick one from the list, or make a new one.' : 'Make your first one here.') + '<button class="plain" data-action="project">' + icon('plus') + 'New project</button>');
     return;
   }
   await listInto(tree, '');
@@ -490,7 +490,7 @@ async function newTerm() {
   terms.push(t); showTerm(t); fit.fit();
   xterm.onData(data => { if (!t.session) return; const id = t.session; sendQueue = sendQueue.then(() => api('/api/pty', { action: 'input', id, data })).catch(() => {}); });
   xterm.attachCustomKeyEventHandler(e => {
-    if (e.type !== 'keydown' || !e.ctrlKey) return true;
+    if (e.type !== 'keydown' || !(/Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey)) return true;      // (Control+C on a Mac always means stop)
     const key = e.key.toLowerCase();
     if (key === 'c' && xterm.hasSelection()) { navigator.clipboard.writeText(xterm.getSelection()); return false; }
     if (key === 'v') return false;
@@ -530,6 +530,7 @@ webFill.classList.add('hidden'); webBar.append(webBack, webFwd, webReload, webFo
 let remoteFull = false;
 const goFull = () => webView.requestFullscreen().catch(() => notify('Press the full screen button in the browser bar to fill the screen.'));
 webFull.onclick = () => document.fullscreenElement === webView ? document.exitFullscreen() : goFull();
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.fullscreenElement === webView) { e.preventDefault(); e.stopPropagation(); document.exitFullscreen(); } }, true);
 document.addEventListener('fullscreenchange', () => { webSize = ''; setTimeout(webResize, 60); if (document.fullscreenElement !== webView && remoteFull) { remoteFull = false; webCall({ action: 'fullscreen_exit' }).catch(() => {}); } });
 function webScreen(snap) { if (!!snap.fullscreen === remoteFull) return; remoteFull = !!snap.fullscreen; if (remoteFull && document.fullscreenElement !== webView) goFull(); else if (!remoteFull && document.fullscreenElement === webView) document.exitFullscreen(); }
 const webOffer = el('div', { class: 'nv-web-offer hidden', role: 'status' }); web.querySelector('.nv-web').insertBefore(webOffer, webView);
@@ -622,7 +623,7 @@ pageChip.onclick = () => { webSkip = webSite; drawChip(); notify('This page will
 webOffer.addEventListener('click', async e => { const b = e.target.closest('[data-login]'); if (!b) return; try { await webCall({ action: 'login', decision: b.dataset.login }); webOffer.classList.add('hidden'); offerSig = ''; if (b.dataset.login === 'save') notify('Sign-in saved. Use Fill sign-in next time.'); } catch (error) { toast(error.message); } });
 webFill.onclick = () => webCall({ action: 'login', decision: 'fill' }).then(() => webView.focus()).catch(error => toast(error.message));
 new MutationObserver(drawChip).observe(web, { attributes: true, attributeFilter: ['class'] });
-N.openWeb = query => { openPane('browser'); return webOpen(query); };       // (the browser panel, Windows only)
+N.openWeb = query => { openPane('browser'); return webOpen(query); };
 N.pageForSend = async () => { if (pageChip.classList.contains('hidden')) return false; try { const d = await webCall({ action: 'text', auto: true }); if (d.skipped) { notify(d.reason); return false; } return true; } catch { return false; } };
 const BUTTONS = ['left', 'middle', 'right'];
 webView.addEventListener('pointerdown', e => { webView.focus(); webView.setPointerCapture(e.pointerId); webSend({ t: 'mousePressed', ...webPoint(e), b: BUTTONS[e.button] || 'left', bs: e.buttons, c: e.detail || 1, m: mods(e) }); e.preventDefault(); });

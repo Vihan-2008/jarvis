@@ -46,13 +46,15 @@ fi
 # Looked for again until none is left: one of them can start another while they are being stopped (the helper behind
 # the menu-bar icon starts its icon again), and that one is stopped too.
 stopped=0
+app_there="$(head -n 1 "$INSTALL_DIR/.app-bundle" 2>/dev/null || true)"
+app_there="${app_there:-/no JARVIS.app}"
 for round in 1 2 3 4 5; do
   found=0
-  for pid in $(pgrep -f 'jcc(\.| )(desktop|gui|tray|local_history|cloud_memory|maintenance)|jarvis-menu|jarvis-sound-level' 2>/dev/null || true); do
+  for pid in $(pgrep -f 'jcc(\.| )(desktop|gui|tray|local_history|cloud_memory|maintenance)|jarvis-menu|jarvis-sound-level|jarvis-marks|JARVIS\.app/Contents/' 2>/dev/null || true); do
     where="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true)"      # (it may have ended by now)
     program="$(ps -o command= -p "$pid" 2>/dev/null || true)"
     case "$where/ $program" in
-      "$INSTALL_DIR"/*|*"$INSTALL_DIR/"*) kill "$pid" 2>/dev/null || true; stopped=1; found=1 ;;
+      "$INSTALL_DIR"/*|*"$INSTALL_DIR/"*|*"$app_there/Contents/"*) kill "$pid" 2>/dev/null || true; stopped=1; found=1 ;;
     esac
   done
   [ "$found" = 1 ] || break

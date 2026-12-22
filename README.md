@@ -6,7 +6,10 @@ for. Free and open source, for Windows and Mac.
 
 **[Download for Windows](https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS-Setup.exe)** · **[Download for Mac](https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS.dmg)** · [Website](https://vihan-2008.github.io/jarvis/) · [All downloads](https://github.com/Vihan-2008/jarvis/releases/latest)
 
-![JARVIS's window: a message box under the glowing JARVIS core](docs/images/home.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/home-light.png">
+  <img src="docs/images/home.png" alt="JARVIS's window: a message box under the hologram, and the window's own buttons">
+</picture>
 
 ## Quickstart: from download to your first command
 
@@ -31,7 +34,10 @@ The first time, JARVIS shows a short **Getting started** card, one step at a tim
 
 On a Mac a last step shows what macOS has to allow, with a **Check again** button. Type `/setup` to see the card again.
 
-![The Getting started card in JARVIS's chat](docs/images/getting-started.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/getting-started-light.png">
+  <img src="docs/images/getting-started.png" alt="The Getting started card in JARVIS's chat">
+</picture>
 
 **Uninstall:** in JARVIS, **Settings › Advanced › Uninstall JARVIS** (on Windows also **Settings › Apps › JARVIS**).
 Your notes are kept unless you choose to delete them.
@@ -58,7 +64,7 @@ Your notes are kept unless you choose to delete them.
   security check included; only Files, Terminal and Browser sit beside it. Projects can be opened in Explorer or Finder, and deleted
   (their folder goes to the Recycle Bin only if you tick the box).
 - **It tries what it builds.** After building web pages, JARVIS goes through them the way a person would, repeats each
-  problem before reporting it, and fixes the ones you tick. `/review` does it on request. Windows only for now; it does
+  problem before reporting it, and fixes the ones you tick. `/review` does it on request. It does
   not start programs or servers.
 - **Your websites.** Connect WordPress, Shopify, Wix or Squarespace sites with `/sites` (each with a key you create
   there, kept in your system's key store), then just say what to change. Every change is shown first on your own
@@ -96,8 +102,7 @@ Details: [docs/INSTALL.md](docs/INSTALL.md).
 ### What you need
 
 - Windows 10 or 11, or macOS 12 or newer. Nothing else for the app itself.
-- A Chromium-family browser for the app's window (Edge, which every Windows PC has, Chrome, Brave). Any browser works
-  as a fallback.
+- The app's window is its own on Windows, and on macOS 13 or newer. On macOS 12 it opens in Chrome, Edge or Brave.
 - For questions and coding: your own Claude or ChatGPT subscription (JARVIS signs in for you in Settings), or API
   keys. For coding jobs, the [Claude Code](https://code.claude.com) and/or Codex command-line tools.
 - Optional keys of your own, kept in your system's key store, never in a file: Groq (speech-to-text), ElevenLabs
@@ -105,10 +110,10 @@ Details: [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Windows, macOS, Linux
 
-Everything works on Windows, where the app was built and is used every day. On a Mac the app runs with the wake
-word, an icon in the menu bar, shortcuts that work from any app, dictation into other apps, working in other apps'
-windows, step-by-step control and telling the Mac's own sound from your voice; the built-in browser panel and the
-small listening window are Windows-only for now. The Mac side is run by the automated tests and by a check on a real Mac at GitHub
+Everything works on Windows, where the app was built and is used every day. On a Mac it has the same window, the
+wake word, an icon in the menu bar, shortcuts that work from any app, dictation into other apps, working in other apps'
+windows, step-by-step control, the browser panel and the small listening window. Reading the Outlook app is
+Windows-only. The Mac side is run by the automated tests and by a check on a real Mac at GitHub
 (`scripts/mac_live_check.py`); it has been installed and opened on a real Mac, not yet used day to day. Linux has the core app (chat, coding agents,
 artifacts, routines, security check). The table is in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 

@@ -25,7 +25,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from payload import REPO, app_files, version  # noqa: E402
+from payload import REPO, app_files, fits, version  # noqa: E402
+import desktop_runtime  # noqa: E402  (installer/desktop_runtime.py: the program that shows its window)
 import runtime  # noqa: E402  (installer/runtime.py: the Python the package carries)
 
 INSTALLER_FILES = ("install.ps1", "uninstall.ps1")
@@ -54,6 +55,9 @@ def build_zip(out: Path, repo: Path = REPO, with_python: bool = True) -> Path:
                 runtime.add_to_zip(rt, runtime.fetch("windows"), "")
             z.writestr("runtime/python.zip", inner.getvalue(), compress_type=zipfile.ZIP_STORED)
             z.writestr("runtime/VERSION", runtime.VERSION + "+" + runtime.RELEASE + "\n")
+            z.write(desktop_runtime.pack("windows"), "runtime/desktop.tar.xz", compress_type=zipfile.ZIP_STORED)
+            z.writestr("runtime/DESKTOP", desktop_runtime.marker() + "\n")
+    fits(target)
     return target
 
 
@@ -127,6 +131,7 @@ def build_setup(out: Path, zip_path: Path, repo: Path = REPO) -> Path:
             time.sleep(0.5)
     if not target.is_file():
         raise SystemExit("IExpress did not make JARVIS-Setup.exe.")
+    fits(target)
     return target
 
 

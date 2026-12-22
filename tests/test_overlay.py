@@ -174,7 +174,7 @@ class TestWhereThingsGo(unittest.TestCase):
         cut = overlay.short("x" * 200)
         self.assertEqual((len(cut), cut[-1]), (60, "…"))
 
-    def test_off_windows_nothing_is_started(self):
+    def test_where_nothing_can_draw_nothing_is_started(self):
         with mock.patch.object(overlay.os, "name", "posix"):
             live = overlay.Live()
             live.status("Typing")
@@ -418,13 +418,24 @@ class TestWhereTheToolsAreOffered(unittest.TestCase):
         self.assertIn("point_at", sent)
         self.assertNotIn("clear_marks", sent, "the rare one is reached through more")
 
-    def test_on_a_mac_and_linux_it_is_not_offered_and_says_why(self):
-        for platform in ("darwin", "linux"):
-            every, _ = self.names(platform)
-            self.assertFalse({"point_at", "clear_marks"} & every, platform)
-            with mock.patch.object(system, "PLATFORM", platform):
-                self.assertIn("only available on Windows", voice_tools.missing("point_at"))
+    def test_on_a_mac_it_is_offered_when_the_program_that_draws_is_there(self):
+        with mock.patch.object(overlay, "helper", lambda: "/x/bin/jarvis-marks"):
+            every, sent = self.names("darwin")
+            self.assertTrue({"point_at", "clear_marks"} <= every)
+            self.assertIn("point_at", sent)
+            with mock.patch.object(system, "PLATFORM", "darwin"):
+                self.assertIn("point_at", assistant.for_this_system(assistant.SYSTEM))
+        with mock.patch.object(overlay, "helper", lambda: None):
+            self.assertFalse({"point_at", "clear_marks"} & self.names("darwin")[0])
+            with mock.patch.object(system, "PLATFORM", "darwin"):
+                self.assertIn("not installed", voice_tools.missing("point_at"))
                 self.assertNotIn("point_at", assistant.for_this_system(assistant.SYSTEM))
+
+    def test_on_linux_it_is_not_offered_and_says_why(self):
+        self.assertFalse({"point_at", "clear_marks"} & self.names("linux")[0])
+        with mock.patch.object(system, "PLATFORM", "linux"):
+            self.assertIn("only available on Windows and macOS", voice_tools.missing("point_at"))
+            self.assertNotIn("point_at", assistant.for_this_system(assistant.SYSTEM))
         with mock.patch.object(system, "PLATFORM", "win32"):
             self.assertIn("point_at", assistant.for_this_system(assistant.SYSTEM))
 

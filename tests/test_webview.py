@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from jcc import webview
+from jcc import system, webview
 
 LOGIN = b"""<!doctype html><title>Members</title><body><h1>Hello page</h1><p>Visible words here.</p>
 <form onsubmit="event.preventDefault()"><input name="email" type="email"><input name="pw" type="password">
@@ -71,7 +71,7 @@ class TestAddresses(unittest.TestCase):
             self.assertEqual(webview.sign_in_site(other), "", other)
 
 
-@unittest.skipUnless(os.name == "nt" and webview.find_browser(), "the built-in browser drives Edge or Chrome over a private Windows pipe")
+@unittest.skipUnless(system.kind() != "linux" and webview.find_browser(), "the built-in browser drives Edge or Chrome over a private pipe")
 class TestLiveBrowser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -143,6 +143,10 @@ class TestLiveBrowser(unittest.TestCase):
         import subprocess
         self.view.open(self.base + "/members")
         self.settle(lambda s: not s["loading"] and s["url"].endswith("/members"))
+        if os.name != "nt":
+            told = subprocess.run(["lsof", "-nP", "-a", "-p", str(self.view.proc.pid), "-iTCP", "-sTCP:LISTEN", "-t"], capture_output=True, text=True, timeout=60).stdout
+            self.assertEqual(told.strip(), "")
+            return
         count = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
                                 f"(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq {self.view.proc.pid} | Measure-Object).Count"],
                                capture_output=True, text=True, timeout=60).stdout.strip()

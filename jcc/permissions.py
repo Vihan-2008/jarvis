@@ -28,6 +28,7 @@ import hashlib
 import re
 import time
 
+from jcc import system
 from jcc import policy
 from jcc.redact import redact
 
@@ -120,7 +121,7 @@ def state(cfg, assistant, turns=()) -> dict:
             on_phone = phone.is_phone_chat(cfg, entry.get("chat"))
             pending.append({"kind": "assistant", "id": entry["id"], "question": entry["question"], "detail": entry["detail"], "chat": entry.get("chat") or "",
                             "phone": ("" if not on_phone else "also" if entry.get("phone_ok", True) else "here"),
-                            "why": {"send": "It reaches other people or cannot be undone.", "risky": "It changes something on this PC.",
+                            "why": {"send": "It reaches other people or cannot be undone.", "risky": f"It changes something on this {system.computer()}.",
                                     "careful": "This chat has read something from outside, so JARVIS is being careful.", "all": "You chose Manual: JARVIS asks before every change."}
                             .get(str(entry.get("kind")), "") or str(entry.get("why") or ""),
                             # (a question with two answers of its own, such as "switch to another AI, or wait?": what its buttons say)

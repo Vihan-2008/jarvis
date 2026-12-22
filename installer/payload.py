@@ -17,6 +17,15 @@ LEFT_OUT_FOLDERS = ("tests/", "installer/", "website/", ".github/")
 LEFT_OUT_FILES = ("LEDGER.md", "scripts/deploy.py", "scripts/export_open_source.py", "scripts/publish_open_source.py")
 
 
+MOST = 290 * 1024 * 1024        # every installed JARVIS refuses a whole release with one package over 300 MB in it (jcc/updates.py LIMIT)
+
+
+def fits(package: Path) -> None:
+    size = package.stat().st_size
+    if size > MOST:
+        raise SystemExit(f"{package.name} is {size / 1048576:.0f} MB. The JARVIS copies in use refuse an update over 300 MB, so it must be smaller.")
+
+
 def app_files(repo: Path = REPO) -> list[str]:
     """The repository's tracked files that make up the app, as forward-slash paths relative to the repository."""
     listed = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], check=True, capture_output=True).stdout

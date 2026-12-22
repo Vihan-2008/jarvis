@@ -23,6 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from jcc import system
 from jcc import failover, live, memory, notch, pcsound, policy, quick, receipts
 from jcc.chats import Chats
 from jcc.config import ROOT
@@ -555,7 +556,7 @@ def pc_facts(cfg, browser=None) -> str:
     names = sorted({" ".join(str(name).split()).title() for name in (apps if isinstance(apps, dict) else {})
                     if 2 <= len(str(name)) <= 32 and not skip.search(str(name)) and KNOWN_APPS.search(str(name))}, key=str.lower)[:70]
     if names:
-        lines.append("Some of the apps installed on this PC: " + ", ".join(names) + ". open_app opens any installed app, also by an approximate name.")
+        lines.append(f"Some of the apps installed on this {system.computer()}: " + ", ".join(names) + ". open_app opens any installed app, also by an approximate name.")
     text = "\n".join(lines)
     _PC_FACTS[str(cfg.state_dir)] = (time.time(), text)
     return text
@@ -591,17 +592,24 @@ def situation(windows=None, app_of=None, limit: int = 7) -> str:
 
 
 def for_this_system(text: str) -> str:
-    """The instructions as they stand on Windows; on a Mac or Linux the computer is named for what it is, and the model is
+    """The instructions as they stand on Windows. On a Mac they name the Mac and its own keys; on Linux the model is also
     told which tools it does not have there, so it does not plan with them."""
-    from jcc import system
     if system.kind() == "windows":
         return text
-    computer = "Mac" if system.kind() == "mac" else "Linux computer"
-    text = re.sub(r"\n- When the user asks where something is or how to do something themselves[^\n]*", "", text)   # (point_at draws on a Windows screen only)
+    from jcc import voice_tools
+    if voice_tools.missing("point_at"):               # (nothing here can draw on the screen)
+        text = re.sub(r"\n- When the user asks where something is or how to do something themselves[^\n]*", "", text)
+    if system.kind() == "mac":
+        text = system.words(text.replace(" (use_outlook with action show for Outlook)", ""))
+        return text + ("\n\nThis computer is a Mac. Its shortcuts use cmd where a Windows PC uses ctrl (cmd+c, cmd+t, cmd+w, cmd+f), its settings are in System "
+                       "Settings, its files are in the Finder, and commands run in zsh. macOS asks its owner once before JARVIS may control other apps, see the "
+                       "screen or use the Mail app: when a tool says it is not allowed yet, tell the user exactly which switch the tool named, and do not try "
+                       "another way round it.")
+    computer = "Linux computer"
     text = re.sub(r" Every call to a tool costs the user seconds.*?the part scrolled out of view too\.", "", text)   # (do_steps and read_window: Windows only)
     return (text.replace("their Windows PC", "their " + computer) +
             f"\n\nThis computer is a {computer}. The tools that work inside other apps' windows (list_controls, click_control, type_into, see_screen, "
-            "click, type_text, press_keys, scroll, focus_window, list_windows, move_window) and play_show are only available on Windows, so you do not "
+            "click, type_text, press_keys, scroll, focus_window, list_windows, move_window) and play_show are not available on Linux, so you do not "
             "have them here: open apps, files and web pages, run commands and use the other tools instead, and tell the user plainly when something "
             "needs them.")
 
@@ -610,7 +618,7 @@ def system_prompt(cfg, options: dict, helper: dict) -> str:
     text = for_this_system(SYSTEM.format(name=helper["name"]))
     facts = pc_facts(cfg) if options["pc_control"] else ""
     if facts:
-        text += "\n\nThis PC:\n" + facts
+        text += f"\n\nThis {system.computer()}:\n" + facts
     if helper["instructions"]:
         text += "\n\nYour role, set by the user:\n" + helper["instructions"]
     if options["persona"]:
@@ -821,6 +829,8 @@ class Assistant:
         # The small "listening" window (jcc/mini.py), where there is one: which kind each open window is, and the thread
         # that puts the small one on screen while a conversation is going on and the app window is not the one in use.
         self.popup, self.kinds, self.popup_thread, self.popup_until = None, {}, None, 0.0
+        self.own_window = 0.0           # when JARVIS's own app window last asked for news (jcc/window)
+        self.shell = None                          # JARVIS's own app window program (jcc/shell.py), set up by jcc/gui.py
         self.chatbar = None                        # the Chat bar (jcc/mini.py), set up by jcc/gui.py
         self._load_waiting()
         self.started, self.last_poll, self.warming = False, 0.0, False
@@ -910,6 +920,8 @@ class Assistant:
         """Is JARVIS's app window open (not just the small listening window, which is kept ready out of sight)? The same
         heartbeat: one that has not asked for news for 45 seconds has closed or crashed. (The tray helper's wake word
         listens only while this is so, where it cannot ask the PC itself: jcc/wake.py.)"""
+        if self.shell and self.shell.alive():
+            return self.shell.main_open()          # (JARVIS's own app says it at once)
         now = time.time()
         with self.lock:
             return any(now - at < 45 and self.kinds.get(key, "main") == "main" for key, at in self.windows.items())
@@ -918,6 +930,8 @@ class Assistant:
         self._seen(window)
         if window:
             self.kinds[str(window)[:40]] = kind if kind in ("mini", "bar") else "main"
+            if kind == "own":                           # JARVIS's own program, not a browser: an app window left over in one closes itself
+                self.own_window = time.time()
         if self.started and not self.spare and not self.warming:
             self._prewarm_soon(0.2)
         deadline = time.monotonic() + max(0.0, min(wait, 25.0))
@@ -936,7 +950,7 @@ class Assistant:
             waiting = min(self.pending.values(), key=lambda p: p["asked"]) if self.pending else None
             running = [{"id": t.id, "chat": t.chat} for t in self.turns.values()]
         helper = active_assistant(self.cfg)
-        return {"events": events, "next": upto, "busy": bool(running), "running": running, "waiting": self._waiting(), "brain": self.brain_now(),
+        return {"events": events, "next": upto, "own_window": time.time() - self.own_window < 45, "busy": bool(running), "running": running, "waiting": self._waiting(), "brain": self.brain_now(),
                 "confirm": {k: waiting.get(k, "") for k in ("id", "question", "detail", "kind", "chat", "yes", "no", "why", "say")} if waiting else None,
                 "settings": {**settings(self.cfg), "light_now": light_mode(self.cfg), "assistant": {"id": helper["id"], "name": helper["name"],
                                                                                                   "voice_id": helper["voice_id"], "model": helper["model"]}}}
@@ -1010,6 +1024,8 @@ class Assistant:
         """Is JARVIS's own app window the one in use right now?"""
         if os.environ.get("JCC_NO_SCREEN"):
             return True
+        if self.shell and self.shell.alive():
+            return self.shell.main_focused()       # it says so itself (a Mac tells other programs' window titles only when allowed to)
         try:
             from jcc import winctl
             return bool(policy.MAIN_WINDOW.search(winctl.title_of(winctl.foreground())))

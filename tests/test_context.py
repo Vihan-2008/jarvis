@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from jcc import config, online, pcsound, policy, quick, reminders, secrets, voice_tools
+from jcc import config, online, pcsound, policy, quick, reminders, secrets, voice_tools, system
 from tests.helpers import EngineTestCase, as_windows
 from tests.test_assistant_voice import FakeDesktop
 from tests.test_online import Done, KEY, OnlineCase
@@ -308,8 +308,8 @@ class TestPauseDoesNotStartSomething(EngineTestCase):
 
     def test_nothing_playing_here_means_no_key_is_pressed_for_pause(self):
         self.playing = False
-        self.assertEqual(self.say("pause the movie"), "Nothing is playing on this PC, so there is nothing for me to pause.")
-        self.assertEqual(self.say("stop the music"), "Nothing is playing on this PC, so there is nothing for me to stop.")
+        self.assertEqual(self.say("pause the movie"), f"Nothing is playing on this {system.computer()}, so there is nothing for me to pause.")
+        self.assertEqual(self.say("stop the music"), f"Nothing is playing on this {system.computer()}, so there is nothing for me to stop.")
         self.assertEqual(self.acted, [])
         self.assertEqual(self.say("resume the show"), "Resuming the show.")
         self.assertEqual(self.acted, [("key", ("play_pause", 1))], "resuming is what the key does when nothing plays")

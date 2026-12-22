@@ -53,6 +53,7 @@ class FakeMac:
         self.unpressable, self.unfillable = {"bold-no"}, set()
         self.pressed, self.filled, self.focused, self.events, self.finished, self.released = [], [], [], [], 0, 0
         self.allowed, self.sees, self.asked_screen, self.placed = True, True, 0, []
+        self.asked_page, self.looked_in, self.texts = [], [], {"body": "First line.\nSecond line.", "pass": "hunter2"}
 
     def rows(self, every=False):
         return [dict(w) for w in self.windows + (self.hidden if every else [])]
@@ -71,7 +72,14 @@ class FakeMac:
         self.windows.insert(0, row)
         self.front = row["pid"]
 
-    def walk(self, handle, limit=6000, seconds=6.0):
+    def ask_page(self, handle):
+        self.asked_page.append(handle)
+
+    def written(self, el, most):
+        self.looked_in.append(el)
+        return self.texts.get(el, "")[:most]
+
+    def walk(self, handle, limit=6000, seconds=6.0, inside=False):
         if not self.allowed:
             raise NotAllowed("macOS has not yet allowed JARVIS to control other apps.")
         if handle not in self.trees:
@@ -119,6 +127,9 @@ class FakeMac:
     def trusted(self):
         return self.allowed
 
+    def pointer(self):
+        return 0.0, 0.0
+
     def click(self, x, y, right=False, double=False):
         self.events.append(("click", x, y, right, double))
 
@@ -131,7 +142,7 @@ class FakeMac:
     def key(self, code, flags=0):
         self.events.append(("key", code, flags))
 
-    def type_text(self, text):
+    def type_text(self, text, gap=0.004):
         self.events.append(("type", text))
 
     def place_window(self, handle, left, top, width, height):
@@ -280,14 +291,59 @@ class TestAWindowsControls(OnAMac):
         self.assertEqual((got["say"], "macOS has not yet allowed" in got["error"]), (True, True), "the owner is told what to switch on, in plain words")
 
     def test_a_window_that_does_not_answer_cannot_hang_jarvis(self):
-        self.mac.walk = lambda handle, limit=6000, seconds=6.0: time.sleep(1.5)
+        self.mac.walk = lambda *a, **k: time.sleep(1.5)
         started = time.time()
         with self.assertRaises(TimeoutError):
             self.controls.call({"op": "list", "h": 11}, 0.2)
         self.assertLess(time.time() - started, 1.0)
 
 
+class TestReadingAWindow(OnAMac):
+    def setUp(self):
+        super().setUp()
+        self.controls = macdesk.Controls(self.mac)
+
+    def test_a_document_is_read_whole_and_a_password_never(self):
+        got = self.controls.call({"op": "text", "h": 11, "max": 9000})
+        self.assertIn("First line.\nSecond line.", got["text"])
+        self.assertIn("3 words", got["text"])
+        self.assertNotIn("hunter2", got["text"])
+        self.assertNotIn("pass", self.mac.looked_in, "the password box is not even asked")
+        self.assertEqual((got["title"], got["cut"], got["page"]), ("Notes.txt", False, False))
+        self.assertEqual(self.mac.finished, 1)
+
+    def test_only_the_page_of_a_browser_is_read_also_what_is_scrolled_away(self):
+        self.mac.trees[12] += [node("p", "AXStaticText", "", (200, 5000), value="A long story. " * 10)]
+        got = self.controls.call({"op": "text", "h": 12, "max": 9000})
+        self.assertTrue(got["page"])
+        self.assertNotIn("Back", got["text"])
+        self.assertIn("Buy", got["text"])
+        self.assertIn(("A long story. " * 10).strip(), got["text"], "whole, though it is far below what shows")
+        self.assertEqual(self.mac.asked_page, [])
+
+    def test_a_browser_that_lists_no_page_is_asked_for_it(self):
+        self.mac.trees[12] = self.mac.trees[12][:1]
+        self.assertFalse(self.controls.call({"op": "text", "h": 12})["page"])
+        self.assertEqual(self.mac.asked_page, [12])
+
+    def test_a_long_text_is_cut_and_says_so(self):
+        self.mac.texts["body"] = "\n".join(f"Line number {n}" for n in range(400))
+        got = self.controls.call({"op": "text", "h": 11, "max": 600})
+        self.assertTrue(got["cut"])
+        self.assertLessEqual(len(got["text"]), 600)
+
+
 class TestKeys(OnAMac):
+    def test_the_shortcuts_jarvis_presses_itself_are_the_macs_own(self):
+        for windows, here in (("ctrl+l", "cmd+l"), ("f5", "cmd+r"), ("alt+left", "cmd+["), ("ctrl+tab", "ctrl+tab"), ("ctrl+shift+tab", "ctrl+shift+tab"),
+                              ("ctrl+home", "cmd+up"), ("pagedown", "pagedown")):
+            self.assertEqual(system.shortcut(windows), here)
+        from jcc import quick
+        for _, keys, _, _ in quick.PAGE_KEYS:
+            macdesk.keys(system.shortcut(keys))            # every one of them is a shortcut a Mac has
+        with mock.patch.object(system, "PLATFORM", "win32"):
+            self.assertEqual(system.shortcut("ctrl+l"), "ctrl+l")
+
     def test_a_shortcut_as_the_mac_counts_keys(self):
         command, shift, option, control = 1 << 20, 1 << 17, 1 << 19, 1 << 18
         self.assertEqual(macdesk.keys("cmd+s"), (1, command))
@@ -441,6 +497,13 @@ class TestTheScreenThePointerAndTheKeys(OnAMac):
         self.assertEqual(handle, 11)
         self.assertTrue(1440 <= left and left + width <= 3360 and 25 <= top and top + height <= 1080, "wholly on the other screen")
 
+    def test_what_is_on_a_long_page_is_known_as_the_pages(self):
+        # (seen on a real Mac: the page's own middle is far below the window, so where it lies says nothing)
+        page = [{**node("back", "AXButton", "Back", (10, 30)), "page": False}, {**node("area", "AXWebArea", "", (0, 80), (1440, 9000)), "page": False},
+                {**node("press", "AXButton", "Press me", (200, 300)), "page": True}]
+        items, _ = macdesk.Controls(object())._items({"nodes": page, "frame": (0, 25, 1440, 875)}, 50)
+        self.assertEqual([(i["n"], i.get("page", False)) for i in items], [("Back", False), ("Press me", True)])
+
     def test_pictures_for_the_chat(self):
         wide, high, data = macdesk.picture_of_window(11, self.mac, self.camera)
         self.assertEqual(self.camera.calls[0][:4], ["screencapture", "-x", "-l11", "-o"])
@@ -504,6 +567,23 @@ class TestTheAssistantsToolsOnAMac(OnAMac):
         self.assertEqual(self.mac.events[-1], ("key", 1, 1 << 20))
         self.box.scroll(-2)
         self.assertEqual(self.mac.events[-2:], [("move", 500.0, 400.0), ("scroll", -6)], "the pointer is put over the window, then the wheel turns")
+
+    def test_a_window_is_read_and_steps_are_done_in_one_call(self):
+        self.assertIn("First line.", self.box.read_window())
+        said = self.box.do_steps([{"tool": "click_control", "arguments": {"name": "Bold"}}, {"tool": "press_keys", "arguments": {"keys": "ctrl+a"}}])
+        self.assertIn("All 2 done", said)
+        self.assertEqual(self.mac.events[-1], ("key", 0, 1 << 18), "a key that was named is pressed as named: Control stays Control")
+
+    def test_an_address_goes_into_the_tab_that_is_open(self):
+        self.box._go(12, "https://example.com/")
+        self.assertEqual([e for e in self.mac.events], [("key", 37, 1 << 20), ("type", "https://example.com/"), ("key", 117, 0), ("key", 36, 0)])
+
+    def test_a_safari_window_counts_as_a_browser(self):
+        self.mac.windows[1]["name"] = "Netflix"
+        self.assertEqual(self.box._tab("netflix"), 12)
+
+    def test_what_it_says_about_new_documents_names_the_macs_keys(self):
+        self.assertIn("cmd+n, or cmd+t", self.box.open_app("TextEdit"))
 
     def test_the_screen_is_looked_at_and_clicked(self):
         seen = self.box.see_screen()

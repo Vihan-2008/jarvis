@@ -15,6 +15,8 @@ import threading
 import time
 from ctypes import wintypes
 
+from jcc import system
+
 RATE = 16000
 DEFAULT = 0xFFFFFFFF          # Windows' own choice ("wave mapper")
 NAME_LENGTH = 31              # Windows cuts device names to this many characters here
@@ -81,8 +83,8 @@ def find(label, names: list[str]) -> int | None:
     return None
 
 
-MUTED = ("Windows has the microphone muted, so JARVIS hears nothing. Press Unmute in Settings, Voice, or unmute it in "
-         "Windows (Settings, System, Sound, Input) or with your microphone's mute key.")
+MUTED = system.words("Windows has the microphone muted, so JARVIS hears nothing. Press Unmute in Settings, Voice, or unmute it in "
+                     "Windows: Settings, System, Sound, Input, or with your microphone's mute key.")
 
 
 def input_mute(name: str = "", set_to: bool | None = None) -> bool | None:
@@ -198,7 +200,6 @@ class Microphone:
 
     def __new__(cls, device: int | None = None, piece: int = 3200):
         if os.name != "nt":
-            from jcc import system
             if system.kind() == "mac":
                 from jcc import macsound
                 return macsound.Microphone(device, piece)       # the same calls, recorded by macOS itself (jcc/macsound.py)
@@ -267,7 +268,6 @@ class Microphone:
 def tone(pitch: int, milliseconds: int = 70, device: int | None = None, volume: float = 0.25) -> bool:
     """A short soft tone on one particular set of speakers (or the Windows default). False if it could not be played."""
     if os.name != "nt":
-        from jcc import system
         if system.kind() != "mac":
             return False
         from jcc import macsound

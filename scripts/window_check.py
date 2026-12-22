@@ -1,0 +1,107 @@
+"""Does an INSTALLED JARVIS open in a window of its own?
+
+    python scripts/window_check.py --app-dir <install folder> [--shot picture.png] [--no-open]
+
+Opens JARVIS the way a click on its icon does (--no-open: it is open already), waits for its window, and says how large
+it is. Used on GitHub's machines after installing the real package; the picture is for a person to look at.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
+FIND = r"""
+Add-Type @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class Look {
+  delegate bool Each(IntPtr h, IntPtr p);
+  [StructLayout(LayoutKind.Sequential)] public struct Box { public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
+  public static List<string> All() {
+    var found = new List<string>();
+    EnumWindows((h, p) => { uint pid; var s = new StringBuilder(300); Box b; GetWindowThreadProcessId(h, out pid); GetWindowText(h, s, 300); GetWindowRect(h, out b);
+      if (IsWindowVisible(h) && s.Length > 0) found.Add(pid + "|" + (b.r - b.l) + "|" + (b.b - b.t) + "|" + s); return true; }, IntPtr.Zero);
+    return found; } }
+'@
+$mine = @(Get-Process JARVIS -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+[Look]::All() | Where-Object { WHICH ($mine -contains [int]$_.Split('|')[0]) }
+"""
+SHOOT = ("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+         "$p = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save('{}')")
+
+
+def powershell(script: str) -> str:
+    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=90).stdout
+
+
+def bundle(app: Path) -> str:
+    return (app / ".app-bundle").read_text("utf-8").strip()
+
+
+def open_it(app: Path) -> None:
+    subprocess.Popen(["/usr/bin/open", "-a", bundle(app)] if MAC else [str(app / "runtime" / "desktop" / "JARVIS.exe")], cwd=app)
+
+
+def its_windows(own: bool = True) -> list[dict]:
+    """The windows JARVIS's own program shows: {title, width, height}; with own=False, what every other program shows."""
+    if WINDOWS:
+        rows = [line.strip().split("|", 3) for line in powershell(FIND.replace("WHICH", "" if own else "-not")).splitlines() if line.count("|") >= 3]
+        return [{"title": title, "width": int(width), "height": int(height)} for _, width, height, title in rows]
+    sys.path.insert(0, str(ROOT))
+    from jcc import macax
+    return [{"title": row.get("name") or "", "width": row["box"][2] - row["box"][0], "height": row["box"][3] - row["box"][1]}
+            for row in macax.mac().rows() if (row.get("app") == "JARVIS") is own]
+
+
+def left_over(seconds: float = 60) -> list[str]:
+    """Windows of an older JARVIS, shown by a browser, that are still there after this long."""
+    until = time.time() + seconds
+    while True:
+        found = [row["title"] for row in its_windows(False) if (row["title"].startswith("JARVIS") or "127.0.0.1" in row["title"]) and row["width"] > 500]
+        if not found or time.time() > until:
+            return found
+        time.sleep(2)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app-dir", required=True)
+    parser.add_argument("--shot", default="")
+    parser.add_argument("--no-open", action="store_true")
+    args = parser.parse_args(argv)
+    app = Path(args.app_dir).resolve()
+    if not args.no_open:
+        open_it(app)
+    found, until = [], time.time() + 90
+    while not found and time.time() < until:
+        time.sleep(1)
+        found = [row for row in its_windows() if row["width"] > 500 and row["height"] > 350]
+    if found:
+        time.sleep(6)                                    # (its page: the picture should show JARVIS, not an empty window)
+        if args.no_open:
+            left_over(40)                                # (after an update: the older one's window closes itself first)
+    if args.shot:
+        Path(args.shot).parent.mkdir(parents=True, exist_ok=True)
+        if MAC:
+            subprocess.run(["screencapture", "-x", args.shot], timeout=30)
+        else:
+            powershell(SHOOT.format(args.shot))
+    if not found:
+        print("JARVIS's own window did not open. What its program shows:", json.dumps(its_windows()))
+        return 1
+    print(f"JARVIS opened in a window of its own: {found[0]['width']} x {found[0]['height']}" + (f", \"{found[0]['title']}\"" if found[0]["title"] else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

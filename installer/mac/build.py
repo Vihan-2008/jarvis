@@ -32,17 +32,19 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from payload import REPO, app_files, version  # noqa: E402
+from payload import REPO, app_files, fits, version  # noqa: E402
+import desktop_runtime  # noqa: E402  (installer/desktop_runtime.py: the program that is JARVIS.app)
 import runtime  # noqa: E402  (installer/runtime.py: the Python the package carries)
 
 TOP = "JARVIS Installer"
 PAYLOAD = ".jarvis-app"                 # (hidden in Finder: a person sees only the installer and the note)
-INSTALLER_FILES = ("install.sh", "uninstall.sh", "sound_level.swift", "menu_bar.swift", "launcher.swift")      # (in PAYLOAD)
+INSTALLER_FILES = ("install.sh", "uninstall.sh", "sound_level.swift", "menu_bar.swift", "marks.swift", "launcher.swift")      # (in PAYLOAD)
 SHOWN_FILES = ("Install JARVIS.command", "Read me first.txt")                                # (at the top)
-# JARVIS's two small Mac programs (the one that measures the Mac's own sound, and the menu-bar icon with its shortcuts),
+# JARVIS's small Mac programs (the one that measures the Mac's own sound, the menu-bar icon with its shortcuts, and the
+# one that shows on the screen what JARVIS is doing),
 # when they were built just before on a Mac (build_helper.sh, in the release workflow). install.sh builds them on the
 # person's own Mac when it can, and uses these otherwise.
-HELPERS = (("dist/jarvis-sound-level", "bin/jarvis-sound-level"), ("dist/jarvis-menu", "bin/jarvis-menu"),
+HELPERS = (("dist/jarvis-sound-level", "bin/jarvis-sound-level"), ("dist/jarvis-menu", "bin/jarvis-menu"), ("dist/jarvis-marks", "bin/jarvis-marks"),
            ("dist/jarvis-launcher", "bin/jarvis-launcher"))
 EXECUTABLE = 0o755
 PLAIN = 0o644
@@ -68,6 +70,11 @@ def payload(repo: Path = REPO, with_python: bool = True) -> list[tuple[str, byte
         # unpacks the one for the Mac it runs on.
         for which, chip in (("mac-arm64", "arm64"), ("mac-x86_64", "x86_64")):
             items.append((f"runtime/python-{chip}.tar.gz", runtime.fetch(which).read_bytes(), PLAIN))
+        # ... and the program that shows JARVIS's window, likewise.
+        packed = desktop_runtime.pack_all(["mac-arm64", "mac-x86_64"])
+        for archive, chip in zip(packed, ("arm64", "x86_64")):
+            items.append((f"runtime/desktop-{chip}.tar.xz", archive.read_bytes(), PLAIN))
+        items.append(("runtime/DESKTOP", (desktop_runtime.marker() + "\n").encode(), PLAIN))
         items.append(("runtime/VERSION", (runtime.VERSION + "+" + runtime.RELEASE + "\n").encode(), PLAIN))
     return items
 
@@ -135,6 +142,7 @@ def build_zip(out: Path, repo: Path = REPO) -> Path:
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, data)
     check_zip(target)
+    fits(target)
     return target
 
 

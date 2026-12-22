@@ -1,8 +1,9 @@
 // jarvis-menu: JARVIS's icon in the Mac's menu bar, and its keyboard shortcuts that work from any app.
 //
 // It decides nothing itself. When its menu or a shortcut is used it prints one word on a line ("open", "talk",
-// "dictate", "stop" or "quit"), and JARVIS's background helper (jcc/tray.py), which started it and reads those lines,
-// does the thing. It reads lines too: "dictating 1" or "dictating 0" changes what the menu offers. It stops when
+// "chat", "dictate", "stop", "login" or "quit"), and JARVIS's background helper (jcc/tray.py), which started it and reads those lines,
+// does the thing. It reads lines too: "dictating 1" or "dictating 0" changes what the menu offers, and "login 1" or
+// "login 0" says whether JARVIS starts when its owner logs in (the tick beside that entry). It stops when
 // whoever started it closes its input or goes away.
 //
 // The shortcuts are Control+Option with a letter, the Mac's counterpart of Ctrl+Alt on Windows. Each has a few choices,
@@ -31,12 +32,14 @@ let shortcuts: [Shortcut] = [
     Shortcut(name: "open", choices: [("Control+Option+J", kVK_ANSI_J)]),
     Shortcut(name: "stop", choices: [("Control+Option+Delete", kVK_Delete)]),
     Shortcut(name: "talk", choices: [("Control+Option+T", kVK_ANSI_T), ("Control+Option+K", kVK_ANSI_K), ("Control+Option+Space", kVK_Space)]),
+    Shortcut(name: "chat", choices: [("Control+Option+C", kVK_ANSI_C), ("Control+Option+M", kVK_ANSI_M), ("Control+Option+N", kVK_ANSI_N)]),
     Shortcut(name: "dictate", choices: [("Control+Option+D", kVK_ANSI_D), ("Control+Option+Y", kVK_ANSI_Y), ("Control+Option+U", kVK_ANSI_U)]),
 ]
 
 final class Menu: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem?
     private var dictate: NSMenuItem?
+    private var login: NSMenuItem?
     private var keys: [String: String] = [:]
     private let wantsIcon: Bool
     private let wantsKeys: Bool
@@ -100,12 +103,17 @@ final class Menu: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(entry("Open JARVIS", "open", #selector(open)))
         menu.addItem(entry("Talk to JARVIS", "talk", #selector(talk)))
+        menu.addItem(entry("Type to JARVIS", "chat", #selector(chat)))
         let dictation = entry("Dictate into any app", "dictate", #selector(startDictation))
         menu.addItem(dictation)
         dictate = dictation
         menu.addItem(entry("Stop everything JARVIS is doing", "stop", #selector(stop)))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(entry("Hide this icon until JARVIS is next opened", "", #selector(quit)))
+        let starting = entry("Start JARVIS at login", "", #selector(changeLogin))
+        menu.addItem(starting)
+        login = starting
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(entry("Quit JARVIS", "", #selector(quit)))
         made.menu = menu
         item = made
     }
@@ -119,17 +127,20 @@ final class Menu: NSObject, NSApplicationDelegate {
 
     @objc private func open() { say("open") }
     @objc private func talk() { say("talk") }
+    @objc private func chat() { say("chat") }
     @objc private func startDictation() { say("dictate") }
     @objc private func stop() { say("stop") }
-    @objc private func quit() {
-        say("quit")
-        NSApp.terminate(nil)
-    }
+    @objc private func changeLogin() { say("login") }
+    @objc private func quit() { say("quit") }                    // (JARVIS may ask first; then it closes this program too)
 
     // ------------------------------------------------------------------ what JARVIS tells it
     private func listen() {
         while let line = readLine(strippingNewline: true) {
             let words = line.split(separator: " ")
+            if words.count == 2, words[0] == "login" {
+                let on = words[1] == "1"
+                DispatchQueue.main.async { [weak self] in self?.login?.state = on ? .on : .off }
+            }
             if words.count == 2, words[0] == "dictating" {
                 let on = words[1] == "1"
                 DispatchQueue.main.async { [weak self] in

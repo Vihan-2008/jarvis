@@ -13,17 +13,23 @@ While that line shows, pressing Esc twice within a second stops JARVIS (the same
 presses count: an Esc that JARVIS presses itself is not one, and the key is never taken away from the app in front.
 
 The parts that decide (where a note goes, when two presses are a stop, whether the owner's hand is on the mouse) are
-plain Python and run on every system. The drawing is Windows only (GDI+ through ctypes) and runs in a thread of the
-tools helper (jcc/voice_tools.py), which starts it when there is something to show and lets it end when there is not.
+plain Python and run on every system. The drawing runs in a thread of the tools helper (jcc/voice_tools.py), which
+starts it when there is something to show and lets it end when there is not. On Windows it draws with GDI+ through
+ctypes; on a Mac a small program of JARVIS's own draws what that thread tells it to (installer/mac/marks.swift).
 """
 from __future__ import annotations
 
 import contextlib
 import ctypes
+import json
 import os
 import queue
+import subprocess
 import threading
 import time
+from pathlib import Path
+
+from jcc import system
 
 MARK_SECONDS = 30.0        # how long a "here it is" mark stays if nobody clicks it
 AWAY_SECONDS, BACK_SECONDS = 0.12, 0.16      # the line fading out of one place and in at the other
@@ -92,6 +98,10 @@ class Hands:
 
 
 def _pointer() -> tuple[int, int]:
+    if system.kind() == "mac":
+        from jcc import macax
+        x, y = macax.mac().pointer()
+        return round(x), round(y)
     if os.name != "nt":
         return 0, 0
     from ctypes import wintypes
@@ -103,6 +113,9 @@ def _pointer() -> tuple[int, int]:
 
 
 def _buttons_held() -> bool:
+    if system.kind() == "mac":
+        from jcc import macax
+        return any(macax.mac().button_down(button) for button in (0, 1, 2))
     if os.name != "nt":
         return False
     state = ctypes.windll.user32.GetAsyncKeyState
@@ -218,7 +231,7 @@ def short(text, most: int = 60) -> str:
 
 # ---------------------------------------------------------------------------------------------------- what the tools say
 class Screen:
-    """What the tools tell the screen. This one shows nothing (a Mac, Linux, tests, the Computer panel); Live draws."""
+    """What the tools tell the screen. This one shows nothing (Linux, tests, the Computer panel); Live draws."""
 
     live = False
 
@@ -246,7 +259,7 @@ class Screen:
 
 
 class Live(Screen):
-    """The real thing, on Windows. Every call returns at once and none can fail the tool that made it."""
+    """The real thing, on Windows and a Mac. Every call returns at once and none can fail the tool that made it."""
 
     live = True
 
@@ -257,10 +270,11 @@ class Live(Screen):
         self.on_stop, self.alive, self.quiet = on_stop, alive, quiet or (lambda: False)
         self.seen = os.environ.get("JCC_OVERLAY_SEEN") == "1" if seen is None else seen
         self.jobs: queue.Queue = queue.Queue()
-        self.lock, self.thread, self.excluded, self.hold = threading.Lock(), None, True, 0.0
+        # (a Mac has no dependable way to leave a window out of pictures: there they are hidden while one is taken)
+        self.lock, self.thread, self.excluded, self.hold = threading.Lock(), None, system.kind() != "mac", 0.0
 
     def _send(self, *job) -> None:
-        if os.name != "nt":
+        if not can_draw():
             return
         with self.lock:
             self.jobs.put(job)
@@ -293,7 +307,7 @@ class Live(Screen):
     @contextlib.contextmanager
     def unseen(self):
         # Windows leaves these windows out of pictures by itself (see _Sprite). Where it cannot (an older Windows),
-        # they are hidden for the moment the picture is taken.
+        # and on a Mac, they are hidden for the moment the picture is taken.
         hide = not self.excluded and not self.seen and self.thread is not None
         if hide:
             done = threading.Event()
@@ -331,6 +345,186 @@ class Live(Screen):
                         break
                     if job[0] == "hide":
                         job[1].set()
+
+
+# ---------------------------------------------------------------------------------------------------- the system underneath
+def helper() -> str | None:
+    """The program that draws on a Mac (installer/mac/marks.swift, built when JARVIS is installed), if it is there."""
+    named = os.environ.get("JCC_MARKS_HELPER")
+    for place in ([Path(named)] if named else []) + [Path(__file__).resolve().parent.parent / "bin" / "jarvis-marks"]:
+        if place.is_file() and os.access(place, os.X_OK):
+            return str(place)
+    return None
+
+
+def can_draw() -> bool:
+    if system.kind() == "mac":
+        return helper() is not None and _Mac.failed < 3
+    return os.name == "nt"
+
+
+def _screen():
+    return _Mac() if system.kind() == "mac" else _Windows()
+
+
+# ---------------------------------------------------------------------------------------------------- a Mac
+class _Mac:
+    """What _Windows is on Windows: the same calls, drawn by the helper program. Places are the Mac's points."""
+
+    failed = 0                     # how often the helper would not start, or ended by itself: after three times it is left alone
+    KEYS = {0x1B: 53}              # Windows' number for a key, and the Mac's (Esc)
+
+    def __init__(self, start=None, mac=None):
+        if mac is None:
+            from jcc import macax
+            mac = macax.mac()
+        self.mac, self.reduced, self.count, self.answers, self.lock = mac, False, 0, {}, threading.Condition()
+        self.sizes, self.ended = {}, False
+        try:
+            self.proc = (start or subprocess.Popen)([helper() or ""], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                                    encoding="utf-8", bufsize=1)
+        except OSError:
+            _Mac.failed += 1
+            raise
+        threading.Thread(target=self._read, daemon=True, name="jarvis-marks").start()
+        self.scratch = _Drawn(self, 4, 4, window=False)
+        self.scratch.close = self._finish                      # (the last thing the stage closes)
+
+    def _read(self) -> None:
+        try:
+            for line in self.proc.stdout:
+                try:
+                    told = json.loads(line)
+                except ValueError:
+                    continue
+                with self.lock:
+                    if "still" in told:
+                        self.reduced = told["still"] is True
+                    if "n" in told:
+                        self.answers[told["n"]] = told
+                    self.lock.notify_all()
+        except (OSError, ValueError):
+            pass
+        with self.lock:
+            self.ended = True
+            self.lock.notify_all()
+
+    def say(self, **told) -> None:
+        try:
+            self.proc.stdin.write(json.dumps(told, ensure_ascii=False) + "\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            self.ended = True
+
+    def ask(self, seconds: float = 1.0, **told) -> dict | None:
+        """Tell the helper something it answers; None when it does not in time."""
+        self.count += 1
+        number, end = self.count, time.monotonic() + seconds
+        self.say(n=number, **told)
+        with self.lock:
+            while number not in self.answers and not self.ended and time.monotonic() < end:
+                self.lock.wait(max(0.01, end - time.monotonic()))
+            return self.answers.pop(number, None)
+
+    def _finish(self) -> None:
+        try:
+            self.proc.stdin.close()                            # (it ends when its input does)
+            self.proc.wait(1.0)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            self.proc.kill()
+
+    def sprite(self, wide, high, window: bool = True, seen: bool = False):
+        return _Drawn(self, wide, high, window)
+
+    def settle(self) -> None:
+        """Wait until what was asked for is really on, or off, the screen."""
+        self.ask(0.35, op="sync")
+
+    def pump(self) -> None:
+        if self.ended:
+            _Mac.failed += 1
+            raise OSError("the program that draws has ended")
+
+    def screen_at(self, x, y) -> tuple[tuple[int, int, int, int], float]:
+        from jcc import macdesk
+        screens = macdesk.raw_screens(self.mac)
+        if not screens:
+            return (0, 25, 1280, 800), 1.0
+
+        def away(s):
+            return max(s["left"] - x, 0, x - s["left"] - s["width"]) + max(s["top"] - y, 0, y - s["top"] - s["height"])
+        left, top, right, bottom = min(screens, key=away)["work"]
+        return (left, top, right, bottom - 40), 1.0            # (room for the Dock, or for one that hides itself, less than all of it)
+
+    def front_point(self) -> tuple[int, int]:
+        try:
+            pid = self.mac.front_pid()
+            box = next((row["box"] for row in self.mac.rows() if row["pid"] == pid), None)
+        except OSError:
+            box = None
+        return ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2) if box else self.pointer()
+
+    def pointer(self) -> tuple[int, int]:
+        x, y = self.mac.pointer()
+        return round(x), round(y)
+
+    def still(self) -> bool:
+        return self.reduced
+
+    def held(self, code: int) -> bool:
+        return self.mac.button_down(0) if code == 0x01 else self.mac.key_down(self.KEYS[code])
+
+    def measure(self, text: str, size: float, bold: bool = False) -> tuple[float, float]:
+        key = (text, size, bold)
+        if key not in self.sizes:
+            told = self.ask(op="measure", text=text, size=size, bold=bold)
+            if not told:
+                return len(text) * size * 0.6, size * 1.25     # (near enough, and wide rather than narrow)
+            if len(self.sizes) > 300:
+                self.sizes.clear()
+            self.sizes[key] = told["w"], told["h"]
+        return self.sizes[key]
+
+
+class _Drawn:
+    """What _Sprite is on Windows: one small see-through window, drawn by the helper from a list of shapes."""
+
+    made = 0
+
+    def __init__(self, mac: _Mac, wide: float, high: float, window: bool = True):
+        _Drawn.made += 1
+        self.mac, self.id, self.wide, self.high = mac, _Drawn.made, max(1, int(wide + 0.999)), max(1, int(high + 0.999))
+        self.shown, self.excluded, self.shapes, self.told, self.at = False, False, [], None, None
+
+    def wipe(self) -> None:
+        self.shapes = []
+
+    def box(self, x, y, wide, high, radius, fill: int = 0, line: int = 0, width: float = 1.0) -> None:
+        self.shapes.append(["box", x, y, wide, high, radius, fill, line, width])
+
+    def circle(self, cx, cy, radius, fill: int = 0, line: int = 0, width: float = 1.0) -> None:
+        self.shapes.append(["circle", cx, cy, radius, fill, line, width])
+
+    def text(self, words: str, x, y, size: float, colour: int, bold: bool = False) -> None:
+        self.shapes.append(["text", words, x, y, size, colour, bold])
+
+    def put(self, x: int, y: int, strength: float = 1.0) -> None:
+        at = int(x), int(y), round(max(0.0, min(1.0, strength)), 3)
+        fresh = self.told != self.shapes
+        if self.shown and at == self.at and not fresh:
+            return                                             # (nothing has changed: nothing is said)
+        picture = {"w": self.wide, "h": self.high, "shapes": self.shapes} if fresh else {}
+        self.mac.say(op="put", id=self.id, x=at[0], y=at[1], a=at[2], **picture)
+        self.told, self.at, self.shown = list(self.shapes), at, True
+
+    def hide(self) -> None:
+        if self.shown:
+            self.mac.say(op="hide", id=self.id)
+            self.shown = False
+
+    def close(self) -> None:
+        self.mac.say(op="close", id=self.id)
+        self.shown = False
 
 
 # ---------------------------------------------------------------------------------------------------- Windows
@@ -461,6 +655,12 @@ class _Windows:
         p.GdipCreateStringFormat(0, 0, c.byref(self.format))
         p.GdipSetStringFormatFlags(self.format, 0x1000 | 0x0800)     # one line; spaces at the end count
         self.scratch = _Sprite(self, 4, 4, window=False)
+
+    def sprite(self, wide, high, window: bool = True, seen: bool = False):
+        return _Sprite(self, wide, high, window, seen)
+
+    def settle(self) -> None:
+        """(What is hidden is off the screen at once.)"""
 
     def pump(self) -> None:
         message = self.MSG()
@@ -633,7 +833,7 @@ class _Stage:
     """Everything that is on the screen this moment, and the loop that keeps it moving. Lives in the drawing thread."""
 
     def __init__(self, live: Live):
-        self.live, self.win = live, _Windows()
+        self.live, self.win = live, _screen()
         self.line = None           # the line: {"sprite", "text", "kind", "x", "y", "low", "high", "scale", "born", "leaving", "moved", "to"}
         self.marks, self.taps = [], []
         self.esc, self.working, self.said, self.rest_at = EscTwice(), False, 0.0, 0.0
@@ -652,7 +852,7 @@ class _Stage:
         hint_w = win.measure(hint, size)[0] if hint else 0
         high = round(36 * scale)
         wide = pad + dot * 2 + 9 * scale + name_w + text_w + ((gap * 2 + scale + hint_w) if hint else 0) + pad
-        sprite = _Sprite(win, wide + 2, high + 2, seen=self.live.seen)
+        sprite = win.sprite(wide + 2, high + 2, seen=self.live.seen)
         self.live.excluded = sprite.excluded or self.live.seen
         sprite.wipe()
         sprite.box(1, 1, wide, high, high / 2, PANEL, EDGE, max(1.0, scale))
@@ -700,7 +900,7 @@ class _Stage:
         spot = box[2] <= 1 and box[3] <= 1                     # a place with no size of its own gets a circle
         left, top, wide, high = ring_box(box, 7 * scale, (42 if spot else 30) * scale)
         edge = 6 * scale                                       # room for the soft dark line under the bright one
-        ring = _Sprite(win, wide + edge * 2, high + edge * 2, seen=self.live.seen)
+        ring = win.sprite(wide + edge * 2, high + edge * 2, seen=self.live.seen)
         ring.wipe()
         radius = wide / 2 if spot else min(12 * scale, min(wide, high) / 2)
         ring.box(edge, edge, wide, high, radius, 0, SHADE, 5 * scale)       # a dark line under the bright one: seen on any colour
@@ -712,7 +912,7 @@ class _Stage:
         if note:
             size, pad = 14 * scale, 12 * scale
             text_w, text_h = win.measure(note, size, True)
-            chip = _Sprite(win, text_w + pad * 2 + 2, round(34 * scale) + 2, seen=self.live.seen)
+            chip = win.sprite(text_w + pad * 2 + 2, round(34 * scale) + 2, seen=self.live.seen)
             chip.wipe()
             chip.box(1, 1, chip.wide - 2, chip.high - 2, 10 * scale, PANEL, VIOLET, max(1.0, 1.5 * scale))
             chip.text(note, 1 + pad, chip.high / 2 - text_h / 2, size, INK, True)
@@ -722,7 +922,7 @@ class _Stage:
             tie = stem_place(outer, (*place, chip.wide, chip.high), 10 * scale)
             if tie:                                            # a short line from the ring to its note: the two are one thing
                 x, y, along, down = tie
-                stem = _Sprite(win, max(along, 4 * scale), max(down, 4 * scale), seen=self.live.seen)
+                stem = win.sprite(max(along, 4 * scale), max(down, 4 * scale), seen=self.live.seen)
                 stem.wipe()
                 stem.box(0, 0, stem.wide, stem.high, 0.5, SHADE)
                 inner = scale if down else 0, 0 if down else scale
@@ -743,7 +943,7 @@ class _Stage:
     def _tap(self, x: int, y: int) -> None:
         _, scale = self.win.screen_at(x, y)
         side = round(64 * scale)
-        self.taps.append({"sprite": _Sprite(self.win, side, side, seen=self.live.seen), "x": x, "y": y, "scale": scale, "born": time.monotonic()})
+        self.taps.append({"sprite": self.win.sprite(side, side, seen=self.live.seen), "x": x, "y": y, "scale": scale, "born": time.monotonic()})
         self._aside(time.monotonic(), (x, y))
 
     # ---- one request from the tools
@@ -769,6 +969,7 @@ class _Stage:
             self.hidden = True
             for sprite in self._sprites():
                 sprite.hide()
+            self.win.settle()
             job[1].set()
         elif kind == "show":
             self.hidden = False

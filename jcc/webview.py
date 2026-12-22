@@ -44,8 +44,19 @@ LOGIN_FILL = ("((u,p)=>{const T=['text','email','tel',''];const vis=i=>i.offsetP
               "if(user&&u)set(user,u);if(pw)set(pw,p);return !!(pw||user)})")
 
 
+# (key, with Shift?): the editing command it means on a Mac.
+MAC_COMMANDS = {("a", None): "selectAll", ("c", None): "copy", ("x", None): "cut", ("z", False): "undo", ("z", True): "redo",
+                ("arrowleft", False): "moveToLeftEndOfLine", ("arrowright", False): "moveToRightEndOfLine",
+                ("arrowup", False): "moveToBeginningOfDocument", ("arrowdown", False): "moveToEndOfDocument",
+                ("arrowleft", True): "moveToLeftEndOfLineAndModifySelection", ("arrowright", True): "moveToRightEndOfLineAndModifySelection",
+                ("arrowup", True): "moveToBeginningOfDocumentAndModifySelection", ("arrowdown", True): "moveToEndOfDocumentAndModifySelection",
+                ("backspace", None): "deleteToBeginningOfLine"}
+SELECTED = ("(()=>{const e=document.activeElement;return e&&e.type!=='password'&&typeof e.selectionStart==='number'&&e.selectionEnd>e.selectionStart"
+            "?e.value.slice(e.selectionStart,e.selectionEnd):String(getSelection())})()")
+
+
 class CredentialStore:
-    """Saved sign-ins live in Windows Credential Manager, never in files."""
+    """Saved sign-ins live in the system's own key store (Windows Credential Manager, the Mac's Keychain), never in files."""
 
     def get(self, name: str) -> str | None:
         from jcc import secrets
@@ -80,7 +91,8 @@ def sign_in_site(url: str) -> str:
 
 def find_browser() -> str | None:
     if os.name != "nt":
-        return next(iter(system.browsers()), None)
+        from jcc import ownbrowser
+        return next(iter(system.browsers()), None) or (ownbrowser.present() if ownbrowser.possible() else None)
     roots = [os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), os.environ.get("ProgramFiles", r"C:\Program Files"),
              os.environ.get("LOCALAPPDATA", "")]
     for tail in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
@@ -231,6 +243,48 @@ class Tab:
             pass
 
 
+def start_browser(exe: str, options: list[str]):
+    """Start a hidden browser that takes its commands from a private pipe: (its process, the pipe). No debugging port is
+    opened, and the browser receives those two ends and nothing else of this program."""
+    quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "env": system.browser_env()}
+    if os.name == "nt":
+        read_fd, write_fd, browser_in, browser_out = _open_pipes()
+        startup = subprocess.STARTUPINFO()
+        startup.lpAttributeList = {"handle_list": [browser_in, browser_out]}
+        try:
+            proc = subprocess.Popen([exe, "--headless=new", "--remote-debugging-pipe", f"--remote-debugging-io-pipes={browser_in},{browser_out}", *options],
+                                    startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW, **quiet)
+        except OSError:
+            os.close(read_fd)
+            os.close(write_fd)
+            raise
+        finally:
+            import _winapi
+            for handle in (browser_in, browser_out):
+                _winapi.CloseHandle(handle)
+        return proc, Pipe(read_fd, write_fd)
+    # Elsewhere a browser reads its commands from descriptor 3 and answers on 4. A shell puts the pipe's ends there and
+    # becomes the browser (the same process), which is safe to do from a program with many threads.
+    import fcntl
+    ends = [*os.pipe(), *os.pipe()]                       # (the browser reads, we write; we read, the browser writes)
+    theirs = [fcntl.fcntl(end, fcntl.F_DUPFD, 10) for end in (ends[0], ends[3])]
+    os.close(ends[0])
+    os.close(ends[3])
+    own = Path(exe).name == "chrome-headless-shell"       # (it has no window to hide, and no place in the Keychain)
+    try:
+        proc = subprocess.Popen(["/bin/bash", "-c", 'exec 3<&{0} 4>&{1} {0}<&- {1}>&-; exec "$0" "$@"'.format(*theirs), exe,
+                                 *(["--use-mock-keychain"] if own else ["--headless=new"]), "--remote-debugging-pipe", *options],
+                                pass_fds=theirs, start_new_session=True, **quiet)
+    except OSError:
+        os.close(ends[2])
+        os.close(ends[1])
+        raise
+    finally:
+        for end in theirs:
+            os.close(end)
+    return proc, Pipe(ends[2], ends[1])
+
+
 def _open_pipes():
     """(our read end, our write end, the browser's read handle, the browser's write handle). Windows only."""
     import _winapi
@@ -269,11 +323,16 @@ class WebView:
             self.stop()
             exe = find_browser()
             if not exe:
-                raise ValueError("Microsoft Edge or Google Chrome is needed for the built-in browser.")
+                from jcc import ownbrowser
+                if not ownbrowser.possible():
+                    raise ValueError("Microsoft Edge or Google Chrome is needed for the built-in browser.")
+                now = ownbrowser.fetch()
+                if now["error"]:
+                    raise ValueError("The built-in browser could not be fetched: " + now["error"] + ". Check the internet connection and open the page again.")
+                raise ValueError("JARVIS is fetching a small browser for this panel (about 110 MB, only this once): "
+                                 f"{round(now['part'] * 100)} percent so far. Open the page again in a minute.")
             profile = self.cfg.state_dir / "webview-profile"
             profile.mkdir(parents=True, exist_ok=True)
-            if os.name != "nt":
-                raise ValueError("The built-in browser works on Windows only.")
             self._end_leftover(profile)
             (profile / "DevToolsActivePort").unlink(missing_ok=True)
             from jcc.placement import no_background
@@ -285,26 +344,12 @@ class WebView:
                 self.light = False
             extra = ["--renderer-process-limit=2", "--disable-background-networking", "--disable-features=Translate,OptimizationHints",
                      "--js-flags=--max-old-space-size=384"] if self.light else []
-            read_fd, write_fd, browser_in, browser_out = _open_pipes()
-            startup = subprocess.STARTUPINFO()
-            startup.lpAttributeList = {"handle_list": [browser_in, browser_out]}   # the browser receives these two handles and nothing else
-            try:
-                # --remote-debugging-pipe: commands travel over the private pipe; no debugging port is opened.
-                self.proc = subprocess.Popen(
-                    [exe, "--headless=new", "--remote-debugging-pipe", f"--remote-debugging-io-pipes={browser_in},{browser_out}",
-                     f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                     "--hide-scrollbars=false", *extra, f"--window-size={self.width},{self.height}", "about:blank"],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startup, env=system.browser_env(),
-                    creationflags=subprocess.CREATE_NO_WINDOW)
-            finally:
-                import _winapi
-                for handle in (browser_in, browser_out):
-                    _winapi.CloseHandle(handle)
+            self.proc, self.pipe = start_browser(exe, [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+                                                       "--hide-scrollbars=false", *extra, f"--window-size={self.width},{self.height}", "about:blank"])
             try:
                 (profile / "jarvis-browser.pid").write_text(str(self.proc.pid), "utf-8")
             except OSError:
                 pass
-            self.pipe = Pipe(read_fd, write_fd)
             self.pipe.events = self._browser_event
             page, deadline = None, time.time() + 20
             while time.time() < deadline and not page:
@@ -474,7 +519,14 @@ class WebView:
         except (OSError, ValueError):
             return
         record.unlink(missing_ok=True)
-        if os.name != "nt" or pid <= 0:
+        if pid <= 0:
+            return
+        if os.name != "nt":
+            # (its own profile on its command line: a number that has gone to another program since is left alone)
+            told = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+            if f"--user-data-dir={profile}" in told:
+                system.kill_tree(pid)
+                time.sleep(0.3)
             return
         listing = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
                                  creationflags=subprocess.CREATE_NO_WINDOW).stdout.lower()
@@ -498,7 +550,7 @@ class WebView:
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                system.kill_tree(proc.pid)
         if pipe:
             pipe.close()
         self.active, self.chooser, self._listing = "", None, (0.0, [])
@@ -722,10 +774,30 @@ class WebView:
                           "windowsVirtualKeyCode": int(event.get("vk", 0)) & 0xFFFF, "nativeVirtualKeyCode": int(event.get("vk", 0)) & 0xFFFF}
                 if kind == "keyDown" and text:
                     params.update(text=text, unmodifiedText=text)
+                if kind == "keyDown" and system.kind() == "mac" and modifiers & 4:
+                    # (On a Mac it is the app's menu that turns Command and a letter into copy, undo and the rest; a hidden
+                    # browser has no menu, so what is meant is said with the key.)
+                    command = MAC_COMMANDS.get((params["key"].lower(), bool(modifiers & 8))) or MAC_COMMANDS.get((params["key"].lower(), None))
+                    if command:
+                        params["commands"] = [command]
+                    if command in ("copy", "cut"):
+                        self._copied()
                 self.call("Input.dispatchKeyEvent", params, wait=False)
             elif kind == "text":
                 self.call("Input.insertText", {"text": str(event.get("text", ""))[:20000]}, wait=False)
         return {"ok": True}
+
+    def _copied(self) -> None:
+        """JARVIS's own small browser (jcc/ownbrowser.py) keeps what is copied to itself: put it on the Mac's clipboard."""
+        if Path(find_browser() or "").name != "chrome-headless-shell":
+            return
+        try:
+            text = self.call("Runtime.evaluate", {"expression": SELECTED, "returnByValue": True}, timeout=3)["result"].get("value")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return
+        if text:
+            from jcc import mac
+            mac.write_clipboard(str(text)[:200000])
 
     def page_text(self, automatic: bool = False) -> dict:
         """Readable text of the open page. Typed-in values such as passwords are never part of it."""

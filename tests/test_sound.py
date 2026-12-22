@@ -5,7 +5,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from jcc import config, dictate, sound, speech, wake
+from jcc import config, dictate, sound, speech, system, wake
 from tests.helpers import EngineTestCase
 from tests.test_gui import GuiTestCase
 
@@ -237,6 +237,8 @@ class TestSpeakingOnChosenSpeakers(GuiTestCase):
         return out
 
     def test_the_window_can_ask_for_windows_own_voice(self):
+        if system.kind() == "mac":
+            self.skipTest("a Mac speaks with its own say program (tests/test_mac_words.py)")
         asked, original = [], speech.local_voice.say
         speech.local_voice.say = lambda text, rate=0, language="": asked.append((text, rate, language)) or b"\x01\x02" * 2400
         try:

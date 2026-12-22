@@ -58,8 +58,8 @@ Other options: `-InstallDir`, `-ShortcutDir`, `-NoShortcuts`, `-InstallObsidian`
    both kinds of Mac, the app, and "Hey JARVIS" (two Python packages, numpy and onnxruntime, about 60 MB, kept in a
    Python environment of JARVIS's own inside the install folder, and the wake word's small model, 4 MB, fetched from
    its makers and checked; they allow non-commercial use). If that download fails, JARVIS is installed anyway.
-2. JARVIS opens by itself. Type `open calculator` and press Enter. Next time, open **JARVIS** from `Applications` in
-   your home folder (or Launchpad, or Spotlight).
+2. JARVIS opens by itself. Type `open calculator` and press Enter. Next time, open **JARVIS** from the
+   Applications folder (or Launchpad, or Spotlight).
 3. The first time JARVIS presses a button in another app, looks at the screen or listens, macOS asks you to allow it.
    You can switch these on beforehand under System Settings, Privacy & Security: **Accessibility**, **Screen & System
    Audio Recording** and **Microphone**. The Getting started card and JARVIS's Connections page show which are
@@ -69,17 +69,21 @@ Or, in Terminal, from the unpacked package: `bash "Install JARVIS.app/Contents/R
 Other options: `--install-dir`, `--vault`, `--no-app`, `--install-obsidian` / `--no-obsidian`, `--wake-word` /
 `--no-wake-word`, `--login` / `--no-login`, `--open`, `--python`.
 
-JARVIS starts in the background when you log in (you can turn that off in its Settings), so the menu-bar icon and
-the shortcuts work without opening it first. "Hey JARVIS" listens only while a JARVIS window is open. The uninstaller
-removes that again.
+JARVIS starts when you open it, not when you log in, unless you turn that on: tick **Start JARVIS at login** in the menu
+of its icon in the menu bar. The menu-bar icon and the shortcuts then work without opening it first. **Quit JARVIS** in the
+same menu ends all of it. "Hey JARVIS" listens only while a JARVIS window is open.
 
-The installer also puts in two small programs: one tells the Mac's own sound from your voice, the other is the icon
-in the menu bar and the shortcuts that work from any app (Control+Option with J, T, D or Delete). Each is built on your
+JARVIS has a window of its own on macOS 13 or newer; on macOS 12 it opens in a window of Chrome, Edge or Brave.
+**Coming from version 1.0:** JARVIS.app is a new program to macOS, so it may ask once more for what you had allowed.
+
+The installer also puts in three small programs: one tells the Mac's own sound from your voice, one is the icon
+in the menu bar and the shortcuts that work from any app (Control+Option with J, T, C, D or Delete), and one draws the
+rings and notes on the screen. Each is built on your
 Mac when Apple's command line tools are installed; otherwise the ready-built one from the download is used.
 
 **The Mac installer is new.** For every change, GitHub's real Mac builds the package, runs Install JARVIS's own
 script as the app runs it, opens JARVIS (it answers, and its menu-bar icon runs), gives it the first command
-(`open calculator`, checked by `scripts/first_command_check.py`) and uninstalls it. Not tried there: Finder's
+(`open calculator`, checked by `scripts/first_command_check.py`), updates the released version to the new one, and uninstalls it. Not tried there: Finder's
 double-click and Gatekeeper's warning, and macOS's own permission questions. If it fails, please open an issue with
 what it said (its report is in `/tmp/jarvis-install-*.log`), and meanwhile run JARVIS from source.
 

@@ -241,16 +241,26 @@ class TestFewerCalls(unittest.TestCase):
 
 
 class TestWhereTheNewToolsAre(unittest.TestCase):
-    def test_they_are_everyday_tools_on_windows_only(self):
-        with mock.patch.object(system, "PLATFORM", "win32"):
-            sent = {tool["name"] for tool in voice_tools.offered()}
-            self.assertTrue({"read_window", "do_steps"} <= sent)
-            self.assertIn("do_steps", assistant.for_this_system(assistant.SYSTEM))
-        for platform in ("darwin", "linux"):
+    def test_they_are_everyday_tools_on_windows_and_a_mac(self):
+        for platform in ("win32", "darwin"):
             with mock.patch.object(system, "PLATFORM", platform):
-                self.assertFalse({"read_window", "do_steps"} & {tool["name"] for tool in voice_tools.offered(full=True)}, platform)
+                sent = {tool["name"] for tool in voice_tools.offered()}
+                self.assertTrue({"read_window", "do_steps"} <= sent, platform)
                 told = assistant.for_this_system(assistant.SYSTEM)
-                self.assertFalse("do_steps" in told or "read_window" in told, platform)
+                self.assertTrue("do_steps" in told and "read_window" in told, platform)
+        with mock.patch.object(system, "PLATFORM", "linux"):
+            self.assertFalse({"read_window", "do_steps"} & {tool["name"] for tool in voice_tools.offered(full=True)})
+            told = assistant.for_this_system(assistant.SYSTEM)
+            self.assertFalse("do_steps" in told or "read_window" in told)
+
+    def test_on_a_mac_the_instructions_are_about_a_mac(self):
+        with mock.patch.object(system, "PLATFORM", "darwin"):
+            for text in (assistant.SYSTEM, standin.SYSTEM):
+                told = assistant.for_this_system(text)
+                self.assertIn("their Mac", told)
+                self.assertNotIn("their Windows PC", told)
+                self.assertNotIn("only available on Windows", told)
+                self.assertNotIn("use_outlook", told)
 
     def test_every_list_of_tools_knows_them(self):
         self.assertTrue({"read_window", "do_steps"} <= phone.NEVER_DO, "never for a phone turn: they read and act on the screen")

@@ -26,6 +26,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from jcc import system
 from jcc.redact import redact
 from jcc.vault import atomic_write, read_json
 
@@ -53,7 +54,7 @@ class ScannerMissing(SkillError):
     """SkillSpector is not on this PC at all. Unlike a scan that did not finish, this stops everything: nothing is added."""
 
 
-MISSING = ("SkillSpector is not installed on this PC, and JARVIS never adds skills that have not been scanned. Install it with: "
+MISSING = (f"SkillSpector is not installed on this {system.computer()}, and JARVIS never adds skills that have not been scanned. Install it with: "
            "uv tool install \"skillspector[mcp] @ git+https://github.com/NVIDIA/skillspector.git\"")
 
 

@@ -2,9 +2,11 @@
 
 (This guide describes the app on Windows, where every part of it works. What differs on a Mac is in [PLATFORMS.md](PLATFORMS.md).)
 
-Open **JARVIS** from the Desktop or Start menu. No terminal is needed. It opens in a standalone
-Edge app window; the local service starts at Windows sign-in and continues after the window closes.
-The UI uses a browser engine, rather than a separately bundled native renderer.
+Open **JARVIS** from the Desktop or Start menu. No terminal is needed. It opens in a window of
+its own, with the usual minimise, maximise and close buttons, where you last left it. Behind it runs
+JARVIS's service on this computer (`127.0.0.1`), which goes on after the window closes until you choose
+**Quit JARVIS** in the tray icon's menu. The window is a program of JARVIS's own built on Electron
+(`jcc/window`); if it is ever missing, JARVIS opens in an app window of Edge or Chrome instead.
 
 ## The interface
 
@@ -18,7 +20,7 @@ press Enter. The core moves to the corner and the chat opens. Everything else is
 - **The side panel** (icons at the top right): Files, Terminal, Browser, Activity and more open
   beside the chat and can be resized by dragging the panel edge.
 - **The account button** (bottom left): Settings, Help, shortcuts, light or dark appearance,
-  full screen and the expert tools.
+  full screen (also F11, which leaves it again too) and the expert tools.
 
 Hovering over any button explains it in plain words. Ctrl+/ lists the keyboard shortcuts.
 
@@ -58,7 +60,8 @@ agents instead, as before.
   second, and the same happens when Groq is busy. The free Groq tier allows about twenty requests
   a minute.
 - **Speaking**: ElevenLabs when you add a key under Settings, Voice (kept in Windows
-  Credential Manager), streamed as it is made; otherwise the natural voices built into Edge.
+  Credential Manager), streamed as it is made; otherwise the natural voices of Microsoft
+  Edge, which runs hidden for it (`jcc/edgevoice.py`), or Windows' own voice when Edge or the internet is missing.
 - **Wake word, while JARVIS is open**: say "Hey JARVIS" (or "Hey JARVIS, open Notepad" in one breath)
   from anywhere while a JARVIS window is open, minimised included. Close JARVIS and nothing listens:
   the microphone is free until you press Talk or Dictate. The window listens for its name with
@@ -66,8 +69,7 @@ agents instead, as before.
   time. Until those models are on this PC, the tray helper listens instead, with Windows' own
   offline recogniser (`jcc/wake.py`). A sentence that starts with the name is written down and
   handed to JARVIS, and the window opens by itself to answer. It stays out of a spoken conversation that is already going
-  on. Switch it off under Settings, Voice. The first time the window opens this way, Edge
-  asks once for permission to use the microphone.
+  on. Switch it off under Settings, Voice.
 - **The session**: after "Hey JARVIS" the conversation stays open, so no wake word is needed for the
   next thing. "Stop" ends what JARVIS is doing or saying, "go to sleep" makes it wait for its name,
   "end session" leaves voice chat; talking over JARVIS ("stop", "wait") interrupts
@@ -117,7 +119,7 @@ agents instead, as before.
   assistant (each has a test button). The choice is kept by the device's name and applies
   everywhere: voice chat, dictation, the wake word (JARVIS records the chosen microphone and
   hands the sound to the recogniser through a private pipe) and JARVIS's voice and sounds. The
-  natural voices built into Edge can only play on the Windows default, so on chosen speakers the
+  natural voices of Edge can only play on the Windows default, so on chosen speakers the
   built-in voice is Windows' own, made on this PC (`speech.LocalVoice`); an ElevenLabs voice plays
   on any speakers. If a chosen device is unplugged, the Windows default carries on until it is back.
 - **Dictation**: the microphone button writes what you say into the message box.
@@ -227,7 +229,7 @@ so it is not as fast.
   in Windows Credential Manager and filled only when you press Fill sign-in. While the panel is
   open, the page you are on is sent with your next message; the chip in the chat bar shows this
   and its ✕ leaves the page out. Sign-in, banking and payment pages are never sent automatically.
-  It has tabs, plays sound, saves downloads to DownloadsJARVIS, lets pages ask you for a file,
+  It has tabs, plays sound, saves downloads to `Downloads\JARVIS`, lets pages ask you for a file,
   and goes full screen for videos (or with the full-screen button).
 - **Preview**: code or a web page from a reply, run in a sealed frame.
 - **Computer**: optional and off by default. When switched on, JARVIS can click and type to carry

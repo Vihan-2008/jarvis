@@ -13,10 +13,13 @@ import ctypes
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
+
+from jcc import system
 
 ADDRESS = "https://apis.justwatch.com/graphql"
 QUERY = ("query Search($q: String!, $country: Country!, $language: Language!) { popularTitles(country: $country, first: 5, filter: {searchQuery: $q}) "
@@ -31,13 +34,21 @@ _kept: dict[tuple[str, str], tuple[float, dict | None]] = {}
 
 
 def country() -> str:
-    """The owner's country as Windows knows it ("IN", "US"...). "US" when that cannot be told."""
+    """The owner's country as Windows, or the Mac, knows it ("IN", "US"...). "US" when that cannot be told."""
     if os.name == "nt":
         try:
             name = ctypes.create_unicode_buffer(16)
             if ctypes.windll.kernel32.GetUserDefaultGeoName(name, 16) and re.fullmatch(r"[A-Za-z]{2}", name.value):
                 return name.value.upper()
         except (AttributeError, OSError):
+            pass
+    if system.kind() == "mac":
+        try:
+            said = subprocess.run(["defaults", "read", "-g", "AppleLocale"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout
+            chosen = re.search(r"@rg=([a-z]{2})zzzz", said) or re.search(r"_([A-Z]{2})(?=@|$)", said.strip())      # ("en_IN"; "en_US@rg=inzzzz" is English of the US, in India)
+            if chosen:
+                return chosen.group(1).upper()
+        except (OSError, subprocess.SubprocessError):
             pass
     return "US"
 

@@ -24,6 +24,7 @@ import urllib.request
 from collections.abc import Iterator
 from urllib.parse import urlparse
 
+from jcc import system
 from jcc import secrets
 from jcc.redact import redact
 from jcc.vault import atomic_write, read_json
@@ -63,9 +64,9 @@ CATALOG: dict[str, dict] = {
     "cohere": {"name": "Cohere", "base": "https://api.cohere.ai/compatibility/v1", "get": "https://dashboard.cohere.com/api-keys",
                "about": "Cohere's Command models.", "prefer": [r"^command-a", r"^command-r-plus", r"^command"]},
     "ollama": {"name": "Ollama", "base": "http://127.0.0.1:11434/v1", "local": True, "get": "https://ollama.com/download",
-               "about": "Models that run on this PC with Ollama. Nothing leaves the computer and nothing is paid for.", "prefer": [r"."], "lean": True},
+               "about": f"Models that run on this {system.computer()} with Ollama. Nothing leaves the computer and nothing is paid for.", "prefer": [r"."], "lean": True},
     "lmstudio": {"name": "LM Studio", "base": "http://127.0.0.1:1234/v1", "local": True, "get": "https://lmstudio.ai",
-                 "about": "Models that run on this PC with LM Studio.", "prefer": [r"."], "lean": True},
+                 "about": f"Models that run on this {system.computer()} with LM Studio.", "prefer": [r"."], "lean": True},
     "custom": {"name": "Another service", "base": "", "get": "",
                "about": "Any other service that speaks the OpenAI chat format: give its address and a key.", "prefer": [r"."]},
 }
@@ -118,7 +119,7 @@ def check_address(address: str) -> str:
     if parts.scheme not in ("https", "http") or not host or parts.username or parts.password or len(address) > 200:
         raise ProviderError("Give the service's address, starting with https://")
     if parts.scheme == "http" and not here:
-        raise ProviderError("Only an https:// address is accepted, so that the key cannot be read on the way. (A plain address works for a model on this PC.)")
+        raise ProviderError(f"Only an https:// address is accepted, so that the key cannot be read on the way. (A plain address works for a model on this {system.computer()}.)")
     return address
 
 
@@ -243,7 +244,7 @@ def _open(cfg, ident: str, path: str, body: dict | None = None, timeout: float =
         raise _problem(cfg, ident, error.code, error.read(3000), error.headers) from None
     except (urllib.error.URLError, TimeoutError, OSError):
         if CATALOG[ident].get("local"):
-            raise ProviderError(f"{label(cfg, ident)} is not running on this PC.") from None
+            raise ProviderError(f"{label(cfg, ident)} is not running on this {system.computer()}.") from None
         raise ProviderError(f"{label(cfg, ident)} could not be reached. Check the internet connection.") from None
 
 
@@ -282,7 +283,7 @@ def _problem(cfg, ident: str, status: int, raw: bytes, headers=None) -> Provider
 
 def label(cfg, ident: str) -> str:
     if ident == "custom":
-        return str((settings(cfg).get("custom") or {}).get("name") or "the other service")
+        return str((settings(cfg).get("custom") or {}).get("name") or "Another service")
     return CATALOG[ident]["name"]
 
 

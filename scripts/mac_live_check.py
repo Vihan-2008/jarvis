@@ -2,7 +2,8 @@
 pictures of the screen, the microphone, the wake word model, the measuring of the Mac's own sound, the menu-bar icon,
 the shortcuts that work from any app, and dictation.
 
-    python3 scripts/mac_live_check.py [--sound-helper PATH] [--menu-helper PATH] [--wake-models FOLDER]
+    python3 scripts/mac_live_check.py [--sound-helper PATH] [--menu-helper PATH] [--marks-helper PATH]
+                                      [--wake-models FOLDER] [--shots FOLDER]
 
 It opens TextEdit with a small file of its own in a temporary folder, types into it, presses things in it, and closes
 it again without saving. It will not start while TextEdit is already open, so it can never touch a document of yours.
@@ -195,6 +196,16 @@ def main() -> int:
                 raise OSError("after Command-A and typing the text is " + repr(text_now()[:80]))
             return "Command-A selected everything, typing replaced it"
         run("a shortcut is pressed", shortcut)
+
+        def read_whole():
+            needs_trust()
+            controls.call({"op": "set", "h": handle, "name": "", "text": "First line of a letter.\nIts last line."}, 20.0)
+            time.sleep(0.3)
+            got = controls.call({"op": "text", "h": handle, "max": 9000}, 20.0)
+            if "First line of a letter.\nIts last line." not in str(got.get("text")):
+                raise OSError(f"reading the window gave {str(got)[:300]}")
+            return f"its whole text was read: {len(got['text'])} characters"
+        run("a window's text is read in one go", read_whole)
 
         def under_pointer():
             needs_trust()
@@ -446,13 +457,13 @@ def main() -> int:
             raise OSError("the program was not built: " + program)
         from jcc import tray
         used: list = []
-        menu = tray.MacMenu({name: (lambda name=name: used.append(name)) for name in ("open", "talk", "dictate", "stop", "quit")}, program=program)
+        menu = tray.MacMenu({name: (lambda name=name: used.append(name)) for name in ("open", "talk", "chat", "dictate", "stop", "login", "quit")}, program=program)
         if not menu.open():
             raise OSError("the menu-bar program did not start, or did not say what it set up")
         state["menu"], state["used"] = menu, used
         if not menu.icon:
             raise OSError(f"no icon was added; shortcuts: {menu.keys}")
-        missing = [name for name in ("open", "talk", "dictate", "stop") if name not in menu.keys]
+        missing = [name for name in ("open", "talk", "chat", "dictate", "stop") if name not in menu.keys]
         if missing:
             raise OSError(f"shortcuts not set up: {missing}; set up: {menu.keys}")
         return "the icon was added; shortcuts: " + ", ".join(f"{name} = {label}" for name, label in sorted(menu.keys.items()))
@@ -464,8 +475,8 @@ def main() -> int:
             raise Skip("the menu-bar program is not running")
         if not trusted:
             raise Skip("Accessibility is not allowed, so no key can be pressed to try it")
-        codes = {"J": 38, "T": 17, "K": 40, "Space": 49, "D": 2, "Y": 16, "U": 32, "Delete": 51}
-        for name in ("open", "talk", "dictate", "stop"):
+        codes = {"J": 38, "T": 17, "K": 40, "Space": 49, "C": 8, "M": 46, "N": 45, "D": 2, "Y": 16, "U": 32, "Delete": 51}
+        for name in ("open", "talk", "chat", "dictate", "stop"):
             m.key(codes[menu.keys[name].rsplit("+", 1)[-1]], (1 << 18) | (1 << 19))          # Control and Option held
             if not wait_for(lambda: name in used, 4, 0.05):
                 raise OSError(f"{menu.keys[name]} was pressed but \"{name}\" did not arrive; arrived: {used}")
@@ -519,6 +530,148 @@ def main() -> int:
     run("the menu on the menu-bar icon", menu_entries)
     if state.get("menu"):
         state["menu"].close()
+
+    def pdf_pages():
+        # A PDF with words of its own, then the same page as a scan: a picture with no words in it, which has to be read.
+        from jcc import doc_inputs
+        place = Path(tempfile.mkdtemp(prefix="jarvis-pdf-"))
+        try:
+            line = b"BT /F1 28 Tf 72 700 Td (The quarterly figures rose.) Tj ET"
+            parts = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                     b"<< /Length %d >>\nstream\n%s\nendstream" % (len(line), line), b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+            out, starts = b"%PDF-1.4\n", []
+            for number, part in enumerate(parts, 1):
+                starts.append(len(out))
+                out += b"%d 0 obj\n%s\nendobj\n" % (number, part)
+            table = len(out)
+            out += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % at for at in starts)
+            out += b"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % table
+            (place / "source.pdf").write_bytes(out)
+            first = doc_inputs.render(place)
+            if not first.get("ok") or first.get("count") != 1 or "quarterly figures" not in first["pages"][0]["text"]:
+                raise OSError(f"the PDF was read as {first}; " + subprocess.run(["osascript", "-l", "JavaScript", str(doc_inputs.MAC_BRIDGE), "e30="],
+                                                                                capture_output=True, text=True, timeout=60).stderr[:400])
+            pages = doc_inputs._pages(place, first)
+            subprocess.run(["sips", "-s", "format", "pdf", str(place / "page-001.png"), "--out", str(place / "source.pdf")], capture_output=True, timeout=60)
+            second = doc_inputs.render(place)
+            if not second.get("ok") or "quarterly figures" not in second["pages"][0]["text"]:
+                raise OSError(f"the scan was read as {second}")
+            (place / "source.pdf").write_bytes(b"not a pdf")
+            if doc_inputs.render(place).get("problem") != "damaged":
+                raise OSError("a file that is no PDF was not called damaged")
+            return f"{len(pages)} page drawn, its words read, and a scan of it read too"
+        finally:
+            shutil.rmtree(place, ignore_errors=True)
+    run("a PDF's pages", pdf_pages)
+
+    def small_answers():
+        from jcc import governor, watch
+        power, where = governor.power(), watch.country()
+        if power["on_battery"] is None:
+            raise OSError(f"pmset was not understood: {power}")
+        return f"power: {power}, country: {where}"
+    run("the battery and the country", small_answers)
+
+    def own_voice():
+        from jcc import speech
+        plain, slow = speech.mac_speech("Hello, this is JARVIS.", 24000), speech.mac_speech("Hello, this is JARVIS.", 24000, 0.6)
+        if len(plain) < 24000 or len(slow) <= len(plain):
+            raise OSError(f"{len(plain)} and {len(slow)} bytes of sound")
+        return f"a sentence of {len(plain) / 48000:.1f} s, and {len(slow) / 48000:.1f} s when slower (written to a file, not played)"
+    run("the Mac's own voice for chosen speakers", own_voice)
+
+    def media_keys():
+        if not trusted:
+            raise Skip("Accessibility is not allowed for this process")
+        for name in ("next", "previous", "play_pause", "play_pause"):
+            m.media_key(name)
+        return "next, previous and play/pause were made and sent (nothing was playing, so what an app does with them is not seen)"
+    run("the media keys", media_keys)
+
+    def web_page():
+        # A page in Safari, made here and opened from a file: read as a page, its button pressed, and reloaded with JARVIS's own key.
+        if not trusted:
+            raise Skip("Accessibility is not allowed for this process")
+        if any(r["app"] == "Safari" for r in m.rows()):
+            raise Skip("Safari is already open: it is left alone")
+        place = Path(tempfile.mkdtemp(prefix="jarvis-page-"))
+        page = place / "page.html"
+        page.write_text("<!doctype html><title>JARVIS check page</title><h1>A heading</h1><p>" + "A long paragraph. " * 40 + "</p>"
+                        "<button onclick=\"document.title='Pressed by JARVIS'\">Press me</button><div style='height:4000px'></div><p>The very end.</p>", "utf-8")
+        try:
+            subprocess.run(["open", "-a", "Safari", str(page)], capture_output=True, timeout=30)
+            looking = macdesk.Windows(m)
+            row = wait_for(lambda: next((r for r in looking.all(True) if r["app"] == "Safari" and "check page" in r["title"]), None), 40)
+            if not row:
+                raise Skip("Safari's window did not appear; windows: " + "; ".join(r["title"] for r in looking.all(True)))
+            from jcc.voice_tools import BROWSER
+            if not BROWSER.search(row["title"]):
+                raise OSError(f"the title {row['title']!r} is not taken for a browser's")
+            got = wait_for(lambda: (lambda t: t if t.get("page") else None)(controls.call({"op": "text", "h": row["handle"], "max": 9000}, 20.0)), 15) or {}
+            text = str(got.get("text"))
+            if "A heading" not in text or "The very end." not in text:
+                raise OSError(f"the page was read as {str(got)[:400]}")
+            items = controls.call({"op": "list", "h": row["handle"], "max": 300}, 20.0).get("items", [])
+            if not any(i["n"] == "Press me" and i.get("page") for i in items):
+                raise OSError("the page's button is not listed as the page's: " + "; ".join(f"{i['t']}:{i['n']}" for i in items[:40]))
+            controls.call({"op": "press", "h": row["handle"], "name": "Press me"}, 20.0)
+            if not wait_for(lambda: "Pressed by JARVIS" in looking.title(row["handle"]), 10):
+                raise OSError("the page's button was not pressed; the title is " + looking.title(row["handle"]))
+            looking.focus(row["handle"])
+            from jcc import system
+            desk.perform({"action": "key", "keys": system.shortcut("f5")})
+            if not wait_for(lambda: "check page" in looking.title(row["handle"]), 10):
+                raise OSError("the page was not loaded again; the title is " + looking.title(row["handle"]))
+            return f"{len(text)} characters read to the very end, its button pressed, and loaded again"
+        finally:
+            subprocess.run(["pkill", "-x", "Safari"], capture_output=True)
+            shutil.rmtree(place, ignore_errors=True)
+    run("a web page in Safari", web_page)
+
+    def marks():
+        # The real drawing program, driven by the real drawing thread: are its windows where they were asked for?
+        program = option("--marks-helper")
+        if not program:
+            raise Skip("no --marks-helper program was given")
+        if not Path(program).is_file():
+            raise OSError("the program was not built: " + program)
+        os.environ["JCC_MARKS_HELPER"] = program
+        from jcc import overlay
+        stage: dict = {}
+        real = overlay._screen
+        overlay._screen = lambda: stage.setdefault("win", real())
+        live = overlay.Live(alive=lambda: True)
+        before = m.front_pid()
+        try:
+            live.status("Showing you where it is")
+            live.point((300, 300, 160, 40), "Turn this on")
+            time.sleep(2.2)
+            places = (stage["win"].ask(3.0, op="where") or {}).get("windows") if stage.get("win") else None
+            shots = option("--shots")
+            if shots and sees:
+                Path(shots).mkdir(parents=True, exist_ok=True)
+                subprocess.run(["screencapture", "-x", str(Path(shots) / "marks.png")], capture_output=True, timeout=30)
+            if not places:
+                raise OSError(f"macOS lists none of its windows (thread {live.thread}, tried and ended {overlay._Mac.failed} times)")
+            if not any(abs(x + w / 2 - 380) <= 2 and abs(y + h / 2 - 320) <= 2 for x, y, w, h in places):
+                raise OSError(f"no ring round the place that was pointed at: {places}")
+            if m.front_pid() != before:
+                raise OSError("the marks took the keyboard away from the app in front")
+            found = m.at(380, 320)
+            try:
+                under = [n["role"] for n in found["nodes"]]
+            finally:
+                m.release(found.get("keep"))
+            with live.unseen():
+                hidden = (stage["win"].ask(3.0, op="where") or {}).get("windows")
+            if hidden:
+                raise OSError(f"while a picture is taken these are still on the screen: {hidden}")
+            return f"{len(places)} windows, the ring is where it was asked for, nothing took the keyboard, all gone for a picture; under the ring: {under}"
+        finally:
+            live.close()
+            overlay._screen = real
+    run("the marks on the screen", marks)
 
     failed = [row for row in rows if row[1] == "FAILED"]
     print(f"\n{sum(1 for r in rows if r[1] == 'ok')} ok, {len(failed)} failed, {sum(1 for r in rows if r[1] == 'skipped')} skipped")

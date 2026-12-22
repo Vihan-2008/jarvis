@@ -317,7 +317,7 @@ class TestTheMenuBarAndTheShortcuts(EngineTestCase):
             self.assertEqual((status["tray"], status["keys"]), (True, {"open": "Control+Option+J", "dictate": "Control+Option+D"}))
             self.assertEqual((status["open_hotkey"], status["dictate_hotkey"], status["talk_hotkey"], status["stop_hotkey"]), (True, True, False, False))
             actions = made["menu"].actions
-            self.assertEqual(sorted(actions), ["dictate", "open", "quit", "stop", "talk"])
+            self.assertEqual(sorted(actions), ["chat", "dictate", "login", "open", "quit", "stop", "talk"])
             actions["open"]()
             actions["talk"]()
             actions["stop"]()
@@ -326,9 +326,16 @@ class TestTheMenuBarAndTheShortcuts(EngineTestCase):
             self.assertTrue(self.wait(lambda: made["menu"].told == [True]), 'the menu then offers "Finish dictating"')
             actions["dictate"]()
             self.assertTrue(self.wait(lambda: made["menu"].told == [True, False]))
-            actions["quit"]()
+            from jcc import shutdown
+            asked = []
+            with mock.patch.object(shutdown, "running_jobs", lambda cfg: 1), mock.patch.object(shutdown, "quit_all", lambda cfg: made.setdefault("quit", True)), \
+                    mock.patch.object(tray, "_sure", lambda question: asked.append(question) or len(asked) > 1):
+                actions["quit"]()
+                self.assertNotIn("quit", made, "a coding job is running and the answer was Cancel")
+                actions["quit"]()
             helper.join(timeout=5)
-        self.assertFalse(helper.is_alive(), '"Hide this icon" ends the helper')
+        self.assertTrue(made.get("quit"), "Quit JARVIS ends all of it")
+        self.assertFalse(helper.is_alive(), "and this helper last")
         self.assertEqual((made["exit"], made.get("ears stopped"), getattr(made["menu"], "closed", False), made["wanted"]), (0, True, True, (True, True)))
 
     def test_typing_waits_until_the_shortcuts_keys_are_let_go(self):

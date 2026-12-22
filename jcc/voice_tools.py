@@ -135,7 +135,7 @@ TOOLS = [
     _tool("set_timer", "Start a countdown timer, e.g. duration '10 minutes'. JARVIS announces it when it ends.", {"duration": _S, "label": _S}, ["duration"]),
     _tool("set_reminder", "Remind the user of something later. when is like 'in 2 hours', 'at 5pm' or 'tomorrow at 9 am'.", {"text": _S, "when": _S}, ["text", "when"]),
     _tool("list_reminders", "List the timers and reminders that are waiting."),
-    _tool("cancel_reminder", "Cancel timers or reminders whose text contains these words. Leave empty to cancel all.", {"text": _S}),
+    _tool("cancel_reminder", "Cancel timers or reminders whose text contains these words. Leave text empty to cancel all of that kind. Give kind (timer or reminder) whenever the user named one, so the other is kept.", {"text": _S, "kind": {"type": "string", "enum": ["timer", "reminder"]}}),
     _tool("weather", "Current weather and a short forecast for a town or city.", {"place": _S}, ["place"]),
     _tool("remember", "Remember a lasting fact or preference about the user for future conversations.", {"fact": _S}, ["fact"]),
     _tool("forget", "Forget remembered facts that contain these words.", {"words": _S}, ["words"]),
@@ -156,7 +156,7 @@ NAMES = {tool["name"] for tool in TOOLS}
 # Tools whose arguments and results are mail: only these arguments go into the assistant's log, and only how it went.
 PRIVATE_ARGS = {"send_email": ("using",), "use_outlook": ("action", "folder", "limit", "unread")}
 # A browser's window, by the end of its title; and how the pages of the sites people keep open are titled.
-BROWSER = re.compile(r"\s[-\u2013\u2014]\s(?:Google Chrome|Microsoft\W{0,3}Edge|Mozilla Firefox|Firefox|Brave|Opera(?: GX)?|Vivaldi|Comet|Arc|Chromium|Zen Browser)(?:\s.{0,30})?$", re.I)
+BROWSER = re.compile(r"\s[-\u2013\u2014]\s(?:Google Chrome|Microsoft\W{0,3}Edge|Mozilla Firefox|Firefox|Brave|Opera(?: GX)?|Vivaldi|Comet|Arc|Chromium|Zen Browser|Safari(?: Technology Preview)?)(?:\s.{0,30})?$", re.I)
 TAB_NAMES = {"netflix": ("netflix",), "prime video": ("prime video",), "hotstar": ("hotstar",), "youtube": ("youtube",), "gmail": ("gmail",),
              "whatsapp": ("whatsapp",), "spotify": ("spotify",)}
 # The front pages of the sites a show can be carried on from, and what such a page calls things.
@@ -179,7 +179,7 @@ BRIEF = {"find_files": "find_files(name): find files on this PC by part of their
          "create_project": "create_project(name, kind: any|web|python|node): a new JARVIS project folder (any: the agents choose the stack)",
          "list_projects": "list_projects(): the user's projects", "build_with_coding_agents": "build_with_coding_agents(project, task, ultra?): hand real coding work in a "
          "project to the coding agents; runs in the background for minutes; ultra true only when the user asks for Ultracode", "make_image": "make_image(description): create a picture and show it in the chat",
-         "list_reminders": "list_reminders(): timers and reminders that are waiting", "cancel_reminder": "cancel_reminder(text?): cancel those containing these words, or all",
+         "list_reminders": "list_reminders(): timers and reminders that are waiting", "cancel_reminder": "cancel_reminder(text?, kind?: timer or reminder): cancel those containing these words, or all",
          "forget": "forget(words): forget remembered facts containing these words", "add_note": "add_note(text): add a line to the user's quick notes",
          "read_clipboard": "read_clipboard(): the text the user has copied", "write_clipboard": "write_clipboard(text): put text on the clipboard",
          "set_brightness": "set_brightness(level?): screen brightness 0 to 100, or read it", "lock_pc": "lock_pc(): lock the computer",
@@ -217,13 +217,12 @@ STEPS = ("click_control", "type_into", "type_text", "press_keys", "scroll", "wai
 PACES = {"follow": {"glide": 0.55, "gap": 0.018, "before": 0.3}, "balanced": {"glide": 0.22, "gap": 0.004, "before": 0.0},
          "fast": {"glide": 0.0, "gap": 0.002, "before": 0.0}}
 WINDOWS_ONLY = "Controlling other apps' windows is only available on Windows and macOS for now."
-NOT_ON_MAC = {"play_show": "Pressing Play on a streaming site is only available on Windows for now. Open the title with open_website instead.",
-              "point_at": "Marking the screen is only available on Windows for now. Say in words where it is instead.",
-              "read_window": "Reading a window's text in one step is only available on Windows for now. Use see_screen.",
-              "do_steps": "Doing several steps in one call is only available on Windows for now. Call each tool by itself.",
-              "clear_marks": "Marking the screen is only available on Windows for now.",
-              "use_outlook": "The Outlook app is reached on Windows only. use_accounts reads Outlook mail when the account is connected there."}
-NOT_ON_LINUX = {**NOT_ON_MAC, **{name: WINDOWS_ONLY for name in WINDOW_TOOLS},     # (point_at and clear_marks: as on a Mac)
+NOT_ON_MAC = {"use_outlook": "The Outlook app is reached on Windows only. use_accounts reads Outlook mail when the account is connected there."}
+NOT_ON_LINUX = {**NOT_ON_MAC, **{name: WINDOWS_ONLY for name in WINDOW_TOOLS},
+                "point_at": "Marking the screen is only available on Windows and macOS for now. Say in words where it is instead.",
+                "clear_marks": "Marking the screen is only available on Windows and macOS for now.",
+                "play_show": "Pressing Play on a streaming site is only available on Windows and macOS for now. Open the title with open_website instead.",
+                "read_window": WINDOWS_ONLY, "do_steps": WINDOWS_ONLY,
                 "set_brightness": "Changing the screen brightness is only available on Windows and macOS for now.",
                 "open_app": "Opening apps by name is not available on Linux yet. Use run_command to start a program.",
                 "read_clipboard": "The clipboard is not available on Linux yet.", "write_clipboard": "The clipboard is not available on Linux yet.",
@@ -235,6 +234,10 @@ def missing(name: str) -> str:
     kind = system.kind()
     if kind == "windows":
         return ""
+    if kind == "mac" and name in ("point_at", "clear_marks"):
+        from jcc import overlay
+        return "" if overlay.can_draw() else ("The small program that marks the screen is not installed on this Mac, so nothing can be marked. "
+                                              "Say in words where it is instead.")
     return (NOT_ON_MAC if kind == "mac" else NOT_ON_LINUX).get(name, "")
 
 
@@ -243,12 +246,15 @@ def _here(tool: dict) -> dict:
     the Mac's own."""
     if tool["name"] == "press_keys" and system.kind() == "mac":
         return {**tool, "description": "Press a key or shortcut, e.g. enter, tab, esc, cmd+s, cmd+tab, cmd+shift+n. Command is cmd, Option is alt."}
+    if tool["name"] == "send_email" and system.kind() == "mac":
+        return {**tool, "description": tool["description"].replace("from one of their Outlook accounts on this PC (the ones use_outlook reads), from the "
+                                                                   "PC's mail app,", "from the Mail app,")}
     if tool["name"] == "set_brightness" and system.kind() == "mac":
         return {**tool, "description": "Set the screen brightness from 0 to 100 (a Mac's own screen), or leave level out to read it."}
     if tool["name"] == "run_command" and system.kind() != "windows":
         return {**tool, "description": f"Run a {system.shell_name()} command on this computer and get its output. Good for files, folders, system "
                                        "info and starting programs."}
-    return tool
+    return {**tool, "description": system.words(tool["description"])} if system.kind() == "mac" else tool
 
 
 def _allowed() -> list[dict]:
@@ -686,7 +692,7 @@ class Toolbox:
             return (f'{name} was already open, so it was not started again: its window "{there["title"][:80]}" '
                     + ("is now in front, where the user can see it." if shown else "could not be brought to the front just now, but it is the one worked in from now on.")
                     + " Work in this window; do not open the app again. If it already holds a document, open a new blank one "
-                    "(ctrl+n, or ctrl+t for a new tab) before typing.")
+                    f"({system.shortcut('ctrl+n')}, or {system.shortcut('ctrl+t')} for a new tab) before typing.")
         try:
             before = {row["handle"] for row in self.win.all()}
         except Exception:  # noqa: BLE001
@@ -720,7 +726,7 @@ class Toolbox:
             self.working = front                       # the app that was just opened is the one to work in
         # Apps often reopen the last document. Say what is in front so nothing gets typed over.
         return (f'Opened {opened}. The window now in front is "{title[:80] or "unknown"}". If it already holds a document, '
-                "open a new blank one (ctrl+n, or ctrl+t for a new tab) before typing.")
+                f"open a new blank one ({system.shortcut('ctrl+n')}, or {system.shortcut('ctrl+t')} for a new tab) before typing.")
 
     def _app_window(self, name: str) -> dict | None:
         """An open window of the app called `name`: its program is called that ("Spotify"), or its title is or ends with
@@ -846,7 +852,7 @@ class Toolbox:
         """Show an address in the tab that is in front in this browser window, instead of opening another tab."""
         self._bring(handle, self.win.title(handle))
         # (delete: whatever the browser added after what was typed, so that exactly this address is opened)
-        for step in ({"action": "key", "keys": "ctrl+l"}, {"action": "type", "text": url}, {"action": "key", "keys": "delete"}, {"action": "key", "keys": "enter"}):
+        for step in ({"action": "key", "keys": system.shortcut("ctrl+l")}, {"action": "type", "text": url}, {"action": "key", "keys": "delete"}, {"action": "key", "keys": "enter"}):
             self._perform(step)
             time.sleep(0.15)
 
@@ -858,8 +864,8 @@ class Toolbox:
             raise Refused("Name the song, artist or playlist. Work out from the conversation what the user means; never pass a word like 'it'.")
         self._new_request()
         self.gate("play_music", {"query": query, "where": str(where)[:20]})
-        if system.kind() != "windows":
-            # Typing into the Spotify app needs control of its window, which only Windows has here: YouTube it is.
+        if system.kind() == "linux":
+            # Typing into the Spotify app needs control of its window, which Linux does not have here: YouTube it is.
             return music.play_on_youtube(query)
 
         def launch() -> bool:
@@ -1043,6 +1049,13 @@ class Toolbox:
                 if ctypes.windll.secur32.GetUserNameExW(3, held, ctypes.byref(size)) and held.value.strip():
                     names.append(held.value.strip())
             except (AttributeError, OSError):
+                pass
+        elif system.kind() == "mac":
+            try:
+                import pwd
+                row = pwd.getpwuid(os.getuid())
+                names += [name for name in (row.pw_gecos.split(",")[0].strip(), row.pw_name) if name]
+            except (ImportError, AttributeError, KeyError, OSError):
                 pass
         if os.environ.get("USERNAME"):
             names.append(os.environ["USERNAME"])
@@ -1531,8 +1544,8 @@ class Toolbox:
     def list_reminders(self) -> str:
         return self._said("list_reminders", {})
 
-    def cancel_reminder(self, text: str = "") -> str:
-        return self._said("cancel_reminder", {"text": str(text)[:120]})
+    def cancel_reminder(self, text: str = "", kind: str = "") -> str:
+        return self._said("cancel_reminder", {"text": str(text)[:120], "kind": kind if kind in ("timer", "reminder") else ""})
 
     def remember(self, fact: str) -> str:
         return self._said("remember", {"fact": str(fact)[:300]})
@@ -1678,6 +1691,14 @@ class Toolbox:
         if way == "ask":
             return ("NOT sent yet. Ask the user which account to send it from: " + mailer.listing(found) + ". Then send it with using "
                     "set to their answer. Do not choose for them.")
+        if way == "none" and system.kind() == "mac" and mailer.apple_mail():
+            # An address JARVIS itself does not know may be one of the Mail app's own accounts.
+            from jcc import macmail
+            try:
+                if macmail.pick(using, macmail.accounts()):
+                    way = "app"
+            except macmail.Problem:
+                pass
         if way == "none":
             return (f'NOT sent. "{" ".join(str(using).split())[:80]}" is not an account JARVIS can send from on this PC. Nothing was sent and no '
                     f"draft was opened. It can send from: {mailer.listing(found)}. Ask the user which one; do not choose for them.")
@@ -1716,9 +1737,11 @@ class Toolbox:
                     "Nothing was sent. Do not try another account unless the user asks.")
         # Shown to the owner first, as a draft where they write their mail. It is sent only after their yes.
         details = {**details, "from": label}
+        if way == "app" and system.kind() == "mac" and mailer.apple_mail():
+            return self._mail_app(targets, subject, body, using, details)
         self.gate("write_email", details)
-        if system.kind() != "windows":
-            # Off Windows JARVIS cannot see the draft's window or press its Send button: the draft is opened, and the owner sends it.
+        if system.kind() == "linux":
+            # On Linux JARVIS cannot see the draft's window or press its Send button: the draft is opened, and the owner sends it.
             from urllib.parse import quote
             link = mailer.gmail_link(targets, subject, body) if way == "gmail" else \
                 "mailto:" + quote(targets) + "?subject=" + quote(subject) + "&body=" + quote(body)
@@ -1742,6 +1765,38 @@ class Toolbox:
             return (f"NOT sent. The message is written and open as a draft in {draft.where}, but the user did not say yes. "
                     "Tell them it is waiting there as a draft.")
         return mailer.press_send(draft, self.desktop, self.uia, self.win.foreground, targets)
+
+    def _mail_app(self, targets: str, subject: str, body: str, using: str, details: dict) -> str:
+        """Through Apple's Mail app: a draft from the right account, and that very draft sent after the owner's yes (jcc/macmail.py)."""
+        from jcc import macmail
+        try:
+            mine = macmail.accounts()
+            if not mine:
+                return "NOT sent. No email account is set up in the Mail app. Ask the user which other account to send it from."
+            sender = macmail.pick(using, mine)
+            if not sender:
+                return ("NOT sent yet. The Mail app has these accounts: " + ", ".join(mine) + ". Ask the user which one to send it from, then send it with using "
+                        "set to that address. Do not choose for them.")
+            label = f"Mail on this Mac ({sender})"
+            details = {**details, "from": label}
+            self.gate("write_email", details)
+            draft = macmail.draft(targets.split(", "), subject, body, sender)
+        except macmail.Problem as problem:
+            return f"NOT sent. {problem} Nothing was sent."
+        try:
+            self.gate("send_email", details, f"{subject or 'New message'} - Mail")
+        except Refused as refused:
+            if "stop" in str(refused).lower():
+                raise
+            return (f"NOT sent. The message is written and open as a draft in {label}, but the user did not say yes. "
+                    "Tell them it is waiting there as a draft.")
+        how, why = macmail.send(draft)
+        if how == "sent":
+            return f"Sent to {targets} from {label}. Tell the user it was sent and which account it went from."
+        if how == "not sent":
+            return f"NOT sent. {why} Nothing was sent. The draft may still be open in Mail: tell the user, and do not try again by yourself."
+        return (f"NOT confirmed. Mail was asked to send it from {sender}, but it is not certain that it went. {why} Tell the user to check Outbox and Sent in "
+                "Mail before trying again. Do not send it again yourself.")
 
     # ------------------------------------------------------------------ clipboard, sound, screen
     def read_clipboard(self) -> str:
@@ -1915,7 +1970,7 @@ def main() -> int:
         from jcc.redact import register_secret
         register_secret(key)
     box = Toolbox(service=lambda op, payload: call_service(op, payload, port, key, session))
-    if system.kind() == "windows" and os.environ.get("JCC_VOICE_PC") != "0":
+    if system.kind() != "linux" and os.environ.get("JCC_VOICE_PC") != "0":
         from jcc import overlay
 
         def stop() -> None:

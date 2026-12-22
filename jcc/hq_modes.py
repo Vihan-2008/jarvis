@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 
+from jcc import system
+
 SEATS = ("manager", "lead", "easy", "medium", "hard")
 TITLES = {"manager": "Project manager", "lead": "Thread lead", "easy": "Easy tasks", "medium": "Medium tasks", "hard": "Hard tasks"}
 DIFFICULTIES = ("easy", "medium", "hard")
@@ -108,7 +110,7 @@ def resolve(cfg, mode: str, custom: dict | None = None, provider: str = "auto", 
             if not row:
                 raise ValueError(f"Choose a model for {TITLES[seat].lower()}.")
             if row["provider"] not in here:
-                raise ValueError(f"{row['label']} is not connected on this PC. Choose another model for {TITLES[seat].lower()}.")
+                raise ValueError(f"{row['label']} is not connected on this {system.computer()}. Choose another model for {TITLES[seat].lower()}.")
             seats[seat] = _seat(row, clamp(str(choice.get("effort") or ""), row["efforts"]))
         used = {s["provider"] for s in seats.values()}
         return {"mode": mode, "provider": used.pop() if len(used) == 1 else "mixed", "fallback": False, "seats": seats}
@@ -117,13 +119,13 @@ def resolve(cfg, mode: str, custom: dict | None = None, provider: str = "auto", 
     chosen = next((p for p in order if p in here), None)
     if not chosen:
         if wanted != "auto":
-            raise ValueError(f"{PROVIDER_NAMES[wanted]} is not connected on this PC. Connect it, or let JARVIS choose.")
+            raise ValueError(f"{PROVIDER_NAMES[wanted]} is not connected on this {system.computer()}. Connect it, or let JARVIS choose.")
         raise ValueError("Neither Claude nor ChatGPT is connected, so nobody can do the work. Connect one in Settings, AI models & accounts.")
     seats = {}
     for seat, (strength, effort) in PRESETS[mode]["seats"].items():
         row = pick(catalog, chosen, strength) or pick(catalog, chosen, "strong" if strength == "frontier" else "balanced")
         if not row:
-            raise ValueError(f"No {PROVIDER_NAMES[chosen]} model for {TITLES[seat].lower()} was found on this PC.")
+            raise ValueError(f"No {PROVIDER_NAMES[chosen]} model for {TITLES[seat].lower()} was found on this {system.computer()}.")
         if chosen == "codex":
             effort = CODEX_EFFORT.get(effort, effort)
             if strength == "frontier":

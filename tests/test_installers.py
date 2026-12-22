@@ -4,6 +4,7 @@ These build the zips into a temporary folder and only read them, so they run on 
 install, which runs the installer for real, is installer/windows/test_install.py.
 """
 import importlib.util
+import os
 import shutil
 import stat
 import subprocess
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -44,6 +46,12 @@ class Packages(unittest.TestCase):
 
     def test_the_windows_zip_has_the_app_and_its_installer_and_nothing_private_or_internal(self):
         windows = load("installer/windows/build.py", "jarvis_windows_build")
+        if os.name != "nt":                           # (JARVIS.exe gets its icon and name from Windows itself, so the real one is only made there)
+            stand_in = self.tmp / "desktop.tar.xz"
+            stand_in.write_bytes(b"stand-in")
+            stood_in = mock.patch.object(windows.desktop_runtime, "pack", lambda which: stand_in)
+            stood_in.start()
+            self.addCleanup(stood_in.stop)
         names = zipfile.ZipFile(windows.build_zip(self.tmp)).namelist()
         for wanted in ("install.ps1", "uninstall.ps1", "jcc/__init__.py", "jcc/firstrun.py", "config/default.toml", "VERSION"):
             self.assertIn(wanted, names)

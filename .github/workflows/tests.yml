@@ -2,7 +2,8 @@
 # builds the installer and installs, upgrades and uninstalls it in a temporary folder. On a real Mac it then checks
 # what tests can only stand in for: the windows, pressing and typing in another app, pictures of the screen, the
 # wake word model, the helper that measures the Mac's own sound, the menu-bar icon, the shortcuts and dictation
-# (scripts/mac_live_check.py).
+# (scripts/mac_live_check.py). On both, the release people have today is installed and has to update itself to this
+# version, and to come back when an update fails (scripts/update_from_release_check.py).
 name: tests
 
 on:
@@ -19,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, macos-15-intel, ubuntu-latest]   # (the other Mac job runs on Apple silicon)
     defaults:
       run:
         # bash on every system (Git Bash on Windows), so "tests/*.test.js" is expanded the same way everywhere.
@@ -81,6 +82,8 @@ jobs:
           for ($i = 0; $i -lt 120; $i++) { try { Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing -TimeoutSec 3 | Out-Null; $up = $true; break } catch { Start-Sleep 1 } }
           if (-not $up) { throw 'JARVIS did not open itself at the end of Setup.' }
           "JARVIS opened itself at the end of Setup and answers ({0:N0} s after Setup started)" -f $clock.Elapsed.TotalSeconds
+          python scripts/window_check.py --app-dir $app --no-open --shot "$env:RUNNER_TEMP\shots\windows-after-setup.png"
+          if ($LASTEXITCODE -ne 0) { throw 'JARVIS did not open in a window of its own at the end of Setup.' }
           python scripts/first_command_check.py --app-dir $app
           if ($LASTEXITCODE -ne 0) { throw 'The first command did not work in the JARVIS that Setup installed.' }
           $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'JARVIS (background).lnk'
@@ -112,10 +115,19 @@ jobs:
           if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS') { throw 'Settings > Apps still lists JARVIS.' }
           if (Test-Path $startup) { throw 'JARVIS still starts at sign-in after being removed.' }
           'Removed: the app, its shortcuts, its start at sign-in and its Settings > Apps entry; the notes and data were kept.'
+      - name: The JARVIS people have today updates itself to this one, and comes back when an update fails
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: python scripts/update_from_release_check.py --package "$RUNNER_TEMP/pkg/JARVIS-windows.zip" --shots "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        with:
+          name: pictures-windows
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
 
   mac-live:
     name: on a real Mac (other apps' windows, typing, the screen, the wake word, the Mac's own sound)
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -125,7 +137,7 @@ jobs:
         run: |
           python -m pip install --quiet --disable-pip-version-check numpy onnxruntime
           python scripts/get_wake_word.py "$RUNNER_TEMP/wake-models"
-      - name: Build JARVIS's two small Mac programs (the sound helper and the menu-bar icon)
+      - name: Build JARVIS's small Mac programs (the sound helper, the menu-bar icon and the marks on the screen)
         if: ${{ !cancelled() }}
         run: bash installer/mac/build_helper.sh "$RUNNER_TEMP/helper"
       - name: The Mac installer installs into a temporary folder
@@ -138,16 +150,18 @@ jobs:
           test -x "$RUNNER_TEMP/Apps/JARVIS.app/Contents/MacOS/JARVIS"
           test -x "$RUNNER_TEMP/JARVIS/bin/jarvis-sound-level"
           test -x "$RUNNER_TEMP/JARVIS/bin/jarvis-menu"
+          test -x "$RUNNER_TEMP/JARVIS/bin/jarvis-marks"
           plutil -lint "$RUNNER_TEMP/Apps/JARVIS.app/Contents/Info.plist"
       - name: Check JARVIS's hands, eyes and ears on this Mac
         if: ${{ !cancelled() }}
         run: >
           python scripts/mac_live_check.py --sound-helper "$RUNNER_TEMP/helper/jarvis-sound-level"
-          --menu-helper "$RUNNER_TEMP/helper/jarvis-menu" --wake-models "$RUNNER_TEMP/wake-models"
+          --menu-helper "$RUNNER_TEMP/helper/jarvis-menu" --marks-helper "$RUNNER_TEMP/helper/jarvis-marks"
+          --shots "$RUNNER_TEMP/pictures" --wake-models "$RUNNER_TEMP/wake-models"
       - name: From the downloaded package, as a person would (Install JARVIS, no Python on the Mac for it), then the first command, then uninstalled
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p dist && cp "$RUNNER_TEMP/helper/jarvis-menu" "$RUNNER_TEMP/helper/jarvis-sound-level" "$RUNNER_TEMP/helper/jarvis-launcher" dist/
+          mkdir -p dist && cp "$RUNNER_TEMP/helper/jarvis-menu" "$RUNNER_TEMP/helper/jarvis-marks" "$RUNNER_TEMP/helper/jarvis-sound-level" "$RUNNER_TEMP/helper/jarvis-launcher" dist/
           cp -R "$RUNNER_TEMP/helper/Install JARVIS.app" dist/
           python installer/mac/build.py --out "$RUNNER_TEMP/package"
           echo "JARVIS-mac.zip: $(du -m "$RUNNER_TEMP/package/JARVIS-mac.zip" | cut -f1) MB"
@@ -171,11 +185,12 @@ jobs:
           ls -l "$HOME/Library/Application Support/JarvisCommand/wake-models" || true
           app="$RUNNER_TEMP/Apps2/JARVIS.app"
           agent="$HOME/Library/LaunchAgents/local.jarvis.background.plist"
-          plutil -lint "$app/Contents/Info.plist" "$agent"
+          plutil -lint "$app/Contents/Info.plist"
+          test ! -e "$agent" || { echo "the installer made JARVIS start at login, which is only for its owner to turn on"; exit 1; }
           test -s "$app/Contents/Resources/AppIcon.icns"
+          echo "JARVIS.app is JARVIS's own window program: $(cat "$app/Contents/Resources/jarvis-desktop")"
           file "$app/Contents/MacOS/JARVIS" | grep -q "Mach-O" && echo "JARVIS.app holds a real program"
-          codesign --verify --verbose=1 "$app" && echo "JARVIS.app is signed on this Mac"
-          plutil -p "$agent"
+          codesign --verify --deep --verbose=1 "$app" && echo "JARVIS.app is signed on this Mac"
           test -f "$RUNNER_TEMP/Vault2/Start here.md"
           # Does macOS end what an app started once the app's own process has ended? (A JARVIS.app that opened a
           # window which could not connect, while the same command typed in Terminal worked, pointed that way.)
@@ -197,16 +212,19 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:8765/ && echo "JARVIS answers at 127.0.0.1:8765"
           # Still there well after the app's launcher has done its work and ended.
           sleep 20
-          if pgrep -f "Apps2/JARVIS.app/Contents/MacOS/JARVIS" >/dev/null; then echo "(the launcher is still running)"; fi
-          curl -fsS -o /dev/null http://127.0.0.1:8765/ || { echo "JARVIS stopped once the app's launcher ended"; exit 1; }
-          echo "JARVIS still answers 20 seconds after the app's launcher ended"
-          echo "the app's log:"; tail -n 5 "$HOME/Library/Logs/JARVIS/launcher.log" || true
-          grep -q "JARVIS opened from its app" "$HOME/Library/Logs/JARVIS/launcher.log" || { echo "the app's log says nothing"; exit 1; }
+          if pgrep -f "Apps2/JARVIS.app/Contents/MacOS/JARVIS" >/dev/null; then echo "(its window program is running too)"; fi
+          curl -fsS -o /dev/null http://127.0.0.1:8765/ || { echo "JARVIS stopped by itself"; exit 1; }
+          echo "JARVIS still answers 20 seconds later"
+          # Opened from its icon: its own window, on this Mac's screen.
+          python scripts/window_check.py --app-dir "$RUNNER_TEMP/JARVIS2" --shot "$RUNNER_TEMP/shots/mac-opened.png" || { tail -n 20 "$HOME/Library/Application Support/JarvisCommand/service.log"; exit 1; }
           for i in $(seq 1 20); do pgrep -f "JARVIS2/bin/jarvis-menu" >/dev/null && break; sleep 1; done
           pgrep -fl "JARVIS2/bin/jarvis-menu" && echo "the menu-bar icon is running"
           # The first command, as a new user gives it (typed; no AI account): JARVIS does it itself.
           python scripts/first_command_check.py --app-dir "$RUNNER_TEMP/JARVIS2"
           osascript -e 'quit app "Calculator"' || true
+          # Start at login, turned on the way the icon's menu does it, and gone again with JARVIS.
+          (cd "$RUNNER_TEMP/JARVIS2" && "$py" -c "import sys; from jcc import autostart; sys.exit(0 if autostart.set_enabled(True) else 1)")
+          plutil -lint "$agent" && plutil -p "$agent"
           # Uninstalled as Settings > Advanced > Uninstall JARVIS does it, with "Also delete my notes" ticked.
           bash "$RUNNER_TEMP/JARVIS2/uninstall.sh" --quiet --delete-notes
           sleep 2
@@ -274,3 +292,14 @@ jobs:
           echo "a version that never started was rolled back to 9.9.9, which answers again"
           echo "the update log:"; tail -n 25 "$state/update.log"
           bash "$app/uninstall.sh" --quiet
+      - name: The JARVIS people have today updates itself to this one, and comes back when an update fails
+        if: ${{ !cancelled() }}
+        run: python scripts/update_from_release_check.py --package "$RUNNER_TEMP/package/JARVIS-mac.zip" --shots "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-mac
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/pictures
+          if-no-files-found: ignore

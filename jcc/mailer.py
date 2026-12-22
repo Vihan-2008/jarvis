@@ -36,7 +36,7 @@ PROVIDERS = {
     "fastmail.com": ("smtp.fastmail.com", 587), "rediffmail.com": ("smtp.rediffmail.com", 587),
 }
 NO_PASSWORD_SIGN_IN = {"outlook.com", "hotmail.com", "live.com", "msn.com", "outlook.in", "hotmail.co.uk", "live.in"}
-NO_APP = ("No mail app is set up on this PC, so the draft could not be opened. The user can connect an email account in JARVIS "
+NO_APP = ("No mail app is set up on this computer, so the draft could not be opened. The user can connect an email account in JARVIS "
           "(Voice and assistant, then Email) so messages are sent directly.")
 
 
@@ -48,6 +48,24 @@ _GOOGLE_WORDS = re.compile(r"gmail|google", re.I)
 _ACCOUNT_WORDS = re.compile(r"connected|composio|\baccount\b", re.I)
 _GOOGLE_MAIL = ("@gmail.com", "@googlemail.com")
 _app_name: str | None = None
+
+
+def _mac_handler(path=None) -> str:
+    """The app that opens mail links on this Mac, by macOS's own name for it (com.apple.mail unless its owner chose another)."""
+    import plistlib
+    from pathlib import Path
+    path = path or Path.home() / "Library" / "Preferences" / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
+    try:
+        rows = plistlib.loads(path.read_bytes()).get("LSHandlers") or []
+    except (OSError, ValueError, AttributeError, plistlib.InvalidFileException):
+        rows = []
+    chosen = next((row.get("LSHandlerRoleAll") for row in rows if isinstance(row, dict) and str(row.get("LSHandlerURLScheme")).lower() == "mailto"), "")
+    return str(chosen or "com.apple.mail").lower()
+
+
+def apple_mail() -> bool:
+    """Is this Mac's mail app Apple's own Mail?"""
+    return app_label().startswith("Mail ")
 
 
 def app_label() -> str:
@@ -68,10 +86,13 @@ def app_label() -> str:
                         _app_name = name
                         break
             elif system.kind() == "mac":
-                _app_name = "Mail"
+                chosen = _mac_handler()
+                _app_name = next((name for mark, name in (("com.apple.mail", "Mail"), ("outlook", "Outlook"), ("thunderbird", "Thunderbird"),
+                                                          ("spark", "Spark"), ("airmail", "Airmail")) if mark in chosen), "")
         except (OSError, ImportError, ValueError):
             _app_name = ""
-    return (_app_name + " on this PC") if _app_name else "the mail app on this PC"
+    from jcc import system
+    return (_app_name or "the mail app") + " on this " + system.computer()
 
 
 def outlook_label(account: str) -> str:
@@ -143,6 +164,9 @@ def choose(using: str = "", connected: bool = False, preferred: str = "auto", ti
     once it is known).  outlook: the Outlook accounts the owner let JARVIS use.  titles: the windows that are open.
     app: what the PC's mail app is called (looked up when not given)."""
     said = " ".join(str(using or "").lower().split())
+    from jcc import system
+    if system.kind() == "mac":                        # (Apple's app is simply called Mail)
+        said = re.sub(r"^(?:(?:the|my|apple) )*mail$|\bapple mail\b|\bmail on (?:this|my) mac\b", "mail app", said)
     gmail_open = preferred == "gmail" or any(re.search(r"\bgmail\b", str(title), re.I) for title in titles)
     outlook = [str(a).lower() for a in outlook or () if str(a).strip()]
     if said and _NEGATED.search(said):
@@ -250,7 +274,7 @@ class Draft:
 
     @property
     def where(self) -> str:
-        return self.label or ("Gmail in your browser" if self.kind == "gmail" else "the mail app on this PC")
+        return self.label or ("Gmail in your browser" if self.kind == "gmail" else app_label())
 
 
 _SIGNED_OUT = re.compile(r"sign in|google accounts|choose an account", re.I)
@@ -292,6 +316,7 @@ def open_draft(kind: str, desktop, to: str, subject: str, body: str, opener=None
 
 def press_send(draft: Draft, desktop, uia, handle_of, to: str, pause=time.sleep) -> str:
     """Send the draft that open_draft() showed. The owner has said yes to this exact message."""
+    from jcc import system
     title = draft.title
     if draft.kind == "gmail":
         while time.monotonic() - draft.opened < 4.0:          # Gmail takes a moment to finish loading the message
@@ -300,7 +325,7 @@ def press_send(draft: Draft, desktop, uia, handle_of, to: str, pause=time.sleep)
         if not re.search(r"gmail|compose|new message", now, re.I):
             return "The draft is open in Gmail, but another window came to the front, so Send was not pressed. NOT sent. Ask the user to press Send in Gmail."
         title = now
-        desktop.perform({"action": "key", "keys": "ctrl+enter"})    # Gmail's own shortcut for Send
+        desktop.perform({"action": "key", "keys": system.shortcut("ctrl+enter")})    # Gmail's own shortcut for Send
         for _ in range(16):
             pause(0.5)
             if desktop.window_title() != title:
@@ -327,7 +352,7 @@ def press_send(draft: Draft, desktop, uia, handle_of, to: str, pause=time.sleep)
     if not how:
         if not looks.search(desktop.window_title()):
             return "The draft is open, but another window came to the front, so Send was not pressed. NOT sent. Ask the user to send it."
-        desktop.perform({"action": "key", "keys": "ctrl+enter"})
+        desktop.perform({"action": "key", "keys": system.shortcut("ctrl+enter")})
     for _ in range(12):
         pause(0.5)
         if desktop.window_title() != title:

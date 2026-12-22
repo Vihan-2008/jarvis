@@ -113,7 +113,8 @@ function drawTalk() {
   const helper = (conn.items || []).find(i => i.id === 'helper');
   // Told to say its name only while it can hear it.
   content.querySelector('[data-hey]').hidden = !!helper && !/listening for/i.test(helper.status || '');
-  wake.textContent = !helper ? '' : helper.state === 'problem' ? 'JARVIS cannot hear its name right now. ' + 'Close JARVIS and open it again from ' + (MAC ? 'Applications' : 'the Start menu') + ', or press the microphone beside the box below.'
+  const hears = /(?:is|running,) listening for/i.test(helper?.status || '');
+  wake.textContent = !helper ? '' : helper.state === 'problem' && !hears ? 'JARVIS cannot hear its name right now. ' + 'Close JARVIS and open it again from ' + (MAC ? 'Applications' : 'the Start menu') + ', or press the microphone beside the box below.'
     : /listening for/i.test(helper.status || '') ? 'JARVIS is listening for its name.' : 'JARVIS is not listening for its name. Press the microphone beside the box below, or turn it on in Voice settings.';
 }
 function drawPerms() {
@@ -238,7 +239,8 @@ function guide(at) {
   });
   content.addEventListener('submit', e => { e.preventDefault(); e.stopPropagation(); void saveKey(e.target); });
   store.set('nv-start-open', '1'); draw(); attach(true); readAIs(false); look();
-  if (wanted) setTimeout(() => { if (content) go(step); }, 80);      // (asked for: brought into view, and the keyboard goes to it)
+  if (!wanted) setTimeout(() => { if (card?.isConnected) N.showTop(card); }, 80);      // (under a long chat it would open behind the message box)
+  else setTimeout(() => { if (content) go(step); }, 80);      // (asked for: brought into view, and the keyboard goes to it)
   clearInterval(timer); let ticks = 0;
   timer = setInterval(() => { if (!content) return; attach(); follow(); if (++ticks % 10 === 0 && document.visibilityState === 'visible' && (step === 'talk' || step === 'allow')) look(); }, 1500);
 }

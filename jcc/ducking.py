@@ -273,7 +273,7 @@ def jarvis_processes() -> set[int]:
     mine = {os.getpid()}
     if os.name != "nt":
         return mine
-    script = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe' or Name='python.exe' or Name='pythonw.exe'\" | "
+    script = ("Get-CimInstance Win32_Process -Filter \"Name='JARVIS.exe' or Name='msedge.exe' or Name='chrome.exe' or Name='python.exe' or Name='pythonw.exe'\" | "
               "ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }")
     try:
         from jcc import system
@@ -286,7 +286,7 @@ def jarvis_processes() -> set[int]:
         parts = line.split("|", 2)
         if len(parts) == 3 and parts[0].isdigit():
             rows.append((int(parts[0]), int(parts[1] or 0), parts[2].lower()))
-    roots = {pid for pid, _, command in rows if "window-profile" in command or "jcc" in command and ("python" in command)}
+    roots = {pid for pid, _, command in rows if "window-profile" in command or "voice-profile" in command or "\\runtime\\desktop\\jarvis.exe" in command or "jcc" in command and ("python" in command)}
     mine |= roots
     changed = True
     while changed:                               # and their children, and theirs

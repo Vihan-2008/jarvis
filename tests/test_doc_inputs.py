@@ -12,7 +12,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from jcc import config, doc_inputs, documents, sessions
+from jcc import config, doc_inputs, documents, sessions, system
 from jcc.jobrunner import run_job
 from tests.helpers import EngineTestCase
 from tests.test_gui import GuiTestCase
@@ -67,7 +67,7 @@ class DocumentTests(EngineTestCase):
         self.assertEqual(result["notice"], "")
         self.assertIn("Quarterly plan", result["text"])
         self.assertIn("## Page 2", result["text"])
-        self.assertIn("read off those pictures by Windows", result["text"])
+        self.assertIn("read off the picture of a page" if system.kind() == "mac" else "read off those pictures by Windows", result["text"])
         folder = cfg.state_dir / "doc-inputs" / result["doc_id"]
         self.assertEqual(sorted(p.name for p in folder.iterdir()),
                          ["manifest.json", "original.pdf", "page-001.png", "page-002.png", "text.md"])
@@ -115,13 +115,13 @@ class DocumentTests(EngineTestCase):
 
     def test_without_windows_drawing_a_small_pdf_is_kept_whole_for_claude(self):
         cfg, result = self.store(bridge(problem="no-renderer"))
-        self.assertEqual(result["notice"], "plan.pdf: this PC cannot turn its pages into pictures, so only Claude can read it.")
+        self.assertEqual(result["notice"], f"plan.pdf: this {system.computer()} cannot turn its pages into pictures, so only Claude can read it.")
         folder = cfg.state_dir / "doc-inputs" / result["doc_id"]
         self.assertTrue((folder / "original.pdf").exists())
         big = PDF + b"y" * (doc_inputs.WHOLE_BYTES + 10)
         with self.assertRaises(ValueError) as caught:
             self.store(bridge(problem="no-renderer"), name="big.pdf", data=big)
-        self.assertEqual(str(caught.exception), "This PC cannot turn PDF pages into pictures, so big.pdf was not attached.")
+        self.assertEqual(str(caught.exception), f"This {system.computer()} cannot turn PDF pages into pictures, so big.pdf was not attached.")
 
     def test_what_the_bridge_writes_is_checked_not_trusted(self):
         def not_png(folder, pages):
@@ -192,7 +192,7 @@ class DocumentTests(EngineTestCase):
                 doc_inputs.validate(cfg, bad)
         with self.assertRaises(ValueError) as caught:
             doc_inputs.validate(cfg, ["b" * 64])
-        self.assertIn("no longer on this PC", str(caught.exception))
+        self.assertIn(f"no longer on this {system.computer()}", str(caught.exception))
         self.assertEqual(doc_inputs.validate(cfg, []), [])
 
     def test_codex_is_handed_the_pages_named_in_the_task_first(self):

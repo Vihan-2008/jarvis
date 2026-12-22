@@ -2,7 +2,10 @@
 import ctypes
 import json
 import os
+import re
+import subprocess
 import time
+from jcc import system
 from jcc.vault import atomic_write,parse_frontmatter
 
 DEFAULTS={'pause_background':False,'metered_network':False,'battery_saver':True,'defer_during_jobs':True,'retention_days':30,'max_parallel_jobs':0}
@@ -21,7 +24,24 @@ def configure(cfg,value):
     atomic_write(cfg.state_dir/'resources.json',json.dumps(value));return value
 
 
+_battery={'at':-1e9,'value':None}
+
+
+def _mac_power():
+    """macOS's own answer, asked at most twice a minute (this is looked at often)."""
+    if _battery['value'] is None or time.monotonic()-_battery['at']>30:
+        value={'on_battery':None,'percent':None}
+        try:
+            said=subprocess.run(['pmset','-g','batt'],capture_output=True,text=True,timeout=5,stdin=subprocess.DEVNULL).stdout
+            source,percent=re.search(r"drawing from '([^']+)'",said),re.search(r'(\d{1,3})%',said)
+            value={'on_battery':source.group(1)=='Battery Power' if source else None,'percent':min(100,int(percent.group(1))) if percent else None}
+        except (OSError,subprocess.SubprocessError):pass
+        _battery.update(at=time.monotonic(),value=value)
+    return dict(_battery['value'])
+
+
 def power():
+    if system.kind()=='mac':return _mac_power()
     if os.name!='nt':return {'on_battery':None,'percent':None}
     class Status(ctypes.Structure):
         _fields_=[('ac',ctypes.c_ubyte),('flag',ctypes.c_ubyte),('percent',ctypes.c_ubyte),('reserved',ctypes.c_ubyte),('life',ctypes.c_ulong),('full',ctypes.c_ulong)]
@@ -50,7 +70,6 @@ def cleanup(cfg):
     if not folder.is_relative_to(cfg.state_dir.resolve()) or quarantine.is_symlink() or not quarantine.resolve().is_relative_to(cfg.state_dir.resolve()):return 0
     quarantine.mkdir(parents=True,exist_ok=True)
     cutoff=time.time()-settings(cfg)['retention_days']*86400;moved=0
-    import re
     for path in folder.glob('handoff-*.zip'):
         if not re.fullmatch(r'handoff-[a-f0-9]{16}\.zip',path.name) or path.is_symlink() or not path.resolve().is_relative_to(folder) or path.stat().st_mtime>=cutoff:continue
         destination=quarantine/path.name

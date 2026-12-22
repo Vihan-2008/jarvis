@@ -8,7 +8,7 @@
   --r-lg:20px;--r:14px;--r-sm:10px;--r-xs:7px;
   --shadow:0 18px 60px rgba(0,0,0,.5),0 2px 8px rgba(0,0,0,.3);--shadow-sm:0 6px 22px rgba(0,0,0,.32);
   --ease:cubic-bezier(.22,1,.36,1);--ease-io:cubic-bezier(.65,0,.35,1);--xfast:.1s;--fast:.16s;--mid:.32s;--enter:.42s;--slow:.62s;--travel:.9s;
-  --side-w:272px;--panel-w:min(46vw,760px);--top-h:52px;--col:760px;--stage:420px;--k:.08;--vd:440px;--vy:34vh;--vfit:1.06;
+  --side-w:272px;--panel-w:min(46vw,760px);--top-h:52px;--col:760px;--stage:420px;--k:.08;--vd:440px;--vy:34vh;--vfit:1.06;--lights:0px;--buttons:0px;
   --font:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
   --font-d:"Segoe UI Variable Display","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
   --mono:"Cascadia Code","Cascadia Mono",Consolas,ui-monospace,monospace;
@@ -150,13 +150,13 @@ body.nv-dragging *{transition:none!important;user-select:none}
 #nv-stage::before{content:"";position:absolute;inset:-8%;border-radius:50%;background:radial-gradient(circle,rgba(143,128,255,.2),rgba(90,209,230,.07) 42%,transparent 68%);opacity:var(--glow,.7);transition:opacity 1.2s ease}
 :root[data-theme="light"] #nv-stage::before{background:radial-gradient(circle,rgba(91,77,224,.13),rgba(15,149,173,.05) 45%,transparent 68%)}
 body.nv-home.home-expanded #nv-stage{transform:translate3d(calc(50vw - 50%),calc(27vh - 50%),0) scale(.72)}
-body.nv-chat #nv-stage{z-index:46;transform:translate3d(calc(30px - var(--stage)/2),calc(26px - var(--stage)/2),0) scale(var(--k))}
+body.nv-chat #nv-stage{z-index:46;transform:translate3d(calc(30px + var(--lights) - var(--stage)/2),calc(26px - var(--stage)/2),0) scale(var(--k))}
 #nv-stage.nv-nogl{border-radius:50%;background:radial-gradient(circle at 34% 28%,#d9d3ff,#8f80ff 24%,#3b8fb4 52%,#15152a 78%);filter:saturate(1.1);transform-origin:center}
 #nv-stage.nv-nogl canvas{display:none}
 
 /* ---------- sidebar ---------- */
-.sidebar{position:absolute;left:0;top:0;bottom:0;width:var(--side-w);z-index:40;display:flex;flex-direction:column;gap:2px;padding:10px 10px 10px;background:var(--bg-2);border-right:1px solid var(--line);transform:translate3d(-102%,0,0);transition:transform var(--mid) var(--ease);will-change:transform}
-body.nv-side .sidebar{transform:none}
+.sidebar{position:absolute;left:0;top:0;bottom:0;width:var(--side-w);z-index:40;display:flex;flex-direction:column;gap:2px;padding:10px 10px 10px;background:var(--bg-2);border-right:1px solid var(--line);transform:translate3d(-102%,0,0);visibility:hidden;transition:transform var(--mid) var(--ease),visibility 0s var(--mid);will-change:transform}
+body.nv-side .sidebar{transform:none;visibility:visible;transition:transform var(--mid) var(--ease),visibility 0s}   /* (put away, the keyboard does not go into it) */
 body.nv-home .sidebar{box-shadow:var(--shadow)}
 .sidebar .brand{display:flex;align-items:center;height:36px;padding-left:44px;margin-bottom:8px;font:600 15px var(--font-d);letter-spacing:.14em;color:var(--ink)}
 .sidebar .brand .mark,.sidebar .brand small{display:none}
@@ -1652,3 +1652,34 @@ details.nv-adv{margin:6px 0 10px}details.nv-adv>summary{cursor:pointer;font-size
 
 /* The narrowest windows: the top bar's buttons close up instead of lying over each other, and what is under a reply wraps. */
 @media (max-width:460px){.topbar.nv-top-3 .nv-modes button{min-width:27px;padding:4px 5px}.topbar .nv-icon{width:32px}.nv-actions,.nv-actions .nv-meta{flex-wrap:wrap}.nv-actions .nv-meta .status{white-space:nowrap}}
+
+/* ---------- JARVIS's own app window (jcc/window) ----------
+   It has no title bar of its own: the top of the page is what it is moved by, and the window's buttons lie over it. A Mac
+   has them on the left (--lights is the room they take), Windows on the right (--buttons). In full screen Windows shows none, and
+   the page's own three take their place (nova.js). */
+html[data-shell=mac]:not(.nv-full){--lights:72px}
+html[data-shell=windows]{--buttons:138px}
+html[data-shell=windows]:not(.nv-full){--buttons:calc(100vw - env(titlebar-area-width,calc(100vw - 138px)))}
+html[data-shell] :is(.topbar,.sidebar .brand,.nv-panel-head){-webkit-app-region:drag}
+html[data-shell] :is(.topbar,.sidebar .brand,.nv-panel-head) :is(button,a,input,select,textarea,[role=button],[role=tab],[contenteditable],.nv-modes,#project-pill,.nv-tabs>*),
+html[data-shell] :is(#nv-side-toggle,#nv-resize,dialog,.nv-pop,.nv-toast,.toast,#nv-tip,.details,.close-drawer-shade,.nv-side-shade){-webkit-app-region:no-drag}
+html[data-shell] .topbar{padding-right:calc(12px + var(--buttons))}
+/* The window's buttons take room the page used to have. In a narrow window the switch and the icons move closer; in the narrowest the
+   small figure in the corner gives way too, so that nothing lies over anything else (down to the 460 the window stops at). */
+@media (max-width:600px){html[data-shell] .topbar{padding-right:var(--buttons);gap:2px}html[data-shell] .topbar .nv-top-right{gap:0}html[data-shell] .topbar.nv-top-3 .nv-modes button{min-width:27px;padding:4px 5px}html[data-shell] .topbar .nv-icon{width:29px}}
+@media (max-width:510px){html[data-shell] body:not(.nv-side):not(.nv-home):not(.nv-voice):not(.nv-mini) #nv-stage{visibility:hidden}html[data-shell] body:not(.nv-side) #nv-side-toggle{left:8px}html[data-shell] body:not(.nv-side) .topbar{padding-left:46px}html[data-shell] body:not(.nv-side) .nv-top{padding-left:0}}
+html[data-shell] body.nv-panel .topbar{padding-right:12px}
+html[data-shell] .nv-panel-head{padding-right:calc(8px + var(--buttons))}
+html[data-shell=mac] .sidebar .brand{margin-left:var(--lights)}
+html[data-shell=mac] body:not(.nv-side) :is(#nv-side-toggle,.nv-top){margin-left:var(--lights)}
+html[data-shell=mac]{--font:-apple-system,system-ui,sans-serif;--font-d:-apple-system,system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace}
+#nv-window-buttons{display:none}
+html[data-shell=windows].nv-full #nv-window-buttons{position:fixed;right:0;top:0;z-index:100;display:flex;height:var(--top-h);-webkit-app-region:no-drag}
+#nv-window-buttons button{width:46px;height:100%;padding:0;border:0;border-radius:0;background:none;color:var(--ink-2);display:grid;place-items:center;cursor:default}
+#nv-window-buttons svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:1}
+#nv-window-buttons button:hover{background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink)}
+#nv-window-buttons button.close:hover{background:#c42b1c;color:#fff}
+#nv-window-buttons button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+body.nv-mini #nv-window-buttons{display:none!important}
+html[data-shell] body.nv-mini::after{border-radius:8px}
+@media(max-width:900px){html[data-shell] .nv-panel-head{padding-left:calc(96px + var(--lights))}html[data-shell] body.nv-panel .topbar{padding-right:calc(12px + var(--buttons))}}

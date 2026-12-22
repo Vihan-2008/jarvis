@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Builds JARVIS's two small Mac programs for both kinds of Mac, each as one program:
+# Builds JARVIS's small Mac programs for both kinds of Mac, each as one program:
 #
 #   jarvis-sound-level   measures the Mac's own sound                      (sound_level.swift)
 #   jarvis-menu          the menu-bar icon and the shortcuts from any app  (menu_bar.swift)
+#   jarvis-marks         the line, rings and notes shown on the screen     (marks.swift)
 #   jarvis-launcher      the program inside JARVIS.app                     (launcher.swift)
 #
 #   bash installer/mac/build_helper.sh [OUT_FOLDER]        (default: dist, beside the app)
@@ -30,6 +31,7 @@ build() {   # build <program> <source>
 
 build jarvis-sound-level sound_level.swift
 build jarvis-menu menu_bar.swift
+build jarvis-marks marks.swift
 build jarvis-launcher launcher.swift
 
 # "Install JARVIS": the app a person double-clicks in the download (install_app.applescript), so that installing

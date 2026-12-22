@@ -10,7 +10,7 @@ Windows:
 - Ctrl+Alt+D from anywhere dictates: speak, and the words are typed where your cursor is.
 - Ctrl+Alt+Backspace is the emergency stop for computer control.
 
-A Mac: the same menu on an icon in the menu bar, and the same shortcuts with Control+Option (J, T, D, Delete). A small
+A Mac: the same menu on an icon in the menu bar, and the same shortcuts with Control+Option (J, T, C, D, Delete). A small
 program shows the icon and hears the shortcuts (installer/mac/menu_bar.swift); this helper does what they ask for.
 On both, the helper also listens for "Hey JARVIS", but only while a JARVIS window is open (jcc/wake.py): with every window
 closed the microphone is free until a shortcut is pressed.
@@ -83,13 +83,13 @@ def hotkeys(cfg) -> dict:
     return {"tray": desktop.get("tray", True) is not False, "hotkey": desktop.get("hotkey", True) is not False}
 
 
-def ask_service(cfg, action: str, text: str = "") -> dict | None:
+def ask_service(cfg, action: str, text: str = "", **more) -> dict | None:
     """Tell the running JARVIS service something from the tray. None if it is not running."""
     import json
     import urllib.request
     try:
         key = (cfg.state_dir / "tray-key").read_text("utf-8").strip()
-        request = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/tray", data=json.dumps({"action": action, "text": text}).encode(), method="POST",
+        request = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/tray", data=json.dumps({"action": action, "text": text, **more}).encode(), method="POST",
                                          headers={"Content-Type": "application/json", "X-JCC-Tray": key, "Host": f"127.0.0.1:{PORT}"})
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=4) as response:
             return json.loads(response.read().decode("utf-8") or "{}")
@@ -254,6 +254,35 @@ def _quit_question(jobs: int) -> str:
     return f"{jobs} coding jobs are still running. They will stop now and continue the next time you start JARVIS."
 
 
+def _sure(question: str, run=None) -> bool:
+    """Ask in a small Mac window. (The words are an argument, never part of the script; Cancel is the default button.)"""
+    script = ('display dialog (item 1 of argv) with title "Quit JARVIS?" buttons {"Cancel", "Quit JARVIS"} '
+              'default button "Cancel" cancel button "Cancel" with icon caution')
+    try:
+        return (run or subprocess.run)(["osascript", "-e", "on run argv", "-e", "activate", "-e", script, "-e", "end run", question],
+                                       capture_output=True, stdin=subprocess.DEVNULL, timeout=300).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def deliver_on_mac(cfg) -> None:
+    """Show what finished (jcc/notices.py), as the tray does on Windows: from JARVIS's own app program when it runs (a
+    click then opens that chat), otherwise as a plain notification. Nothing while a JARVIS window is in front."""
+    from jcc import notices
+    try:
+        (cfg.state_dir / "tray-alive").write_text("", "utf-8")
+        waiting = notices.take(cfg)
+    except OSError:
+        return
+    if not waiting or notices.focused(cfg):
+        return
+    from jcc.learning import settings
+    app = (ask_service(cfg, "status") or {}).get("app") is True            # (an open window plays the sound itself)
+    title, text, chat = notices.words(cfg, waiting)
+    if not (ask_service(cfg, "notify", text, title=title, chat=chat, quiet=app or not settings(cfg).get("done_sound", True)) or {}).get("shown"):
+        _say_so(text)
+
+
 class MacMenu:
     """The icon in the Mac's menu bar and the shortcuts that work from any app. A small program shows them
     (installer/mac/menu_bar.swift, built when JARVIS is installed) and says on a line which one was used; this starts
@@ -326,9 +355,13 @@ class MacMenu:
 
     def dictating(self, on: bool) -> None:
         """Tell the menu whether dictation is listening, so it offers "Finish dictating"."""
+        self.tell("dictating", on)
+
+    def tell(self, what: str, on: bool) -> None:
+        """"dictating", or "login": whether JARVIS starts at login (the tick beside that entry)."""
         try:
             if self.running():
-                self.proc.stdin.write("dictating 1\n" if on else "dictating 0\n")
+                self.proc.stdin.write(f"{what} {1 if on else 0}\n")
                 self.proc.stdin.flush()
         except (OSError, ValueError):
             pass
@@ -381,10 +414,32 @@ def listen_only(cfg, once: bool = False, pause: float = 4.0, make_ears=None, mak
     dictation = make_dictation(cfg, _say_so, beep=beep)
     stop = threading.Event()
     options = hotkeys(cfg)
-    menu = (make_menu or MacMenu)({"open": open_jarvis, "talk": lambda: talk(cfg), "dictate": dictation.toggle,
-                                   "stop": lambda: (cfg.state_dir / "computer-stop").write_text("stop", "utf-8"), "quit": stop.set},
+
+    def login() -> None:
+        from jcc import autostart
+        menu.tell("login", autostart.set_enabled(not autostart.enabled()))
+
+    def quit_jarvis() -> None:
+        """End all of JARVIS: asks first only while coding jobs run (they carry on at the next start)."""
+        from jcc import shutdown
+        try:
+            question = _quit_question(shutdown.running_jobs(cfg))
+        except Exception:  # noqa: BLE001
+            question = ""
+        if question and not _sure(question):
+            return
+        try:
+            shutdown.quit_all(cfg)
+        finally:                                       # this helper ends whatever happened
+            stop.set()
+
+    menu = (make_menu or MacMenu)({"open": open_jarvis, "talk": lambda: talk(cfg), "chat": lambda: chat_bar(cfg), "dictate": dictation.toggle,
+                                   "stop": lambda: (cfg.state_dir / "computer-stop").write_text("stop", "utf-8"),
+                                   "login": login, "quit": quit_jarvis},
                                   icon=options["tray"], keys=options["hotkey"])
-    menu.open()
+    if menu.open():
+        from jcc import autostart
+        menu.tell("login", autostart.enabled())
     state: dict = {"wake": None, "seen": None, "dictating": False}
     try:
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -407,6 +462,7 @@ def listen_only(cfg, once: bool = False, pause: float = 4.0, make_ears=None, mak
                         "wake": bool(listening), "wake_waits": bool(getattr(ears, "waiting", False)),
                         "wake_problem": ears.problem or ears.note, "wake_mic": "", "wake_engine": ears.engine,
                         "at": time.time()}), "utf-8")
+                deliver_on_mac(cfg)
             if dictation.listening != state["dictating"]:
                 state["dictating"] = dictation.listening
                 menu.dictating(state["dictating"])

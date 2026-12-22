@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from jcc import webview
+from jcc import system, webview
 from tests.test_webview import MemoryStore
 
 PAGE = b"""<!doctype html><title>Tab %s</title><body><h1 id=h>Page %s</h1>
@@ -32,7 +32,7 @@ class Pages(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-@unittest.skipUnless(os.name == "nt" and webview.find_browser(), "the built-in browser drives Edge or Chrome over a private Windows pipe")
+@unittest.skipUnless(system.kind() != "linux" and webview.find_browser(), "the built-in browser drives Edge or Chrome over a private pipe")
 class TestTabsAndFiles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

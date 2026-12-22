@@ -2,14 +2,17 @@
 
 "Play X" means X is playing when JARVIS answers, not that a page of search results is on the screen.
 
-Spotify has no way in for another program without an account key, so its own keyboard is used: ctrl+k opens its quick
+Spotify has no way in for another program without an account key, so its own keyboard is used: ctrl+k (Command-K on a Mac) opens its quick
 search, the words are typed, and Enter plays the first result. Spotify shows the song that is playing in its window
 title ("Artist - Song"), which is how JARVIS knows that it really started.
 """
 from __future__ import annotations
 
 import re
+import subprocess
 import time
+
+from jcc import system
 
 IDLE_TITLE = re.compile(r"^\s*spotify(\s+(premium|free))?\s*$", re.I)
 # Words that name no song at all: "play it", "play something". The assistant works out what is meant; nothing is searched for.
@@ -32,11 +35,23 @@ def _playing(title: str) -> bool:
     return bool(title.strip()) and not IDLE_TITLE.match(title)
 
 
-def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, press_play=None, pause=time.sleep, patience: float = 12.0) -> str:
+def spotify_now(run=None) -> str | None:
+    """What the Spotify app on a Mac says it is playing, as "Artist - Song"; "" when nothing plays, None when it will not say."""
+    script = ('tell application "Spotify"\nif player state is not playing then return "nothing"\n'
+              'return "song " & (artist of current track) & " - " & (name of current track)\nend tell')
+    try:
+        done = (run or subprocess.run)(["osascript", "-e", script], capture_output=True, text=True, timeout=8, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    said = str(done.stdout or "").strip()
+    return None if done.returncode or not said.startswith(("nothing", "song ")) else said[5:].strip() if said.startswith("song ") else ""
+
+
+def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, press_play=None, pause=time.sleep, patience: float = 12.0, now=None) -> str:
     """Start `query` playing in the Spotify app and report what Spotify then shows as playing.
 
     windows: all(), app(handle), title(handle), focus(handle), foreground().  desktop: perform({"action": ...}).
-    launch(): open Spotify when it is not running.  press_play(handle): press Spotify's own Play button (True if it did)."""
+    now(): what is playing ("" for nothing, None when it cannot be told).  launch(): open Spotify when it is not running.  press_play(handle): press Spotify's own Play button (True if it did)."""
     query = " ".join(str(query).split())[:120]
     if not query:
         return "Nothing was named to play."
@@ -51,8 +66,13 @@ def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, 
         if handle:
             pause(2.0)          # let it finish starting before its search is used
     if not handle:
-        return "Spotify is not open on this PC and could not be started. Say so, or play it on YouTube instead (where: youtube)."
-    before = windows.title(handle)
+        return f"Spotify is not open on this {system.computer()} and could not be started. Say so, or play it on YouTube instead (where: youtube)."
+
+    def showing() -> str:
+        """What Spotify says is playing: asked of Spotify itself on a Mac, otherwise read from its window's title."""
+        said = now() if now else None
+        return re.sub(r"\s-\sSpotify$", "", windows.title(handle)) if said is None else said or "Spotify"
+    before = showing()
     for wait in (0.25, 0.4, 0.6):
         if windows.foreground() == handle:
             break
@@ -60,7 +80,7 @@ def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, 
         pause(wait)
     if windows.foreground() != handle:
         return "Spotify could not be brought to the front, so nothing was typed. Try focus_window with Spotify, then play_music again."
-    desktop.perform({"action": "key", "keys": "ctrl+k"})
+    desktop.perform({"action": "key", "keys": system.shortcut("ctrl+k")})
     pause(0.6)
     desktop.perform({"action": "type", "text": query})
     pause(1.8)                  # the results appear while typing
@@ -70,7 +90,7 @@ def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, 
     title = before
     for _ in range(12):
         pause(0.4)
-        title = windows.title(handle)
+        title = showing()
         if _playing(title) and title != before:
             return f'Now playing in Spotify: "{title[:90]}".'
     if not _playing(title) and press_play:
@@ -82,7 +102,7 @@ def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, 
         if pressed:
             for _ in range(10):
                 pause(0.4)
-                title = windows.title(handle)
+                title = showing()
                 if _playing(title):
                     return f'Now playing in Spotify: "{title[:90]}".'
     if _playing(title) and title == before and all(word in title.lower() for word in re.findall(r"[a-z0-9']{3,}", query.lower())[:2]):
@@ -116,5 +136,5 @@ def play(query: str, where: str, windows, desktop, launch=None, press_play=None,
     if "youtube" in place or "you tube" in place or "video" in place:
         return play_on_youtube(query, finder, opener)
     if "spotify" in place or handle or has_spotify:
-        return play_in_spotify(query, windows, desktop, handle, launch, press_play, pause)
+        return play_in_spotify(query, windows, desktop, handle, launch, press_play, pause, now=spotify_now if system.kind() == "mac" else None)
     return play_on_youtube(query, finder, opener)
