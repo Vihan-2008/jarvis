@@ -235,6 +235,29 @@ class CloudMemoryTests(EngineTestCase):
         emoji = cloud_memory.wire_json({'action': 'ingest', 'path': 'p' * 500 + '.md', 'chunks': [{'ordinal': 9, 'content': '🙂' * 1100, 'digest': 'f' * 64}], 'total': 10})
         self.assertLess(len(emoji), 25000)
 
+    def test_one_slow_answer_or_dropped_line_does_not_end_the_whole_pass(self):
+        # A single reply slower than the limit used to stop the pass, and every larger note waited for the next one.
+        tries = []
+        class Reply:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, *a): return b'{"ok": true}'
+        def urlopen(request, timeout):
+            tries.append(timeout)
+            if len(tries) == 1: raise TimeoutError('The read operation timed out')
+            if len(tries) == 2: raise cloud_memory.urllib.error.URLError('no route')
+            return Reply()
+        address = 'https://example.supabase.co/functions/v1/jarvis-brain'
+        with patch.object(cloud_memory.urllib.request, 'urlopen', urlopen), patch.object(cloud_memory.time, 'sleep', lambda s: None):
+            self.assertEqual(cloud_memory._post(address, 'k', {'action': 'forget', 'path': 'a.md'}), {'ok': True})
+        def never(request, timeout):
+            tries.append(timeout)
+            raise TimeoutError('The read operation timed out')
+        tries.clear()
+        with patch.object(cloud_memory.urllib.request, 'urlopen', never), patch.object(cloud_memory.time, 'sleep', lambda s: None):
+            with self.assertRaises(TimeoutError): cloud_memory._post(address, 'k', {'action': 'forget', 'path': 'a.md'})
+        self.assertEqual(len(tries), 3, 'it gives up after three tries')
+
     def test_a_cloud_that_keeps_refusing_is_asked_less_often_and_a_success_resets_the_wait(self):
         # Each pass reads the whole vault, so a wrong key used to cost that work every half minute, forever.
         self.state.mkdir(parents=True, exist_ok=True)

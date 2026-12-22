@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from datetime import date
 from pathlib import Path
@@ -56,6 +57,28 @@ def memory_audit(cfg):
     return result
 
 
+GIT_WAIT=900                 # seconds one step may take: a large vault is a long download on a slow line
+
+
+def _blobs(objects, entries, env, flags):
+    """Each file of the backup with its bytes, one at a time, so the size of the vault does not matter to this PC's memory."""
+    with tempfile.TemporaryFile() as wanted:                  # (a file, not a pipe: git answers while it is still being asked)
+        wanted.write(('\n'.join(e[1] for e in entries)+'\n').encode());wanted.seek(0)
+        reader=subprocess.Popen(['git','-C',str(objects),'cat-file','--batch'],stdin=wanted,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env,creationflags=flags)
+        timer=threading.Timer(GIT_WAIT,reader.kill);timer.daemon=True;timer.start()
+        try:
+            for name,oid,dest in entries:
+                header=reader.stdout.readline().decode().split()
+                if len(header)!=3 or header[:2]!=[oid,'blob']: raise ValueError('Backup blob is incomplete.')
+                size=int(header[2]);content=reader.stdout.read(size)
+                if len(content)!=size or reader.stdout.read(1)!=b'\n': raise ValueError('Backup blob is incomplete.')
+                yield name,oid,dest,content
+        finally:
+            timer.cancel()
+            if reader.poll() is None: reader.kill()
+            reader.stdout.close();reader.wait()
+
+
 def restore_check(cfg, remote=None):
     config=cfg.state_dir/'github.json'
     if remote is None:
@@ -68,8 +91,8 @@ def restore_check(cfg, remote=None):
     atomic_write(status_path,json.dumps({'at':time.time(),'status':'checking'}))
     env={**os.environ,'GIT_TERMINAL_PROMPT':'0','GCM_INTERACTIVE':'never'}
     flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
-    def git(root,*args,input=None):
-        p=subprocess.run(['git','-C',str(root),*args],input=input,capture_output=True,env=env,timeout=180,creationflags=flags)
+    def git(root,*args):
+        p=subprocess.run(['git','-C',str(root),*args],capture_output=True,env=env,timeout=GIT_WAIT,creationflags=flags)
         if p.returncode: raise ValueError('Backup verification Git operation failed: '+redact(p.stderr.decode('utf-8',errors='replace'))[-240:])
         return p.stdout
     try:
@@ -91,18 +114,13 @@ def restore_check(cfg, remote=None):
                 if mode not in ('100644','100755') or kind!='blob' or not dest.is_relative_to(snapshot): raise ValueError('Backup contains an unsupported or unsafe file path.')
                 entries.append((name,oid,dest))
             if not entries: raise ValueError('Backup contains no files.')
-            payload=('\n'.join(e[1] for e in entries)+'\n').encode()
-            blobs=git(objects,'cat-file','--batch',input=payload);pos=0;total=0;notes=0
-            if len(blobs)>100_000_000: raise ValueError('Backup exceeds the automatic recovery-check size limit.')
-            for name,oid,dest in entries:
-                end=blobs.index(b'\n',pos);header=blobs[pos:end].decode().split();size=int(header[2]);pos=end+1
-                content=blobs[pos:pos+size];pos+=size+1
-                if header[:2]!=[oid,'blob'] or len(content)!=size: raise ValueError('Backup blob is incomplete.')
-                digest=hashlib.new(format,b'blob '+str(size).encode()+b'\0'+content).hexdigest()
+            total=0;notes=0
+            for name,oid,dest,content in _blobs(objects,entries,env,flags):
+                digest=hashlib.new(format,b'blob '+str(len(content)).encode()+b'\0'+content).hexdigest()
                 if digest!=oid: raise ValueError('Backup blob checksum differs.')
                 dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(content)
                 if dest.read_bytes()!=content: raise ValueError('Restored file differs from backup.')
-                total+=size;notes+=name.endswith('.md')
+                total+=len(content);notes+=name.endswith('.md')
             if not notes: raise ValueError('No Markdown notes were restored.')
             result={'at':time.time(),'status':'verified','commit':head,'files_restored':len(entries),'notes_restored':notes,'bytes':total,
                     'method':'Fresh clone, Git object checks, isolated file restoration and byte verification; no repository code executed.'}

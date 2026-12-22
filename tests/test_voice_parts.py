@@ -461,7 +461,9 @@ class TestWebRead(unittest.TestCase):
     def test_pages_become_plain_text(self):
         html = ("<html><head><title>My  Page</title><style>p{}</style><script>steal()</script></head><body><nav>menu</nav><h1>Hello</h1>"
                 "<p>First &amp; second.</p><form><input></form><ul><li>One</li><li>Two</li></ul></body></html>")
-        title, text = webread.to_text(html)
+        parser = webread._Text()
+        parser.feed(html)
+        title, text = webread._tidy(parser)
         self.assertEqual(title, "My Page")
         self.assertEqual(text, "Hello\n\nFirst & second.\n\nOne\n\nTwo")
         for hidden in ("steal", "menu", "p{}"):
@@ -647,27 +649,30 @@ class TestMail(EngineTestCase):
             def call(self, payload, timeout=10.0):
                 self.calls.append(payload["op"])
                 return {"item": self.found, "how": "pressed"} if self.found else {"item": None}
+        def send_with_app(desk, controls, handle_of, to, subject, body, opener, wait=12.0, pause=None):
+            draft = mailer.open_draft("app", desk, to, subject, body, opener, wait, pause)
+            return draft.problem or mailer.press_send(draft, desk, controls, handle_of, to, pause)
         opened = []
         send = {"t": "Button", "n": "Send", "x": 10, "y": 10, "on": True}
         desk, controls = Desk(["Chat - JARVIS", "Hi - Message (HTML)", "Hi - Message (HTML)", "Hi - Message (HTML)", "Inbox - Outlook"]), Controls(send)
-        result = mailer.send_with_app(desk, controls, lambda: 5, "a@b.co", "Hi", "Hello there", opened.append, pause=lambda s: None)
+        result = send_with_app(desk, controls, lambda: 5, "a@b.co", "Hi", "Hello there", opened.append, pause=lambda s: None)
         self.assertEqual(result, "Sent to a@b.co from the mail app on this PC.")
         self.assertEqual(opened, ["mailto:a%40b.co?subject=Hi&body=Hello%20there"])
         self.assertEqual((controls.calls, desk.done), (["find", "press"], []))
         desk, controls = Desk(["Chat - JARVIS", "New message - Mail", "New message - Mail", "New message - Mail", "Inbox - Mail"]), Controls(None)
-        self.assertIn("Sent to a@b.co", mailer.send_with_app(desk, controls, lambda: 5, "a@b.co", "Hi", "Hello", opened.append, pause=lambda s: None))
+        self.assertIn("Sent to a@b.co", send_with_app(desk, controls, lambda: 5, "a@b.co", "Hi", "Hello", opened.append, pause=lambda s: None))
         self.assertEqual(desk.done, [{"action": "key", "keys": "ctrl+enter"}], "no Send button found, so the usual shortcut is used")
         desk = Desk(["Chat - JARVIS"])
-        result = mailer.send_with_app(desk, Controls(send), lambda: 5, "a@b.co", "Hi", "Hello", opened.append, wait=0.01, pause=lambda s: None)
+        result = send_with_app(desk, Controls(send), lambda: 5, "a@b.co", "Hi", "Hello", opened.append, wait=0.01, pause=lambda s: None)
         self.assertIn("Send was not pressed", result)
         self.assertEqual(desk.done, [])
 
         def no_app(link):
             raise OSError("no handler")
-        self.assertEqual(mailer.send_with_app(Desk(["x"]), Controls(send), lambda: 5, "a@b.co", "Hi", "Hello", no_app, pause=lambda s: None), mailer.NO_APP)
+        self.assertEqual(send_with_app(Desk(["x"]), Controls(send), lambda: 5, "a@b.co", "Hi", "Hello", no_app, pause=lambda s: None), mailer.NO_APP)
         look_alike = {"t": "Button", "n": "Send/Receive All Folders", "x": 1, "y": 1, "on": True}
         desk, controls = Desk(["Chat - JARVIS", "Hi - Message", "Hi - Message", "Hi - Message", "Hi - Message", "Inbox"]), Controls(look_alike)
-        mailer.send_with_app(desk, controls, lambda: 5, "a@b.co", "Hi", "Hello", opened.append, pause=lambda s: None)
+        send_with_app(desk, controls, lambda: 5, "a@b.co", "Hi", "Hello", opened.append, pause=lambda s: None)
         self.assertEqual(controls.calls, ["find"], "a button that merely contains the word Send is not pressed")
 
 

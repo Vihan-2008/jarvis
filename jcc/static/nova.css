@@ -40,14 +40,14 @@ h1,h2,h3,h4{font-family:var(--font-d);font-weight:600;letter-spacing:-.01em}
 svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 
 /* ---------- controls shared by every screen ---------- */
-.plain,.primary,.prompt-master,.attach-button,.message-action,.ops-list-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:7px 14px;border-radius:var(--r-sm);border:1px solid var(--line-2);background:var(--surface-2);color:var(--ink);font-size:13.5px;font-weight:500;line-height:1.2;transition:background var(--fast),border-color var(--fast),transform var(--fast) var(--ease),box-shadow var(--fast);white-space:nowrap}
-.plain:hover,.prompt-master:hover,.attach-button:hover,.message-action:hover,.ops-list-button:hover{background:var(--surface-3)}
+.plain,.primary,.prompt-master,.attach-button,.message-action{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:7px 14px;border-radius:var(--r-sm);border:1px solid var(--line-2);background:var(--surface-2);color:var(--ink);font-size:13.5px;font-weight:500;line-height:1.2;transition:background var(--fast),border-color var(--fast),transform var(--fast) var(--ease),box-shadow var(--fast);white-space:nowrap}
+.plain:hover,.prompt-master:hover,.attach-button:hover,.message-action:hover{background:var(--surface-3)}
 .plain:active,.primary:active,.nv-icon:active{transform:scale(.97)}
 .primary,.send{background:var(--ink);color:var(--bg);border-color:transparent;font-weight:600}
 .primary:hover{box-shadow:0 0 0 4px var(--accent-soft)}
-.subtle,.link-button,.icon-button{border:0;background:none;color:var(--ink-2);padding:4px 6px;border-radius:6px;font-size:13px}
+.link-button,.icon-button{border:0;background:none;color:var(--ink-2);padding:4px 6px;border-radius:6px;font-size:13px}
 .link-button{color:var(--accent);padding:0}.link-button:hover{text-decoration:underline}
-.icon-button:hover,.subtle:hover{background:var(--surface-2);color:var(--ink)}
+.icon-button:hover{background:var(--surface-2);color:var(--ink)}
 input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea{background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-sm);padding:9px 12px;color:var(--ink);outline:0;transition:border-color var(--fast),box-shadow var(--fast);max-width:100%}
 input:not([type=checkbox]):not([type=radio]):focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 input::placeholder,textarea::placeholder{color:var(--ink-3)}
@@ -140,7 +140,7 @@ dialog li{font-size:14px;line-height:1.7;color:var(--ink-2);margin:4px 0}dialog 
 body.nv-side .center{margin-left:var(--side-w)}
 body.nv-panel .center{margin-right:var(--panel-w)}
 body.nv-dragging *{transition:none!important;user-select:none}
-.workbench-tabs,.easy-status,.hint,#nv-legacy,.core-state,.orb-scene,.reactor-stage,.scene-label,.eyebrow,.mobile-menu,#chat-caption{display:none!important}
+.workbench-tabs,.easy-status,.hint,.core-state,.orb-scene,.eyebrow,.mobile-menu,#chat-caption{display:none!important}
 .offline{position:absolute;top:calc(var(--top-h) + 6px);left:50%;transform:translateX(-50%);z-index:20;padding:7px 14px;border-radius:99px;background:var(--surface-3);color:var(--warn);font-size:12.5px;box-shadow:var(--shadow-sm)}
 
 /* the 3D core */
@@ -176,7 +176,7 @@ body.nv-mini{overflow:hidden;cursor:grab;user-select:none}
 body.nv-mini::after{content:'';position:fixed;inset:0;border:1px solid color-mix(in srgb,var(--text,#fff) 14%,transparent);pointer-events:none;z-index:9}
 body.nv-mini button{cursor:pointer}
 body.nv-mini .sidebar,body.nv-mini .topbar,body.nv-mini .composer-wrap,body.nv-mini #messages,body.nv-mini .nv-suggest,body.nv-mini #nv-jump,
-body.nv-mini .nv-top-right,body.nv-mini .nv-top-left,body.nv-mini .welcome,body.nv-mini .nv-toast,body.nv-mini #offline,body.nv-mini .nv-careful,body.nv-mini .panel,body.nv-mini aside{display:none!important}
+body.nv-mini .nv-top-right,body.nv-mini .welcome,body.nv-mini .nv-toast,body.nv-mini #offline,body.nv-mini .nv-careful,body.nv-mini .panel,body.nv-mini aside{display:none!important}
 body.nv-mini #nv-stage{z-index:2;transform:translate3d(calc(66px - 50%),calc(50vh - 50%),0) scale(calc(var(--k)*3.7))!important;transition:none}
 body.nv-mini #nv-side-toggle,body.nv-mini #nv-settings,body.nv-mini #nv-account{display:none!important}
 body.nv-mini #nv-captions{display:flex!important;position:fixed;left:136px;right:38px;top:8px;bottom:8px;width:auto;margin:0!important;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;gap:3px;z-index:3;pointer-events:none}
@@ -548,7 +548,7 @@ body.nv-voice.nv-home #nv-stage{transform:translate3d(calc(50vw - 50%),calc(var(
 #nv-captions .nv-hint{font-size:13px;color:var(--accent-2);min-height:1.5em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-height:620px){#nv-captions .me{font-size:17px}}
 @media(max-height:440px){#nv-captions .you,#nv-captions .nv-hint{display:none}}
-#nv-voice-leave{pointer-events:auto;margin-top:4px;min-height:30px;padding:4px 12px;font-size:12.5px;background:none}
+
 body.nv-listening #nv-voice-toggle,#nv-voice-toggle.on{color:var(--accent);background:var(--accent-soft)}
 body.nv-listening #nv-voice-toggle{animation:nv-listen 1.4s ease-in-out infinite}
 @keyframes nv-listen{50%{box-shadow:0 0 0 7px var(--accent-soft)}}

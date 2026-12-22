@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
+from jcc import system
+
 IDLE_SECONDS = 600
 # Runs in every page. It only notices a sign-in being submitted and offers it to JARVIS; nothing is
 # stored unless the owner presses Save in the panel.
@@ -78,7 +80,6 @@ def sign_in_site(url: str) -> str:
 
 def find_browser() -> str | None:
     if os.name != "nt":
-        from jcc import system
         return next(iter(system.browsers()), None)
     roots = [os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), os.environ.get("ProgramFiles", r"C:\Program Files"),
              os.environ.get("LOCALAPPDATA", "")]
@@ -293,7 +294,7 @@ class WebView:
                     [exe, "--headless=new", "--remote-debugging-pipe", f"--remote-debugging-io-pipes={browser_in},{browser_out}",
                      f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
                      "--hide-scrollbars=false", *extra, f"--window-size={self.width},{self.height}", "about:blank"],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startup,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startup, env=system.browser_env(),
                     creationflags=subprocess.CREATE_NO_WINDOW)
             finally:
                 import _winapi

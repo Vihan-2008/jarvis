@@ -758,7 +758,6 @@ class Turn:
         self.tried: set[str] = set()
         self.left: list[tuple] = []   # brains that had to stop part of the way through (a usage limit)
         self.trouble = ""             # why a brain could not even be started
-        self.left_why = ""            # ... and why, in a few words for the owner
         self.carry: dict = {}         # a request that waited for an allowance to come back: what had been done and said before
         self.upto = 0                 # (compacting) how many messages the summary stands for
         self.compact = False          # not a question: the conversation is being shortened to a summary
@@ -820,7 +819,7 @@ class Assistant:
         self.chatbar = None                        # the Chat bar (jcc/mini.py), set up by jcc/gui.py
         self._load_waiting()
         self.started, self.last_poll, self.warming = False, 0.0, False
-        self.voice_phase, self.voice_at, self.pending_voice = "idle", 0.0, None   # what the window's voice chat is doing; something said that no window has taken yet
+        self.pending_voice = None     # something said that no window has taken yet
         self.handing: dict[str, threading.Event] = {}  # reminders sent to the window, until the window says it has them
         self.windows: dict[str, float] = {}           # each open window (by the name it gave itself) -> when it last asked for news
         self.sound = pcsound.shared                   # how loud the PC's own sound is, to tell it from the person in the room
@@ -2389,7 +2388,6 @@ class Assistant:
                     if not turn.stopping:
                         continue
                 turn.left.append(session.spec)
-                turn.left_why = "has reached its limit" if outcome["limit"] == "limit" else "could not answer just now"
                 self._cooled(turn, session, outcome)
                 if outcome["limit"] == "limit":
                     turn.ran_out = session.spec        # (the next brain is chosen by its strength: _failover)

@@ -606,6 +606,10 @@ class TestTools(unittest.TestCase):
         self.assertIn("Button: Send at (150, 200)", listing, "positions are given in picture pixels")
         self.assertIn('Pressed "Bold"', self.text("click_control", name="bold"))
         self.assertEqual(self.desktop.done, [], "pressed through Windows, not with the mouse")
+        self.assertNotIn("check box", self.text("click_control", name="bold"))
+        row = {"t": "CheckBox", "n": "unread, Epic Games", "x": 60, "y": 60, "on": True, "secret": False}
+        with mock.patch.object(self.controls, "call", lambda payload, timeout=10.0: {"item": row, "how": "switched"} if payload["op"] == "press" else {"item": row}):
+            self.assertIn("check box: it was ticked or unticked, not opened", self.text("click_control", name="Epic Games"), "ticking an email is not opening it")
         self.assertIn('Clicked "Canvas"', self.text("click_control", name="Canvas"))
         self.assertEqual(self.desktop.done, [{"action": "click", "x": 250.0, "y": 250.0}], "a control that cannot be pressed directly is clicked")
         self.assertIn('Filled "To"', self.text("type_into", text="a@b.com", name="To"))

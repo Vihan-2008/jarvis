@@ -81,7 +81,6 @@ class Config:
     models: dict[str, str]
     caps: dict[str, Cap]
     tier3_max_running: int
-    tier3_timeout_minutes: int
     cooldown_hours: float
     levels: dict[str, list[str]]
     agents: dict[str, AgentCfg]
@@ -194,7 +193,6 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
         models=dict(data["models"]),
         caps={k: Cap(int(v["requests"]), int(v["tokens"])) for k, v in data["caps"].items()},
         tier3_max_running=int(t["max_running"]),
-        tier3_timeout_minutes=int(t["timeout_minutes"]),
         cooldown_hours=float(t.get("cooldown_hours", 5)),
         levels={lvl: list(t.get("levels", {}).get(lvl, ["claude"])) for lvl in LEVELS},
         agents={k: _agent(k, v) for k, v in data.get("agents", {}).items()},

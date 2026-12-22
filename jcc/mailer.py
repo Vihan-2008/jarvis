@@ -40,8 +40,6 @@ NO_APP = ("No mail app is set up on this PC, so the draft could not be opened. T
           "(Voice and assistant, then Email) so messages are sent directly.")
 
 
-THROUGH = ("auto", "gmail", "app")       # what the owner chose for when no account is connected
-
 # What the owner may call each way. Whatever they name, the message goes that way or not at all: the account it is sent
 # from is part of the message, so it is never picked or switched behind their back.
 _APP_WORDS = re.compile(r"outlook|thunderbird|mail app|windows mail|\bapp\b", re.I)
@@ -476,11 +474,3 @@ def send(cfg, to: str, subject: str, body: str, factory=None) -> str:
     if refused:
         return "Sent, but the server refused: " + ", ".join(refused)
     return f"Sent to {', '.join(targets)} from {saved['address']}."
-
-
-def send_with_app(desktop, uia, handle_of, to: str, subject: str, body: str, opener=None, wait: float = 12.0, pause=time.sleep, kind: str = "app") -> str:
-    """Open a draft (in the PC's mail app, or in Gmail) and send it. The owner has already approved the message."""
-    draft = open_draft(kind, desktop, to, subject, body, opener, wait, pause)
-    if draft.problem:
-        return draft.problem
-    return press_send(draft, desktop, uia, handle_of, to, pause)
