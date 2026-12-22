@@ -1,0 +1,33 @@
+[
+  {
+    "version": "1.0.0",
+    "date": "2026-12-22",
+    "new": [
+      "The first time you open it, JARVIS helps you connect an AI, try it and talk to it, one short step at a time.",
+      "JARVIS tries the web pages it builds the way a person would, repeats each problem before reporting it, and fixes the ones you tick. Windows only for now.",
+      "Without an AI connected, a question says so and offers to connect one.",
+      "A wrong Gemini key is refused instead of being called connected.",
+      "A message you sent no longer comes back in the box."
+    ]
+  },
+  {
+    "version": "0.1.58",
+    "date": "2026-12-22",
+    "new": [
+      "A finished look, with calmer and quicker motion across the app.",
+      "Without a microphone, Talk stays open and says what to do.",
+      "A reply that fails offers Try again.",
+      "The window no longer opens with parts missing on a busy PC.",
+      "The browser panel opens again after Microsoft Edge’s latest update."
+    ]
+  },
+  {
+    "version": "0.1.56",
+    "date": "2026-12-19",
+    "new": [
+      "New tab, back, reload and other one-key browser commands happen at once.",
+      "JARVIS reads a whole page, email or document in one step.",
+      "A spoken conversation stays with the window it started in."
+    ]
+  }
+]

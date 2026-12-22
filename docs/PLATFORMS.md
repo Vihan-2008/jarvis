@@ -22,6 +22,7 @@ Start it on a Mac or on Linux from the folder JARVIS is in, with Python 3.12: `p
 | Terminal panel (interactive) | works (PowerShell) | works (your own shell, zsh by default) | works (your own shell, bash by default) |
 | One-command terminal | works (PowerShell) | works (your own shell) | works (your own shell) |
 | Built-in browser panel | works | not available | not available |
+| Reviewer (tries a page as a user) | works | not available | not available |
 | Tray icon and global shortcuts (Ctrl+Alt+J and the others) | works | works: an icon in the menu bar with the same menu, and the shortcuts with Control+Option: J opens JARVIS, T talks to it, D dictates, Delete stops everything. A small program shows them (the installer builds it, or uses the ready-built one from the download); it needs no permission and never sees a key you type | not available |
 | Small listening window over other apps | works | not available | not available |
 | "Hey JARVIS" while the app window is open (minimised too; nothing listens once it is closed) | works | works, with less: heard by the small on-device model only, which the installer sets up (numpy, onnxruntime and openWakeWord's "hey jarvis" model; from source: `pip install numpy onnxruntime`, then `python3 scripts/get_wake_word.py`). The words are "Hey Jarvis"; "JARVIS, stop" without "hey" and another name for the assistant need Windows' recogniser. The helper that listens starts when you log in (the installer asks; as on Windows) or when JARVIS is opened | not available |

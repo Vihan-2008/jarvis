@@ -297,7 +297,7 @@ body.large-text .nv-msg .content,body.large-text .nv-bubble{font-size:18px}
 .nv-code-head button:hover{background:var(--surface-2);color:var(--ink)}.nv-code-head svg.i{width:14px;height:14px}
 .nv-code pre{margin:0;padding:14px 16px;overflow:auto;font-size:13px;line-height:1.6;max-height:460px}.nv-code pre code{padding:0;border:0;background:none;font-size:inherit}
 .nv-actions{display:flex;align-items:center;gap:2px;margin-top:8px;min-height:30px;color:var(--ink-3);font-size:12px;opacity:0;transition:opacity var(--fast)}
-.nv-msg:hover .nv-actions,.nv-msg:focus-within .nv-actions,.nv-msg:last-child .nv-actions{opacity:1}
+.nv-msg:hover .nv-actions,.nv-msg:focus-within .nv-actions,.nv-msg:last-child .nv-actions,.nv-actions:has(.primary){opacity:1}      /* (a reply that needs its owner to do something shows how without being pointed at) */
 .nv-msg.user .nv-actions{justify-content:flex-end;margin-top:4px}
 .nv-actions .nv-icon{width:30px;height:30px}.nv-actions .nv-icon svg.i{width:15.5px;height:15.5px}
 .nv-actions .nv-icon.on{color:var(--accent)}
@@ -1033,7 +1033,20 @@ body:not(.nv-coding) .nv-secure{display:none}
 .nv-sec-find details{font-size:12.5px;color:var(--ink-2)}
 .nv-sec-find summary{cursor:pointer;color:var(--ink-3)}
 .nv-sec-find details p{margin:6px 0 0;line-height:1.5;overflow-wrap:anywhere}
-.nv-sec-go{justify-content:space-between;align-items:center;position:sticky;bottom:0;padding:10px 0;background:var(--bg)}
+/* ---------- Reviewer (nova-reviewer.js): the security check's list, with what was done and a picture ---------- */
+.nv-rev-how{margin:0;padding-left:22px;font-size:13px;line-height:1.55;color:var(--ink-2);overflow-wrap:anywhere}
+.nv-rev-how b{color:var(--ink);font-weight:600}
+.nv-rev-find details{padding-left:22px}
+.nv-rev-find input,.nv-rev-find button,.nv-rev-find summary{scroll-margin:20px 0 84px}
+.nv-rev-find ol{margin:6px 0 0;padding-left:18px;line-height:1.55;overflow-wrap:anywhere}
+.nv-rev-find img{display:block;max-width:100%;max-height:420px;margin-top:8px;border:1px solid var(--line);border-radius:var(--r-sm)}
+.nv-wk-new label.nv-rev-auto{display:flex;flex-direction:row;gap:8px;align-items:flex-start;font-size:13px;color:var(--ink-2);cursor:pointer}
+.nv-rev-auto input{flex:none;margin-top:3px;accent-color:var(--accent)}
+.nv-rev-tried p{margin:0;padding:4px 12px 0}
+.nv-rev-tried ul{margin:4px 0 10px;padding:0 12px 0 30px;font-size:13px;line-height:1.6;color:var(--ink-2);overflow-wrap:anywhere}
+.nv-rev-now{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.nv-open-review{align-self:flex-start;margin:8px 0 2px}
+.nv-sec-go{justify-content:space-between;align-items:center;position:sticky;bottom:-2px;z-index:1;padding:10px 0 12px;background:var(--bg)}
 .nv-sec-fixbox{display:flex;flex-direction:column;gap:10px;margin:0}
 .nv-sec-fixbox h3{margin:0;font-size:14px}
 .nv-sec-actions{flex-wrap:wrap}
@@ -1276,20 +1289,27 @@ body.nv-coding.nv-grouped #projects{display:none}
 dialog.nv-offscreen{opacity:0!important;pointer-events:none!important}
 dialog.nv-offscreen::backdrop{background:transparent!important}
 
-/* Getting started (nova-start.js): the first minute, as a card in the chat. */
-.nv-start-now{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;font-size:14px}.nv-start-now span:last-child{color:var(--ink-2)}
-.nv-start .nv-dot,.nv-start-perms .nv-dot{width:9px;height:9px;flex:none;border-radius:50%;background:var(--ink-3);display:inline-block}
-.nv-start .nv-dot.ok{background:var(--ok)}.nv-start .nv-dot.busy{background:var(--accent)}.nv-start .nv-dot.wait{background:var(--warn)}
-.nv-start-steps{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:10px}
-.nv-start-steps>li{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface-2)}
-.nv-start-steps>li p{margin:3px 0 8px;color:var(--ink-2);font-size:13.5px;line-height:1.55}
-.nv-start-tick{width:20px;height:20px;flex:none;border-radius:50%;border:1.5px solid var(--line-2);display:grid;place-items:center;color:transparent;margin-top:1px}
-.nv-start-tick svg{width:12px;height:12px}.nv-start-steps>li.done .nv-start-tick{background:var(--ok);border-color:var(--ok);color:#fff}
-.nv-start-do{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.nv-start-do .nv-meter{flex:1 1 140px}
-.nv-start kbd{font:12.5px var(--mono,ui-monospace,monospace);padding:1px 6px;border-radius:5px;background:var(--surface-3);border:1px solid var(--line)}
-.nv-start-perms{list-style:none;margin:0;padding:0;display:grid;gap:6px;width:100%}
-.nv-start-perms li{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.nv-start-perms small{flex:1 1 220px;color:var(--ink-2)}
-.nv-start .actions{display:flex;justify-content:flex-end}
+/* Getting started (nova-start.js): the first minutes, one step at a time, as a card in the chat. */
+.nv-start{font-size:14px;line-height:1.55}
+.nv-start-card{scroll-margin-top:16px}
+.nv-start [hidden]{display:none}
+.nv-start .nv-start-path{list-style:none;display:flex;flex-wrap:wrap;gap:4px;margin:0 -8px 18px;padding:0}
+.nv-start-path button{display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 12px 4px 8px;border:0;border-radius:99px;background:none;color:var(--ink-2);font:inherit;font-size:13.5px;cursor:pointer;transition:background var(--fast),color var(--fast)}
+.nv-start-path button:hover{background:var(--surface-2);color:var(--ink)}.nv-start-path button[aria-current]{background:var(--surface-2);color:var(--ink);font-weight:600}
+.nv-start-tick{width:22px;height:22px;flex:none;border-radius:50%;border:1.5px solid var(--line-2);display:grid;place-items:center;font-size:12px;font-variant-numeric:tabular-nums}
+.nv-start-tick svg{width:12px;height:12px}.nv-start-path .done .nv-start-tick{background:var(--ok);border-color:var(--ok);color:var(--bg)}
+.nv-start h3{margin:0 0 4px;font-size:18px;line-height:1.35;text-wrap:balance;outline:0}.nv-start section>p{margin:0 0 14px;color:var(--ink-2);max-width:66ch}.nv-start section b{color:var(--ink)}
+.nv-start-path li{margin:0}.nv-start .nv-start-ais{list-style:none;margin:0 0 14px;padding:0}
+.nv-start .nv-start-ais li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0;padding:13px 0;border-top:1px solid var(--line)}.nv-start-ais li:last-child{border-bottom:1px solid var(--line)}
+.nv-start-ais li>div{flex:1 1 260px;min-width:0}.nv-start-ais small{display:block;font-size:13px;color:var(--ink-2)}
+.nv-start-ais .nv-start-state{display:flex;align-items:flex-start;gap:8px;margin-top:5px;color:var(--ink)}.nv-start-state svg.i,.nv-start-state .nv-spin{width:14px;height:14px;margin-top:3px;flex:none}
+.nv-start-ais .nv-start-state.ok{color:var(--ok)}.nv-start-ais .nv-start-state.bad{color:var(--warn)}
+.nv-start-key{flex:1 1 100%}.nv-start-key p{margin:0 0 8px;font-size:13px;color:var(--ink-2)}.nv-start-key>div{display:flex;gap:8px}.nv-start-key input{flex:1 1 180px;min-width:0}
+.nv-start .nv-start-problem{margin:8px 0 0;color:var(--bad)}.nv-start .nv-start-problem:empty,.nv-start .nv-start-note:empty{display:none}
+.nv-start section>.nv-start-note{font-size:13px}.nv-start-link{padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.nv-start-tries{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.nv-start-do{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 14px}.nv-start-do .nv-meter{flex:1 1 140px}
+.nv-start-foot{display:flex;justify-content:flex-end;margin-top:4px}
 .nv-advanced{display:grid;gap:12px;margin-bottom:16px}
 .nv-set-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
 .nv-set-row span{display:flex;flex-direction:column;gap:3px}.nv-set-row small{color:var(--ink-2);font-size:12.5px}
@@ -1717,3 +1737,6 @@ details.nv-adv{margin:6px 0 10px}details.nv-adv>summary{cursor:pointer;font-size
 /* Settings, Voice: who decides, and what it learned */
 #vs-dec-status{margin-top:12px}
 #vs-dec-note:focus{outline:none}
+
+/* The narrowest windows: the top bar's buttons close up instead of lying over each other, and what is under a reply wraps. */
+@media (max-width:460px){.topbar.nv-top-3 .nv-modes button{min-width:27px;padding:4px 5px}.topbar .nv-icon{width:32px}.nv-actions,.nv-actions .nv-meta{flex-wrap:wrap}.nv-actions .nv-meta .status{white-space:nowrap}}

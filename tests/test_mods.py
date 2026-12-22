@@ -58,7 +58,7 @@ class TestCommands(EngineTestCase):
         self.assertEqual([c["name"] for c in listed["builtin"]][:4], ["work", "mode", "new", "research"], "the ones used most come first")
         # Every panel is a command too (the side panel holds only Files, Terminal and Browser), and nothing was dropped.
         for name in ("work", "mode", "status", "projects", "undo", "folder", "stop", "settings", "files", "terminal", "browser", "artifacts", "agents", "pair", "court",
-                     "security", "routines", "activity", "efficiency", "tasks", "recall", "shared", "control", "voice", "connections", "models", "updates", "mods", "help"):
+                     "security", "review", "routines", "activity", "efficiency", "tasks", "recall", "shared", "control", "voice", "connections", "models", "updates", "mods", "help"):
             self.assertIn(name, [c["name"] for c in listed["builtin"]])
         self.assertEqual(len({c["name"] for c in listed["builtin"]}), len(listed["builtin"]), "each name once")
         self.assertEqual(listed["commands"], [{"name": "tidy", "about": "Tidy text", "text": "Tidy this text."}])

@@ -68,7 +68,7 @@ class GettingStarted(unittest.TestCase):
         self.assertIn('src="/nova-start.js"', (static / "desktop.html").read_text("utf-8"))
         self.assertIn("setup", [name for name, _ in mods.BUILTIN])
         guide = (static / "nova-start.js").read_text("utf-8")
-        for words in ("open calculator", "Hey JARVIS", "Sleep JARVIS", "Check again", "Test the microphone", "/setup"):
+        for words in ("open calculator", "Hey JARVIS", "Sleep JARVIS", "Check again", "Test the microphone", "/setup", "Connect an AI", "A free one works"):
             self.assertIn(words, guide)
 
 

@@ -642,6 +642,10 @@ def standin_prompt(cfg, options: dict, helper: dict) -> str:
 PLAIN = ("You answer for {name}, the user's assistant. Answer with what you find on the web, accurately and to the point: the short answer first, "
          "then what supports it. Say plainly what you could not confirm.")
 
+# What a request that needs an AI gets when none is connected (the window puts a "Connect an AI" button under it).
+NO_CLAUDE = "Claude Code is not installed, so the assistant cannot start."      # (never the answer by itself: see _all_out)
+NO_AI = ("No AI is connected yet, and this needs one. A free ChatGPT account is enough. Opening apps, timers and sums work without an AI.")
+
 # A brain that cannot answer just now for a reason that is not the request's fault: another one is asked instead.
 TROUBLE = re.compile(r"/login|not logged in|log ?in again|authenticat|unauthori[sz]ed|\b401\b|\b403\b|overloaded|\b529\b|\b50[0234]\b|unavailable|capacity|"
                      r"did not accept the key|could not be reached|is having trouble|refused the request|does not have that model|stopped answering|"
@@ -758,6 +762,7 @@ class Turn:
         self.tried: set[str] = set()
         self.left: list[tuple] = []   # brains that had to stop part of the way through (a usage limit)
         self.trouble = ""             # why a brain could not even be started
+        self.needs = ""               # what the owner has to do before this can be answered: "ai" (connect one), "accounts" (look at the ones there are)
         self.carry: dict = {}         # a request that waited for an allowance to come back: what had been done and said before
         self.upto = 0                 # (compacting) how many messages the summary stands for
         self.compact = False          # not a question: the conversation is being shortened to a summary
@@ -1294,7 +1299,7 @@ class Assistant:
         from jcc.jobs import scrub_env
         exe = self.exe or resolve_command("claude")
         if not exe:
-            raise ValueError("Claude Code is not installed, so the assistant cannot start.")
+            raise ValueError(NO_CLAUDE)
         work = self.cfg.state_dir / "assistant"
         work.mkdir(parents=True, exist_ok=True)
         python = Path(sys.executable)
@@ -1502,6 +1507,31 @@ class Assistant:
             return {"claude": "", "chatgpt": False}
         state = "" if not claude else "free" if claude.get("note") else "ok" if claude.get("installed") and claude.get("signed_in") else "off"
         return {"claude": state, "chatgpt": bool(codex.get("installed") and codex.get("signed_in"))}
+
+    def _no_ai(self) -> bool:
+        """Is there no AI at all to ask: neither account signed in, and no service connected with a key. (A reading that
+        is not known counts as an AI: a passing problem must not be told to the owner as "nothing is connected".)"""
+        from jcc import providers
+        seen = self._accounts()
+        return seen["claude"] in ("off", "free") and not seen["chatgpt"] and not providers.ready(self.cfg, need_tools=True)
+
+    def signed_in(self, ident: str) -> None:
+        """An account was just seen signed in ("claude" or "codex"). A brain that was resting only because it was signed
+        out can answer at once; one whose allowance is used up goes on resting."""
+        from jcc import codex_brain
+        scope = "claude" if ident == "claude" else "api:" + codex_brain.KEY
+        with self.lock:
+            resting = [name for name in self.cool if name.split(":")[:scope.count(":") + 1] == scope.split(":") and name not in self.limited]
+            for name in resting:
+                self.cool.pop(name)
+        if resting:
+            from jcc.usage import Usage
+            store = Usage(self.cfg.state_dir, self.cfg.caps)     # (the coding jobs look here too)
+            try:
+                for name in resting:
+                    store.set_cooldown(name, 0.0)
+            finally:
+                store.close()
 
     def _lead(self, spec: tuple) -> tuple | None:
         """The brain started at once for a request (the rest of the plan waits until it is needed). Claude, unless the
@@ -1748,9 +1778,17 @@ class Assistant:
 
     def _all_out(self, turn: Turn, state: dict) -> tuple[str, bool]:
         """No brain can answer right now. Returns (what to tell the owner, whether the request now waits to be carried on with)."""
+        from jcc import accounts
+        if self._no_ai():
+            turn.needs = "ai"
+            return turn.trouble if turn.trouble == accounts.FREE_CLAUDE else NO_AI, False
         until = min((when for when in (self._blocked(spec) for spec in turn.plan) if when), default=0.0)
         if not until:
-            return turn.trouble or "No AI could be reached. Check the internet connection, or connect another AI service under Connections.", False
+            # (Claude missing is not why: another AI is connected, and that one did not answer.)
+            turn.needs = "accounts"
+            seen = self._accounts()
+            names = (["Claude"] if seen["claude"] == "ok" else []) + (["ChatGPT"] if seen["chatgpt"] else [])
+            return (turn.trouble if turn.trouble != NO_CLAUDE else "") or (" and ".join(names) or "The AI you connected") + " could not be reached. Check the internet connection, or your AI accounts in Settings.", False
         if not turn.options.get("resume", True) or turn.compact:
             return f"Every AI I can use has reached its limit. They are available again at {clock(until)}.", False
         entry = {"id": turn.id, "chat": turn.chat, "text": turn.text, "spoken": bool(turn.spoken), "choice": turn.choice, "research": bool(turn.research), "how": turn.how,
@@ -2551,6 +2589,10 @@ class Assistant:
                    "model": spec[-1], "fast": True, "steps": done_steps[-20:]}
         if turn.left:
             message["switched"] = [spec_name(self.cfg, left) for left in turn.left]     # which brains had to stop on the way
+        if turn.needs:
+            message["needs"] = turn.needs
+        if turn.needs and not session and not turn.left:
+            message["model"] = "none"                            # (no AI wrote this, so none is named under it)
         if waits:
             message["resumes"] = next((w["until"] for w in self.waiting if w["id"] == rid), 0)
         try:

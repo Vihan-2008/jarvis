@@ -1461,7 +1461,7 @@ async function openSettings(tab = 'assistant') {
   const nav = SECTIONS.map(group => group.map(([id, label, glyph]) => '<button type="button" data-tab="' + id + '">' + icon(glyph) + '<span>' + label + '</span></button>').join('')).join('<hr>');
   const d = dialog('<div class="nv-set-head"><h2>Settings</h2><button class="nv-icon" data-close aria-label="Close">' + icon('x') + '</button></div>' +
     '<div class="nv-set-main"><aside class="nv-set-side"><label class="nv-set-search">' + icon('search') + '<input type="search" placeholder="Search" aria-label="Search settings"></label>' +
-    '<nav class="nv-set-tabs">' + nav + '</nav><button type="button" class="nv-set-foot" data-keys>API keys' + icon('arrow') + '</button></aside><section class="nv-set-right"><h3 class="nv-set-title"></h3><div class="nv-set-body"></div></section></div>', 'nv-settings');
+    '<nav class="nv-set-tabs">' + nav + '</nav><p class="small nv-set-none" role="status" hidden>No setting matches that. Try another word.</p><button type="button" class="nv-set-foot" data-keys>API keys' + icon('arrow') + '</button></aside><section class="nv-set-right"><h3 class="nv-set-title"></h3><div class="nv-set-body"></div></section></div>', 'nv-settings');
   const pane = d.querySelector('.nv-set-body'), saved = () => notify('Saved.');
   let showing = '';   // the tab on screen. A tab that was waiting for an answer checks this before it draws, so it never writes over another tab.
   d.querySelector('[data-close]').onclick = () => d.close();
@@ -1925,13 +1925,14 @@ async function openSettings(tab = 'assistant') {
     for (const line of spot.querySelectorAll('[data-account]')) {
       const id = line.dataset.account, name = rows.find(a => a.id === id)?.name || id;
       const inB = line.querySelector('[data-sign-in]'), outB = line.querySelector('[data-sign-out]'), again = line.querySelector('[data-recheck]'), getB = line.querySelector('[data-install]');
+      // Shown here once the sign-in is done, however long it took (N.watchAccount, nova-start.js).
+      const arrived = async () => { if (await N.watchAccount?.(id, () => spot.isConnected)) { drawAccounts(spot, false); loadServices(false); } };
       if (getB) getB.onclick = async () => {
         getB.disabled = true;
         try {
           await api('/api/accounts', { action: 'install', id });
           notify('Installing ' + (id === 'claude' ? 'Claude Code' : 'Codex') + ' in the window that opened, from its maker’s own site. Then sign in to ' + name + ' on the page it opens in your browser.');
-          // An install takes a minute or two, then the sign-in: it is asked again a few times meanwhile.
-          for (const wait of [20000, 45000, 90000, 150000, 240000]) setTimeout(() => { if (spot.isConnected) drawAccounts(spot, true).then(() => loadServices(false)); }, wait);
+          arrived(); getB.disabled = false; getB.textContent = 'Start again';
         } catch (error) { toast(error.message); getB.disabled = false; }
       };
       if (inB) inB.onclick = async () => {
@@ -1939,8 +1940,7 @@ async function openSettings(tab = 'assistant') {
         try {
           await api('/api/accounts', { action: 'sign_in', id });
           notify('Sign in to ' + name + ' on the page that opened in your browser. This shows it once it is done.');
-          // It is asked again a few times while the sign-in page is open.
-          for (const wait of [8000, 15000, 30000, 60000]) setTimeout(() => { if (spot.isConnected) drawAccounts(spot, true).then(() => loadServices(false)); }, wait);
+          arrived(); inB.disabled = false; inB.textContent = 'Start again';
         } catch (error) { toast(error.message); inB.disabled = false; }
       };
       if (outB) outB.onclick = async () => {
@@ -2252,7 +2252,7 @@ async function openSettings(tab = 'assistant') {
     const row = el('label', { class: 'assistant-check' }, '<input type="checkbox" data-advanced> <span>Show advanced tools in the window<small>The terminal, detailed diagnostics and every expert control, beside the chat.</small></span>');
     const box = row.querySelector('input'); box.checked = !document.body.classList.contains('everyday');
     box.onchange = () => { const toggle = document.getElementById('easy-experience'); if (toggle && box.checked === document.body.classList.contains('everyday')) toggle.click(); saved(); };
-    const start = el('div', { class: 'nv-set-row' }, '<span><b>Getting started</b><small>A first command to try, a microphone test, how to talk to JARVIS and what to allow.</small></span><button class="plain" type="button">Show</button>');
+    const start = el('div', { class: 'nv-set-row' }, '<span><b>Getting started</b><small>Connect an AI, try a first request and test your microphone. Typing /setup opens it too.</small></span><button class="plain" type="button">Show</button>');
     start.querySelector('button').onclick = () => { d.close(); N.gettingStarted?.(); };
     const remove = el('div', { class: 'nv-set-row' }, '<span><b>Uninstall JARVIS</b><small>Removes the app and its shortcuts. Your notes, settings and chats are kept unless you choose otherwise.</small></span><button class="plain nv-danger" type="button">Uninstall…</button>');
     remove.querySelector('button').onclick = () => uninstall();
@@ -2289,13 +2289,14 @@ async function openSettings(tab = 'assistant') {
     setTimeout(() => { if (showing === name && pane.isConnected && !pane.firstChild) pane.innerHTML = '<p class="small nv-set-wait"><i class="nv-spin"></i>One moment…</p>'; }, 250);
   };
   d.querySelectorAll('.nv-set-tabs button').forEach(b => b.onclick = () => show(b.dataset.tab));
-  d.querySelector('[data-keys]').onclick = () => show('connect');        // (keys are kept with the connections)
+  d.querySelector('[data-keys]').onclick = () => show('models');         // (keys are added there, under the accounts)
   // Search: the sections whose name or settings match what is typed; Enter opens the first of them.
   const search = d.querySelector('.nv-set-search input');
   search.oninput = () => {
     const q = search.value.trim().toLowerCase();
     d.querySelectorAll('.nv-set-tabs button').forEach(b => { const [id, label] = SECTIONS.flat().find(([x]) => x === b.dataset.tab); b.classList.toggle('hidden', !!q && !(label + ' ' + (FINDS[id] || '')).toLowerCase().includes(q)); });
     d.querySelectorAll('.nv-set-tabs hr').forEach(hr => hr.classList.toggle('hidden', !!q));
+    d.querySelector('.nv-set-none').hidden = !!d.querySelector('.nv-set-tabs button:not(.hidden)');
   };
   search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('.nv-set-tabs button:not(.hidden)')?.click(); } };
   show(tabs[tab] ? tab : tab === 'usage' ? 'usage' : 'assistant');

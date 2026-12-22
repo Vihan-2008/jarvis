@@ -8,7 +8,7 @@ from jcc import notch
 
 # How a job's stage shows on the NotchPixel island (jcc/notch.py). Any other stage is the job thinking: planning,
 # gathering context, or waiting its turn for an agent (which is not waiting for its owner).
-ISLAND = {'working': 'working', 'repair': 'working', 'checking': 'working', 'acceptance': 'working',
+ISLAND = {'working': 'working', 'repair': 'working', 'checking': 'working', 'trying': 'working', 'acceptance': 'working',
           'needs_approval': 'waiting', 'paused': 'waiting', 'done': 'done', 'merged': 'done', 'failed': 'error', 'cancelled': 'end'}
 
 
@@ -30,10 +30,13 @@ def events(cfg, rid):
     p = cfg.jobs_root / job_id(rid) / 'activity.jsonl'
     if not p.exists(): return []
     rows = []
-    for line in p.read_text('utf-8').splitlines()[-80:]:
-        try: rows.append(json.loads(line))
-        except ValueError: pass
-    return rows
+    for line in p.read_text('utf-8').splitlines():
+        try: row = json.loads(line)
+        except ValueError: continue
+        # Trying it as a user says every click: only the latest is kept, so it stays one line and pushes nothing else out.
+        if rows and row.get('stage') == rows[-1].get('stage') == 'trying': rows[-1] = row
+        else: rows.append(row)
+    return rows[-80:]
 
 
 def recent(cfg):

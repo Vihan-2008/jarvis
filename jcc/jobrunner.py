@@ -662,6 +662,16 @@ def run_job(cfg: Config, spec: dict[str, Any], workdir: Path,
                         found=[str(f) for f in ((peer or {}).get('findings') or [])][:3]
                         review_notes='A second look had notes: '+'; '.join(found)[:400] if found else ''
 
+            if res.status in ('done','needs_approval') and not res.asked and res.checks and all(c.ok for c in res.checks):
+                from jcc import reviewer
+                tried=reviewer.after_job(cfg,spec,cwd,projects.changed_files(cwd),res.level,stop=lambda:job_control.signal(workdir) in ('pause','cancel'),
+                                         said=lambda text:activity.emit(cfg,rid,'trying','Trying it as a user: '+text))
+                if job_control.signal(workdir) in ('pause','cancel'):return _controlled(workdir,cwd,proj,res)
+                if tried:
+                    activity.emit(cfg,rid,'trying','Tried it as a user' if tried['status'] in ('works','problems') else 'Could not try it as a user')
+                    atomic_write(workdir/'tried.json',json.dumps(tried))
+                    review_notes=(reviewer.said(tried)+' '+review_notes).strip()
+
             from jcc import security_check
             _finish_project(proj, rid, cwd, task, res, env,
                             review_first=permissions.mode(cfg)=='all' or permissions.mode(cfg)!='bypass' and (learning.settings(cfg)['review_before_merge'] or security_check.held(cfg, spec.get('chat_id'))))
@@ -852,6 +862,10 @@ def record(cfg: Config, spec: dict[str, Any], workdir: Path, res: JobResult,
     peer_path=workdir/'peer-review.json'
     if peer_path.exists():
         peer=json.loads(peer_path.read_text('utf-8'));body+=['','## Independent second opinion','',str(peer.get('status'))]+['- '+str(f) for f in peer.get('findings',[])]
+    tried = json.loads((workdir / "tried.json").read_text("utf-8")) if (workdir / "tried.json").exists() else None
+    if tried:
+        from jcc import reviewer
+        body += ["", "## Tried as a user", "", reviewer.note(tried)]
     body += ["", "## Agent attempts", attempts_md, "", "## Agent output (tail)", "```",
              redact(res.log)[-4000:], "```"]
     vault.write(job_rel, render_note(fm, "\n".join(body)))
@@ -889,7 +903,7 @@ def record(cfg: Config, spec: dict[str, Any], workdir: Path, res: JobResult,
         stopped = res.status in ("paused", "cancelled") and job_control.signal(workdir) in ("pause", "cancel")
         Chats(cfg).update(spec["chat_id"], message={"role": "assistant", "receipt": rid,
                          "status": res.status, "agent": res.agent, "model": res.model, "stopped": stopped, "unfinished": res.unfinished,
-                         "content": answer})
+                         **({"review": tried["id"]} if tried else {}), "content": answer})
     summary = f"## Job finished: {res.status}\n\n" + (res.merge_note or "") + "\n" + \
         "\n".join(f"- [[{o}]]" for o in res.outputs)
     receipts.update_status(vault, rid, res.status, append=summary,

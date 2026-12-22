@@ -66,7 +66,7 @@ def overview(cfg) -> list[dict]:
     items.append(_item("ai", "brain", "Other AI services", "Grok, Gemini, ChatGPT's API, Perplexity, DeepSeek, Mistral, models on this PC and more. They stand in when "
                        "Claude has reached its limit, do research, or answer when you pick one.", "ok" if others else "off",
                        (f"{len(others)} connected: " + ", ".join(others))[:140] if others else "None connected", open="models",
-                       how="Each one needs its own key, from that service's website. Open AI models to add them."))
+                       how="Each one needs its own key, from that service's website. Open AI models & accounts to add them."))
     try:
         from jcc import skills
         packs = skills.listing(cfg)["packs"]
@@ -176,12 +176,12 @@ def overview(cfg) -> list[dict]:
         seen = read_json(cfg.state_dir / file, {})
         items.append(_item(ident, "memory", label, about + " Needs the JARVIS browser extension.", "ok" if seen.get("at") else "off",
                            ("Last saved " + _ago(seen["at"])) if seen.get("at") else "Nothing saved yet", settings=True,
-                           how="Open Settings, Memory and add the browser extension."))
+                           how="Open Settings, Chats & memory and add the browser extension."))
     github = read_json(cfg.state_dir / "github-status.json", {})
     state = "ok" if github.get("status") == "synced" else "problem" if github.get("status") in ("error", "failed") else "off"
     items.append(_item("github", "memory", "GitHub backup", "Keeps a private copy of your notes on GitHub.", state,
                        ("Synced " + _ago(github.get("at"))) if state == "ok" else str(github.get("error") or github.get("status") or "Not connected")[:120],
-                       detail="Private repository." if github.get("private") and state == "ok" else "", settings=True, how="Open Settings, Memory to connect a repository."))
+                       detail="Private repository." if github.get("private") and state == "ok" else "", settings=True, how="Open Settings, Chats & memory to connect a repository."))
     from jcc import hindsight
     memory_server, seen = hindsight.settings(cfg), hindsight.last_status(cfg)
     if not memory_server["enabled"]:
@@ -193,13 +193,13 @@ def overview(cfg) -> list[dict]:
     items.append(_item("hindsight", "memory", "Hindsight memory", "A memory JARVIS can share with your other AI apps. Optional.", state, status,
                        detail=(f'Bank "{memory_server["bank"]}".' + ("" if memory_server["save_chats"] else " Saving conversations is off."))
                        if state == "ok" else "", settings=True, check=memory_server["enabled"],
-                       how="Open Settings, Memory and type your Hindsight server address. You can run Hindsight yourself or use Hindsight Cloud."))
+                       how="Open Settings, Chats & memory and type your Hindsight server address. You can run Hindsight yourself or use Hindsight Cloud."))
     cloud = read_json(cfg.state_dir / "cloud-memory-status.json", {})
     state = "problem" if cloud.get("status") == "error" else "ok" if cloud.get("status") else "off"
     items.append(_item("cloud", "memory", "Cloud search (Supabase)", "Searches your notes by meaning. Optional.", state,
                        ("Not working: " + str(cloud.get("error", ""))[:100]) if state == "problem" else (str(cloud.get("status")).capitalize() if state == "ok" else "Not connected"),
                        detail=(f"{cloud.get('indexed_notes', 0)} notes indexed." if cloud.get("indexed_notes") else ""), settings=True,
-                       how="Open Settings, Memory to connect or repair it."))
+                       how="Open Settings, Chats & memory to connect or repair it."))
     return items
 
 

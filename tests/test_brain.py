@@ -4,6 +4,7 @@ import json
 import threading
 import time
 import unittest
+from unittest import mock
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -485,6 +486,16 @@ class TestServices(AssistantCase):
         secrets.delete("ai-custom")
         providers._models.clear()
         super().tearDown()
+
+    def test_a_wrong_gemini_key_is_refused_and_not_kept(self):
+        before = secrets.get("gemini")
+        def refuse(*args, **kwargs):          # what Google answers to a wrong key: 400, not 401
+            raise providers._problem(self.cfg, "gemini", 400, b'[{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}]')
+        with mock.patch.object(providers, "_open", refuse), self.assertRaisesRegex(providers.ProviderError, "did not accept the key"):
+            providers.connect(self.cfg, "gemini", "bananabananabanana12345")
+        self.assertEqual(secrets.get("gemini"), before)
+        other = providers._problem(self.cfg, "gemini", 400, b'{"error": {"message": "The request is not valid."}}')
+        self.assertIn("refused the request", str(other))
 
     def test_connecting_checks_the_key_and_reads_the_real_model_list(self):
         with self.assertRaises(providers.ProviderError) as refused:

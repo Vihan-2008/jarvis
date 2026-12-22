@@ -20,7 +20,7 @@ class TestNovaApi(GuiTestCase):
     def test_page_and_scripts_are_served(self):
         status, _, page = self.raw("/")
         self.assertEqual(status, 200)
-        for needed in ('href="/nova.css"', 'src="/nova-core.js"', 'src="/nova-rich.js"', 'src="/nova.js"', 'src="/nova-panels.js"', 'src="/nova-work.js"', 'src="/nova-security.js"', 'src="/nova-permissions.js"', 'src="/nova-routines.js"', 'src="/nova-kinds.js"', 'src="/nova-gallery.js"'):
+        for needed in ('href="/nova.css"', 'src="/nova-core.js"', 'src="/nova-rich.js"', 'src="/nova.js"', 'src="/nova-panels.js"', 'src="/nova-work.js"', 'src="/nova-security.js"', 'src="/nova-reviewer.js"', 'src="/nova-permissions.js"', 'src="/nova-routines.js"', 'src="/nova-kinds.js"', 'src="/nova-gallery.js"'):
             self.assertIn(needed, page)
         for path, kind, marker in (("/nova.css", "text/css", "--accent"), ("/nova.js", "text/javascript", "window.Nova"),
                                    ("/nova-core.js", "text/javascript", "NovaCore"), ("/nova-rich.js", "text/javascript", "NovaRich"),
