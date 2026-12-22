@@ -33,7 +33,7 @@ READ_WAIT, START_WAIT, SEND_WAIT = 20.0, 45.0, 60.0       # seconds: a read; any
 COLD = 25.0                                                # more for a send that has to start Outlook first
 SENT_WAIT = 35                                             # how long the bridge watches Sent Items after Send
 MOST_LISTED, MOST_BODY, MOST_RESULT, PREVIEW = 25, 12000, 30000, 200
-CALENDAR_DAYS, SEARCH_DAYS = 31, 30
+CALENDAR_DAYS = 31
 ADDRESS = re.compile(r"[^@\s,;<>\"']+@[^@\s,;<>\"']+\.[^@\s,;<>\"']+")
 FOLDERS = {"inbox": "Inbox", "sent": "Sent Items", "drafts": "Drafts"}
 
@@ -410,11 +410,6 @@ def _when(text) -> str:
 
 def _clip(text, most: int) -> str:
     return " ".join(str(text or "").split())[:most]
-
-
-def forget_handles() -> None:
-    _handles.clear()
-    _count[0] = 0
 
 
 def _handle(store: str, entry: str, account: str) -> str:

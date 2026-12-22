@@ -253,7 +253,7 @@ def main(background: bool = False, listen: bool = False) -> int:
     browser = window_browser()
     if browser:
         subprocess.Popen(_window_command(cfg, browser, listen), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, **system.own_group())
+                         stderr=subprocess.DEVNULL, env=system.browser_env(), **system.own_group())
         if cold is not None:
             _timed(cfg, service=cold, window=time.monotonic() - began, by=by, mode="listen" if listen else "window")
     else:

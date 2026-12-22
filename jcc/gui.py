@@ -89,7 +89,6 @@ PREVIEW_WINDOW = ('<!doctype html><meta charset="utf-8"><title>JARVIS \u00b7 Pre
 # The listening worker (jcc/static/nova-ears-worker.js) runs the speech models with WebAssembly, loaded from this app only.
 WORKER_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 WINDOW_POLICY = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 
 
 class GuiState:
@@ -145,28 +144,6 @@ class GuiState:
         self.log.append(f"{time.strftime('%H:%M:%S')}  {redact(line)}")
 
     # ------------------------------------------------------------------ actions
-    def ask(self, text: str, agent: str | None = None, project: str | None = None) -> dict[str, Any]:
-        agent = agent if agent in ("auto", *self.cfg.agents) else "auto"
-        project = project if project in ("auto", "none", *self.cfg.projects) else "auto"
-        with self.lock:
-            self.busy += 1
-        e = Engine(self.cfg, **self.engine_kw)
-        try:
-            r = e.process(text, project=project, agent=agent)
-        finally:
-            e.close()
-            with self.lock:
-                self.busy -= 1
-        if r.status == "failed":
-            self.last_error_at = time.time()
-        self.add_log(f"{r.id} tier {r.tier} {r.status}: {r.request[:60]}")
-        return {"id": r.id, "tier": r.tier, "router_method": r.router_method,
-                "confidence": r.confidence, "status": r.status, "model": r.model,
-                "tokens": r.tokens, "duration_ms": r.duration_ms, "answer": r.answer,
-                "error": r.error, "reason": r.reason, "outputs": r.outputs,
-                "receipt": receipts.receipt_rel(r.id), "obsidian": self.obsidian_link(
-                    receipts.receipt_rel(r.id))}
-
     def obsidian_link(self, rel: str) -> str:
         return (f"obsidian://open?vault={quote(self.cfg.vault.name)}"
                 f"&file={quote(rel.removesuffix('.md'))}")
@@ -728,19 +705,6 @@ class GuiState:
                 self.previews.popitem(last=False)
         return {"id": ident}
 
-    def receipt(self, rid: str) -> dict[str, Any] | None:
-        text = (self.cfg.vault / receipts.receipt_rel(rid))
-        if not text.exists():
-            return None
-        fm, body = parse_frontmatter(text.read_text("utf-8"))
-        answer = body.split("## Answer", 1)[1].split("\n## ", 1)[0].strip() \
-            if "## Answer" in body else ""
-        problem = body.split("## Problem", 1)[1].split("\n## ", 1)[0].strip() \
-            if "## Problem" in body else ""
-        return {**{k: fm.get(k) for k in receipts.FIELDS}, "reason": fm.get("reason", ""),
-                "answer": answer, "error": problem,
-                "obsidian": self.obsidian_link(receipts.receipt_rel(rid))}
-
     def update_action(self, body: dict) -> dict:
         """Check for an update, fetch it, choose how updates happen, or install now. Raises ValueError with a sentence."""
         from jcc import updates
@@ -887,7 +851,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), display-capture=(), payment=(), usb=()")
             origin = self.headers.get("Origin", "")
-            if urlparse(self.path).path in ("/api/capture", "/api/browser/share") and re.fullmatch(r"chrome-extension://[a-z]{32}", origin):
+            if urlparse(self.path).path in ("/api/capture", "/api/browser/share", "/api/sync/probe") and re.fullmatch(r"chrome-extension://[a-z]{32}", origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Content-Security-Policy", policy or "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
@@ -1153,14 +1117,6 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 except (ValueError,OSError) as e:self._json(HTTPStatus.BAD_REQUEST,{'error':redact(str(e))[:300]})
             elif url.path == '/api/memory/conflicts':
                 self._json(HTTPStatus.OK,memory_conflicts.snapshot(state.cfg))
-            elif url.path == "/api/receipt":
-                rid = (parse_qs(url.query).get("id") or [""])[0]
-                if not _ID.match(rid):
-                    self._json(HTTPStatus.BAD_REQUEST, {"error": "bad id"})
-                    return
-                data = state.receipt(rid)
-                self._json(HTTPStatus.OK if data else HTTPStatus.NOT_FOUND,
-                           data or {"error": "not found"})
             elif url.path == "/api/chat":
                 try:
                     cid = (parse_qs(url.query).get("id") or [""])[0]
@@ -1328,7 +1284,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/connectors", "/api/sites", "/api/trading", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/ask", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/efficiency", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/permissions','/api/routines'):
+            if self.path not in ("/api/connectors", "/api/sites", "/api/trading", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1344,7 +1300,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 return
             try:
                 workspace.refresh(state.cfg)
-                if self.path in ('/api/controls','/api/project/preferences','/api/delivery/settings','/api/routing','/api/efficiency','/api/assistant/settings'):
+                if self.path in ('/api/controls','/api/project/preferences','/api/delivery/settings','/api/routing','/api/assistant/settings'):
                     restorepoints.create(state.cfg,'Before '+self.path.rsplit('/',1)[-1]+' change')
                 if self.path == '/api/speech/tts':
                     from jcc import speech
@@ -1953,9 +1909,6 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         except Exception as e: atomic_write(state.cfg.state_dir/'maintenance-error.json',json.dumps({'error':redact(str(e))[:200]}))
                     threading.Thread(target=run_maintenance,daemon=True).start()
                     self._json(HTTPStatus.OK,{'status':'started'});return
-                if self.path == "/api/efficiency":
-                    self._json(HTTPStatus.OK, {"settings": efficiency.save(state.cfg, body.get("settings"))})
-                    return
                 if self.path == "/api/job/control":
                     if body.get("action") in ("answer", "decline"):       # its owner's yes or no to a job that stopped to ask
                         yes = body.get("action") == "answer"
@@ -2063,8 +2016,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 except (ValueError, OSError) as e:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": redact(str(e))[:300]})
                 return
-            self._json(HTTPStatus.OK, state.ask(text, agent if isinstance(agent, str) else None,
-                                                project if isinstance(project, str) else None))
+            self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
         def do_OPTIONS(self) -> None:  # noqa: N802 - never approve cross-site preflights
             origin = self.headers.get("Origin", "")

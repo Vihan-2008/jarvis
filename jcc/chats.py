@@ -161,7 +161,9 @@ class Chats:
                 row['workspace']=not metadata.get('archived') and (metadata.get('pinned') or not metadata.get('source') or bool(metadata.get('project')) or bool(local))
                 out.append(row);current[stem]={'signature':signature,'has_local_work':bool(local)}
             except (ValueError,OSError):continue
-        if current!=cached:atomic_write(cache_path,json.dumps(current))
+        if current!=cached:
+            try:atomic_write(cache_path,json.dumps(current))
+            except OSError:pass          # it only saves reading the notes again: the list itself is ready
         return sorted(out,key=lambda c:c.get('updated') or 0,reverse=True)
 
     def update(self, cid: str, *, project=None, title=None, message=None, archived=None, careful=None, summary=None) -> dict:

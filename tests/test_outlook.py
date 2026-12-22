@@ -61,7 +61,8 @@ class OutlookCase(EngineTestCase):
     def setUp(self):
         super().setUp()
         self.cfg = config.load()
-        outlook.forget_handles()
+        outlook._handles.clear()
+        outlook._count[0] = 0
 
     def switch_on(self, *ticked, accounts=None):
         fake = FakeOutlook(found(*(accounts or ticked)))
@@ -609,7 +610,8 @@ class TestRouting(unittest.TestCase):
 class TestInTheApp(GuiTestCase):
     def setUp(self):
         super().setUp()
-        outlook.forget_handles()
+        outlook._handles.clear()
+        outlook._count[0] = 0
         self.places = mock.patch.object(outlook, "detect", return_value={"windows": True, "classic": True, "accounts": True})
         self.places.start()
         self.addCleanup(self.places.stop)

@@ -8,6 +8,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from jcc import webview
 from tests.test_webview import MemoryStore
@@ -39,6 +40,10 @@ class TestTabsAndFiles(unittest.TestCase):
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Pages)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        # As Windows starts many programs: Edge 159 answers this name by starting itself again, which ended the private pipe.
+        marked = mock.patch.dict(os.environ, {"__COMPAT_LAYER": "DetectorsAppHealth"})
+        marked.start()
+        cls.addClassCleanup(marked.stop)
         cls.view = webview.WebView(SimpleNamespace(state_dir=cls.tmp), MemoryStore())
 
     @classmethod

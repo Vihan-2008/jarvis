@@ -20,7 +20,6 @@ SEATS = ("manager", "lead", "easy", "medium", "hard")
 TITLES = {"manager": "Project manager", "lead": "Thread lead", "easy": "Easy tasks", "medium": "Medium tasks", "hard": "Hard tasks"}
 DIFFICULTIES = ("easy", "medium", "hard")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-STRENGTHS = ("light", "balanced", "strong", "frontier")
 
 # seat: (strength, effort). "" effort: the model's own usual (Haiku has no levels at all).
 PRESETS: dict[str, dict] = {

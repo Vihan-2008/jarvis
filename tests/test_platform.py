@@ -327,5 +327,16 @@ class TestJobsOffWindows(unittest.TestCase):
         self.assertEqual(seen["start_new_session"], os.name != "nt")
 
 
+class TestBrowserIsStartedPlainly(unittest.TestCase):
+    def test_a_browser_never_receives_the_name_that_makes_edge_start_itself_again(self):
+        with mock.patch.dict(os.environ, {"__COMPAT_LAYER": "DetectorsAppHealth", "JCC_KEPT": "yes"}):
+            env = system.browser_env()
+        self.assertNotIn("__COMPAT_LAYER", {name.upper() for name in env})
+        self.assertEqual(env["JCC_KEPT"], "yes", "everything else is passed on")
+
+    def test_every_window_jarvis_opens_in_a_browser_is_started_that_way(self):
+        for name in ("webview.py", "mini.py", "desktop.py"):
+            self.assertIn("env=system.browser_env()", (JCC / name).read_text("utf-8"), name)
+
 if __name__ == "__main__":
     unittest.main()

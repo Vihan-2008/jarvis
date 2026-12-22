@@ -20,7 +20,6 @@ from pathlib import Path
 PLATFORM = sys.platform
 WINDOWS = PLATFORM == "win32"
 MAC = PLATFORM == "darwin"
-LINUX = PLATFORM.startswith("linux")
 
 
 def kind() -> str:
@@ -40,6 +39,15 @@ def name() -> str:
 def no_window() -> int:
     """The creationflags that start a program without a console window. Only Windows opens one, so elsewhere it is 0."""
     return getattr(subprocess, "CREATE_NO_WINDOW", 0) if kind() == "windows" else 0
+
+
+def browser_env() -> dict[str, str]:
+    """The surroundings a browser is started with: this program's own, without __COMPAT_LAYER.
+
+    Windows puts that name on many programs it starts. Edge 159 answers it by starting itself a second time and ending the
+    first one, which was the one JARVIS held: the built-in browser's private pipe closed with it, and the listening
+    window's process was no longer the one JARVIS looked for."""
+    return {name: value for name, value in os.environ.items() if name.upper() != "__COMPAT_LAYER"}
 
 
 def background_python() -> str:

@@ -95,7 +95,12 @@ def _post(endpoint, key, body):
         except urllib.error.HTTPError as e:
             if e.code not in (429, 546, 503) or attempt == 2:
                 raise
-            time.sleep(1 + attempt)
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            # One slow answer or a dropped line must not end the whole pass. Sending a chunk twice is harmless: the
+            # function replaces the chunk it already has.
+            if attempt == 2:
+                raise
+        time.sleep(1 + attempt)
 
 
 # Each request carries one chunk and runs one inference within Supabase's free CPU allowance, so a request is slow

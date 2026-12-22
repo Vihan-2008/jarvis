@@ -49,10 +49,6 @@ def reason(cfg,project=None,attempts=(),exclude_id=None):
     return None
 
 
-def remaining_seconds(cfg,project=None,attempts=(),exclude_id=None):
-    return None                     # there is no time budget any more: work runs until it is done
-
-
 def snapshot(cfg):
     prefs=settings(cfg)
     return {'settings':prefs,'usage':usage(cfg),'projects':{k:usage(cfg,k) for k in prefs['projects']},'blocked_by':reason(cfg),'scope':'0 means no extra cap. Time is bounded per running attempt. Token caps use reported measurements and are checked between calls; parallel or unmeasured usage can exceed them. Subscription allowance remains a separate provider limit.'}

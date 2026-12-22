@@ -1228,7 +1228,9 @@ class Toolbox:
         else:
             self.screen.tap(found["x"], found["y"])    # pressed without the pointer: still shown, so it can be followed
         time.sleep(0.3)
-        return f'{how.title()} "{label}" in "{title[:60]}".' + self._follow(handle, before) + waited
+        # (Gmail names the box beside an email after the email: ticking it was taken for opening the email.)
+        box = " That is a check box: it was ticked or unticked, not opened." if how == "switched" and found.get("t") == "CheckBox" else ""
+        return f'{how.title()} "{label}" in "{title[:60]}".' + box + self._follow(handle, before) + waited
 
     def type_into(self, text: str, name: str = "", press_enter: bool = False) -> str:
         text = str(text)

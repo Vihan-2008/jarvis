@@ -26,6 +26,8 @@ import subprocess
 import threading
 import time
 
+from jcc import system
+
 TITLE = "JARVIS · Listening"
 WIDE, HIGH, GAP = 384, 128, 18          # the size of the panel, and the room left to the screen's edge (screen points)
 FAR = -32000                            # a place far off every screen
@@ -333,7 +335,7 @@ class Mini:
         # It opens far off the screen, so nothing flashes before it has been dressed and put in its corner. (Its process is
         # kept: its window is taken off the taskbar the moment it appears, before its page has even said what it is.)
         self.pid = subprocess.Popen(launch_argv(self.cfg, edge, self.url, self.PROFILE, (self.wide, self.high)), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL).pid
+                                    stderr=subprocess.DEVNULL, env=system.browser_env()).pid
         return True
 
     def alive(self) -> bool:

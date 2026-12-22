@@ -861,7 +861,7 @@ def record(cfg: Config, spec: dict[str, Any], workdir: Path, res: JobResult,
             f"# {spec['task']}\n\n{res.merge_note}\n\nAgent: {res.agent} / {res.model}\n\n"
             f"[[Jobs/{rid}|Full job details]]\n\n" + checks_md))
         recent = f"Projects/{proj.key}/Recent work.md"
-        fm_summary, summary_body = parse_frontmatter(vault.read(recent) or "")
+        _, summary_body = parse_frontmatter(vault.read(recent) or "")
         entry = f"- [[Jobs/{rid}]]: {spec['task'][:180]} — {res.status}. {res.merge_note[:220]}"
         lines = [line for line in summary_body.splitlines() if line.startswith('- ') and rid not in line]
         vault.write(recent, render_note({"project": proj.key}, "# Recent verified work\n\n" + "\n".join(([entry] + lines)[:6])))

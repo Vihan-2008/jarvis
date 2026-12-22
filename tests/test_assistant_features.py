@@ -91,6 +91,18 @@ class MaintenanceTests(EngineTestCase):
         self.assertEqual(list((cfg.state_dir/'restore-checks').iterdir()),[])
         self.assertEqual((repo/'Memory.md').read_text('utf-8'),'# Durable memory\n')
 
+    def test_a_backup_is_read_file_by_file_so_its_size_does_not_matter(self):
+        # A vault over 100 MB was refused every day and so never checked again.
+        cfg=config.load();repo=make_repo(self.tmp);(repo/'Memory.md').write_text('# Durable memory\n','utf-8')
+        (repo/'empty.md').write_bytes(b'');(repo/'picture.bin').write_bytes(bytes(range(256))*20000+b'\n\n')
+        projects.commit_all(repo,'add files')
+        result=maintenance.restore_check(cfg,str(repo))
+        self.assertEqual(result['status'],'verified',result)
+        self.assertGreater(result['bytes'],5_000_000)
+        listed=git('ls-tree','-r','HEAD',cwd=repo).splitlines();oid=listed[0].split()[2]
+        got=list(maintenance._blobs(repo,[('a',oid,None)],None,0));self.assertEqual(len(got),1)
+        with self.assertRaises(ValueError):list(maintenance._blobs(repo,[('gone','0'*40,None)],None,0))
+
     def test_restore_failure_is_reported(self):
         cfg=config.load();result=maintenance.restore_check(cfg,str(self.tmp/'missing'))
         self.assertEqual(result['status'],'error')

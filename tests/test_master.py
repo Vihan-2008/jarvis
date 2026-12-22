@@ -31,7 +31,6 @@ class BudgetTests(EngineTestCase):
         cfg=config.load(overrides(make_repo(self.tmp)));self.metric(cfg,'job',seconds=80,tokens=60)
         budgets.configure(cfg,{**budgets.DEFAULTS,'daily_seconds':100,'daily_tokens':100,'reserve_percent':0})
         attempts=[{'seconds':80,'input_tokens':60,'output_tokens':10}]
-        self.assertIsNone(budgets.remaining_seconds(cfg,attempts=attempts))
         self.assertIsNone(budgets.reason(cfg,attempts=attempts,exclude_id='job'),'the job itself is counted once')
         self.assertTrue(budgets.reason(cfg,attempts=attempts),'counted twice it would be over the token budget')
 

@@ -6,6 +6,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 
 from jcc import config
+from jcc.engine import Engine
 from jcc.gui import GuiState, make_handler
 from jcc.lock import watcher_lock
 from tests.helpers import FAKE_GEMINI, FAKE_GROQ, EngineTestCase
@@ -63,27 +64,24 @@ class TestGuiSecurity(GuiTestCase):
     def test_api_requires_token(self):
         self.assertEqual(self.req("GET", "/api/state", token=False)[0], 401)
         self.assertEqual(self.req("GET", "/api/state", token="wrong")[0], 401)
-        self.assertEqual(self.req("POST", "/api/ask", {"text": "help"}, token=False)[0], 401)
+        self.assertEqual(self.req("POST", "/api/chat/send", {"text": "help"}, token=False)[0], 401)
         self.assertEqual(self.spawned, [])
 
     def test_foreign_host_and_origin_rejected(self):
         self.assertEqual(self.req("GET", "/", host="evil.example:80")[0], 403)
         self.assertEqual(self.req("GET", "/api/state", host="evil.example")[0], 403)
-        status, _ = self.req("POST", "/api/ask", {"text": "/job build an app"},
+        status, _ = self.req("POST", "/api/chat/send", {"text": "/job build an app"},
                              origin="https://evil.example")
         self.assertEqual(status, 403)
         self.assertEqual(self.spawned, [])
 
     def test_cross_site_preflight_refused(self):
-        self.assertEqual(self.req("OPTIONS", "/api/ask", token=False)[0], 403)
+        self.assertEqual(self.req("OPTIONS", "/api/chat/send", token=False)[0], 403)
 
     def test_non_json_and_oversized_rejected(self):
-        self.assertEqual(self.req("POST", "/api/ask", {"text": "help"}, ctype="text/plain")[0],
+        self.assertEqual(self.req("POST", "/api/chat/send", {"text": "help"}, ctype="text/plain")[0],
                          415)
-        self.assertEqual(self.req("POST", "/api/ask", {"text": "x" * 400_001})[0], 413)
-
-    def test_bad_receipt_id_rejected(self):
-        self.assertEqual(self.req("GET", "/api/receipt?id=../../secrets")[0], 400)
+        self.assertEqual(self.req("POST", "/api/projects", {"name": "x" * 400_001})[0], 413)
 
 
 class TestGuiApi(GuiTestCase):
@@ -100,19 +98,8 @@ class TestGuiApi(GuiTestCase):
         self.assertEqual(result['prefs']['jcc-brain'], 'opus')
         self.assertEqual(placement.prefs(self.state.cfg), expected)
 
-    def test_ask_goes_through_engine_and_writes_receipt(self):
-        status, r = self.req("POST", "/api/ask", {"text": "what is gravity"})
-        self.assertEqual(status, 200)
-        self.assertEqual((r["tier"], r["status"]), (2, "done"))
-        self.assertTrue((self.vault / r["receipt"]).exists())
-        self.assertTrue(r["obsidian"].startswith("obsidian://open?vault="))
-        status, again = self.req("GET", f"/api/receipt?id={r['id']}")
-        self.assertEqual(status, 200)
-        self.assertEqual(again["id"], r["id"])
-        self.assertIn("Fake answer", again["answer"])
-
     def test_state_shape_and_no_keys(self):
-        self.req("POST", "/api/ask", {"text": "help"})
+        self.assertEqual(self.req("POST", "/api/ask", {"text": "help"})[0], 404, "an address the window does not have")
         status, s = self.req("GET", "/api/state")
         self.assertEqual(status, 200)
         for k in ("core", "vault", "watcher", "keys", "agents", "projects", "usage", "recent", "jobs",
@@ -124,9 +111,9 @@ class TestGuiApi(GuiTestCase):
         self.assertNotIn(FAKE_GROQ, blob)
 
     def test_tool_switch_and_guard_still_apply(self):
-        _, r = self.req("POST", "/api/ask", {"text": "/job deploy the app to my server",
-                                             "tool": "codex"})
-        self.assertEqual(r["status"], "needs_approval")
+        engine = Engine(self.state.cfg, **self.state.engine_kw)
+        self.addCleanup(engine.close)
+        self.assertEqual(engine.process("/job deploy the app to my server").status, "needs_approval")
         self.assertEqual(self.spawned, [])
         _, s = self.req("GET", "/api/state")
         self.assertEqual(len(s["approvals"]), 1)

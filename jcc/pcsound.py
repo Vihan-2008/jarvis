@@ -14,7 +14,6 @@ import time
 
 STEP = 0.02                    # the microphone's loudness arrives in pieces of this length (seconds)
 QUIET = 0.004                  # below this the PC is as good as silent
-PC_SOUND = 0.5                 # how closely the microphone must follow the PC's sound to be called the PC's sound
 HEARD = 0.35                   # ... and to say "the microphone can hear the speakers" at all
 
 

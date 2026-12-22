@@ -156,15 +156,6 @@ def find_videos(query: str, opener=None, limit: int = 6) -> list[dict]:
     return found
 
 
-def to_text(html: str) -> tuple[str, str]:
-    parser = _Text()
-    try:
-        parser.feed(html)
-    except Exception:  # noqa: BLE001 - broken markup still yields whatever was read so far
-        pass
-    return _tidy(parser)
-
-
 def _tidy(parser: "_Text") -> tuple[str, str]:
     text = re.sub(r"[ \t\r\f\v]+", " ", "".join(parser.parts))
     text = re.sub(r" ?\n ?", "\n", text)

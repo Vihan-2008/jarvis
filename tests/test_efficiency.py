@@ -167,9 +167,9 @@ class EfficiencyApiTests(GuiTestCase):
 
     def test_settings_and_diagnostics_shape(self):
         good={**efficiency.DEFAULTS,'max_attempts':3}
-        self.assertEqual(self.req('POST','/api/efficiency',{'settings':good})[0],200)
+        efficiency.save(self.state.cfg,good)
         self.assertEqual(efficiency.settings(self.state.cfg)['max_attempts'],3)
-        self.assertEqual(self.req('POST','/api/efficiency',{'settings':{**good,'max_attempts':100}})[0],400)
+        with self.assertRaises(ValueError): efficiency.save(self.state.cfg,{**good,'max_attempts':100})
         d=self.req('GET','/api/state')[1]
         self.assertIn('diagnostics',d)
         self.assertIn('jobs',d['efficiency'])

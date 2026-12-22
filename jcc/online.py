@@ -48,7 +48,6 @@ from jcc.redact import redact, register_secret
 from jcc.vault import atomic_write, read_json
 
 API = "https://backend.composio.dev"
-GET_KEY = "https://dashboard.composio.dev"
 CONSUMER = "ck_"                               # the start of a key for Composio's ready-made server (jcc/composio_gate.py)
 BAD_CONSUMER_KEY = "Composio did not accept the key. Copy the whole key again from your Composio dashboard and paste it here."
 UNKNOWN_APPS = ("Composio did not say which accounts are connected, so nothing was looked up. If none is connected yet, ask JARVIS to "
