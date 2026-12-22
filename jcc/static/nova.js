@@ -1346,7 +1346,7 @@ function drawSlash() {
   list.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
 }
 const AT_ONCE = new Set(['activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'chat', 'code', 'ultracode', 'new', 'usage', 'mods', 'help', 'compact', 'work', 'mode', 'status', 'projects', 'undo', 'stop', 'settings', 'files', 'terminal', 'browser',
-  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'trading', 'phone']);      // nothing follows these: chosen, they are done
+  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'phone']);      // nothing follows these: chosen, they are done
 function takeSlash(c) {
   slash.classList.add('hidden');
   if (c.own && AT_ONCE.has(c.name)) { message.value = '/' + c.name; grow(); form.requestSubmit(); return; }
@@ -1457,7 +1457,6 @@ async function runCommand(name, words) {
     if (name === 'advisor') return void advisorCommand(String(words || '').trim().toLowerCase());
     if (name === 'sites') return void window.Nova.sitesCommand?.();
     if (name === 'connectors') return void window.Nova.connectorsCommand?.();
-    if (name === 'trading') return void window.Nova.tradingCommand?.(words);
     if (name === 'phone') return void window.Nova.phoneCommand?.();
     if (name === 'folder') { const key = chat?.project || selectedProject; return void (key ? revealProject(key) : localReply('Open file location', '<p>Choose a project first: /projects.</p>')); }
     if (name === 'settings') return void window.Nova.voiceSettings?.(words || undefined);
@@ -1492,7 +1491,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.useProject) { setWorkMode('code', true); selectProject(b.dataset.useProject); projectChip(); b.closest('.nv-local')?.remove(); message.focus(); }
 });
 // JARVIS's own commands are done by the window. True: it was one of them, and it is done.
-const IN_CHAT = new Set(['setup', 'advisor', 'sites', 'connectors', 'trading', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
+const IN_CHAT = new Set(['setup', 'advisor', 'sites', 'connectors', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
 function runBuiltin(name, words = '') {
   if (IN_CHAT.has(name)) { runCommand(name, words); return true; }
   if (name === 'chat' || name === 'code') setWorkMode(name, true);

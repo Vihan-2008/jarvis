@@ -4,7 +4,7 @@ Windows: Credential Manager, generic credentials named "jarvis-command/<name>".
 macOS: the login Keychain, generic passwords of the service "JARVIS Command" with the name as the account.
 Linux: the Secret Service (GNOME Keyring, KWallet) through secret-tool, when it is installed. When it is not, keys
 come from the JCC_<NAME> environment variables only, and storing one says so.
-Names: gemini, groq (a SEPARATE key from the trading bot's), bot (dashboard password).
+Names: gemini, groq, and those in ENV_NAMES below.
 
 A key is never put on a command line, where any other program of this computer could read it: the Mac and Linux
 stores are given it on their standard input.
@@ -21,7 +21,7 @@ from ctypes import wintypes
 from jcc import system
 from jcc.redact import register_secret
 
-ENV_NAMES = {"gemini": "JCC_GEMINI_API_KEY", "groq": "JCC_GROQ_API_KEY", "bot": "JCC_BOT_PASSWORD",
+ENV_NAMES = {"gemini": "JCC_GEMINI_API_KEY", "groq": "JCC_GROQ_API_KEY",
              "supabase-sync": "JCC_SUPABASE_SYNC_KEY", "supabase-query": "JCC_SUPABASE_QUERY_KEY",
              "elevenlabs": "JCC_ELEVENLABS_API_KEY", "openai": "JCC_OPENAI_API_KEY",
              "mail": "JCC_MAIL_PASSWORD", "composio": "JCC_COMPOSIO_API_KEY",
@@ -210,6 +210,15 @@ def store(name: str, value: str) -> None:
     cred.Persist = CRED_PERSIST_LOCAL_MACHINE
     if not adv.CredWriteW(ctypes.byref(cred), 0):
         raise OSError(ctypes.get_last_error(), "CredWriteW failed")
+
+
+RETIRED = ("trading-feed", "bot")       # kept by versions up to 1.0.0 for a trading app, which JARVIS no longer connects to
+
+
+def forget_retired() -> None:
+    """Delete the values that nothing in JARVIS uses any more, so that none is left behind in the key store."""
+    for name in RETIRED:
+        delete(name)
 
 
 def delete(name: str) -> None:

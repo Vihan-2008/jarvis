@@ -4,7 +4,7 @@
   watch               process Inbox.md continuously (and retry queued requests)
   inbox               process Inbox.md once
   setup-vault         create folders and starter notes (never overwrites existing notes)
-  keys set <name>     store a key in Windows Credential Manager (gemini | groq | bot | elevenlabs)
+  keys set <name>     store a key in Windows Credential Manager (gemini | groq | elevenlabs)
   keys status         show which keys are set (never prints them)
   test-providers      one tiny call to each configured free model
   usage               today's free-tier usage

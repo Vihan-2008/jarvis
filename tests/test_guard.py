@@ -54,7 +54,6 @@ class TestGuard(unittest.TestCase):
 
     def test_personal_detection(self):
         self.assertEqual(personal_reason("what is my bank balance"), "banking")
-        self.assertEqual(personal_reason("how is the trading bot doing"), "trading bot data")
         self.assertIsNone(personal_reason("explain how banks create money in economics"[:0]))
 
     def test_redact_patterns(self):

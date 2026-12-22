@@ -100,7 +100,7 @@ class PreviewTests(EngineTestCase):
         self.assertTrue(planning.preview(cfg,'Deploy the trading bot','trading','code')['blocked_by'])
         self.assertEqual(planning.preview(cfg,'How does this helper work?','trading')['kind'],'chat')
         with self.assertRaises(ValueError):planning.preview(cfg,'Add helper','trading',manual_model='fake:model')
-        self.assertIsNone(planning.preview(cfg,'/status','none')['model'])
+        self.assertIsNone(planning.preview(cfg,'/usage','none')['model'])
 
 
 class HandoffTests(EngineTestCase):

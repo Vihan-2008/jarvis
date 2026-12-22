@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.0.1",
+    "date": "2026-12-23",
+    "new": [
+      "JARVIS no longer connects to a trading app. The /trading panel, its connection and its spoken status are gone."
+    ]
+  },
+  {
     "version": "1.0.0",
     "date": "2026-12-22",
     "new": [

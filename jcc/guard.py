@@ -17,7 +17,6 @@ _PERSONAL = [
     (r"\b(salary|income|pocket money|allowance|tax return|loan|debt)\b", "personal finance"),
     (r"\bmy (money|savings|balance|finances|portfolio|profit|loss|investments?|expenses?)\b",
      "personal finance"),
-    (r"\b(trading bot|paper bot|my bot|bot status|jarvis[- ]trading)\b", "trading bot data"),
     (r"\b(diagnos\w*|medical|medicine|symptoms?|therapy|prescription|doctor)\b", "health"),
     (r"\bmy (address|phone number|location|diary|journal)\b", "personal details"),
 ]

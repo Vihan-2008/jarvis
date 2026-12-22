@@ -85,8 +85,6 @@ class Config:
     levels: dict[str, list[str]]
     agents: dict[str, AgentCfg]
     projects: dict[str, ProjectCfg]
-    bot_url: str
-    bot_user: str
     raw: dict[str, Any] = field(default_factory=dict)
 
     def all_protected(self) -> list[Path]:
@@ -143,7 +141,7 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
         data = _merge(data, tomllib.loads(local.read_text("utf-8")))
     if overrides:
         data = _merge(data, overrides)
-    p, r, t, b = data["paths"], data["router"], data["tier3"], data.get("bot") or {}
+    p, r, t = data["paths"], data["router"], data["tier3"]
     if p["state_dir"] != usual["state_dir"]:
         # JARVIS's data was moved (a second copy, kept apart from the first): its jobs and projects go with it, unless
         # they were moved too. (A development copy once ran its jobs in the folder of the JARVIS its owner uses.)
@@ -197,7 +195,5 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
         levels={lvl: list(t.get("levels", {}).get(lvl, ["claude"])) for lvl in LEVELS},
         agents={k: _agent(k, v) for k, v in data.get("agents", {}).items()},
         projects={k: _project(k, v) for k, v in data.get("projects", {}).items()},
-        bot_url=str(b.get("url") or ""),
-        bot_user=str(b.get("user") or ""),
         raw=data,
     )

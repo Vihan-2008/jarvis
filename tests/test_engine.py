@@ -8,7 +8,7 @@ from jcc import receipts
 from jcc.jobs import scrub_env
 from jcc import agents, config
 from jcc.vault import parse_frontmatter
-from tests.helpers import FAKE_BOT, FAKE_GEMINI, FAKE_GROQ, EngineTestCase, FakeTransport
+from tests.helpers import FAKE_GEMINI, FAKE_GROQ, EngineTestCase, FakeTransport
 
 
 class TestReceipts(EngineTestCase):
@@ -132,18 +132,18 @@ class TestRetrySafety(EngineTestCase):
 
 class TestKeyLeak(EngineTestCase):
     def test_no_key_ever_lands_in_vault_state_or_jobs(self):
-        e = self.make_engine(bot_fetcher=lambda url, user, pw: {"state": "running", "money": {}})
+        e = self.make_engine()
         self.note("Physics.md", "Notes about forces.")
         requests = [
             "what are my priorities", "what is gravity", "summarize [[Physics]]",
-            "/status", f"my api key is {FAKE_GEMINI} please check it",
+            "/recent", f"my api key is {FAKE_GEMINI} please check it",
             f"what is {FAKE_GROQ}", "build a python script that sorts files",
             "photosynthesis vs respiration chart",
         ]
         for q in requests:
             e.process(q)
         for path, text in self.all_written_text():
-            for secret in (FAKE_GEMINI, FAKE_GROQ, FAKE_BOT):
+            for secret in (FAKE_GEMINI, FAKE_GROQ):
                 self.assertNotIn(secret, text, f"secret leaked into {path}")
         # keys were only ever sent as HTTP auth headers, never inside prompts
         for call in self.transport.calls:
@@ -159,14 +159,13 @@ class TestKeyLeak(EngineTestCase):
         for k, v in env.items():
             self.assertNotIn(FAKE_GEMINI, v)
             self.assertNotIn(FAKE_GROQ, v)
-            self.assertNotIn(FAKE_BOT, v)
         # It is told where things are kept (it reads its settings afresh, and must mean the same places), and nothing else.
         from jcc.jobs import PLACES
         self.assertEqual({k for k in env if k.startswith("JCC_")}, {k for k in PLACES if k in os.environ})
         for name in ("JCC_VAULT", "JCC_STATE_DIR", "JCC_JOBS_ROOT", "JCC_PROJECTS_ROOT"):
             self.assertEqual(env[name], os.environ[name], name)
         self.assertNotIn("JCC_GEMINI_API_KEY", env)
-        self.assertNotIn("JCC_BOT_PASSWORD", env)
+        self.assertNotIn("JCC_GROQ_API_KEY", env)
 
     def test_a_jobs_own_process_knows_a_project_the_owner_made_in_the_app(self):
         """What went wrong in a real run: the job's process read its settings from the usual places, did not find the
@@ -286,7 +285,7 @@ class TestNoKeys(EngineTestCase):
         self.assertEqual(e.process("help").status, "done")
         r = e.process("what is gravity")
         self.assertEqual(r.status, "queued")
-        self.assertEqual(e.process("/status").status, "failed")
+        self.assertEqual(e.process("/recent").status, "done")
 
 
 if __name__ == "__main__":

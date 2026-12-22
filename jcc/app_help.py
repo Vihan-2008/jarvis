@@ -110,10 +110,8 @@ DATA_MAP: list[dict] = [
     {"key": "sites", "name": "Your websites", "where": "WordPress, Shopify, Wix and Squarespace",
      "what": "What JARVIS reads there, and the changes you publish.", "when": "Only sites you connect. Publishing asks you first.",
      "off": "Remove the site.", "hosts": ("public-api.wordpress.com", "www.wixapis.com", "api.squarespace.com")},
-    {"key": "trading", "name": "Trading and bot status", "where": "Your own server", "what": "A signed request for the status; nothing is sent about you.",
-     "when": "Only after you connect it.", "off": "Remove the connection.", "hosts": ()},
     {"key": "updates", "name": "Updates", "where": "GitHub", "what": "Only what any web request carries: your IP address and the app's name.",
-     "when": "Once a day by default.", "off": "Settings, Updates, Off.", "status": "updates", "hosts": ("github.com",)},
+     "when": "Every ten minutes by default.", "off": "Settings, Updates, Off.", "status": "updates", "hosts": ("github.com",)},
     {"key": "skills", "name": "Skills, accounts and page previews", "where": "GitHub (skills you add), claude.ai and chatgpt.com (their install "
      "scripts), and the code libraries pages may load (jsDelivr, cdnjs, unpkg, Tailwind, Google Fonts)",
      "what": "Your IP address and which page asked.", "when": "When you add a skill, sign in, or open a page JARVIS made.",
@@ -157,7 +155,7 @@ Use JARVIS from your phone, from anywhere. About five minutes, free, in your own
    The phone can be anywhere; you can read the code out over a call. Needs iOS 17 or Chrome 137.
 
 The phone shares one chat called Phone. Private notes are left out of it. Anything that needs the computer itself
-(running commands, controlling apps), money, deleting, trading or installing can only be approved on the computer.
+(running commands, controlling apps), money, deleting or installing can only be approved on the computer.
 Lost phone: remove it in /phone, or pause the Supabase project from any browser.
 """
 

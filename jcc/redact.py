@@ -22,7 +22,7 @@ _PATTERNS = [
 ]
 
 # Env vars whose values must never appear anywhere we write.
-_SECRET_ENV = ("JCC_GEMINI_API_KEY", "JCC_GROQ_API_KEY", "JCC_BOT_PASSWORD", "JCC_ELEVENLABS_API_KEY",
+_SECRET_ENV = ("JCC_GEMINI_API_KEY", "JCC_GROQ_API_KEY", "JCC_ELEVENLABS_API_KEY",
                "JCC_SUPABASE_SYNC_KEY", "JCC_SUPABASE_QUERY_KEY", "JCC_OPENAI_API_KEY", "JCC_MAIL_PASSWORD",
                *("JCC_AI_" + name + "_KEY" for name in ("XAI", "PERPLEXITY", "DEEPSEEK", "MISTRAL", "OPENROUTER", "TOGETHER", "CEREBRAS",
                                                         "FIREWORKS", "MOONSHOT", "COHERE", "CUSTOM")))

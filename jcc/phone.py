@@ -287,8 +287,6 @@ def restrict(tool: str, args: dict, decision, vault: Path, chat: str) -> tuple[s
     question = str(getattr(decision, "question", "")).lower()
     if getattr(decision, "core", False) and re.search(r"\b(delete|remove|erase|uninstall|format|reset)\b", question):
         return "computer", "deleting"
-    if "trading" in short and short != "trading_status":
-        return "computer", "the trading app"
     if re.search(r"\binstall", question) or short in ("pair", "permissions"):
         return "computer", "installs and permissions"
     return None

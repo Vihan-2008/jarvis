@@ -14,7 +14,7 @@ from jcc.jobs import JobLauncher, Spawner
 from jcc.llm import Models, Transport
 from jcc.redact import redact
 from jcc.router import Decision, GeminiLiteClassifier, NoClassifier, Router, rules_markdown
-from jcc.tiers import BotFetcher, Tier1, Tier2, TierResult
+from jcc.tiers import Tier1, Tier2, TierResult
 from jcc.usage import Usage
 from jcc.vault import Vault, parse_frontmatter, render_note
 
@@ -24,7 +24,7 @@ _TODO = re.compile(r"^(\s*)- \[ \] (.+?)\s*$")
 
 class Engine:
     def __init__(self, cfg: Config, transport: Transport | None = None,
-                 spawner: Spawner | None = None, bot_fetcher: BotFetcher | None = None) -> None:
+                 spawner: Spawner | None = None) -> None:
         self.cfg = cfg
         self.vault = Vault(cfg.vault)
         self.usage = Usage(cfg.state_dir, cfg.caps)
@@ -33,7 +33,7 @@ class Engine:
                       else NoClassifier())
         self.router = Router(classifier, cfg.rule_confidence, cfg.model_confidence,
                              cfg.tier3_min_confidence)
-        self.tier1 = Tier1(cfg, self.vault, self.usage, bot_fetcher)
+        self.tier1 = Tier1(cfg, self.vault, self.usage)
         self.tier2 = Tier2(cfg, self.vault, self.models)
         self.jobs = JobLauncher(cfg, self.vault, spawner)
 
@@ -49,7 +49,7 @@ class Engine:
         text = redact(text.strip())
         rid = rid or receipts.new_id()
         t0 = time.monotonic()
-        if mode in ("code", "assistant") and guard.personal_reason(text) not in (None, "trading bot data"):
+        if mode in ("code", "assistant") and guard.personal_reason(text):
             d = Decision(1, "privacy", 1.0, "personal data stays local", "private", text)
         elif mode == "assistant":
             d = Decision(3, "chat", 1.0, "conversation with a coding subscription", "chat", text)

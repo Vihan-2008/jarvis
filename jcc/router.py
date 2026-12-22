@@ -26,7 +26,7 @@ class Rule:
 
 
 COMMANDS: dict[str, tuple[int, str]] = {
-    "/status": (1, "bot"), "/bot": (1, "bot"), "/priorities": (1, "priorities"),
+    "/priorities": (1, "priorities"),
     "/today": (1, "tasks"), "/tasks": (1, "tasks"), "/recent": (1, "recent"),
     "/usage": (1, "usage"), "/help": (1, "help"), "/note": (1, "note"), "/find": (1, "find"),
     "/ask": (2, "answer"), "/sum": (2, "summarize"), "/summarize": (2, "summarize"),
@@ -39,8 +39,6 @@ RULES: list[Rule] = [
     Rule("priorities", r"\b(my )?priorit(y|ies)\b", 1, 0.95, "priorities"),
     Rule("tasks", r"\b(today'?s? (tasks|plan|agenda)|my (tasks|to-?dos?)|what('?s| is) (on|due)"
          r" (for )?today|what do i have (to do )?today)\b", 1, 0.95, "tasks"),
-    Rule("bot", r"\b(trading )?bot\b.*\b(status|doing|profit|equity|up|running|ok)\b|"
-         r"\b(status|how('?s| is)) (of )?(the |my )?(trading )?bot\b", 1, 0.95, "bot"),
     Rule("recent", r"\b(recent|last|latest) (requests|receipts|jobs|answers)\b", 1, 0.95,
          "recent"),
     Rule("usage", r"\b(free[- ]tier )?(usage|quota|caps?|limits?) (today|left|remaining)\b|"
@@ -99,14 +97,12 @@ def apply_rules(text: str) -> Decision | None:
         return Decision(3, "rules", work[0].confidence, f"rule {work[0].name} (needs approval)",
                         work[0].handler)
     why = guard.personal_reason(low)
-    # 3) coding work on the trading bot is real work (tier 3 on a branch copy), not a status
-    #    lookup; other personal topics stay private even when phrased as work
-    if work and why in (None, "trading bot data"):
+    # 3) coding work is done on a branch copy; personal topics stay private even when phrased as work
+    if work and not why:
         return Decision(3, "rules", work[0].confidence, f"rule {work[0].name}", work[0].handler)
     # 4) privacy: personal / financial requests never leave tier 1
     if why:
-        handler = "bot" if why == "trading bot data" else "private"
-        return Decision(1, "privacy", 1.0, f"personal data ({why}) is handled without AI", handler)
+        return Decision(1, "privacy", 1.0, f"personal data ({why}) is handled without AI", "private")
     # 3) keyword / pattern rules, best confidence wins; conflicting top matches lower confidence
     hits = [r for r in RULES if re.search(r.pattern, low)]
     if not hits:

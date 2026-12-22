@@ -84,11 +84,6 @@ models = { small = "", medium = "", large = "" }      # "" = the tool's own defa
 # keywords = ["example"]
 # auto_merge = false
 
-[bot]
-# Optional: the read-only summary address of a dashboard of your own that "/bot" reads. Empty = switched off.
-url = ""
-user = ""
-
 [safety]
 # Extra words that mark a window, an address or a request as private or off limits on this PC (a server's name,
 # a product's name). Put your own in config/local.toml.

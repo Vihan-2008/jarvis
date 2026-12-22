@@ -128,9 +128,6 @@ TOOLS = [
            "visible": {"type": "boolean"}, "summary": {"type": "string", "description": "one line: what the change does"}}, ["site", "kind", "summary"]),
     _tool("site_publish", "Publish a change to the user's website that they have seen in its preview, only when they say to publish it.",
           {"change": {"type": "string", "description": "the change's id from site_change"}}, ["change"]),
-    _tool("trading_status", "How the user's paper-trading app is doing: profit and loss overall and per market (crypto, US stocks, "
-          "India), whether its services are running, whether the kill switch or a pause is on, its latest decisions, and the "
-          "user's monthly goal. Read only: nothing can be bought, sold or changed through JARVIS."),
     _tool("app_help", "How to set up or use any part of JARVIS (a feature, plugin, skill, connection, AI key, the phone app), and where "
           "the user's data goes when it leaves this computer: which company, what is sent, when, and how to switch it off. Answer such "
           "questions from this, never from memory; if it has nothing, say so.", {"question": _S}, ["question"]),
@@ -197,7 +194,6 @@ BRIEF = {"find_files": "find_files(name): find files on this PC by part of their
          "site_change": "site_change(site, kind, summary, item?, title?, content?, price?, visible?): a new or changed post, page or product on a "
          "connected website, made into a preview on this computer for the user to publish (never live by itself)",
          "site_publish": "site_publish(change): publish a previewed website change, only when the user says to",
-         "trading_status": "trading_status(): the user's paper-trading app: P&L per market, services, kill switch, goal (read only)",
          "app_help": "app_help(question): how to set up or use any JARVIS feature, plugin, skill or connection, and where the user's data goes",
          "recall_memory": "recall_memory(query): search the user's long-term memory (Hindsight) for something from an earlier conversation"}
 
@@ -1642,13 +1638,6 @@ class Toolbox:
         if got.get("error"):
             raise Refused(got["error"])
         return "Published on " + str(got.get("site_name") or "the site") + (": " + got["url"] if got.get("url") else ".")
-
-    # -- the owner's paper-trading app (jcc/trading.py): looked at, never touched
-    def trading_status(self) -> str:
-        got = self._do("trading_status", {})
-        if got.get("error"):
-            raise Refused(str(got["error"]))
-        return str(got.get("text") or "") or "The trading app sent nothing back."
 
     # -- the owner's Hindsight memory (jcc/hindsight.py): searched, read only
     def recall_memory(self, query: str) -> str:

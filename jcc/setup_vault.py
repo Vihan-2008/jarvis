@@ -108,7 +108,6 @@ Open a terminal (or the Terminal plugin) and run each line; paste the key when a
 ```
 {jcc} keys set gemini
 {jcc} keys set groq
-{jcc} keys set bot
 {jcc} keys status
 {jcc} test-providers
 ```
@@ -116,8 +115,7 @@ Open a terminal (or the Terminal plugin) and run each line; paste the key when a
 - **gemini**: free key from https://aistudio.google.com/apikey (sign in with your Google account,
   "Create API key"). Do not enable billing. Free-tier prompts may be used by Google to improve its
   products, so personal requests stay in tier 1 and `Private/` is never sent.
-- **groq**: a **new, separate** free key from https://console.groq.com/keys — not the trading bot's.
-- **bot**: your trading dashboard password (read-only status in tier 1).
+- **groq**: a **new, separate** free key from https://console.groq.com/keys.
 
 ## 2. Community plugins (Settings → Community plugins)
 1. Click **Turn on community plugins** (leaves Restricted mode).

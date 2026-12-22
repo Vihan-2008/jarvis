@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import re
-import urllib.error
-import urllib.request
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
 
-from jcc import receipts, secrets
+from jcc import receipts
 from jcc.config import Config
 from jcc.llm import UNTRUSTED_NOTICE, Models
 from jcc.usage import Usage
@@ -30,28 +25,16 @@ class TierResult:
 
 
 HELP = """**Commands** (or just type normally):
-- `/priorities`, `/today`, `/status` (trading bot), `/recent`, `/usage`, `/note <name>`, `/find <words>` — tier 1, no AI
+- `/priorities`, `/today`, `/recent`, `/usage`, `/note <name>`, `/find <words>` — tier 1, no AI
 - `/ask <question>`, `/sum [[Note]]` — tier 2, free model
 - `/job <task>`, `/research <topic>`, `/skill <name> <task>` — tier 3, background Claude Code job
 Personal/financial requests always stay in tier 1. Notes in `Private/` are never sent to any AI."""
 
 # --------------------------------------------------------------------------- tier 1
 
-BotFetcher = Callable[[str, str, str], dict[str, Any]]
-
-
-def fetch_bot(url: str, user: str, password: str) -> dict[str, Any]:
-    token = base64.b64encode(f"{user}:{password}".encode()).decode()
-    req = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})
-    with urllib.request.urlopen(req, timeout=15) as r:  # GET only: read-only dashboard API
-        return json.loads(r.read().decode("utf-8"))
-
-
 class Tier1:
-    def __init__(self, cfg: Config, vault: Vault, usage: Usage,
-                 bot_fetcher: BotFetcher | None = None) -> None:
+    def __init__(self, cfg: Config, vault: Vault, usage: Usage) -> None:
         self.cfg, self.vault, self.usage = cfg, vault, usage
-        self.bot_fetcher = bot_fetcher or fetch_bot
 
     def run(self, handler: str, text: str, arg: str = "") -> TierResult:
         fn = getattr(self, f"h_{handler}", None) or self.h_find
@@ -85,32 +68,6 @@ class Tier1:
                               f"note `Daily/{today}`.")
         return TierResult(f"**{len(found)} open task(s) for today**\n\n" + "\n".join(found[:40]),
                           outputs=sources[:10])
-
-    def h_bot(self, _: str) -> TierResult:
-        if not self.cfg.bot_url:
-            return TierResult("", "failed", error="No dashboard is set up. Put its summary address under [bot] in config/local.toml.")
-        pw = secrets.get("bot")
-        if not pw:
-            return TierResult("", "failed", error="Bot dashboard password not set. Run "
-                              "`jcc keys set bot` (stored in Windows Credential Manager).")
-        try:
-            d = self.bot_fetcher(self.cfg.bot_url, self.cfg.bot_user, pw)
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            return TierResult("", "failed", error=f"Could not reach the bot dashboard: "
-                              f"{type(e).__name__}")
-        m, t = d.get("money", {}), d.get("trading", {})
-        agents = ", ".join(f"{a.get('label')}: {a.get('state', '?')}"
-                           for a in d.get("ai", {}).get("agents", []))
-        pos = ", ".join(f"{p['symbol']} {p.get('unrealized_pnl', 0):+.2f}"
-                        for p in d.get("positions", [])) or "none (holding cash)"
-        ans = (f"**Trading bot: {d.get('state', '?')}** — {d.get('state_message', '')}\n\n"
-               f"- Account value: ${m.get('equity', 0):,.2f} (start ${m.get('starting_cash', 0):,.2f})\n"
-               f"- Total P&L: {m.get('total_pnl', 0):+,.2f} ({m.get('total_pnl_pct', 0):+.2f}%), "
-               f"today {m.get('today_pnl', 0):+,.2f}\n"
-               f"- Trades: {t.get('trades_total', 0)} total, {t.get('trades_today', 0)} today\n"
-               f"- Open positions: {pos}\n"
-               f"- Agents: {agents or 'n/a'}\n\n_Paper trading only. Read-only status._")
-        return TierResult(ans)
 
     def h_recent(self, _: str) -> TierResult:
         rows = receipts.recent(self.vault, 10)

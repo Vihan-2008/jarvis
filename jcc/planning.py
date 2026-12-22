@@ -19,7 +19,7 @@ def preview(cfg,text,project=None,mode='auto',manual_model='auto',effort='auto',
     elif mode=='chat':mode='assistant'
     elif mode=='auto' and not text.startswith('/') and (not rule or rule.tier==2):mode='assistant'
     private=guard.personal_reason(text)
-    local=mode in ('code','assistant') and private not in (None,'trading bot data') or mode=='auto' and rule and rule.tier==1
+    local=mode in ('code','assistant') and private or mode=='auto' and rule and rule.tier==1
     kind='job' if mode=='code' else 'chat' if mode=='assistant' else rule.handler if rule else 'undetermined'
     coding=kind=='job' and not local
     block=guard.tier3_block_reason(text,[str(p) for p in cfg.protected]) if not local else private

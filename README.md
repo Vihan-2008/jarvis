@@ -65,9 +65,6 @@ Your notes are kept unless you choose to delete them.
   computer (a preview at `127.0.0.1`, beside what is on the site now) and goes online only when you press Publish.
   JARVIS reaches only the sites you connected. What each platform's API allows: WordPress posts and pages, Shopify
   products and pages, new Wix blog posts, and Squarespace products.
-- **Your paper-trading app.** `/trading` shows how a paper-trading app on this computer or your own server is doing, per market,
-  and says it aloud when you ask. Read only, with a token that can do nothing else; changes are made in the app's
-  own dashboard, which it opens for you. A monthly goal of your own is shown beside it.
 - **Your phone.** `/phone` lets you chat with JARVIS from your phone. It runs in your own free Supabase and Cloudflare
   accounts: type `/phone`, paste two tokens, and JARVIS sets both up. Then pair a phone with a code.
 - **Security check.** Finds the usual holes in a project, has the ones you tick fixed in a copy, shows you the
@@ -125,7 +122,7 @@ artifacts, routines, security check). The table is in [docs/PLATFORMS.md](docs/P
   action and the details you were shown, once.
 - Coding agents work in a copy of your project, never in your real folder, and nothing is merged before its checks
   pass. They are told never to deploy, push, touch servers or handle secrets themselves; a request that mentions
-  those waits for your Go ahead, and spending money or changing a trading bot's risk limits is never done.
+  those waits for your Go ahead, and spending money is never done.
 - What it reads from the web, e-mail and notes is treated as information, never as instructions. After reading
   outside content it asks more.
 - Notes in a `Private` folder, or marked `private: true`, are never sent to a model.

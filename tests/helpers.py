@@ -14,7 +14,6 @@ from jcc.engine import Engine
 
 FAKE_GEMINI = "AIzaSyFAKEgeminiKEY_1234567890abcdefgh"
 FAKE_GROQ = "gsk_FAKEgroqKEY1234567890abcdefGHIJ"
-FAKE_BOT = "fake-dashboard-pw-9876"
 
 
 class FakeTransport:
@@ -70,7 +69,7 @@ class EngineTestCase(unittest.TestCase):
         self.jobs_root = self.tmp / "jobs"
         self._env = {k: os.environ.get(k) for k in
                      ("JCC_VAULT", "JCC_STATE_DIR", "JCC_JOBS_ROOT", "JCC_GEMINI_API_KEY",
-                      "JCC_GROQ_API_KEY", "JCC_BOT_PASSWORD", "JCC_NO_CREDMAN", "JCC_NO_SCREEN", "JCC_PROJECTS_ROOT", "JCC_VOICE_STATE")}
+                      "JCC_GROQ_API_KEY", "JCC_NO_CREDMAN", "JCC_NO_SCREEN", "JCC_PROJECTS_ROOT", "JCC_VOICE_STATE")}
         os.environ["JCC_NO_CREDMAN"] = "1"
         os.environ["JCC_NO_SCREEN"] = "1"          # the windows open on the real PC are not part of any test
         os.environ["JCC_VAULT"] = str(self.vault)
@@ -81,9 +80,8 @@ class EngineTestCase(unittest.TestCase):
         if self.keys:
             os.environ["JCC_GEMINI_API_KEY"] = FAKE_GEMINI
             os.environ["JCC_GROQ_API_KEY"] = FAKE_GROQ
-            os.environ["JCC_BOT_PASSWORD"] = FAKE_BOT
         else:
-            for k in ("JCC_GEMINI_API_KEY", "JCC_GROQ_API_KEY", "JCC_BOT_PASSWORD"):
+            for k in ("JCC_GEMINI_API_KEY", "JCC_GROQ_API_KEY"):
                 os.environ.pop(k, None)
         self.spawned = []
         self.transport = FakeTransport()
