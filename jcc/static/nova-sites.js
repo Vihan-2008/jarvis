@@ -106,7 +106,7 @@ function draw(node, data) {
   };
   box.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
     const site = (data.sites || []).find(s => s.id === b.dataset.remove);
-    if (!(await N.confirmBox({ title: 'Remove ' + (site ? site.name : 'this site') + '?', text: 'JARVIS forgets the site and deletes its key from this computer. Nothing on the site changes.', ok: 'Remove' }))) return;
+    if (!(await N.confirmBox({ title: 'Remove ' + (site ? site.name : 'this site') + '?', text: 'JARVIS forgets the site and deletes its key from this computer. Nothing on the site changes.', ok: 'Remove', danger: true }))) return;
     try { draw(node, await api('/api/sites', { action: 'remove', id: b.dataset.remove })); } catch (error) { say(error.message); }
   });
   box.querySelectorAll('[data-rekey]').forEach(b => b.onclick = async () => {

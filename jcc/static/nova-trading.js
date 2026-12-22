@@ -111,7 +111,7 @@ function draw(node, data) {
     else api('/api/browser/open', { query: address }).then(() => notify('Opened in your own browser.')).catch(error => say(error.message));
   });
   box.querySelector('[data-forget]')?.addEventListener('click', async () => {
-    if (!(await N.confirmBox({ title: 'Disconnect the trading app?', text: 'JARVIS forgets its address and deletes its token from this computer. Nothing changes in the trading app, and your goal is kept.', ok: 'Disconnect' }))) return;
+    if (!(await N.confirmBox({ title: 'Disconnect the trading app?', text: 'JARVIS forgets its address and deletes its token from this computer. Nothing changes in the trading app, and your goal is kept.', ok: 'Disconnect', danger: true }))) return;
     try { draw(node, await api('/api/trading', { action: 'disconnect' })); } catch (error) { say(error.message); }
   });
   box.querySelector('[data-goal]')?.addEventListener('click', () => editGoal(node, data));
@@ -139,7 +139,7 @@ function editGoal(node, data, after = got => draw(node, got)) {
   ask.querySelector('[data-more]').onclick = () => { list.insertAdjacentHTML('beforeend', line({})); list.lastElementChild.querySelector('input').focus(); };
   ask.querySelector('[data-no]').onclick = () => ask.close();
   ask.querySelector('[data-clear]')?.addEventListener('click', async () => {
-    if (!(await N.confirmBox({ title: 'Remove the monthly goal?', text: 'The card stops showing the goal. Nothing changes in the trading app.', ok: 'Remove' }))) return;
+    if (!(await N.confirmBox({ title: 'Remove the monthly goal?', text: 'The card stops showing the goal. Nothing changes in the trading app.', ok: 'Remove', danger: true }))) return;
     try { const got = await api('/api/trading', { action: 'clear_goal' }); ask.close(); after(got); } catch (error) { say(error.message); }
   });
   ask.querySelector('[data-yes]').onclick = async () => {

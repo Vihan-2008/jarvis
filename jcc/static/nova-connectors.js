@@ -47,7 +47,7 @@ function draw(node, data) {
     b.disabled = false;
   });
   box.querySelectorAll('[data-remove]').forEach(b => b.onclick = async () => {
-    if (!(await N.confirmBox({ title: 'Remove ' + b.dataset.remove + '?', text: 'The assistant stops using it, and its keys are deleted from this computer’s key store.', ok: 'Remove' }))) return;
+    if (!(await N.confirmBox({ title: 'Remove ' + b.dataset.remove + '?', text: 'The assistant stops using it, and its keys are deleted from this computer’s key store.', ok: 'Remove', danger: true }))) return;
     try { draw(node, await api('/api/connectors', { action: 'remove', name: b.dataset.remove })); } catch (error) { say(error.message); }
   });
   box.querySelector('[data-claude]').onclick = async () => {

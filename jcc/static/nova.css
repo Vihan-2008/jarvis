@@ -7,7 +7,7 @@
   --ok:#5ad6a4;--warn:#f1b765;--bad:#ff7d7d;
   --r-lg:20px;--r:14px;--r-sm:10px;--r-xs:7px;
   --shadow:0 18px 60px rgba(0,0,0,.5),0 2px 8px rgba(0,0,0,.3);--shadow-sm:0 6px 22px rgba(0,0,0,.32);
-  --ease:cubic-bezier(.22,1,.36,1);--ease-io:cubic-bezier(.65,0,.35,1);--fast:.16s;--mid:.32s;--slow:.62s;
+  --ease:cubic-bezier(.22,1,.36,1);--ease-io:cubic-bezier(.65,0,.35,1);--xfast:.1s;--fast:.16s;--mid:.32s;--enter:.42s;--slow:.62s;--travel:.9s;
   --side-w:272px;--panel-w:min(46vw,760px);--top-h:52px;--col:760px;--stage:420px;--k:.08;--vd:440px;--vy:34vh;--vfit:1.06;
   --font:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
   --font-d:"Segoe UI Variable Display","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
@@ -127,8 +127,9 @@ dialog li{font-size:14px;line-height:1.7;color:var(--ink-2);margin:4px 0}dialog 
 .ops-command-list{display:grid;gap:4px;max-height:50vh;overflow:auto;margin-top:10px}.ops-command-list button{justify-content:flex-start}
 @keyframes nv-dialog{from{opacity:0;transform:translateY(10px) scale(.98)}}
 @keyframes nv-fade{from{opacity:0}}
-.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:90;max-width:min(560px,90vw);padding:11px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:13.5px;font-weight:500;box-shadow:var(--shadow);animation:nv-toast var(--mid) var(--ease);display:flex;gap:12px;align-items:center}
-.toast button{border:0;background:none;color:inherit;font-weight:700;text-decoration:underline;padding:0}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:90;max-width:min(560px,90vw);padding:11px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--holo) 45%,var(--line-2));background:var(--surface-3);color:var(--ink);font-size:13.5px;font-weight:500;box-shadow:var(--shadow-sm);animation:nv-toast var(--mid) var(--ease);display:flex;gap:12px;align-items:center}
+.toast button{border:0;background:none;color:var(--holo);font-weight:700;text-decoration:underline;padding:0}
+:root[data-theme="light"] .toast{background:var(--surface);border-color:var(--line-2)}
 .toast .nv-toast-x{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:-4px -8px -4px -6px;border-radius:6px;opacity:.7;text-decoration:none}
 .toast .nv-toast-x:hover,.toast .nv-toast-x:focus-visible{opacity:1}.toast .nv-toast-x svg{width:14px;height:14px}
 .assistant-check:has(input:disabled){opacity:.5}
@@ -144,7 +145,7 @@ body.nv-dragging *{transition:none!important;user-select:none}
 .offline{position:absolute;top:calc(var(--top-h) + 6px);left:50%;transform:translateX(-50%);z-index:20;padding:7px 14px;border-radius:99px;background:var(--surface-3);color:var(--warn);font-size:12.5px;box-shadow:var(--shadow-sm)}
 
 /* the 3D core */
-#nv-stage{position:fixed;left:0;top:0;width:var(--stage);height:var(--stage);z-index:1;pointer-events:none;transform:translate3d(calc(50vw - 50%),calc(43vh - 50%),0) scale(1);transition:transform .9s var(--ease),translate var(--mid) var(--ease);will-change:transform;contain:strict}
+#nv-stage{position:fixed;left:0;top:0;width:var(--stage);height:var(--stage);z-index:1;pointer-events:none;transform:translate3d(calc(50vw - 50%),calc(43vh - 50%),0) scale(1);transition:transform var(--travel) var(--ease),translate var(--mid) var(--ease);will-change:transform;contain:strict}
 #nv-stage canvas{width:100%;height:100%;display:block}
 #nv-stage::before{content:"";position:absolute;inset:-8%;border-radius:50%;background:radial-gradient(circle,rgba(143,128,255,.2),rgba(90,209,230,.07) 42%,transparent 68%);opacity:var(--glow,.7);transition:opacity 1.2s ease}
 :root[data-theme="light"] #nv-stage::before{background:radial-gradient(circle,rgba(91,77,224,.13),rgba(15,149,173,.05) 45%,transparent 68%)}
@@ -220,7 +221,7 @@ body.nv-lite .nv-mark,body.nv-lite .nv-mark::after{animation:none}
 .sidebar>section:last-of-type{flex:1;overflow-y:auto;overflow-x:hidden;margin:0 -6px;padding:0 6px;overscroll-behavior:contain}
 .sidebar>section>.plain{display:none}
 .section-label{display:flex;align-items:center;justify-content:space-between;padding:14px 10px 6px;font-size:12px;font-weight:600;color:var(--ink-3)}
-.nav-list{display:grid;gap:1px}
+.nav-list{display:grid;grid-template-columns:minmax(0,1fr);gap:1px}   /* (never wider than the list: a long title ends in …) */
 .nav-item{position:relative;display:block;width:100%;min-height:34px;padding:7px 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font-size:13.5px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background var(--fast)}
 .nav-item small{display:none}
 .nav-item:hover,.nv-row:hover .nav-item,.nv-row:focus-within .nav-item{background:var(--surface-2)}
@@ -274,7 +275,7 @@ body.nv-home .nv-top-right{opacity:.75;transition:opacity var(--mid)}body.nv-hom
 .messages{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:18px 24px 30px;scroll-behavior:auto;overscroll-behavior:contain;display:block!important}
 body.nv-home .messages{display:none!important}
 .nv-thread{width:min(100%,var(--col));margin:0 auto;display:flex;flex-direction:column;gap:22px}
-.nv-msg{position:relative;animation:nv-rise .42s var(--ease) both;content-visibility:auto;contain-intrinsic-size:auto 120px}
+.nv-msg{position:relative;animation:nv-rise var(--enter) var(--ease) both;content-visibility:auto;contain-intrinsic-size:auto 120px}
 .nv-msg.nv-old{animation:none}
 @keyframes nv-rise{from{opacity:0;transform:translateY(10px)}}
 .nv-msg.user{align-self:flex-end;max-width:min(86%,620px)}
@@ -318,7 +319,7 @@ body.large-text .nv-msg .content,body.large-text .nv-bubble{font-size:18px}
 .nv-meta .status{text-transform:none}   /* (already in words: "Cancelled by you", "Not finished yet") */
 .nv-done-dot.off{background:var(--ink-3);position:relative}.nv-done-dot.off::before,.nv-done-dot.off::after{content:"";position:absolute;left:3.5px;top:6.2px;width:7px;height:1.6px;border-radius:1px;background:var(--bg);transform:rotate(45deg)}.nv-done-dot.off::after{transform:rotate(-45deg)}
 .nv-steps{list-style:none;margin:0;padding:2px 14px 12px 20px}
-.nv-steps li{position:relative;padding:5px 0 5px 20px;font-size:13px;color:var(--ink-2);line-height:1.5;animation:nv-rise .3s var(--ease) both}
+.nv-steps li{position:relative;padding:5px 0 5px 20px;font-size:13px;color:var(--ink-2);line-height:1.5;animation:nv-rise var(--mid) var(--ease) both}
 .nv-steps li::before{content:"";position:absolute;left:3px;top:11px;width:7px;height:7px;border-radius:50%;background:var(--line-2)}
 .nv-steps li::after{content:"";position:absolute;left:6px;top:20px;bottom:-6px;width:1px;background:var(--line)}
 .nv-steps li:last-child::after{display:none}
@@ -359,8 +360,8 @@ body.large-text .nv-msg .content,body.large-text .nv-bubble{font-size:18px}
 .nv-steps li code{font-size:12px;color:var(--ink-2)}
 .nv-work-foot{display:flex;gap:8px;padding:0 14px 12px}
 .nv-empty{margin:18vh auto 0;text-align:center;color:var(--ink-3);font-size:14px;max-width:420px;line-height:1.7}
-.nv-jump{position:absolute;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);width:34px;height:34px;border-radius:50%;border:1px solid var(--line-2);background:var(--surface-2);color:var(--ink);display:grid;place-items:center;box-shadow:var(--shadow-sm);opacity:0;pointer-events:none;transition:opacity var(--fast),transform var(--fast)}
-.nv-jump.show{opacity:1;pointer-events:auto}.nv-jump svg{transform:rotate(180deg)}
+.nv-jump{position:absolute;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%) translateY(6px);width:34px;height:34px;border-radius:50%;border:1px solid var(--line-2);background:var(--surface-2);color:var(--ink);display:grid;place-items:center;box-shadow:var(--shadow-sm);opacity:0;pointer-events:none;transition:opacity var(--fast) var(--ease),transform var(--fast) var(--ease)}
+.nv-jump.show{opacity:1;transform:translateX(-50%);pointer-events:auto}.nv-jump svg{transform:rotate(180deg)}
 
 /* ---------- composer ---------- */
 .composer-wrap{position:relative;flex:none;padding:0 24px 18px;display:block!important;z-index:5}
@@ -395,20 +396,21 @@ body.nv-working #nv-stop{display:grid}
 
 /* home: only the core and the chat bar */
 body.nv-home .center{justify-content:flex-start}
-body.nv-home .composer-wrap{margin-top:calc(43vh + var(--stage)/2 + 6px);padding-bottom:0;transition:margin-top .9s var(--ease)}
+body.nv-home .composer-wrap{margin-top:calc(43vh + var(--stage)/2 + 6px);padding-bottom:0;transition:margin-top var(--travel) var(--ease)}
 body.nv-home .composer{width:min(100%,560px);transition:width var(--slow) var(--ease),border-color var(--fast),box-shadow var(--mid)}
 body.nv-home:not(.home-expanded) .nv-bar{display:none}
 body.nv-home:not(.home-expanded) .composer{padding:8px 12px;border-radius:99px;cursor:text}
 body.nv-home.home-expanded .composer-wrap{margin-top:calc(27vh + var(--stage)*.36 + 14px)}
 body.nv-home.home-expanded .composer{width:min(100%,var(--col))}
 body.nv-home.home-expanded .composer textarea#message{min-height:56px}
-body.nv-home.home-expanded .nv-suggest{display:flex;animation:nv-rise .5s var(--ease) .08s both}
-body.nv-home.home-expanded .nv-bar{animation:nv-rise .4s var(--ease) both}
+body.nv-home.home-expanded .nv-suggest{display:flex;animation:nv-rise var(--enter) var(--ease) .08s both}
+body.nv-home.home-expanded .nv-bar{animation:nv-rise var(--enter) var(--ease) both}
 body.nv-home .nv-jump{display:none}
 @media(max-height:620px){body.nv-home.home-expanded #nv-stage{transform:translate3d(calc(50vw - 50%),calc(16vh - 50%),0) scale(.4)}body.nv-home.home-expanded .composer-wrap{margin-top:30vh}}
 
 /* ---------- menus, popovers, tooltips ---------- */
-.nv-pop{position:fixed;z-index:80;min-width:min(220px,92vw);max-width:min(360px,92vw);max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px;border-radius:var(--r);background:var(--surface-2);border:1px solid var(--line-2);box-shadow:var(--shadow);transform-origin:var(--ox,50%) var(--oy,100%);animation:nv-popin .2s var(--ease)}
+.nv-pop{position:fixed;z-index:80;min-width:min(220px,92vw);max-width:min(360px,92vw);max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px;border-radius:var(--r);background:var(--surface-2);border:1px solid var(--line-2);box-shadow:var(--shadow);transform-origin:var(--ox,50%) var(--oy,100%);animation:nv-popin var(--fast) var(--ease)}
+.nv-pop.out{opacity:0;transform:scale(.98);transition:opacity var(--xfast) var(--ease-in),transform var(--xfast) var(--ease-in);pointer-events:none}
 @keyframes nv-popin{from{opacity:0;transform:scale(.96) translateY(4px)}}
 .nv-pop button.nv-item,.nv-pop .plain,.nv-pop .attach-button,.nv-pop .prompt-master{display:flex;width:100%;justify-content:flex-start;align-items:center;gap:10px;min-height:36px;padding:8px 10px;border:0;border-radius:var(--r-xs);background:none;color:var(--ink);font-size:13.5px;font-weight:400;text-align:left;white-space:normal}
 .nv-pop button.nv-item:hover,.nv-pop .plain:hover,.nv-pop .attach-button:hover,.nv-pop .prompt-master:hover{background:var(--surface-3)}
@@ -433,7 +435,7 @@ body.nv-home .nv-jump{display:none}
 .nv-seg button{flex:1;border:0;background:none;border-radius:8px;padding:7px 4px;font-size:12.5px;color:var(--ink-2);transition:background var(--fast),color var(--fast)}
 .nv-seg button.on{background:var(--surface-3);color:var(--ink);font-weight:600}
 body.everyday .nv-adv{display:none!important}
-#nv-tip{position:fixed;z-index:120;max-width:280px;padding:7px 10px;border-radius:9px;background:var(--ink);color:var(--bg);font-size:12.5px;line-height:1.4;font-weight:500;pointer-events:none;opacity:0;transform:translateY(3px);transition:opacity .14s,transform .14s var(--ease);box-shadow:var(--shadow-sm)}
+#nv-tip{position:fixed;z-index:120;max-width:280px;padding:7px 10px;border-radius:9px;background:var(--ink);color:var(--bg);font-size:12.5px;line-height:1.4;font-weight:500;pointer-events:none;opacity:0;transform:translateY(3px);transition:opacity var(--fast),transform var(--fast) var(--ease);box-shadow:var(--shadow-sm)}
 #nv-tip.show{opacity:1;transform:none}
 #nv-tip kbd{font:inherit;opacity:.65;margin-left:8px}
 .nv-keys{display:grid;grid-template-columns:1fr auto;gap:10px 24px;margin:16px 0;font-size:14px}.nv-keys kbd{font:12.5px var(--mono);padding:3px 8px;border-radius:6px;background:var(--surface-3);border:1px solid var(--line)}
@@ -451,7 +453,7 @@ body.everyday .nv-adv{display:none!important}
 .nv-tabs[data-more="both"]{-webkit-mask-image:linear-gradient(90deg,transparent,#000 30px,#000 calc(100% - 30px),transparent);mask-image:linear-gradient(90deg,transparent,#000 30px,#000 calc(100% - 30px),transparent)}
 .nv-tab{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 11px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font-size:13px;white-space:nowrap;transition:background var(--fast),color var(--fast)}
 .nv-tab:hover{background:var(--surface-2);color:var(--ink)}.nv-tab.on{background:var(--surface-3);color:var(--ink);font-weight:600}.nv-tab svg.i{width:15px;height:15px}
-.tool-content{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px;overflow:auto;animation:nv-fade .25s ease}
+.tool-content{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px;overflow:auto;animation:nv-fade var(--fast) ease}
 .terminal-output,.file-preview{flex:1;min-height:160px;margin:0;padding:14px;overflow:auto;border-radius:var(--r);border:1px solid var(--line);background:var(--bg);font:12.5px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .file-preview{white-space:pre}
 .terminal-command textarea{flex:1;min-width:0;font:13px var(--mono);resize:none}
@@ -475,7 +477,7 @@ body.everyday .nv-adv{display:none!important}
 .nv-editor{flex:1;display:flex;min-height:0;font:13px/1.6 var(--mono);background:var(--bg)}
 .nv-gutter{flex:none;padding:14px 8px 14px 12px;text-align:right;color:var(--ink-3);user-select:none;overflow:hidden;white-space:pre}
 .nv-editor textarea{flex:1;min-width:0;border:0!important;border-radius:0!important;box-shadow:none!important;background:none!important;padding:14px 14px 14px 6px;font:inherit;resize:none;white-space:pre;overflow:auto;tab-size:4;color:var(--ink)}
-.nv-blank{flex:1;display:grid;place-items:center;text-align:center;color:var(--ink-3);font-size:13.5px;padding:24px;line-height:1.7}
+.nv-blank{flex:1;display:grid;place-items:center;align-content:center;row-gap:12px;text-align:center;color:var(--ink-3);font-size:13.5px;padding:24px;line-height:1.7}
 .nv-blank .plain{margin:4px}
 /* preview (artifact) */
 .nv-preview{padding:0!important;gap:0!important}
@@ -498,6 +500,8 @@ body.everyday .nv-adv{display:none!important}
 .details h2{font-size:17px;margin:0}
 .close-drawer-shade{position:fixed;inset:0;z-index:59;background:rgba(5,5,10,.5);opacity:0;pointer-events:none;transition:opacity var(--mid)}
 .close-drawer-shade.open{opacity:1;pointer-events:auto}
+.nv-side-shade{position:fixed;inset:0;z-index:39;background:rgba(5,5,10,.5);opacity:0;pointer-events:none;transition:opacity var(--mid)}
+@media(max-width:900px){body.nv-side:not(.nv-mini) .nv-side-shade{opacity:1;pointer-events:auto}}
 
 @media(max-width:900px){:root{--panel-w:100vw;--side-w:min(300px,86vw)}.nv-panel-head{padding-left:96px}body.nv-side .center,body.nv-panel .center{margin-left:0;margin-right:0}.sidebar{box-shadow:var(--shadow)}.messages{padding:14px 14px 24px}.composer-wrap{padding:0 12px 12px}.nv-files{grid-template-columns:1fr}.nv-tree-col{max-height:34vh;border-right:0;border-bottom:1px solid var(--line)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
@@ -526,7 +530,7 @@ button.activity-row:hover,button.activity-row.selected{border-color:var(--accent
 .context-budget{font-size:13px;color:var(--ink-2)}
 .toast{top:calc(var(--top-h) + 8px);bottom:auto;animation-name:nv-toast-top}   /* (below the top bar, never over it) */
 @keyframes nv-toast-top{from{opacity:0;transform:translate(-50%,-12px)}}
-#nv-page-chip{display:inline-flex;align-items:center;gap:6px;margin:0 6px 6px;padding:5px 10px;border:1px solid var(--line-2);border-radius:99px;background:var(--accent-soft);color:var(--ink);font-size:12.5px;animation:nv-rise .25s var(--ease)}
+#nv-page-chip{display:inline-flex;align-items:center;gap:6px;margin:0 6px 6px;padding:5px 10px;border:1px solid var(--line-2);border-radius:99px;background:var(--accent-soft);color:var(--ink);font-size:12.5px;animation:nv-rise var(--fast) var(--ease)}
 #nv-page-chip svg.i{width:13px;height:13px}
 .nv-web-offer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:var(--surface-2);border-bottom:1px solid var(--line);font-size:13px;color:var(--ink)}
 .nv-web-offer span{flex:1;min-width:180px}.nv-web-offer button{min-height:30px;padding:4px 12px}
@@ -538,7 +542,7 @@ button.activity-row:hover,button.activity-row.selected{border-color:var(--accent
 /* The orb's size and height (--vd, --vy, --vfit) come from the window: sizeStage() in nova.js. The captions fill the room
    between the orb and the buttons; the buttons and the message box stay at the bottom, whatever is being said. */
 #nv-captions{display:none;position:relative;z-index:3;width:min(92vw,720px);margin:0 auto;text-align:center;pointer-events:none}
-body.nv-voice.nv-home #nv-captions{display:flex;flex-direction:column;align-items:center;flex:1 1 0;min-height:0;margin-top:calc(var(--vy) + var(--vd)/2 + 14px - var(--top-h));transition:margin-top .9s var(--ease)}
+body.nv-voice.nv-home #nv-captions{display:flex;flex-direction:column;align-items:center;flex:1 1 0;min-height:0;margin-top:calc(var(--vy) + var(--vd)/2 + 14px - var(--top-h));transition:margin-top var(--travel) var(--ease)}
 body.nv-voice.nv-home .composer-wrap{margin-top:12px;padding-bottom:16px}
 body.nv-voice.nv-home #nv-stage{transform:translate3d(calc(50vw - 50%),calc(var(--vy) - 50%),0) scale(var(--vfit))}
 #nv-captions p{flex:none;max-width:100%;margin:0 0 6px;min-height:1.4em;transition:opacity var(--mid)}
@@ -1167,6 +1171,9 @@ dialog.nv-settings[open]{display:flex;flex-direction:column;height:min(88vh,820p
 .nv-set-right{min-width:0;display:flex;flex-direction:column;overflow:hidden}
 .nv-set-title{margin:0;padding:22px 30px 6px;font-size:19px;font-weight:600;color:var(--ink);letter-spacing:0;text-transform:none}
 .nv-settings .nv-set-body{padding:4px 30px 30px;min-height:0}
+.nv-set-body.nv-swap{animation:nv-view-in var(--fast) var(--ease)}
+body.nv-lite .nv-set-body.nv-swap,body.orb-still .nv-set-body.nv-swap{animation:none}
+@media (min-width:761px){.nv-set-side{padding-bottom:32px;-webkit-mask-image:linear-gradient(#000 calc(100% - 28px),transparent);mask-image:linear-gradient(#000 calc(100% - 28px),transparent)}}
 .nv-settings .nv-set-body h3{margin:26px 0 2px;font-size:12px}
 /* A setting is a row: what it is and what it does on the left, its control on the right, a line under it. */
 .nv-settings .nv-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,42%);gap:24px;align-items:center;padding:15px 0;margin:0;border-bottom:1px solid var(--line)}
@@ -1329,11 +1336,11 @@ button.nv-danger{color:var(--bad)}button.primary.nv-danger{background:var(--bad)
 .nv-work>summary [data-since]{color:var(--ink-3);font-variant-numeric:tabular-nums}
 .nv-work.nv-pending>summary{cursor:default}
 .nv-work.nv-pending>summary::after{display:none}
-.nv-msg.nv-just-done .nv-work>summary>.nv-done-dot{animation:nv-done-in .36s var(--ease) both}
+.nv-msg.nv-just-done .nv-work>summary>.nv-done-dot{animation:nv-done-in var(--mid) var(--ease) both}
 @keyframes nv-done-in{from{transform:scale(.3);opacity:0}}
 /* the core flies to its corner behind the conversation, never over it */
 body.nv-chat:not(.nv-mini) .messages{position:relative;z-index:2}
-body.nv-chat:not(.nv-mini) #nv-stage{transition:transform .9s var(--ease),translate var(--mid) var(--ease),z-index 0s .9s}
+body.nv-chat:not(.nv-mini) #nv-stage{transition:transform var(--travel) var(--ease),translate var(--mid) var(--ease),z-index 0s var(--travel)}
 body.nv-lite.nv-chat:not(.nv-mini) #nv-stage{transition:transform .45s var(--ease),translate var(--mid) var(--ease),z-index 0s .45s}
 @media (prefers-reduced-motion:reduce){body.nv-chat:not(.nv-mini) #nv-stage,body.nv-lite.nv-chat:not(.nv-mini) #nv-stage{transition-delay:0s}}
 /* nothing can scroll the window sideways */
@@ -1503,7 +1510,7 @@ body.nv-chat #nv-stage::after{display:none}
 .nv-modes{position:relative;display:inline-grid;grid-template-columns:repeat(var(--n,3),1fr);gap:0;background:color-mix(in srgb,var(--surface) 80%,transparent);border-color:var(--line)}
 .nv-modes button{position:relative;z-index:1;justify-content:center;min-width:78px;color:var(--ink-2);transition:color var(--mid)}
 .nv-modes button.on{background:none;box-shadow:none;color:var(--ink)}
-.nv-modes::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/var(--n,3));border-radius:99px;background:var(--surface-3);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 55%,transparent),0 6px 18px -8px var(--holo);transform:translateX(calc(var(--at,1)*100%));transition:transform .42s var(--ease),box-shadow var(--holo-t)}
+.nv-modes::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/var(--n,3));border-radius:99px;background:var(--surface-3);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 55%,transparent),0 6px 18px -8px var(--holo);transform:translateX(calc(var(--at,1)*100%));transition:transform var(--enter) var(--ease),box-shadow var(--holo-t)}
 .topbar.nv-top-3 .nv-modes button{min-width:40px}
 
 /* The message box: its edge is lit by the hologram. */
@@ -1523,17 +1530,16 @@ body.nv-chat #nv-stage::after{display:none}
 #nv-captions .me{font-family:var(--font);font-weight:400}
 
 /* Replies arrive in the hologram's light and settle into ink. */
-.message.assistant .content{animation:nv-holo-in .6s var(--ease) both}
-@keyframes nv-holo-in{from{opacity:0;filter:blur(3px);color:var(--holo);transform:translateY(4px)}to{opacity:1;filter:none;transform:none}}
-.message.assistant .speaker::before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;background:var(--holo);box-shadow:0 0 10px 1px var(--holo);vertical-align:1px;transition:background var(--holo-t),box-shadow var(--holo-t)}
+.nv-msg.nv-arrive{animation:nv-arrive var(--enter) var(--ease) both}
+body.nv-lite .nv-msg.nv-arrive,body.orb-still .nv-msg.nv-arrive{animation:none}
+@keyframes nv-arrive{from{opacity:0;transform:translateY(6px);color:var(--holo)}}
 
 /* Panels slide in with their leading edge traced once in the hologram's light; dialogs rise. */
-dialog[open]{animation:nv-holo-rise .3s var(--ease) both;border-color:var(--line-2)}
+dialog[open]{border-color:var(--line-2)}
 dialog::backdrop{background:rgba(3,5,12,.62)}
-@keyframes nv-holo-rise{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
 
 @media (prefers-reduced-motion:reduce){
-  .message.assistant .content,dialog[open]{animation:none}
+  dialog[open]{animation:none}
   .nv-modes::before{transition:none}
   body::before,#nv-stage::before,#nv-stage::after{transition:none}
 }
@@ -1680,13 +1686,14 @@ body.nv-voice.nv-home:not(.home-expanded) .nv-bar>#nv-dictate{display:none}   /*
 body.nv-projects #nv-hq{animation:nv-view-in var(--mid) var(--ease) backwards}
 body.nv-voice.nv-home #nv-captions{animation:nv-fade var(--slow) ease backwards}
 dialog{opacity:0;transform:translateY(6px) scale(.985);transition:opacity var(--fast) ease,transform var(--fast) var(--ease-in),overlay var(--fast) allow-discrete,display var(--fast) allow-discrete}
-dialog[open]{animation:none;opacity:1;transform:none;transition:opacity .3s var(--ease),transform .3s var(--ease),overlay .3s allow-discrete,display .3s allow-discrete}
+dialog[open]{animation:none;opacity:1;transform:none;transition:opacity var(--mid) var(--ease),transform var(--mid) var(--ease),overlay var(--mid) allow-discrete,display var(--mid) allow-discrete}
 dialog:not([open]){pointer-events:none}
 dialog::backdrop{animation:none;opacity:0;transition:opacity var(--fast) ease,overlay var(--fast) allow-discrete,display var(--fast) allow-discrete}
 dialog[open]::backdrop{opacity:1;transition-duration:var(--mid)}
 @starting-style{dialog[open]{opacity:0;transform:translateY(10px) scale(.985)}dialog[open]::backdrop{opacity:0}}
 .toast{transition:opacity var(--fast) ease,translate var(--fast) var(--ease-in),display var(--fast) allow-discrete}
 .toast.hidden{opacity:0;translate:0 8px}
+.nv-again{min-height:28px;padding:3px 10px;font-size:12.5px}
 body.nv-lite .nv-thread,body.nv-lite #nv-hq{animation:none}
 
 /* ---- Scroll bars: a thin rounded thumb and no arrows, in every list, panel and box. ---- */

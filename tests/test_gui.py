@@ -1,13 +1,14 @@
 import http.client
 import json
+import socket
 import threading
 import time
 import unittest
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from jcc import config
 from jcc.engine import Engine
-from jcc.gui import GuiState, make_handler
+from jcc.gui import GuiState, Listener, make_handler
 from jcc.lock import watcher_lock
 from tests.helpers import FAKE_GEMINI, FAKE_GROQ, EngineTestCase
 
@@ -182,3 +183,14 @@ class TestWatcherLock(EngineTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestABusyMoment(unittest.TestCase):
+    def test_a_window_opening_while_the_pc_is_busy_gets_every_part_of_its_page(self):
+        door = Listener(("127.0.0.1", 0), BaseHTTPRequestHandler)      # nobody is answering yet
+        self.addCleanup(door.server_close)
+        waiting = []
+        self.addCleanup(lambda: [line.close() for line in waiting])
+        for _ in range(40):
+            waiting.append(socket.create_connection(door.server_address, timeout=3))
+        self.assertEqual(len(waiting), 40)

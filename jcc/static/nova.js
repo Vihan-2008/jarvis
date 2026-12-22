@@ -123,7 +123,7 @@ if (window.ResizeObserver && document.querySelector('.composer-wrap')) new Resiz
 const offlineNote = $('offline');
 function holoState() {
   const has = c => body.classList.contains(c);
-  if (offlineNote && !offlineNote.classList.contains('hidden')) return 'offline';
+  if (has('nv-nomic') || (offlineNote && !offlineNote.classList.contains('hidden'))) return 'offline';
   if (has('nv-speaking')) return 'speaking';
   if (has('nv-listening')) return 'listening';
   if (has('nv-thinking') || has('nv-working') || busy) return 'thinking';
@@ -189,10 +189,16 @@ document.addEventListener('pointerdown', hideTip, { passive: true, capture: true
 document.addEventListener('keydown', hideTip, { capture: true });
 
 let pop = null, popAnchor = null;
-function closePop(back) { if (!pop) return; const anchor = popAnchor; pop.remove(); anchor?.setAttribute('aria-expanded', 'false'); pop = popAnchor = null; if (back === true) anchor?.focus?.(); }
+function closePop(back) {
+  if (!pop) return;
+  const anchor = popAnchor, gone = pop; pop = popAnchor = null;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || body.classList.contains('quiet')) gone.remove();
+  else { gone.inert = true; gone.classList.add('out'); setTimeout(() => gone.remove(), 100); }      // (it can no longer be used while it fades)
+  anchor?.setAttribute('aria-expanded', 'false'); if (back === true) anchor?.focus?.();
+}
 function openPop(anchor, fill, options = {}) {
   if (popAnchor === anchor) return closePop();
-  closePop(); hideTip();
+  closePop(); hideTip(); document.querySelectorAll('.nv-pop.out').forEach(old => old.remove());
   // A card (options.card, the Update card) is a small dialog, not a menu: Tab goes through it as on a page.
   pop = el('div', options.card ? { class: 'nv-pop nv-pop-card', role: 'dialog', 'aria-label': options.label || '' } : { class: 'nv-pop', role: 'menu' });
   popAnchor = anchor; anchor.setAttribute('aria-expanded', 'true');
@@ -280,6 +286,8 @@ function ask({ title, label, value = '', ok = 'Save', placeholder = '' }) {
 // options.stay: it stays until clicked or dismissed. options.entry: a finished task's (see finished below); when another
 // message takes its place, it comes back afterwards. options.then: what follows once it has gone.
 let toastNow = null;
+// Going to another mode puts away a notice that asks nothing. One with something to press, or that waits to be dismissed, stays.
+function leaveNotice() { const shown = $('toast'); if (!shown.classList.contains('hidden') && !shown.querySelector('button')) { clearTimeout(toast.timer); shown.classList.add('hidden'); const was = toastNow; toastNow = null; was?.then?.(); } }
 function notify(text, actionLabel, action, options = {}) {
   const box = $('toast');
   if (toastNow?.entry && !options.entry && !box.classList.contains('hidden')) { finishWaiting.unshift(toastNow.entry); options = { ...options, then: finishNext }; }
@@ -340,6 +348,10 @@ function setSide(open) {
   body.classList.toggle('nv-side', open);
 }
 sideToggle.onclick = () => setSide(!body.classList.contains('nv-side'));
+// In a narrow window the list lies over the page: the page behind it is shaded, and a click there or Esc puts it away.
+const sideShade = el('div', { class: 'nv-side-shade' }), sideOver = () => innerWidth <= 900 && body.classList.contains('nv-side') && !body.classList.contains('nv-mini');
+const sideAway = () => { sideToggle.click(); sideToggle.focus(); };
+sidebar.after(sideShade); sideShade.onclick = sideAway;
 // Room for the middle. With the side panel open on a window of ordinary size, the list of chats would leave the
 // conversation a few hundred pixels: it folds away while that is so, and comes back by itself when there is room
 // again. (Opened by hand while the panel is open, it stays: that is its owner's choice.)
@@ -387,7 +399,7 @@ function markModes() {
 new MutationObserver(markModes).observe(body, { attributes: true, attributeFilter: ['class'] });
 const usualAsk = () => workMode === 'code' ? 'Describe what to build or change' : 'Ask anything, or describe what to build';
 function setWorkMode(next, byHand) {
-  const changed = next !== workMode;
+  const changed = next !== workMode; if (changed) leaveNotice();
   workMode = next; if (changed && !smallWindow) store.set('nv-mode', next);
   body.classList.toggle('nv-coding', next === 'code');
   markModes();
@@ -632,7 +644,7 @@ async function deleteProject(key) {
   const n = (state?.chats || []).filter(c => c.project === key).length;
   const d = dialog('<h2>Delete the project ' + esc(p.name) + '?</h2><p>It is taken out of JARVIS' + (n ? ', with its ' + n + (n === 1 ? ' chat' : ' chats') + ' (you can bring them back from Deleted chats)' : '') + '. Its notes are kept.</p>' +
     '<label class="nv-check"><input type="checkbox" data-trash> Also move its folder to the ' + BIN + '</label>' +
-    '<p class="small">' + esc(p.path || '') + '</p><div class="actions"><button class="plain" data-no>Cancel</button><button class="primary danger" data-yes>Delete project</button></div>');
+    '<p class="small">' + esc(p.path || '') + '</p><div class="actions"><button class="plain" data-no>Cancel</button><button class="primary nv-danger-btn" data-yes>Delete project</button></div>');
   d.querySelector('[data-no]').onclick = () => d.close();
   d.querySelector('[data-yes]').onclick = async () => {
     const trash = d.querySelector('[data-trash]').checked; d.close();
@@ -732,6 +744,8 @@ document.querySelector('.composer-wrap').append(jump);
 jump.onclick = () => { pinned = true; box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
 box.addEventListener('scroll', () => { pinned = box.scrollHeight - box.scrollTop - box.clientHeight < 90; jump.classList.toggle('show', !pinned && !home); }, { passive: true });
 const stick = () => { if (pinned) box.scrollTop = box.scrollHeight; };
+// A chat that has nothing further down to jump to never shows the button, whatever the last one was scrolled to.
+const syncJump = () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 90) pinned = true; jump.classList.toggle('show', !pinned && !home); };
 const fmtTime = s => s < 60 ? Math.max(1, Math.round(s)) + 's' : Math.floor(s / 60) + 'm ' + String(Math.round(s % 60)).padStart(2, '0') + 's';
 function plainWait(text) {
   if (/too many/i.test(text)) return 'JARVIS is busy with your other requests, or with an earlier message in this chat or project. This one starts by itself as soon as there is room. You can keep chatting meanwhile.';
@@ -824,6 +838,7 @@ function messageHtml(m, i, c) {
         : '<button class="plain nv-notme" type="button" data-nv-notme="' + esc(m.receipt) + '" aria-label="That wasn’t for JARVIS" data-tip="You weren’t talking to JARVIS. It learns from this.">Not for you</button>') : '') +
       (m.agent && m.receipt && !m.fast ? '<button class="nv-icon ' + (rated === 'helpful' ? 'on' : '') + '" type="button" aria-label="Good reply" data-tip="Good reply. Helps JARVIS choose better next time." data-nv-rate="helpful" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button><button class="nv-icon nv-flip ' + (rated === 'needs_work' ? 'on' : '') + '" type="button" aria-label="Not helpful" data-tip="Not helpful. Helps JARVIS choose better next time." data-nv-rate="needs_work" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button>' : '') +
       '<span class="nv-meta">' + (m.image_ids?.length ? '<span>' + m.image_ids.length + ' image' + (m.image_ids.length === 1 ? '' : 's') + '</span>' : '') + (m.doc_ids?.length ? '<span>' + m.doc_ids.length + ' document' + (m.doc_ids.length === 1 ? '' : 's') + '</span>' : '') + (m.status && m.status !== 'done' ? '<span class="status ' + esc(byYou(m) ? 'cancelled' : m.status) + '">' + esc(wordFor(m)) + '</span>' : '') +
+      (m.status === 'failed' && !byYou(m) ? '<button class="plain nv-again" type="button" data-nv-act="retry" data-i="' + i + '">Try again</button>' : '') +
       (m.model && m.model !== 'none' && m.model !== 'compact' ? '<span data-tip="' + (m.switched?.length ? esc('Carried on here after ' + m.switched.join(' and ') + ' reached its limit') : 'The AI that wrote this reply') + '">' +
         esc(m.agent === 'chatgpt' ? 'ChatGPT' + (m.model && m.model !== 'default' ? ' ' + m.model : '') :
           (m.agent === 'codex' ? 'GPT ' : m.agent === 'claude' ? 'Claude ' : m.agent && m.agent !== 'jarvis' ? m.agent[0].toUpperCase() + m.agent.slice(1) + ' ' : '') + String(m.model).split('/').pop()) + (m.switched?.length ? ' ↺' : '') + '</span>' : '') +
@@ -846,18 +861,21 @@ function draw(c) {
   const fresh = (c?.id || '') !== lastChatId; lastChatId = c?.id || '';
   if (fresh) { box.querySelectorAll('.nv-pane-card').forEach(card => card.nvPutBack?.()); rendered = []; box.replaceChildren(); wasLive.clear(); pinned = true; }
   const messages = c?.messages || [];
-  if (!messages.length) { rendered = []; box.innerHTML = '<div class="welcome"></div><div class="nv-empty">' + (body.classList.contains('nv-panel') ? 'Type a message below to start this chat.' : '') + '</div>'; return; }
+  if (!messages.length) { rendered = []; jump.classList.remove('show'); box.innerHTML = '<div class="welcome"></div><div class="nv-empty">' + (body.classList.contains('nv-panel') ? 'Type a message below to start this chat.' : '') + '</div>'; return; }
   let thread = box.querySelector('.nv-thread'); if (!thread) { box.replaceChildren(); thread = el('div', { class: 'nv-thread' }); box.append(thread); rendered = []; }
   const list = busy && messages[messages.length - 1].role === 'user' ? [...messages, { role: 'assistant', status: 'running', content: '', pending: true, receipt: '', at: Date.now() / 1000 }] : messages;
   list.forEach((m, i) => {
     const sig = m.role + '|' + (m.status || '') + '|' + (m.model || '') + '|' + (m.receipt || '') + '|' + m.content.length + '|' + m.content.slice(0, 60) + m.content.slice(-40) + '|' + (m.pending ? 'p' : '');
     const live = LIVE.has(m.status), key = m.receipt || 'i' + i;
     if (rendered[i]?.sig === sig) return;
+    // (the row keeps the mark for as long as it is shown: taken off and put back, it would arrive again)
+    const waited = rendered[i] && !rendered[i].node.querySelector('.content'), arrived = rendered[i]?.node.classList.contains('nv-arrive');
     const node = rendered[i]?.node || el('article'); node.className = 'nv-msg ' + (m.role === 'user' ? 'user' : 'assistant') + (fresh ? ' nv-old' : '');
     node.dataset.i = i;
     const finishedNow = m.role === 'assistant' && !live && wasLive.get(key) && !fresh;
     if (m.pending) node.innerHTML = '<details class="nv-work live nv-pending" open><summary>' + core() + '<b>Thinking</b><span data-since="' + m.at + '" aria-hidden="true"></span><i class="nv-trace" aria-hidden="true"></i></summary></details>';
     else node.innerHTML = messageHtml(m, i, c);
+    if (m.role === 'assistant' && !fresh && (arrived || (waited && node.querySelector('.content')))) node.classList.add('nv-arrive');
     if (finishedNow) node.classList.add('nv-just-done');      // (its done dot arrives once; the next redraw clears this)
     if (!rendered[i]) thread.append(node);
     rendered[i] = { sig, node };
@@ -871,7 +889,7 @@ function draw(c) {
   drawChecklist(c);
   countChanges();
   setTimeout(() => drainQueue(c), 0);
-  requestAnimationFrame(stick);
+  requestAnimationFrame(() => { stick(); syncJump(); });
   // A chat opens at its latest message, as in Claude, even when pictures and cards finish drawing a moment later.
   if (fresh) for (const ms of [60, 250, 700]) setTimeout(() => { if (pinned && lastChatId === (c?.id || '')) box.scrollTop = box.scrollHeight; }, ms);
 }
@@ -976,9 +994,14 @@ async function refreshSteps(rid) {
   if (live?.text && message && LIVE.has(message.status) && live.text !== liveText.get(rid)) {
     liveText.set(rid, live.text);
     const article = block?.closest('.nv-msg'); if (!article) return;
-    let content = article.querySelector('.content'); if (!content) { content = el('div', { class: 'content nv-caret' }); article.append(content); }
-    content.innerHTML = rich(live.text); stick();
+    contentOf(article).innerHTML = rich(live.text); stick();
   }
+}
+// Where a reply's words go while it is being written: made as the first of them come, and the reply arrives with it.
+function contentOf(article) {
+  let content = article.querySelector('.content');
+  if (!content) { content = el('div', { class: 'content nv-caret' }); article.append(content); article.classList.add('nv-arrive'); }
+  return content;
 }
 // Words and steps pushed straight from the fast assistant, without waiting for the next check.
 function liveUpdate(rid, text, stepList) {
@@ -988,9 +1011,7 @@ function liveUpdate(rid, text, stepList) {
   if (!block || !message) return;
   if (stepList) { block.querySelector('.nv-steps').innerHTML = stepsHtml(rid, message); block.querySelector('summary b').textContent = plainStep(stepList[stepList.length - 1]); }
   if (text !== undefined) {
-    const article = block.closest('.nv-msg'); let content = article.querySelector('.content');
-    if (!content) { content = el('div', { class: 'content nv-caret' }); article.append(content); }
-    content.innerHTML = rich(text);
+    contentOf(block.closest('.nv-msg')).innerHTML = rich(text);
   }
   stick();
 }
@@ -1785,7 +1806,7 @@ function showShortcuts() {
 }
 document.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
-  if (e.key === 'Escape') { if (pop) { closePop(true); e.stopPropagation(); return; } if (body.classList.contains('nv-working') && !document.querySelector('dialog[open]') && document.activeElement === message && !message.value) stopReply().catch(() => {}); return; }
+  if (e.key === 'Escape') { if (pop) { closePop(true); e.stopPropagation(); return; } if (sideOver() && !document.querySelector('dialog[open]')) { sideAway(); e.stopImmediatePropagation(); return; } if (body.classList.contains('nv-working') && !document.querySelector('dialog[open]') && document.activeElement === message && !message.value) stopReply().catch(() => {}); return; }
   if (!mod) return;
   if (key === 'k') { e.preventDefault(); e.stopImmediatePropagation(); setSide(true); $('search').focus(); $('search').select(); }
   else if (key === 'b') { e.preventDefault(); sideToggle.click(); }
@@ -1799,7 +1820,7 @@ document.addEventListener('keydown', e => {
 /* ---------- start ---------- */
 welcome = () => '<div class="welcome"></div>';
 setWorkMode(workMode, false);
-window.Nova = { command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
+window.Nova = { command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
   setTheme: name => { store.set('nv-theme', name); applyTheme(); }, get pane() { return currentPane; } };
 applyTheme(); drawTabs(); drawTopButtons();
 body.classList.add('nova', 'nv-home'); body.classList.remove('workspace-open');
