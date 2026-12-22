@@ -123,6 +123,43 @@ class TestWhereThingsGo(unittest.TestCase):
         self.assertEqual((wide, high), (30, 30))
         self.assertEqual((left + wide / 2, top + high / 2), (102, 102), "still centred on it")
 
+    def test_a_note_is_tied_to_its_ring_where_the_two_face_each_other(self):
+        ring = (100, 100, 60, 40)
+        self.assertEqual(overlay.stem_place(ring, (90, 148, 80, 30), 10), (130, 140, 0, 8))        # under it
+        self.assertEqual(overlay.stem_place(ring, (90, 62, 80, 30), 10), (130, 92, 0, 8))          # over it
+        self.assertEqual(overlay.stem_place(ring, (168, 105, 80, 30), 10), (160, 120, 8, 0))       # to its right
+        self.assertEqual(overlay.stem_place(ring, (12, 105, 80, 30), 10), (92, 120, 8, 0))         # to its left
+        self.assertEqual(overlay.stem_place(ring, (120, 148, 200, 30), 10), (140, 140, 0, 8))      # pushed aside by the screen's edge
+        self.assertIsNone(overlay.stem_place(ring, (155, 148, 80, 30), 10), "They hardly overlap: no line, not a crooked one.")
+        self.assertIsNone(overlay.stem_place(ring, (110, 110, 80, 30), 10), "The note lies on the ring.")
+
+    def test_the_line_steps_aside_for_a_click_and_comes_back_later(self):
+        low, high, berth = (500, 1000, 400, 40), (500, 26, 400, 40), overlay.Berth()
+        self.assertFalse(berth.choose(low, high, 24, [], 10.0, tap=(700, 500)))
+        self.assertTrue(berth.choose(low, high, 24, [], 11.0, tap=(700, 980)), "A click 20 away from it is in its way.")
+        self.assertTrue(berth.choose(low, high, 24, [], 12.0, told=True), "Too soon: JARVIS may click there again.")
+        self.assertTrue(berth.choose(low, high, 24, [], 13.5), "It comes back with the next step, not by itself.")
+        self.assertFalse(berth.choose(low, high, 24, [], 13.5, told=True))
+
+    def test_the_line_keeps_off_a_mark_for_as_long_as_it_shows(self):
+        low, high, mark, berth = (500, 1000, 400, 40), (500, 26, 400, 40), (600, 1010, 50, 20), overlay.Berth()
+        self.assertTrue(berth.choose(low, high, 24, [mark], 10.0))
+        self.assertTrue(berth.choose(low, high, 24, [mark], 30.0, told=True))
+        self.assertFalse(berth.choose(low, high, 24, [], 32.5, told=True))
+        crowded = overlay.Berth()
+        self.assertFalse(crowded.choose(low, high, 24, [mark, (600, 30, 50, 20)], 10.0), "Nowhere better to go: it stays.")
+
+    def test_the_line_fades_from_one_place_to_the_other(self):
+        self.assertEqual(overlay.crossing(0.0), (False, 1.0))
+        self.assertEqual(overlay.crossing(0.12), (True, 0.0))
+        self.assertEqual(overlay.crossing(0.5), (True, 1.0))
+
+    def test_with_windows_animations_off_a_click_is_a_still_ring(self):
+        self.assertEqual([overlay.still_tap(0), overlay.still_tap(0.34)], [1.0, 1.0])
+        self.assertTrue(0 < overlay.still_tap(0.45) < 1)
+        self.assertEqual(overlay.still_tap(0.56), 0.0)
+        self.assertGreaterEqual(overlay.TAP_SECONDS, 0.55, "The ring is not taken away before it has faded.")
+
     def test_the_ring_of_a_click_opens_and_fades(self):
         self.assertEqual(overlay.ripple(0), (0, 1))
         self.assertEqual(overlay.ripple(1), (1, 0))

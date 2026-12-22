@@ -38,7 +38,7 @@ let sideBefore = null;
 const sideOpen = () => body.classList.contains('nv-side');
 const setSide = want => { if (want !== sideOpen()) document.getElementById('nv-side-toggle')?.click(); };
 function enter() {
-  if (!on()) sideBefore = sideOpen();
+  if (!on()) { sideBefore = sideOpen(); N.leaveNotice?.(); }
   body.classList.add('nv-projects');
   if (innerWidth > 1100) setSide(store.get('nv-hq-side', true) !== false);
   store.set('nv-hq-on', true);
@@ -46,7 +46,7 @@ function enter() {
 }
 function leave() {
   if (!on()) return;
-  body.classList.remove('nv-projects');
+  N.leaveNotice?.(); body.classList.remove('nv-projects');
   store.set('nv-hq-on', false);
   clearTimeout(timer);
   if (sideBefore !== null) { const was = sideBefore; sideBefore = null; setSide(was); }
@@ -210,11 +210,11 @@ view.addEventListener('keydown', e => {
 function fit(box) { box.style.height = ''; if (box.value && box.clientWidth) { box.style.height = 'auto'; box.style.height = Math.min(160, box.scrollHeight) + 'px'; } }
 
 function loadingView() {
-  return '<div class="nv-hq-scroll" aria-busy="true"><div class="nv-hq-in wide"><div class="nv-hq-lead"><div class="nv-hq-fig"><span class="orb"></span></div><div><h1>Opening your projects.</h1></div></div>' +
+  return '<div class="nv-hq-scroll" aria-busy="true"><div class="nv-hq-in open"><div class="nv-hq-lead"><div class="nv-hq-fig"><span class="orb"></span></div><div><h1>Opening your projects.</h1></div></div>' +
     '<div class="nv-hq-list"><div class="nv-hq-skel"></div><div class="nv-hq-skel"></div><div class="nv-hq-skel"></div></div></div></div>';
 }
 function errorView() {
-  return '<div class="nv-hq-scroll"><div class="nv-hq-in wide"><div class="nv-hq-lead"><div><h1>I could not open your projects.</h1><p>' + esc(failed) + '</p></div></div>' +
+  return '<div class="nv-hq-scroll"><div class="nv-hq-in open"><div class="nv-hq-lead"><div><h1>I could not open your projects.</h1><p>' + esc(failed) + '</p></div></div>' +
     '<div><button class="nv-hq-key main" type="button" data-act="retry">Try again</button></div></div></div>';
 }
 
@@ -279,7 +279,7 @@ side.addEventListener('keydown', e => {
 // ---- the overview
 function overviewView() {
   if (!data.projects.length) {
-    return '<div class="nv-hq-scroll"><div class="nv-hq-in wide"><div class="nv-hq-empty"><div class="nv-hq-fig"><span class="orb"></span></div><h1>No projects yet.</h1>' +
+    return '<div class="nv-hq-scroll"><div class="nv-hq-in open"><div class="nv-hq-empty"><div class="nv-hq-fig"><span class="orb"></span></div><h1>No projects yet.</h1>' +
       '<p>A project gets a manager, threads for each piece of work, and agents that work at the same time. The manager checks every plan and every result before it counts.</p>' +
       '<button class="nv-hq-key main" type="button" data-go="new">' + icon('plus') + 'New project</button></div></div></div>';
   }
@@ -292,7 +292,7 @@ function overviewView() {
   const idle = threads.length ? 'Everything asked so far is finished. Type below to start something new.' :
     'Your projects are here, each with its own team. Nothing has been asked yet. Type what you need below and the manager takes it from there.';
   const sub = [working ? working + (working === 1 ? ' thread is' : ' threads are') + ' at work' : '', checking ? 'I am checking ' + checking + (checking === 1 ? ' plan or result' : ' plans and results') : ''].filter(Boolean).join(', and ');
-  let html = '<div class="nv-hq-scroll"><div class="nv-hq-in wide"><div class="nv-hq-lead"><div class="nv-hq-fig"><span class="orb"></span></div><div><h1>' + esc(head) + '</h1>' +
+  let html = '<div class="nv-hq-scroll"><div class="nv-hq-in open"><div class="nv-hq-lead"><div class="nv-hq-fig"><span class="orb"></span></div><div><h1>' + esc(head) + '</h1>' +
     '<p>' + esc(sub ? sub + '.' : idle) + '</p></div></div>';
   if (waiting.length) {
     html += '<section class="nv-hq-sec" aria-label="Needs you"><h2>Needs you</h2>' + waiting.map(w => askCard(w.project, w.thread, w.title, w.ask, w.who, w.stopped)).join('') + '</section>';

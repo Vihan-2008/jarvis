@@ -40,7 +40,7 @@ async function loadTree() {
   newFileB.classList.toggle('hidden', !key); reloadB.classList.toggle('hidden', !key);
   if (!key) {
     tree.innerHTML = '<div class="nav-empty">Choose a project to see its files.</div>' + (state?.projects || []).map(p => '<button class="nv-node" type="button" data-pick="' + esc(p.key) + '">' + icon('folder') + '<span>' + esc(p.name) + '</span></button>').join('');
-    blank('Files live inside projects.<br>Pick a project on the left, or make a new one.<br><br><button class="plain" data-action="project">' + icon('plus') + 'New project</button>');
+    blank('Files live inside projects.<br>Pick a project on the left, or make a new one.<button class="plain" data-action="project">' + icon('plus') + 'New project</button>');
     return;
   }
   await listInto(tree, '');

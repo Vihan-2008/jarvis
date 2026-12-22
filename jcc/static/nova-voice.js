@@ -77,12 +77,20 @@ const hint = text => { capHint.textContent = text || ''; };
 const TRY = ['Try: “Open Notepad”', 'Try: “Set a timer for ten minutes”', 'Try: “What is on my screen?”', 'Try: “Search YouTube for lo-fi music”', 'Try: “Remind me to stretch in an hour”', 'Try: “Make a website for my bakery”'];
 function setPhase(next, label) {
   phase = next;
-  body.classList.toggle('nv-listening', next === 'listening'); body.classList.toggle('nv-thinking', next === 'thinking');
+  body.classList.toggle('nv-listening', next === 'listening'); body.classList.toggle('nv-thinking', next === 'thinking'); body.classList.remove('nv-nomic');
   captions.dataset.phase = next;
   capState.textContent = label || { idle: muted ? 'Microphone muted' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
   // The hologram reads its state from the window's marks (nova.js coreMood), so nothing is set on it here.
   tellPresence();
   animate();
+}
+
+// The microphone is not allowed, not there, or in use. You stay in Talk, where it says what to do; Space tries again.
+const MIC_TROUBLE = /microphone/i;
+function micRefused(why = 'permission') {
+  setPhase('idle', (/permission/i.test(why) ? 'JARVIS cannot use the microphone. Allow it in ' + (/Mac/.test(navigator.platform) ? 'System Settings' : 'Windows')
+    : /No microphone/i.test(why) ? 'No microphone was found. Plug one in' : 'The microphone did not open. Close any app that is using it') + ', then press Space. You can still type.');
+  hint(''); body.classList.add('nv-nomic');
 }
 
 /* The service is told whether a spoken conversation is going on, so the wake word never cuts into one or answers JARVIS's own voice. */
@@ -461,7 +469,7 @@ function browserCapture(mode) {
   let finalText = ''; const mine = recognizer;
   recognizer.onresult = e => { let interim = ''; finalText = ''; for (const result of e.results) { if (result.isFinal) finalText += result[0].transcript; else interim += result[0].transcript; } clearTimeout(restTimer); capYou.textContent = (finalText + ' ' + interim).trim(); };
   recognizer.onerror = e => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { notify('JARVIS needs permission to use the microphone. Allow it when the window asks, then try again.'); setVoice(false); }
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { if (mode === 'dictate') notify('JARVIS needs permission to use the microphone. Allow it when the window asks, then try again.'); else { capture = null; micRefused(); } }
     else if (e.error === 'network') notify('The built-in listening needs an internet connection.');
   };
   recognizer.onend = () => { if (recognizer === mine) recognizer = null; if (capture?.mode !== mode || capture.recognizer !== mine) return; capture = null; if (mode !== 'dictate' && finalText.trim()) setPhase('thinking'); heard(finalText, mode); };
@@ -486,6 +494,7 @@ async function listen(mode = 'command', again = false) {   // again: carrying on
   } catch (error) {
     if (capture === mine) capture = null;
     if (how !== 'browser' && !/permission|microphone/i.test(error.message)) { engineDown[how] = Date.now() + 600000; if (engine()) return listen(mode); }
+    if (mode !== 'dictate' && voiceMode && MIC_TROUBLE.test(error.message)) return micRefused(error.message);
     notify(error.message); if (mode === 'dictate') endDictation(); else setVoice(false); return;
   }
   if (mode !== 'dictate' && !again) chime('listen');
@@ -819,7 +828,7 @@ function browserWake() {   // without Whisper, the browser listens for the wake 
 let routed = null, meterTimer = 0;
 async function micSync() {
   const need = voiceMode || dictating || meterTimer || (wakeWanted() && wakeHere());   // (meterTimer: the microphone test in the settings)
-  if (need && engine() !== 'browser') { try { await A.micStart(); if (!routed) routed = A.hear(route); } catch (error) { if (voiceMode || dictating) notify(error.message); } }
+  if (need && engine() !== 'browser') { try { await A.micStart(); if (!routed) routed = A.hear(route); } catch (error) { if (voiceMode && MIC_TROUBLE.test(error.message)) micRefused(error.message); else if (voiceMode || dictating) notify(error.message); } }
   else if (need && A.micOn && !routed) routed = A.hear(route);
   else if (!need && A.micOn) { routed = null; A.micStop(); }
   if (wakeWanted() && !voiceMode) browserWake(); else if (wakeLoop && voiceMode) { try { wakeLoop.abort(); } catch {} }
@@ -830,7 +839,7 @@ document.addEventListener('visibilitychange', () => micSync());
 /* ---------- voice chat on and off ---------- */
 async function setVoice(on, quiet) {
   if (on === voiceMode) return;
-  voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.(); dropHeld(); tellPresence();
+  N.leaveNotice?.(); voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.(); dropHeld(); tellPresence();
   voiceB.classList.toggle('on', on); voiceB.dataset.tip = on ? 'Leave voice chat' : 'Talk with JARVIS out loud';
   if (on) {
     A.unlock(); muted = false; muteB.classList.remove('on'); capYou.textContent = capMe.textContent = '';
@@ -2275,6 +2284,7 @@ async function openSettings(tab = 'assistant') {
   const show = name => {
     giveBack();                // (a section that borrows the older settings page borrows it again)
     showing = name; d.querySelectorAll('.nv-set-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); pane.replaceChildren(); pane.scrollTop = 0;
+    pane.classList.remove('nv-swap'); void pane.offsetWidth; pane.classList.add('nv-swap');
     d.querySelector('.nv-set-title').textContent = (SECTIONS.flat().find(([id]) => id === name) || [, ''])[1]; tabs[name]();
     setTimeout(() => { if (showing === name && pane.isConnected && !pane.firstChild) pane.innerHTML = '<p class="small nv-set-wait"><i class="nv-spin"></i>One moment…</p>'; }, 250);
   };

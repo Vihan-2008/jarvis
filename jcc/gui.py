@@ -2041,6 +2041,9 @@ class Listener(ThreadingHTTPServer):
     window's requests, access token included. Here the port is taken for this program alone, so a second listener
     (a second copy of JARVIS included) is refused by Windows itself."""
     allow_reuse_address = os.name != "nt"
+    # How many callers may wait at the door while this program is busy. Python's own 5 is fewer than the window asks for at
+    # once when it opens: on a busy PC Windows turned the rest away, and the window came up with parts of its page missing.
+    request_queue_size = 128
 
     def server_bind(self):
         if os.name == "nt":

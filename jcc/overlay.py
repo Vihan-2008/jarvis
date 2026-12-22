@@ -3,7 +3,8 @@
 Three things are drawn, each in a small window of its own that floats above everything, lets every click through to
 whatever is underneath, never takes the keyboard, is not in the list of windows and is left out of the pictures JARVIS
 takes of the screen:
-- a line at the bottom of the screen that says what JARVIS is doing this moment, and that Esc pressed twice stops it;
+- a line at the bottom of the screen that says what JARVIS is doing this moment, and that Esc pressed twice stops it
+  (it stands at the top while JARVIS clicks or points where it would be);
 - a ring that opens where it clicks, so the click can be followed;
 - a ring round a button or box with a short note beside it, for "where is that?" and "show me how" (the point_at tool).
   It goes away when its owner clicks it or presses Esc twice, when it is cleared, or after half a minute.
@@ -25,6 +26,7 @@ import threading
 import time
 
 MARK_SECONDS = 30.0        # how long a "here it is" mark stays if nobody clicks it
+AWAY_SECONDS, BACK_SECONDS = 0.12, 0.16      # the line fading out of one place and in at the other
 TAP_SECONDS = 0.55         # how long the ring of a click takes to open and fade
 REST_SECONDS = 1.2         # how long the line stays once the request is finished
 QUIET_SECONDS = 90.0       # with no word from the tools for this long, the line goes whatever else is known
@@ -141,6 +143,65 @@ def note_place(ring, size, area, gap: float, avoid=()) -> tuple[int, int]:
         if not any(x < o_left + o_wide and o_left < x + note_w and y < o_top + o_high and o_top < y + note_h for o_left, o_top, o_wide, o_high in avoid):
             return x, y
     return spots[0] if spots else (within(centred, *across), within(top + high + gap, *down))
+
+
+def stem_place(ring, note, inset: float) -> tuple[float, float, float, float] | None:
+    """The short line that ties a note to its ring (left, top, width, height; one of the last two is 0), or None when the
+    two do not face each other. It stands at the middle of the stretch they share, `inset` in from the ends of both."""
+    r_left, r_top, r_wide, r_high = ring
+    n_left, n_top, n_wide, n_high = note
+    across = max(r_left, n_left) + inset, min(r_left + r_wide, n_left + n_wide) - inset
+    down = max(r_top, n_top) + inset, min(r_top + r_high, n_top + n_high) - inset
+    if across[0] <= across[1]:
+        x = sum(across) / 2
+        if n_top > r_top + r_high:
+            return x, r_top + r_high, 0, n_top - r_top - r_high
+        if r_top > n_top + n_high:
+            return x, n_top + n_high, 0, r_top - n_top - n_high
+    if down[0] <= down[1]:
+        y = sum(down) / 2
+        if n_left > r_left + r_wide:
+            return r_left + r_wide, y, n_left - r_left - r_wide, 0
+        if r_left > n_left + n_wide:
+            return n_left + n_wide, y, r_left - n_left - n_wide, 0
+    return None
+
+
+def close_to(one, other, gap: float) -> bool:
+    """Do these two rectangles (left, top, width, height) touch, or come within `gap` of it?"""
+    return one[0] - gap <= other[0] + other[2] and other[0] <= one[0] + one[2] + gap and \
+        one[1] - gap <= other[1] + other[3] and other[1] <= one[1] + one[3] + gap
+
+
+class Berth:
+    """Which of its two places the line stands in: the bottom of the screen, or the top while JARVIS works at the bottom."""
+
+    def __init__(self, rest: float = 2.0):
+        self.rest, self.up, self.busy_at = rest, False, float("-inf")
+
+    def choose(self, low, high, gap: float, marks, now: float, tap=None, told: bool = False) -> bool:
+        """True for the top. `low` and `high`: the line's rectangle in each place. `marks`: what is marked on the screen.
+        `tap`: a click landing this moment. `told`: the tools have just said what they do next, when it may come back down."""
+        taps = [(*tap, 0, 0)] if tap else []
+        if any(close_to(low, box, gap) for box in [*marks, *taps]):
+            self.busy_at = now
+        low_free = now - self.busy_at >= self.rest
+        high_free = not any(close_to(high, box, gap) for box in [*marks, *taps])
+        if not self.up:
+            self.up = self.busy_at == now and high_free        # (with both places in use it stays where it is)
+        elif low_free and (told or not high_free):
+            self.up = False
+        return self.up
+
+
+def crossing(age: float) -> tuple[bool, float]:
+    """The line changing places, `age` seconds in: has it left the old place, and how strong is it? It fades, never slides."""
+    return (False, max(0.0, 1 - age / AWAY_SECONDS)) if age < AWAY_SECONDS else (True, min(1.0, (age - AWAY_SECONDS) / BACK_SECONDS))
+
+
+def still_tap(age: float) -> float:
+    """How strong the ring of a click is where Windows' animations are off: there at once, then gone, and never moving."""
+    return 1.0 if age < 0.35 else max(0.0, 1 - (age - 0.35) / 0.2)
 
 
 def ripple(part: float) -> tuple[float, float]:
@@ -333,6 +394,7 @@ class _Windows:
         sign(u.MonitorFromPoint, H, w.POINT, c.c_uint32)
         sign(u.GetMonitorInfoW, I, H, c.POINTER(MONITORINFO))
         sign(u.GetForegroundWindow, H)
+        sign(u.SystemParametersInfoW, I, c.c_uint, c.c_uint, H, c.c_uint)
         sign(u.GetWindowRect, I, H, c.POINTER(w.RECT))
         sign(u.SetWindowPos, I, H, H, I, I, I, I, c.c_uint)
         sign(g.CreateCompatibleDC, H, H)
@@ -433,6 +495,12 @@ class _Windows:
         point = self.POINT()
         self.user32.GetCursorPos(ctypes.byref(point))
         return point.x, point.y
+
+    def still(self) -> bool:
+        """Has the owner switched off Windows' animations?"""
+        moving = ctypes.c_int(1)
+        self.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(moving), 0)      # SPI_GETCLIENTAREAANIMATION
+        return not moving.value
 
     def held(self, code: int) -> bool:
         return bool(self.user32.GetAsyncKeyState(code) & 0x8000)
@@ -566,10 +634,11 @@ class _Stage:
 
     def __init__(self, live: Live):
         self.live, self.win = live, _Windows()
-        self.line = None           # the line at the bottom: {"sprite", "text", "kind", "x", "y", "born", "leaving"}
+        self.line = None           # the line: {"sprite", "text", "kind", "x", "y", "low", "high", "scale", "born", "leaving", "moved", "to"}
         self.marks, self.taps = [], []
         self.esc, self.working, self.said, self.rest_at = EscTwice(), False, 0.0, 0.0
         self.asking, self.asked, self.left_down, self.hidden = False, 0.0, False, False
+        self.berth, self.still, self.looked = Berth(), self.win.still(), time.monotonic()
 
     # ---- making the pictures
     def _line(self, text: str, kind: str = "work", at=None) -> None:
@@ -598,11 +667,32 @@ class _Stage:
             sprite.box(x, middle - 8 * scale, max(1.0, scale), 16 * scale, 0.5, 0x40FFFFFF)
             sprite.text(hint, x + scale + gap, middle - text_h / 2, size, MUTED)
         left = round((area[0] + area[2] - sprite.wide) / 2)
-        top = round(area[3] - 26 * scale - sprite.high)
-        born = self.line["born"] if self.line and not self.line["leaving"] else time.monotonic()
-        if self.line:
-            self.line["sprite"].close()
-        self.line = {"sprite": sprite, "text": text, "kind": kind, "x": left, "y": top, "born": born, "leaving": 0.0}
+        low, high_up = round(area[3] - 26 * scale - sprite.high), round(area[1] + 26 * scale)
+        now, before = time.monotonic(), self.line
+        same = before and not before["leaving"] and (before["low"], before["high"]) == (low, high_up)      # (still on that screen)
+        if not same:
+            self.berth = Berth()
+        self.line = {"sprite": sprite, "text": text, "kind": kind, "x": left, "y": low, "low": low, "high": high_up, "scale": scale,
+                     "born": before["born"] if before and not before["leaving"] else now, "leaving": 0.0, "moved": 0.0, "to": low}
+        if same:                                               # new words in the place it has, or on its way as it was
+            self.line.update({key: before[key] for key in ("y", "moved", "to")})
+        if before:
+            before["sprite"].close()
+        self._aside(now, told=True)
+        if not same:
+            self.line.update(y=self.line["to"], moved=0.0)     # (just come: it starts in the right place)
+
+    def _aside(self, now: float, tap=None, told: bool = False) -> None:
+        """The line steps out of the way of a click or a mark, to the top of the screen, and comes back when that is over."""
+        line = self.line
+        if not line or line["leaving"]:
+            return
+        size = line["sprite"].wide, line["sprite"].high
+        up = self.berth.choose((line["x"], line["low"], *size), (line["x"], line["high"], *size), 24 * line["scale"],
+                               [m["box"] for m in self.marks if not m["leaving"]], now, tap, told)
+        to = line["high"] if up else line["low"]
+        if to != line["to"]:
+            line.update(to=to, moved=now)
 
     def _mark(self, box, note: str) -> None:
         win = self.win
@@ -618,7 +708,7 @@ class _Stage:
         if spot:                                               # "here": a dot at the very place
             ring.circle(edge + wide / 2, edge + high / 2, 5 * scale, 0xCC14141C)
             ring.circle(edge + wide / 2, edge + high / 2, 3.5 * scale, VIOLET)
-        chip = place = None
+        chip = place = stem = stem_at = None
         if note:
             size, pad = 14 * scale, 12 * scale
             text_w, text_h = win.measure(note, size, True)
@@ -627,22 +717,34 @@ class _Stage:
             chip.box(1, 1, chip.wide - 2, chip.high - 2, 10 * scale, PANEL, VIOLET, max(1.0, 1.5 * scale))
             chip.text(note, 1 + pad, chip.high / 2 - text_h / 2, size, INK, True)
             taken = [m["box"] for m in self.marks] + [(*m["spot"], m["chip"].wide, m["chip"].high) for m in self.marks if m["chip"]]
-            place = note_place((left - 1.5 * scale, top - 1.5 * scale, wide + 3 * scale, high + 3 * scale), (chip.wide, chip.high), area, 8 * scale, taken)
+            outer = left - 1.5 * scale, top - 1.5 * scale, wide + 3 * scale, high + 3 * scale
+            place = note_place(outer, (chip.wide, chip.high), area, 8 * scale, taken)
+            tie = stem_place(outer, (*place, chip.wide, chip.high), 10 * scale)
+            if tie:                                            # a short line from the ring to its note: the two are one thing
+                x, y, along, down = tie
+                stem = _Sprite(win, max(along, 4 * scale), max(down, 4 * scale), seen=self.live.seen)
+                stem.wipe()
+                stem.box(0, 0, stem.wide, stem.high, 0.5, SHADE)
+                inner = scale if down else 0, 0 if down else scale
+                stem.box(*inner, stem.wide - 2 * inner[0], stem.high - 2 * inner[1], 0.5, VIOLET)
+                stem_at = round(x - (stem.wide / 2 if down else 0)), round(y - (0 if down else stem.high / 2))
         while len(self.marks) >= MOST_MARKS:
             self._drop(self.marks[0])
-        self.marks.append({"ring": ring, "chip": chip, "at": (round(left - edge), round(top - edge)), "spot": place, "box": (left, top, wide, high),
+        self.marks.append({"ring": ring, "chip": chip, "stem": stem, "stem_at": stem_at, "at": (round(left - edge), round(top - edge)), "spot": place, "box": (left, top, wide, high),
                            "born": time.monotonic(), "leaving": 0.0})
+        self._aside(time.monotonic())
 
     def _drop(self, mark) -> None:
-        mark["ring"].close()
-        if mark["chip"]:
-            mark["chip"].close()
+        for part in ("ring", "chip", "stem"):
+            if mark[part]:
+                mark[part].close()
         self.marks.remove(mark)
 
     def _tap(self, x: int, y: int) -> None:
         _, scale = self.win.screen_at(x, y)
         side = round(64 * scale)
         self.taps.append({"sprite": _Sprite(self.win, side, side, seen=self.live.seen), "x": x, "y": y, "scale": scale, "born": time.monotonic()})
+        self._aside(time.monotonic(), (x, y))
 
     # ---- one request from the tools
     def _take(self, job) -> bool:
@@ -653,6 +755,7 @@ class _Stage:
                 self._line(job[1], "work", job[2])
             elif job[1]:
                 self.line["leaving"] = 0.0
+                self._aside(now, told=True)
         elif kind == "tap":
             self._tap(job[1], job[2])
         elif kind == "point":
@@ -674,7 +777,7 @@ class _Stage:
         return True
 
     def _sprites(self):
-        return ([self.line["sprite"]] if self.line else []) + [m[k] for m in self.marks for k in ("ring", "chip") if m[k]] + [t["sprite"] for t in self.taps]
+        return ([self.line["sprite"]] if self.line else []) + [m[k] for m in self.marks for k in ("ring", "chip", "stem") if m[k]] + [t["sprite"] for t in self.taps]
 
     # ---- is the request still running?
     def _ask_alive(self) -> None:
@@ -732,10 +835,12 @@ class _Stage:
 
     def _moving(self, now: float) -> bool:
         line = self.line
-        return bool(line and (now - line["born"] < 0.2 or line["leaving"])) or any(now - m["born"] < 1.6 or m["leaving"] for m in self.marks)
+        return bool(line and (now - line["born"] < 0.2 or line["leaving"] or line["moved"])) or any(now - m["born"] < 1.6 or m["leaving"] for m in self.marks)
 
     def _frame(self, now: float) -> None:
         win = self.win
+        if now - self.looked > 5:
+            self.still, self.looked = win.still(), now
         # Is JARVIS still at work? The tools say when they act; the app says when the request is over.
         if self.working:
             if self.live.alive and not self.asking and not self.rest_at and now - self.said > 1.0 and now - self.asked > 1.0:
@@ -769,35 +874,47 @@ class _Stage:
                 line["sprite"].close()
                 self.line = None
             else:
-                rise = (1 - min(1.0, (now - line["born"]) / 0.16)) * 6
+                rise = 0 if self.still else (1 - min(1.0, (now - line["born"]) / 0.16)) * 6
+                if line["moved"]:
+                    there, part = crossing(now - line["moved"])
+                    strength *= part
+                    if there:
+                        line["y"] = line["to"]
+                        if part >= 1:
+                            line["moved"] = 0.0
                 line["sprite"].put(line["x"], line["y"] + round(rise), strength)
         for mark in list(self.marks):
             age = now - mark["born"]
             if not mark["leaving"] and age > MARK_SECONDS:
                 mark["leaving"] = now
             leaving = mark["leaving"]
-            strength = min(1.0, age / 0.18) if not leaving else max(0.0, 1 - max(0.0, now - leaving) / 0.3)
+            strength = (1.0 if self.still else min(1.0, age / 0.18)) if not leaving else max(0.0, 1 - max(0.0, now - leaving) / 0.3)
             if leaving and strength <= 0:
                 self._drop(mark)
                 continue
             # (two slow breaths as it arrives, so the eye finds it; then it is still)
-            breath = 1.0 if age > 1.6 or leaving else 0.72 + 0.28 * abs(((age / 0.8) % 1) * 2 - 1)
+            breath = 1.0 if age > 1.6 or leaving or self.still else 0.72 + 0.28 * abs(((age / 0.8) % 1) * 2 - 1)
             mark["ring"].put(*mark["at"], strength * breath)
+            if mark["stem"]:
+                mark["stem"].put(*mark["stem_at"], strength)
             if mark["chip"]:
                 mark["chip"].put(*mark["spot"], strength)
         for tap in list(self.taps):
             part = (now - tap["born"]) / TAP_SECONDS
             sprite, scale = tap["sprite"], tap["scale"]
-            if part >= 1:
+            if self.still:
+                opened, strength = 9 / 19, still_tap(now - tap["born"])        # (a ring of 16, which stays that size)
+            else:
+                opened, strength = ripple(part)
+            if part >= 1 or strength <= 0:
                 sprite.close()
                 self.taps.remove(tap)
                 continue
-            opened, strength = ripple(part)
             centre, radius = sprite.wide / 2, (7 + 19 * opened) * scale
             sprite.wipe()
             sprite.circle(centre, centre, radius, 0, SHADE, 5 * scale)
             sprite.circle(centre, centre, radius, 0, VIOLET, 3 * scale)
-            if part < 0.45:
+            if part < 0.45 or self.still:
                 sprite.circle(centre, centre, 4.2 * scale, 0xCC14141C)
                 sprite.circle(centre, centre, 3.2 * scale, VIOLET)
             sprite.put(tap["x"] - sprite.wide // 2, tap["y"] - sprite.high // 2, strength)

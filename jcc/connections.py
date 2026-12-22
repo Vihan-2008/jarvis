@@ -109,7 +109,7 @@ def overview(cfg) -> list[dict]:
         items.append(_item("helper", "voice", "\"Hey JARVIS\" and shortcuts", "Listens for its name while JARVIS is open, and for the keyboard shortcuts at any time.",
                            "problem", "The background helper is not running",
                            how="It starts with JARVIS. Open JARVIS to start it now." if system.kind() == "mac" else
-                           "It starts when you sign in to Windows. Open JARVIS from the Start menu to start it now."))
+                           "It starts with JARVIS. Open JARVIS from the Start menu to start it now."))
     else:
         from jcc.wake import window_hears
         wake = "listening for \"Hey JARVIS\"" if tray.get("wake") else ("\"Hey JARVIS\" is off" if not chosen.get("wake") else
