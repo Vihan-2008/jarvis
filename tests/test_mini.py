@@ -303,10 +303,14 @@ class TestTheSmallWindow(MiniCase):
         fake = self.fake
         popup.show()
         fake.pointer, fake.held = (1600, 980), [(1590, 970)] * 400
+        # (Held at its first step until the check has been made, as above: a fast machine went through all 400 first.)
+        gate, pause = threading.Event(), popup.pause
+        popup.pause = lambda seconds: (gate.wait(5), pause(seconds))
         popup.drag()
         popup.hide()                                                    # the conversation ended while it was being moved
         self.assertTrue(fake.wins[popup.handle]["visible"], "not hidden while it is held")
         fake.held = []
+        gate.set()
         self.settle(popup)
         self.assertFalse(popup.shown(), "let go, it goes away")
 

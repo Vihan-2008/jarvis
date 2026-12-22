@@ -81,7 +81,7 @@ async function micStart() {
       }
     }
     catch (error) {
-      throw new Error(error.name === 'NotAllowedError' ? 'JARVIS needs permission to use the microphone. Allow it when Windows or the window asks, then try again.'
+      throw new Error(error.name === 'NotAllowedError' ? 'JARVIS is not allowed to use the microphone. Turn it on in ' + (/Mac/i.test(navigator.platform || '') ? 'System Settings, Privacy & Security, Microphone' : 'Windows Settings, Privacy & security, Microphone') + ', then try again. If this window asks, choose Allow.'
         : error.name === 'NotFoundError' ? 'No microphone was found. Plug one in, or check Windows sound settings.' : 'The microphone could not be opened. Another app may be using it.');
     }
     const context = new AudioContext({ sampleRate: RATE });

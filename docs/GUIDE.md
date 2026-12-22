@@ -35,7 +35,7 @@ or project) starts by itself, and a notice appears when a chat in the background
 ### The fast assistant and voice
 
 Typed and spoken messages go to one warm Claude session per chat (`jcc/assistant.py`). The model is
-Claude Haiku unless you pick Sonnet or Opus under **Voice and assistant**. Several chats can be
+Claude Haiku unless you pick Sonnet or Opus under **Settings, Assistant**. Several chats can be
 answered at the same time. Choosing **Build**, a GPT model, or attaching a picture uses the coding
 agents instead, as before.
 
@@ -57,7 +57,7 @@ agents instead, as before.
   example) it is written down on this PC by Moonshine (about 70 MB, fetched once), in about half a
   second, and the same happens when Groq is busy. The free Groq tier allows about twenty requests
   a minute.
-- **Speaking**: ElevenLabs when you add a key under Voice and assistant (kept in Windows
+- **Speaking**: ElevenLabs when you add a key under Settings, Voice (kept in Windows
   Credential Manager), streamed as it is made; otherwise the natural voices built into Edge.
 - **Wake word, while JARVIS is open**: say "Hey JARVIS" (or "Hey JARVIS, open Notepad" in one breath)
   from anywhere while a JARVIS window is open, minimised included. Close JARVIS and nothing listens:
@@ -66,7 +66,7 @@ agents instead, as before.
   time. Until those models are on this PC, the tray helper listens instead, with Windows' own
   offline recogniser (`jcc/wake.py`). A sentence that starts with the name is written down and
   handed to JARVIS, and the window opens by itself to answer. It stays out of a spoken conversation that is already going
-  on. Switch it off under Voice and assistant. The first time the window opens this way, Edge
+  on. Switch it off under Settings, Voice. The first time the window opens this way, Edge
   asks once for permission to use the microphone.
 - **The session**: after "Hey JARVIS" the conversation stays open, so no wake word is needed for the
   next thing. "Stop" ends what JARVIS is doing or saying, "go to sleep" makes it wait for its name,
@@ -127,7 +127,7 @@ agents instead, as before.
   by looking at the screen; type and press keys; run PowerShell; find, read and write files;
   timers and reminders; volume and brightness; weather; read a web page; notes and things to
   remember; create projects and hand building to the coding agents; send email; make pictures.
-- **Email**: connect your address with an app password (Voice and assistant, Email) and
+- **Email**: connect your address with an app password (Settings, Email) and
   messages are sent directly after your yes. Otherwise a draft is opened in your mail app.
 - **Assistants**: give JARVIS other roles with their own name, instructions, model and voice.
 - **Memory**: "remember that..." is kept in the note `System/JARVIS Memory`, which you can edit.
@@ -299,6 +299,26 @@ and puts the saved copy back if it does not. `--check` only shows what would cha
 - Obsidian Markdown as durable chat, project-memory, history and job-result storage.
 - Import of Claude / ChatGPT JSON or ZIP exports. Full exported records are retained as reference.
 - Optional local browser extension to capture conversations opened on the two websites.
+
+## The reviewer
+
+After a coding job builds or changes a web page and its checks have passed, JARVIS opens the page and uses it the way a
+person would: it does what the page is for, then what people really do (leaves fields empty, types odd things, reloads,
+goes back, looks at it on a phone). Every problem it thinks it saw is done again from the start, and only what happens
+again is reported, beside the finished job. "See what the reviewer tried" shows each problem with how to see it and a
+picture, and "Fix the selected with JARVIS" sends the ones you tick to be fixed. In Projects the manager reads the same
+report before it accepts the work. Problems do not stop a change from going into the project; Undo takes it out again.
+
+`/review` tries any project when you ask, and holds the switch for doing it after every job.
+
+- It uses a browser of its own with an empty profile, deleted afterwards. That browser reaches the page, and public
+  script and font libraries; everything else is refused, this computer's other programs included. So it cannot send,
+  buy or change anything outside the page. What a page would do with outside services is listed as not tested.
+- It opens web pages, including ones a project has already built into `dist`, `build` or `out`. It does not start
+  programs or servers, because what they do could not be kept inside the test: it says "not tried" instead.
+- An AI you have connected (Claude or ChatGPT) decides what to try. It is sent the request, the page's text and pictures
+  of it, not the code, and this counts towards your usage like any other work: usually a few minutes for each review.
+- Windows only for now.
 
 ## Default coding choices
 

@@ -190,7 +190,7 @@ def connect(cfg, ident: str, key: str = "", address: str = "", name: str = "") -
                     secrets.store(key_name(ident), old)
                 else:
                     secrets.delete(key_name(ident))
-                raise
+                raise ProviderError(f"{label(cfg, ident)} did not accept the key. Check that all of it was copied, and that it is a key for this service.", status=problem.status) from None
     else:
         models(cfg, ident, refresh=True)
     saved.setdefault(ident, {}).pop("off", None)
@@ -258,8 +258,9 @@ def _problem(cfg, ident: str, status: int, raw: bytes, headers=None) -> Provider
         detail = raw.decode("utf-8", "replace")
     detail = redact(" ".join(str(detail or "").split()))[:200]
     who = label(cfg, ident)
-    if status in (401, 403):
-        return ProviderError(f"{who} did not accept the key. Check it under Connections.", status=status)
+    if status in (401, 403) or (status == 400 and re.search(r"\bapi.?key\b.{0,40}(not valid|invalid|expired)|(valid|invalid|expired) api.?key", detail, re.I)):
+        # (Google answers 400 to a wrong key. It counts as refused like any other, or the key would be kept as if it worked.)
+        return ProviderError(f"{who} did not accept the key. Check it under Connections.", status=401 if status == 400 else status)
     if status in (402, 429) or re.search(r"quota|rate.?limit|credit|billing|insufficient", detail, re.I):
         wait = None
         try:

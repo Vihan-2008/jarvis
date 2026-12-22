@@ -148,7 +148,7 @@ class CodexSession:
         self.cfg, self.model, self.id, self.popen = cfg, model or DEFAULT, ident, popen
         self.exe = exe or resolve_command("codex")
         if not self.exe:
-            raise ValueError("Codex is not installed, so ChatGPT cannot answer. Install it in Settings, AI models & accounts.")
+            raise ValueError("ChatGPT cannot answer yet: Codex is not installed. (Codex is the free app JARVIS reaches ChatGPT through.) Install it in Settings, AI models & accounts.")
         self.work = cfg.state_dir / "assistant"
         self.work.mkdir(parents=True, exist_ok=True)
         self.instructions = self.work / f"codex-{ident}.md"

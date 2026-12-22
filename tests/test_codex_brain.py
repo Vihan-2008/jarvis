@@ -199,6 +199,33 @@ class TestWhoAnswers(BrainCase):
         self.assertIn("free plan does not include Claude Code", events[-1]["text"])
         self.assertEqual((self.procs, self.codexes.made), ([], []))
 
+    def test_with_no_ai_connected_a_question_says_so_and_offers_to_connect_one(self):
+        from jcc import providers
+        no_keys = mock.patch.object(providers, "_key", lambda ident: None)
+        no_keys.start()
+        self.addCleanup(no_keys.stop)
+        agent = self.with_accounts(self.agent(), "off", False)
+        agent.cool["claude"] = time.time() + 600            # (it was tried a moment ago, signed out)
+        info = agent.say("hello there")
+        events = self.finish(agent)
+        self.assertEqual((events[-1]["status"], events[-1]["text"]), ("failed", assistant.NO_AI))
+        self.assertNotIn("limit", events[-1]["text"])
+        message = assistant.Chats(self.cfg).get(info["chat"])["messages"][-1]
+        self.assertEqual((message["needs"], message["model"]), ("ai", "none"), "and no AI is named as its writer")
+        self.assertEqual(agent.waiting, [], "nothing waits for an AI that is not there")
+
+    def test_an_account_just_signed_in_answers_at_once(self):
+        agent = self.with_accounts(self.agent([[("text", "Hello.")]]), "ok", False)
+        later = time.time() + 600
+        agent.cool = {"claude": later, "claude:opus": later, "api:chatgpt": later, "api:chatgpt:gpt-9": later, "api:groq": later}
+        agent.limited = {"claude:opus": later}
+        agent.signed_in("claude")
+        self.assertEqual(set(agent.cool), {"claude:opus", "api:chatgpt", "api:chatgpt:gpt-9", "api:groq"}, "a used-up allowance goes on resting")
+        agent.signed_in("codex")
+        self.assertEqual(set(agent.cool), {"claude:opus", "api:groq"})
+        agent.say("hello there")
+        self.assertEqual(self.finish(agent)[-1]["text"], "Hello.")
+
     def test_when_claude_runs_out_chatgpt_carries_on_before_any_paid_key(self):
         agent = self.with_accounts(self.agent([[("limit", LIMIT)]]), "ok", True, (answer("Carrying on."),))
         agent.say("hello there", spoken=True)

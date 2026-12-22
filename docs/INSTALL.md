@@ -17,8 +17,8 @@ The packages are on the project's GitHub **Releases** page:
 ## Your first command
 
 When JARVIS opens, type `open calculator` and press Enter: the Calculator opens. JARVIS does that by itself, with no
-AI account. A **Getting started** card in the chat shows the rest (a microphone test, "Hey JARVIS" and "Sleep
-JARVIS", what macOS has to allow, connecting an AI); type `/setup` to see it again.
+AI account. A **Getting started** card in the chat takes you through the rest, one step at a time: connecting an AI,
+trying it, the microphone and "Hey JARVIS", and on a Mac what macOS has to allow; type `/setup` to see it again.
 
 ## The installers are not code-signed
 
@@ -159,7 +159,7 @@ packages and attach them to that tag's GitHub release.
 
 From version 0.1.4 on, JARVIS keeps itself up to date (Settings, Updates):
 
-- **Automatically** (the usual setting): once a day JARVIS asks GitHub, where its releases are published, which version
+- **Automatically** (the usual setting): every ten minutes JARVIS asks GitHub, where its releases are published, which version
   is the newest. Nothing about you is sent. A newer version is fetched in the background and installed the next time
   JARVIS starts, or at once with **Install and restart**.
 - **Tell me, and I choose when**: JARVIS says a version is out and installs it when you press Install.
@@ -183,6 +183,10 @@ What makes it safe:
 Versions before 0.1.4 cannot update themselves: install 0.1.4 once over them (your settings are kept), and from then on
 updates come by themselves. A copy of JARVIS run from its source code (a git checkout) is updated with git, and Linux
 has no ready-made package, so neither is updated this way.
+
+For the maker: every release also brings the website (the `website` folder) up to date with what that version does: its
+features, its setup steps and its pictures. Add the version to the top of `website/releases.json`, then run
+`python scripts/site_release.py` (with `--check` it says whether that is still to be done). It goes live when it is pushed to main; look at it there afterwards.
 
 For the maker: after the release workflow has built a version's packages, `python scripts/sign_release.py vX.Y.Z` (on the
 computer that holds the signing key) adds the signed list to the release. Until it has, copies of JARVIS show the

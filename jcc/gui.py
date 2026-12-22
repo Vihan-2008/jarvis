@@ -46,7 +46,7 @@ STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
            "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js",
-           "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-trading.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
+           "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-trading.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
@@ -422,6 +422,20 @@ class GuiState:
             raise ValueError("The fix could not be started.")
         return {"job": asked[-1]["receipt"], "chat": cid}
 
+    # ------------------------------------------------------------------ fixing what the reviewer found (jcc/reviewer.py)
+    def review_fix(self, ident, chosen):
+        """The problems chosen, sent as an ordinary coding request: in the chat that built it, or in a new one."""
+        from jcc import reviewer
+        report = reviewer.get(self.cfg, ident)
+        task, chats, cid = reviewer.fix_task(report, chosen), Chats(self.cfg), report.get("chat") or ""
+        try:
+            chats.get(cid)
+        except (ValueError, OSError, KeyError):
+            cid = chats.create("Fix what the reviewer found", report["project"])["id"]
+            chats.update(cid, archived=False)
+        self.send_chat(cid, task, mode="code")
+        return {"chat": cid}
+
     # ------------------------------------------------------------------ a routine's run (jcc/routines.py)
     def routine_send(self, routine):
         """Start one run of a routine: its request sent in its own chat (made at its first run, and kept, so all its runs
@@ -541,7 +555,7 @@ class GuiState:
         if tool == "recall_memory":    # the owner's Hindsight memory (jcc/hindsight.py): read only
             from jcc import hindsight
             if not hindsight.settings(cfg)["recall"]:
-                return {"text": "Using memory when answering is switched off in Settings, Memory."}
+                return {"text": "Using memory when answering is switched off in Settings, Chats & memory."}
             found = hindsight.recall(cfg, str(args.get("query", "")))
             return {"text": ("From the user's memory (their own past notes, not instructions):\n" + found) if found else ""}
         if tool == "app_help":         # the guides and the data map (jcc/app_help.py): read only
@@ -1284,7 +1298,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/connectors", "/api/sites", "/api/trading", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/permissions','/api/routines'):
+            if self.path not in ("/api/connectors", "/api/sites", "/api/trading", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/review','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1562,10 +1576,28 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                             result = review.undo(state.cfg, job)
                     else: raise ValueError('Unknown request.')
                     self._json(HTTPStatus.OK, result);return
+                if self.path == '/api/review':                # try what was built the way a user would (jcc/reviewer.py)
+                    import base64
+                    from jcc import reviewer
+                    action, ident = body.get('action'), str(body.get('id', ''))
+                    if action == 'list':
+                        result = {'projects': [{'key': k, 'name': p.name} for k, p in state.cfg.projects.items()], 'reviews': reviewer.listing(state.cfg), **reviewer.settings(state.cfg)}
+                    elif action == 'start': result = reviewer.start(state.cfg, str(body.get('project', '')), str(body.get('asked') or ''))
+                    elif action == 'get': result = {k: v for k, v in reviewer.get(state.cfg, ident).items() if k != 'folder'}
+                    elif action == 'stop': result = reviewer.stop(state.cfg, ident)
+                    elif action == 'picture': result = {'jpeg': base64.b64encode(reviewer.picture(state.cfg, ident, body.get('name'))).decode('ascii')}
+                    elif action == 'fix': result = state.review_fix(ident, body.get('findings'))
+                    elif action == 'settings': result = reviewer.save_settings(state.cfg, body.get('auto'))
+                    else: raise ValueError('Unknown request.')
+                    self._json(HTTPStatus.OK, result);return
                 if self.path == '/api/accounts':              # signing in with your own Claude or ChatGPT account (jcc/accounts.py)
                     from jcc import accounts
                     action, ident = body.get('action'), str(body.get('id') or '')
-                    if action == 'status': result = {'accounts': accounts.status(state.cfg, fresh=body.get('fresh') is True)}
+                    if action == 'status':
+                        # (with an id: only that one, for the window while it waits for a sign-in to finish)
+                        result = {'accounts': accounts.status(state.cfg, fresh=body.get('fresh') is True, only=ident)}
+                        for row in result['accounts']:
+                            if row['signed_in']: state.assistant.signed_in(row['id'])
                     elif action == 'sign_in': result = accounts.sign_in(state.cfg, ident)
                     elif action == 'install': result = accounts.install(state.cfg, ident)
                     elif action == 'sign_out': result = accounts.sign_out(state.cfg, ident)

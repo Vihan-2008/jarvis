@@ -103,11 +103,13 @@ def _one(cfg, ident: str, fresh: bool = False, most: float = FRESH) -> dict:
     return row
 
 
-def status(cfg, fresh: bool = False, most: float = FRESH) -> list[dict]:
+def status(cfg, fresh: bool = False, most: float = FRESH, only: str = "") -> list[dict]:
+    if only and only not in ACCOUNTS:
+        raise ValueError("That is not an account JARVIS can sign in to.")
     if fresh:
         from jcc import agents
         agents.resolve_command.cache_clear()             # (it may have been installed a moment ago)
-    return [_one(cfg, ident, fresh, most) for ident in ACCOUNTS]
+    return [_one(cfg, ident, fresh, most) for ident in ([only] if only else ACCOUNTS)]
 
 
 _READING: set[str] = set()

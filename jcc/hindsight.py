@@ -4,7 +4,7 @@ When it is connected, JARVIS saves what the owner asks it to remember, and a sho
 owner's memory bank there, and can search that memory when it answers. Other AI apps the owner connects to the same bank
 (Claude Code, Codex...) share it, so what one learns the others can find.
 
-Nothing is configured in the code: each user gives their own server's address, key and bank in Settings, Memory. The key
+Nothing is configured in the code: each user gives their own server's address, key and bank in Settings, Chats & memory. The key
 lives in the system's key store (secrets.py), never in a file. What is sent passes the redaction filter first; a chat marked
 private, or one that has read outside content (careful mode), is never saved.
 
@@ -229,7 +229,7 @@ def recall(cfg, query: str, limit: int = 8, opener=None) -> str:
     """What the owner's memory holds about this, as short lines (most relevant first)."""
     current = settings(cfg)
     if not current["enabled"]:
-        raise ValueError("Hindsight memory is not connected. It can be connected in Settings, Memory.")
+        raise ValueError("Hindsight memory is not connected. It can be connected in Settings, Chats & memory.")
     query = " ".join(redact(str(query or "")).split())[:500]
     if len(query) < 2:
         raise ValueError("Say what to look for in your memory.")

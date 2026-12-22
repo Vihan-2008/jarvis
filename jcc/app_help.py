@@ -44,8 +44,8 @@ DATA_MAP: list[dict] = [
      "off": "Set classifier to none and remove the Gemini and Groq keys.", "gap": "cloud_sync: false is not honoured here.", "hosts": ()},
     {"key": "coding", "name": "Coding jobs, planning and reviews", "where": "Anthropic, OpenAI, Google and xAI, through their command-line tools",
      "what": "The task, the chat, the project's files, its Memory and Recent work notes, linked notes and memory search results. "
-             "Notes marked cloud_sync: false are sent.",
-     "when": "When a coding job runs.", "off": "Don't start coding jobs, or sign those tools out.", "gap": "cloud_sync: false is not honoured here.",
+             "Notes marked cloud_sync: false are sent. When a page JARVIS built is tried as a user: its text and pictures of it.",
+     "when": "When a coding job runs, or you ask for a review.", "off": "Don't start coding jobs, or sign those tools out.", "gap": "cloud_sync: false is not honoured here.",
      "hosts": ()},
     {"key": "prompt_master", "name": "Prompt Master", "where": "Anthropic, then your connected AI services",
      "what": "Your draft and up to 6000 characters of project memory.", "when": "Only when you use it.", "off": "Don't use it.", "hosts": ()},
@@ -68,8 +68,8 @@ DATA_MAP: list[dict] = [
      "what": "What you ask JARVIS to remember, and a short record of each finished exchange (what you said and the answer), with keys and "
              "passwords it recognises blanked out; and the searches JARVIS makes there. Private chats and chats that read outside content "
              "are not saved.",
-     "when": "Only after you connect it in Settings, Memory.",
-     "off": "Settings, Memory, Hindsight memory: switch off Save conversations, or Disconnect (the key is deleted; memories on the server stay).",
+     "when": "Only after you connect it in Settings, Chats & memory.",
+     "off": "Settings, Chats & memory, Hindsight memory: switch off Save conversations, or Disconnect (the key is deleted; memories on the server stay).",
      "status": "hindsight", "hosts": ()},
     {"key": "vault_git", "name": "Vault backup to GitHub", "where": "A GitHub repository",
      "what": "Your whole vault with no filter: Private/ and notes marked private: true are included.",

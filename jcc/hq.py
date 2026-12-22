@@ -93,7 +93,9 @@ MANAGER_PLAN = ("You are the general manager of a project. Every thread's plan c
                 '"difficulty": "easy" | "medium" | "hard" (optional), "drop": true (optional)}], "question": for the owner, or ""}')
 
 MANAGER_RESULT = ("You are the general manager of a project. A thread has finished its work and its lead has written it up; before it counts as "
-                  "done, you review it. Check it against what the owner asked and against the agents' reports.\n"
+                  "done, you review it. Check it against what the owner asked and against the agents' reports. "
+                  "A coding task's report can say what happened when what it built was tried the way a user would (\"Tried as a user\"): a problem "
+                  "found there is real, so do not accept with a serious one left.\n"
                   "- \"accept\": it is done. Write one or two sentences for the owner.\n"
                   "- \"redo\": some tasks must be done again; list their numbers and say what was wrong.\n"
                   "- \"ask_owner\": only for what the owner alone can decide.\n" + RULES + "\n"
@@ -825,7 +827,8 @@ def codex_argv(exe: str, work: str, model: str, effort: str, web: bool) -> list[
 
 def thinker(cfg, process=None):
     """The usual hands.think: Claude Code or Codex, as the seat says. `process` stands in for subprocess.run in tests."""
-    def think(system: str, prompt: str, seat: dict, cwd: str, agent: bool = False) -> dict:
+    def think(system: str, prompt: str, seat: dict, cwd: str, agent: bool = False, pictures: list[str] | None = None) -> dict:
+        """`pictures` (the names of files in cwd) makes it a turn that looks at pictures and can open nothing else."""
         from jcc.agents import is_limit_message, resolve_command
         from jcc.jobs import scrub_env
         run = process or subprocess.run
@@ -834,7 +837,9 @@ def thinker(cfg, process=None):
             exe = resolve_command("codex")
             if not exe:
                 raise HQError("Codex is not installed, so ChatGPT cannot do this.")
-            done = run(codex_argv(exe, cwd, seat["model"], seat.get("effort") or "", agent), input=system + "\n\n" + prompt, capture_output=True, text=True,
+            argv = codex_argv(exe, cwd, seat["model"], seat.get("effort") or "", agent)
+            argv[-1:-1] = ["--image=" + str(Path(cwd) / name) for name in pictures or []]
+            done = run(argv, input=system + "\n\n" + prompt, capture_output=True, text=True,
                        timeout=TIMEOUT, env=scrub_env(os.environ), cwd=cwd, encoding="utf-8", errors="replace", creationflags=flags)
             from jcc.online import _codex_answer
             got = _codex_answer(done.stdout or "")
@@ -847,7 +852,11 @@ def thinker(cfg, process=None):
         exe = resolve_command("claude")
         if not exe:
             raise HQError("Claude Code is not installed, so Claude cannot do this.")
-        done = run(claude_argv(exe, system, seat["model"], seat.get("effort") or "", AGENT_TOOLS if agent else LOOK_TOOLS), input=prompt, capture_output=True,
+        argv = claude_argv(exe, system, seat["model"], seat.get("effort") or "", AGENT_TOOLS if agent else LOOK_TOOLS)
+        if pictures is not None:                 # Read, but not allowed beforehand: Claude Code then lets it open only what is in cwd
+            argv = claude_argv(exe, system, seat["model"], seat.get("effort") or "", "Read")
+            del argv[argv.index("--allowedTools"):argv.index("--allowedTools") + 2]
+        done = run(argv, input=prompt, capture_output=True,
                    text=True, timeout=TIMEOUT, env=scrub_env(os.environ), cwd=cwd, encoding="utf-8", errors="replace", creationflags=flags)
         try:
             answer = json.loads(done.stdout or "{}")

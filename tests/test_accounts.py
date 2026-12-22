@@ -31,6 +31,16 @@ class TestWhatTheToolsSay(unittest.TestCase):
         self.assertIn("Install the Codex CLI", rows["codex"]["install"])
         self.assertEqual(ran, [["C:/tools/claude.exe", "auth", "status", "--json"]], "only the installed one, with its own status command")
 
+    def test_only_the_account_being_waited_for_is_asked(self):
+        ran, answers = [], ["Not logged in", "Logged in using ChatGPT"]
+        with mock.patch.object(accounts, "_program", lambda cfg, ident: ident + ".exe"), \
+                mock.patch.object(accounts, "_run", lambda argv, seconds=20: (ran.append(argv[0]), (0, answers.pop(0)))[1]):
+            seen = [accounts.status(types.SimpleNamespace(agents={}), fresh=True, only="codex") for _ in range(2)]
+        self.assertEqual([[(r["id"], r["signed_in"]) for r in rows] for rows in seen], [[("codex", False)], [("codex", True)]])
+        self.assertEqual(ran, ["codex.exe", "codex.exe"], "Claude is not started each time")
+        with self.assertRaises(ValueError):
+            accounts.status(types.SimpleNamespace(agents={}), only="something-else")
+
     def test_signing_in_runs_the_tools_own_sign_in(self):
         cfg = types.SimpleNamespace(agents={})
         started = []

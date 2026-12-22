@@ -307,6 +307,9 @@ const finishedSeen = new Set(), FINISH_WORDS = { done: 'Finished', failed: 'Coul
 const FINISH_RANK = { needs_approval: 0, failed: 1, paused: 2, done: 3 }, finishWaiting = [];
 // One at a time, the most urgent first; one that asks for the owner or failed stays until it is clicked or dismissed.
 function finishToast(entry) {
+  // A chat has one notice at a time: a newer one takes the place of the older.
+  for (let i = finishWaiting.length; entry.chat && i--;) if (finishWaiting[i].chat === entry.chat) finishWaiting.splice(i, 1);
+  if (entry.chat && toastNow?.entry?.chat === entry.chat && !$('toast').classList.contains('hidden')) return notify(entry.text, 'Open', entry.open, { entry, stay: entry.status === 'failed' || entry.status === 'needs_approval', then: finishNext });
   finishWaiting.push(entry); finishWaiting.sort((a, b) => FINISH_RANK[a.status] - FINISH_RANK[b.status]);
   if (!(toastNow?.entry && !$('toast').classList.contains('hidden'))) finishNext();
 }
@@ -326,11 +329,12 @@ function finished({ id = '', chat = '', title = '', status = 'done', seconds = 0
   const key = (id || chat) + '|' + status; if (finishedSeen.has(key)) return;
   finishedSeen.add(key); if (finishedSeen.size > 300) finishedSeen.delete(finishedSeen.values().next().value);
   const focused = document.visibilityState === 'visible' && document.hasFocus();
-  const name = title || (state?.chats || []).find(c => c.id === chat)?.title || 'another chat';
+  const name = title || (state?.chats || []).find(c => c.id === chat)?.title || '';
   const plan = A.finishPlan({ status, seconds, focused, sameChat: !chat || chat === current, background, speaking: spoken || !!A.speaking?.(),
     sound: state?.learning?.settings?.done_sound !== false, lastChime, now: Date.now() });
   if (plan.chime) { lastChime = Date.now(); try { A.chime(plan.chime); } catch {} }
-  if (plan.toast && chat) finishToast({ status, text: (FINISH_WORDS[status] || 'Finished') + ': ' + shortName(name), open: () => openChat(chat).catch(error => toast(error.message)) });
+  if (plan.toast && chat) finishToast({ status, chat, // (a chat is named after its first message, which is not always the one that failed)
+    text: status === 'failed' && !title ? 'Could not finish your last message in ' + (name ? '“' + shortName(name) + '”' : 'another chat') : (FINISH_WORDS[status] || 'Finished') + ': ' + shortName(name || 'another chat'), open: () => openChat(chat).catch(error => toast(error.message)) });
 }
 // A sound can only start after the owner has clicked or typed in the window once (the browser's rule): get it ready then.
 for (const kind of ['pointerdown', 'keydown']) document.addEventListener(kind, () => window.NovaAudio?.unlock?.(), { once: true, capture: true });
@@ -356,7 +360,11 @@ sidebar.after(sideShade); sideShade.onclick = sideAway;
 // conversation a few hundred pixels: it folds away while that is so, and comes back by itself when there is room
 // again. (Opened by hand while the panel is open, it stays: that is its owner's choice.)
 const ROOM = 440;
+let narrow = innerWidth <= 900;
 function makeRoom() {
+  // Made narrow, the list would lie over the conversation: it folds away then, and is back when the window is wide again.
+  const was = narrow; narrow = innerWidth <= 900;
+  if (narrow) { if (!was && body.classList.contains('nv-side')) { sideHeld = true; body.classList.remove('nv-side'); } return; }
   const open = body.classList.contains('nv-panel') && innerWidth > 900, side = body.classList.contains('nv-side');
   if (!open) sideKept = false;
   const left = innerWidth - (open ? panel.offsetWidth : 0) - sidebar.offsetWidth;        // what the middle has with the list showing
@@ -394,7 +402,7 @@ modes.addEventListener('keydown', event => {
 function markModes() {
   const talking = body.classList.contains('nv-voice'), now = talking ? 'talk' : body.classList.contains('nv-projects') ? 'projects' : workMode;
   const all = modes.querySelectorAll('button'); modes.style.setProperty('--n', String(all.length));
-  all.forEach((b, i) => { const on = b.dataset.mode === now; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on) modes.style.setProperty('--at', String(i)); });
+  all.forEach((b, i) => { const on = b.dataset.mode === now; b.classList.toggle('on', on); b.setAttribute('aria-label', b.textContent); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on) modes.style.setProperty('--at', String(i)); });
 }
 new MutationObserver(markModes).observe(body, { attributes: true, attributeFilter: ['class'] });
 const usualAsk = () => workMode === 'code' ? 'Describe what to build or change' : 'Ask anything, or describe what to build';
@@ -460,14 +468,14 @@ function themeItems(p) {   // one row of three, so the menu stays short enough f
 }
 account.onclick = () => openPop(account, p => {
   item(p, 'Connections', 'keys', () => window.Nova.voiceSettings?.('connect'), { note: 'Connect what JARVIS uses, and see what is connected' });
-  item(p, 'Voice and assistant', 'mic', () => window.Nova.voiceSettings?.(), { note: 'Model, voice, hands-free and what JARVIS may do' });
+  item(p, 'Voice', 'mic', () => window.Nova.voiceSettings?.('voice'), { note: 'Microphone, speakers, the voice and “Hey JARVIS”' });
   item(p, 'Usage', 'pulse', () => window.Nova.voiceSettings?.('usage'), { note: 'What your Claude and Codex plans, the voice and JARVIS itself have used' });
-  item(p, 'Settings', 'sliders', () => $('info').click());
+  item(p, 'Settings', 'sliders', () => window.Nova.voiceSettings ? window.Nova.voiceSettings() : $('info').click());
   item(p, 'Help and getting started', 'help', () => $('easy-help').click());
   item(p, 'Keyboard shortcuts', 'keys', showShortcuts);
-  item(p, "What's new", 'spark', () => $('assistant-updates-button')?.click());
+  item(p, 'Notifications', 'spark', () => $('assistant-updates-button')?.click());
   p.append(el('hr')); p.append(el('h5', {}, 'Appearance')); themeItems(p);
-  item(p, 'Light mode: ' + ({ auto: 'automatic', on: 'on', off: 'off' }[store.get('nv-light', 'auto')]), 'pulse', () => { const next = { auto: 'on', on: 'off', off: 'auto' }[store.get('nv-light', 'auto')]; store.set('nv-light', next); applyLight(window.Nova.lightHint); api('/api/voice', { action: 'settings', settings: { light: next } }).catch(() => {}); notify('Light mode is now ' + ({ auto: 'automatic', on: 'on', off: 'off' }[next]) + '.'); }, { note: 'Uses less memory and graphics power on modest PCs' });
+  item(p, 'Use less memory (light mode): ' + ({ auto: 'automatic', on: 'on', off: 'off' }[store.get('nv-light', 'auto')]), 'pulse', () => { const next = { auto: 'on', on: 'off', off: 'auto' }[store.get('nv-light', 'auto')]; store.set('nv-light', next); applyLight(window.Nova.lightHint); api('/api/voice', { action: 'settings', settings: { light: next } }).catch(() => {}); notify('Light mode is now ' + ({ auto: 'automatic', on: 'on', off: 'off' }[next]) + '.'); }, { note: 'Uses less memory and graphics power on modest PCs' });
   item(p, isFull() ? 'Leave full screen' : 'Full screen', 'full', () => setFull(!isFull()), { note: 'JARVIS opens the way you left it' });
   p.append(el('hr'));
   item(p, 'Deleted chats', 'trash', () => legacyButton(document.querySelector('.easy-more-list'), 'Deleted chats')?.click());
@@ -729,7 +737,7 @@ document.addEventListener('click', async e => {
 /* ---------- conversation ---------- */
 const box = $('messages');
 let madeIn = { chat: '', count: 0 };              // how many artifacts the open conversation had when it was last looked at
-const STAGES = { planned: 'Chose the best AI for this', effort: 'Decided how deeply to think', working: 'Working on it', checking: 'Double-checking the result', waiting: 'Waiting for an AI to be free', switching: 'Switching to another AI', repair: 'Fixing a problem it found', baseline: 'Looking at the project first', context: 'Gathering more background', context_reused: 'Reusing what it already knows', acceptance: 'Noting the evidence', stalled: 'Stuck and needs you', done: 'Finished', failed: 'Could not finish', paused: 'Paused', queued: 'Waiting to start', cancelled: 'Cancelled by you', needs_approval: 'Waiting for your answer', tool: 'Used a tool', note: 'Note' };
+const STAGES = { planned: 'Chose the best AI for this', effort: 'Decided how deeply to think', working: 'Working on it', checking: 'Double-checking the result', trying: 'Trying it as a user', waiting: 'Waiting for an AI to be free', switching: 'Switching to another AI', repair: 'Fixing a problem it found', baseline: 'Looking at the project first', context: 'Gathering more background', context_reused: 'Reusing what it already knows', acceptance: 'Noting the evidence', stalled: 'Stuck and needs you', done: 'Finished', failed: 'Could not finish', paused: 'Paused', queued: 'Waiting to start', cancelled: 'Cancelled by you', needs_approval: 'Waiting for your answer', tool: 'Used a tool', note: 'Note' };
 const LIVE = new Set(['running', 'queued']);
 const WORDS = { running: 'Working', queued: 'Waiting to start', paused: 'Paused', failed: 'Could not finish', needs_approval: 'Waiting for your answer', cancelled: 'Cancelled by you', done: 'Finished' };
 // A job its owner stopped (Stop, Cancel, thrown away; a reply they stopped): "Cancelled by you", with a mark of its own.
@@ -749,6 +757,7 @@ const syncJump = () => { if (box.scrollHeight - box.scrollTop - box.clientHeight
 const fmtTime = s => s < 60 ? Math.max(1, Math.round(s)) + 's' : Math.floor(s / 60) + 'm ' + String(Math.round(s % 60)).padStart(2, '0') + 's';
 function plainWait(text) {
   if (/too many/i.test(text)) return 'JARVIS is busy with your other requests, or with an earlier message in this chat or project. This one starts by itself as soon as there is room. You can keep chatting meanwhile.';
+  if (/no agent available/i.test(text) && /not installed/i.test(text) && !/rest|cool|limit|quota/i.test(text)) return 'This needs Claude or ChatGPT, and neither is connected yet. Connect one with /setup, and it starts by itself.';
   if (/no agent available/i.test(text)) return 'No AI is free right now. This will start by itself when one is ready.';
   return text.slice(0, 200);
 }
@@ -757,10 +766,12 @@ function plainWait(text) {
 function plainStep(text) {
   return String(text || '').replace(/(?:cd\s+)?["']?[A-Za-z]:[\\/][^\s"']*?[\\/]jobs[\\/][^\\/\s"']+[\\/]repo[\\/]?["']?\s*(?:&&|;)?\s*/gi, '').replace(/\s+/g, ' ').trim() || 'Working';
 }
-const KINDS = [['command', /^(running|ran|run)\b|command/i, 'ran %n command', 'ran %n commands'], ['read', /^(reading|read|looking at|opening|opened)\b/i, 'read %n file', 'read %n files'],
+const KINDS = [['command', /^(running|ran|run)\b|command/i, 'ran %n command', 'ran %n commands'], ['read', /^(reading|read|looking at)\b/i, 'read %n file', 'read %n files'],
   ['edit', /^(editing|edited|changing|changed|updating|updated|writing|wrote|saving|saved)\b/i, 'edited %n file', 'edited %n files'], ['create', /^(creating|created|making|made|adding|added)\b/i, 'created %n file', 'created %n files'],
-  ['search', /^(searching|searched|finding|found|looking up|looked up|looking for)\b/i, 'searched %n time', 'searched %n times']];
+  ['search', /^(searching|searched|finding|found|looking up|looked up|looking for)\b/i, 'searched %n time', 'searched %n times'], ['open', /^(opening|opened)\b/i, 'opened %n thing', 'opened %n things']];
 function tally(events) {
+  // One app or page that was opened is named, not counted as a file.
+  const steps = events.filter(ev => ev.stage === 'tool').map(ev => plainStep(ev.message)); if (steps.length === 1 && /^opened\b/i.test(steps[0])) return steps[0];
   const counts = {};
   for (const ev of events) if (ev.stage === 'tool') { const kind = KINDS.find(([, test]) => test.test(plainStep(ev.message))); if (kind) counts[kind[0]] = (counts[kind[0]] || 0) + 1; }
   const parts = KINDS.filter(([kind]) => counts[kind]).map(([kind, , one, many]) => (counts[kind] === 1 ? one : many).replace('%n', counts[kind]));
@@ -780,11 +791,13 @@ function todoHtml(rid, live) {
     rows.map(t => '<li class="' + esc(t.status) + '">' + (t.status === 'completed' ? '<i class="nv-ck done"></i>' : t.status === 'in_progress' ? '<i class="nv-spin"></i>' : '<i class="nv-ck"></i>') +
       '<span>' + esc(t.text) + '</span></li>').join('') + '</ul></div>';
 }
+// Trying what was built is one line that says what is being tried right now.
+const stageWord = ev => ev.stage === 'trying' && ev.message ? ev.message : STAGES[ev.stage] || ev.stage;
 function stepsHtml(rid, message) {
   const events = eventsCache.get(rid) || [];
   const stopped = byYou(message), end = stopped ? '<li class="stage stopped">Cancelled by you</li>' : '';
   if (!events.length) return stopped ? end : '<li>' + (message.status === 'queued' ? 'Waiting its turn' : LIVE.has(message.status) ? 'Getting started' : 'No step-by-step record for this reply') + (LIVE.has(message.status) && message.content ? '<small>' + esc(plainWait(message.content)) + '</small>' : '') + '</li>';
-  return (stopped ? events.filter(ev => !['paused', 'cancelled'].includes(ev.stage)) : events).map(ev => ev.stage === 'tool' ? (t => { const ic = stepIcon(t); return '<li class="tool' + (ic ? ' has-ic' : '') + '">' + ic + esc(t) + '</li>'; })(plainStep(ev.message)) : '<li class="stage">' + esc(STAGES[ev.stage] || ev.stage) + (ev.agent ? ' · ' + esc(ev.agent === 'codex' ? 'GPT' : ev.agent[0].toUpperCase() + ev.agent.slice(1)) + (ev.model ? ' ' + esc(ev.model) : '') : '') + '</li>').join('') + end;
+  return (stopped ? events.filter(ev => !['paused', 'cancelled'].includes(ev.stage)) : events).map(ev => ev.stage === 'tool' ? (t => { const ic = stepIcon(t); return '<li class="tool' + (ic ? ' has-ic' : '') + '">' + ic + esc(t) + '</li>'; })(plainStep(ev.message)) : '<li class="stage">' + esc(stageWord(ev)) + (ev.agent ? ' · ' + esc(ev.agent === 'codex' ? 'GPT' : ev.agent[0].toUpperCase() + ev.agent.slice(1)) + (ev.model ? ' ' + esc(ev.model) : '') : '') + '</li>').join('') + end;
 }
 // The thinking orbs. Every set joins one shared 2.4s orbit, so a row that is redrawn carries on where it was.
 // Live work shows the turning core instead (the thought field's indicator, nova-think.js).
@@ -798,7 +811,7 @@ function workBlock(message) {
   const span = events.length > 1 ? events[events.length - 1].at - events[0].at : 0;
   const latest = events[events.length - 1];
   const did = tally(events);
-  const label = live ? (latest ? (latest.stage === 'tool' ? plainStep(latest.message) : STAGES[latest.stage] || 'Working') : (message.fast ? 'Thinking' : WORDS[message.status])) : message.status === 'done' ? (did || (span ? 'Worked for ' + fmtTime(span) : message.fast ? 'Did ' + events.length + (events.length === 1 ? ' thing' : ' things') : 'Finished')) : wordFor(message) || 'Details';
+  const label = live ? (latest ? (latest.stage === 'tool' ? plainStep(latest.message) : stageWord(latest) || 'Working') : (message.fast ? 'Thinking' : WORDS[message.status])) : message.status === 'done' ? (did || (span ? 'Worked for ' + fmtTime(span) : message.fast ? 'Did ' + events.length + (events.length === 1 ? ' thing' : ' things') : 'Finished')) : wordFor(message) || 'Details';
   const mark = live ? core() : '<i class="nv-done-dot ' + (message.status === 'done' ? '' : byYou(message) ? 'off' : message.status === 'failed' ? 'bad' : 'wait') + '"></i>';
   return '<details class="nv-work ' + (live ? 'live' : '') + '" data-rid="' + esc(rid) + '" ' + (open ? 'open' : '') + '><summary>' + mark + '<b>' + esc(label) + '</b>' + (live ? '<span data-since="' + (message.at || Date.now() / 1000) + '" aria-hidden="true"></span>' : '') + '</summary>' +
     (!live && !message.fast ? todoHtml(rid, false) : '') + '<ol class="nv-steps">' + stepsHtml(rid, message) + '</ol>' +
@@ -830,6 +843,7 @@ function messageHtml(m, i, c) {
   if (live) html += streamed ? '<div class="content nv-caret">' + rich(streamed) + '</div>' : '';
   else {
     html += '<div class="content">' + rich(m.content) + '</div>';
+    if (m.review) html += '<button class="plain nv-open-review" type="button" data-nv-review="' + esc(m.review) + '">' + icon('eye') + 'See what the reviewer tried</button>';
     const rated = ratings.get(m.receipt);
     html += '<div class="nv-actions">' + act('copy', 'Copy this reply', 'copy', 'data-answer-action="copy" data-message-index="' + i + '"') + act('retry', 'Try again for a new reply', 'retry', 'data-nv-act="retry" data-i="' + i + '"') +
       act('speak', 'Read this reply aloud', 'speak', 'data-answer-action="speak" data-message-index="' + i + '"') + act('save', 'Save this reply as a file', 'down', 'data-answer-action="save" data-message-index="' + i + '"') +
@@ -838,6 +852,7 @@ function messageHtml(m, i, c) {
         : '<button class="plain nv-notme" type="button" data-nv-notme="' + esc(m.receipt) + '" aria-label="That wasn’t for JARVIS" data-tip="You weren’t talking to JARVIS. It learns from this.">Not for you</button>') : '') +
       (m.agent && m.receipt && !m.fast ? '<button class="nv-icon ' + (rated === 'helpful' ? 'on' : '') + '" type="button" aria-label="Good reply" data-tip="Good reply. Helps JARVIS choose better next time." data-nv-rate="helpful" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button><button class="nv-icon nv-flip ' + (rated === 'needs_work' ? 'on' : '') + '" type="button" aria-label="Not helpful" data-tip="Not helpful. Helps JARVIS choose better next time." data-nv-rate="needs_work" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button>' : '') +
       '<span class="nv-meta">' + (m.image_ids?.length ? '<span>' + m.image_ids.length + ' image' + (m.image_ids.length === 1 ? '' : 's') + '</span>' : '') + (m.doc_ids?.length ? '<span>' + m.doc_ids.length + ' document' + (m.doc_ids.length === 1 ? '' : 's') + '</span>' : '') + (m.status && m.status !== 'done' ? '<span class="status ' + esc(byYou(m) ? 'cancelled' : m.status) + '">' + esc(wordFor(m)) + '</span>' : '') +
+      (m.needs && m.status === 'failed' ? '<button class="primary nv-again" type="button" data-nv-act="' + (m.needs === 'ai' ? 'connect' : 'accounts') + '" data-i="' + i + '">' + (m.needs === 'ai' ? 'Connect an AI' : 'Open AI accounts') + '</button>' : '') +
       (m.status === 'failed' && !byYou(m) ? '<button class="plain nv-again" type="button" data-nv-act="retry" data-i="' + i + '">Try again</button>' : '') +
       (m.model && m.model !== 'none' && m.model !== 'compact' ? '<span data-tip="' + (m.switched?.length ? esc('Carried on here after ' + m.switched.join(' and ') + ' reached its limit') : 'The AI that wrote this reply') + '">' +
         esc(m.agent === 'chatgpt' ? 'ChatGPT' + (m.model && m.model !== 'default' ? ' ' + m.model : '') :
@@ -979,16 +994,16 @@ async function refreshSteps(rid) {
   const events = [...(timeline?.events || [])];
   for (const step of live?.steps || []) events.push({ stage: 'tool', message: step.text, at: step.at });
   events.sort((a, b) => (a.at || 0) - (b.at || 0));
-  const before = (eventsCache.get(rid) || []).length; eventsCache.set(rid, events);
+  const mark = rows => rows.length + '|' + (rows[rows.length - 1]?.message || ''), before = mark(eventsCache.get(rid) || []); eventsCache.set(rid, events);
   const block = box.querySelector('.nv-work[data-rid="' + rid + '"]'), message = chat?.messages.find(m => m.receipt === rid && m.role === 'assistant');
   if (Array.isArray(live?.todo) && live.todo.length && JSON.stringify(live.todo) !== JSON.stringify(todoCache.get(rid) || [])) {
     todoCache.set(rid, live.todo);                                  // (the agent's task list changed: drawn again where it is)
     const shown = block?.parentElement?.querySelector(':scope > .nv-todo[data-todo="' + rid + '"]'), fresh = message && LIVE.has(message.status) ? todoHtml(rid, true) : '';
     if (shown && fresh) shown.outerHTML = fresh; else if (block && fresh) block.insertAdjacentHTML('afterend', fresh);
   }
-  if (block && message && events.length !== before) {
+  if (block && message && mark(events) !== before) {
     block.querySelector('.nv-steps').innerHTML = stepsHtml(rid, message);
-    if (LIVE.has(message.status)) { const latest = events[events.length - 1]; block.querySelector('summary b').textContent = latest.stage === 'tool' ? plainStep(latest.message) : STAGES[latest.stage] || 'Working'; }
+    if (LIVE.has(message.status)) { const latest = events[events.length - 1]; block.querySelector('summary b').textContent = latest.stage === 'tool' ? plainStep(latest.message) : stageWord(latest) || 'Working'; }
     stick();
   }
   if (live?.text && message && LIVE.has(message.status) && live.text !== liveText.get(rid)) {
@@ -1119,6 +1134,8 @@ document.addEventListener('click', async e => {
     const i = Number(b.dataset.i), m = chat?.messages[i]; if (!m) return;
     if (b.dataset.nvAct === 'copy') { await navigator.clipboard.writeText(m.content.split('\n\nAttached: ')[0]); notify('Copied.'); }
     else if (b.dataset.nvAct === 'edit') { setDraft(m.content.split('\n\nAttached: ')[0]); notify('Change your message, then press Send.'); }
+    else if (b.dataset.nvAct === 'connect') window.Nova.gettingStarted?.('ai');
+    else if (b.dataset.nvAct === 'accounts') window.Nova.voiceSettings?.('models');
     else if (b.dataset.nvAct === 'retry') {
       const prior = [...chat.messages.slice(0, i)].reverse().find(x => x.role === 'user'); if (!prior || busy) return;
       setDraft(prior.content.split('\n\nAttached: ')[0]); $('composer').requestSubmit();
@@ -1171,7 +1188,7 @@ function updateMode() {
   if (nextHome === home && body.classList.contains(home ? 'nv-home' : 'nv-chat')) return;
   const first = wrap.getBoundingClientRect(); home = nextHome;
   body.classList.toggle('nv-home', home); body.classList.toggle('nv-chat', !home);
-  body.classList.toggle('nv-side', home ? homeSide : sidePref);
+  body.classList.toggle('nv-side', (home ? homeSide : sidePref) && innerWidth > 900);
   if (home) { window.NovaCore?.set({ docked: false }); body.classList.toggle('home-expanded', document.activeElement === $('message') || !!$('message').value); }
   else { setTimeout(() => { if (!home) window.NovaCore?.set({ docked: true }); }, 650); window.NovaCore?.pulse(); }
   const last = wrap.getBoundingClientRect(), dx = first.left - last.left, dy = first.top - last.top;
@@ -1204,8 +1221,9 @@ function chooseProject(then) {
   openPop(projectB, p => {
     p.append(el('h5', {}, 'Which project is this for?'));
     for (const one of state?.projects || []) item(p, one.name, 'folder', () => {
-      const typed = message.value;                 // (each project keeps its own unsent draft: what was just typed goes along)
-      selectProject(one.key); if (typed && !message.value) { message.value = typed; grow(); }
+      // (each project keeps its own unsent draft: what was just typed goes along, and is not left behind to come back after it was sent)
+      const typed = message.value, before = window.jarvisDraftKey?.();
+      selectProject(one.key); if (typed && !message.value) { message.value = typed; grow(); if (before !== window.jarvisDraftKey?.()) window.forgetJarvisDraft?.(before); }
       projectChip(); then?.();
     }, { tick: (chat?.project || selectedProject) === one.key });
     if (!(state?.projects || []).length) p.append(el('p', { class: 'nv-pop-note' }, 'No projects yet. Create one, or use a folder you already have.'));
@@ -1296,6 +1314,8 @@ const slashLists = () => ({ features: modsData.builtin.map(c => ({ ...c, from: '
 const slashQuery = () => { const typed = message.value.match(/^\/([\w-]*)$/); return typed ? typed[1].toLowerCase() : null; };
 const slashMatch = (list, q) => { const starts = list.filter(c => c.name.startsWith(q)); return q ? [...starts, ...list.filter(c => !starts.includes(c) && (c.name.includes(q) || (c.about || '').toLowerCase().includes(q)))] : list; };
 const slashFound = () => { const q = slashQuery(); return q === null ? [] : slashMatch(slashLists()[slashTab], q).slice(0, 80); };
+// The list grows upwards from the message box, never up behind the tabs.
+function fitSlash() { slash.style.maxHeight = Math.max(160, Math.min(520, innerHeight * 0.56, form.getBoundingClientRect().top - topbar.offsetHeight - 16)) + 'px'; }
 function drawSlash() {
   const q = slashQuery();
   if (q === null) { slash.classList.add('hidden'); return; }
@@ -1322,10 +1342,11 @@ function drawSlash() {
   if (empty && slashTab === 'more') { const add = el('button', { type: 'button', class: 'plain' }, 'Open Settings, Customize'); add.onpointerdown = event => { event.preventDefault(); slash.classList.add('hidden'); window.Nova.voiceSettings?.('mods'); }; empty.append(add); }
   const list = el('div', { class: 'nv-slash-list' }); list.append(...rows, ...(empty ? [empty] : []));
   slash.replaceChildren(seg, list);
+  fitSlash(); for (const ms of [350, 800]) setTimeout(fitSlash, ms);      // (on the start page the message box is still gliding into place)
   list.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
 }
 const AT_ONCE = new Set(['activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'chat', 'code', 'ultracode', 'new', 'usage', 'mods', 'help', 'compact', 'work', 'mode', 'status', 'projects', 'undo', 'stop', 'settings', 'files', 'terminal', 'browser',
-  'artifacts', 'agents', 'pair', 'court', 'security', 'routines', 'voice', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'trading', 'phone']);      // nothing follows these: chosen, they are done
+  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'trading', 'phone']);      // nothing follows these: chosen, they are done
 function takeSlash(c) {
   slash.classList.add('hidden');
   if (c.own && AT_ONCE.has(c.name)) { message.value = '/' + c.name; grow(); form.requestSubmit(); return; }
@@ -1351,7 +1372,7 @@ function localReply(title, html) {
   thread.append(node); pinned = true; updateMode(); requestAnimationFrame(stick);
   return node;
 }
-const PANE_COMMANDS = { files: 'files', terminal: 'terminal', browser: 'browser', artifacts: 'preview', agents: 'agents', pair: 'pair', court: 'court', security: 'security',
+const PANE_COMMANDS = { files: 'files', terminal: 'terminal', browser: 'browser', artifacts: 'preview', agents: 'agents', pair: 'pair', court: 'court', security: 'security', review: 'reviewer',
   routines: 'routines', activity: 'activity', efficiency: 'insights', tasks: 'queue', recall: 'recall', shared: 'shared', control: 'computer' };
 const MODE_IDS = { auto: 'sending', manual: 'all', edits: 'edits', 'accept-edits': 'edits', plan: 'plan', bypass: 'bypass' };
 // A feature's panel, shown inside a chat card instead of beside the chat: the same controls, in the conversation.
@@ -1471,7 +1492,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.useProject) { setWorkMode('code', true); selectProject(b.dataset.useProject); projectChip(); b.closest('.nv-local')?.remove(); message.focus(); }
 });
 // JARVIS's own commands are done by the window. True: it was one of them, and it is done.
-const IN_CHAT = new Set(['setup', 'advisor', 'sites', 'connectors', 'trading', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'routines']);
+const IN_CHAT = new Set(['setup', 'advisor', 'sites', 'connectors', 'trading', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
 function runBuiltin(name, words = '') {
   if (IN_CHAT.has(name)) { runCommand(name, words); return true; }
   if (name === 'chat' || name === 'code') setWorkMode(name, true);
@@ -1560,6 +1581,7 @@ function drainQueue(c) {
 form.onsubmit = async e => {
   e.preventDefault();
   let text = message.value.trim(), slot = current || 'new', cid = '';
+  const draft = window.jarvisDraftKey?.(), emptied = () => { message.value = ''; grow(); window.forgetJarvisDraft?.(draft); };
   if (armed && !text.startsWith('/')) {        // a check chosen in the menu is done now, and answers in the chat; nothing is sent yet
     const what = armed; arm(what);
     if (what === 'Security check') return void paneInChat('security');
@@ -1574,8 +1596,8 @@ form.onsubmit = async e => {
     const name = command[1].toLowerCase(), words = (command[2] || '').trim();
     if (name === 'research' && words) { setResearch(true); text = words; }
     else if (BEFORE_COMMANDS[name]) { message.value = words; grow(); if (words) beforeSending(BEFORE_COMMANDS[name]); else arm(BEFORE_COMMANDS[name]); return; }   // what follows stays in the box, unsent
-    else if ((name === 'mode' || name === 'permissions' || name === 'model') && words && runBuiltin(name, words)) { message.value = ''; grow(); return; }
-    else if (!words && runBuiltin(name)) { message.value = ''; grow(); return; }
+    else if ((name === 'mode' || name === 'permissions' || name === 'model') && words && runBuiltin(name, words)) { emptied(); return; }
+    else if (!words && runBuiltin(name)) { emptied(); return; }
   }
   if (workMode === 'code' && !current && !selectedProject) {   // which project is this for? Then it is sent.
     body.classList.add('home-expanded'); message.focus();
@@ -1584,10 +1606,10 @@ form.onsubmit = async e => {
   // A coding job is working in this chat: the message waits its turn, as in Claude desktop (Send now sends it at once).
   const attached = (window.jarvisFiles || []).length || (window.pendingUploads || []).length;
   if (!sendNow && current && workMode === 'code' && jobWorking(chat) && !attached) {
-    setQueued(current, [...queued(current), { text, at: Date.now() }]); message.value = ''; grow();
+    setQueued(current, [...queued(current), { text, at: Date.now() }]); emptied();
     return notify('Queued. It is sent as soon as the job that is working finishes.');
   }
-  sendNow = false;
+  sendNow = false; showEnd();      // (what was just sent is what its owner wants to see, wherever the view was)
   sending.add(slot); busy = true; $('send').disabled = true; window.NovaCore?.pulse();
   const held = { files: [...(window.jarvisFiles || [])], uploads: [...(window.pendingUploads || [])], page: $('attach-page')?.checked || false };
   try {
@@ -1596,14 +1618,14 @@ form.onsubmit = async e => {
     const planning = window.Nova.permissionMode?.() === 'plan' && !(held.uploads || []).some(u => u.image_id || u.doc_id);      // (the assistant plans; nothing is changed)
     if (window.Nova.assistantSend && (window.Nova.assistantUsable(held) || planning)) {
       // Fast path: one warm AI answers straight away. The chat is created by the same request.
-      message.value = ''; grow(); window.clearJarvisAttachments?.();
+      window.clearJarvisAttachments?.(); emptied();
       if (current) { lastMessages = ''; renderChat({ ...chat, messages: [...(chat?.messages || []), { role: 'user', content: text }] }); }
       const started = await window.Nova.assistantSend(text, { files: held.files, uploads: held.uploads, use_browser: held.page, project: current ? undefined : (selectedProject || undefined), research: !!window.Nova.research });
       setResearch(false); cid = started.chat; return;
     }
     if (!current) await makeChat();
     cid = current; sending.add(cid); sending.delete('new'); busy = true;
-    message.value = ''; grow();
+    emptied();
     const payload = { id: cid, text, agent: $('agent').value, mode: $('mode').value, model: $('model')?.value || 'auto', effort: ultra && workMode === 'code' ? 'ultra' : $('effort')?.value || 'auto', files: held.files, uploads: held.uploads, use_browser: held.page };
     window.clearJarvisAttachments?.();
     lastMessages = ''; renderChat({ ...chat, messages: [...(chat?.messages || []), { role: 'user', content: text }] });
@@ -1820,7 +1842,11 @@ document.addEventListener('keydown', e => {
 /* ---------- start ---------- */
 welcome = () => '<div class="welcome"></div>';
 setWorkMode(workMode, false);
-window.Nova = { command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
+// Something to be read from its top: the conversation stops following its newest line, as when its owner scrolls up.
+const showTop = node => { pinned = false; node.scrollIntoView({ block: 'start' }); };
+// (more than once: what was just put in takes a moment to get its full height, as when a chat is opened)
+const showEnd = () => { for (const ms of [20, 120, 300, 800]) setTimeout(() => { pinned = true; stick(); }, ms); };
+window.Nova = { showTop, showEnd, command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
   setTheme: name => { store.set('nv-theme', name); applyTheme(); }, get pane() { return currentPane; } };
 applyTheme(); drawTabs(); drawTopButtons();
 body.classList.add('nova', 'nv-home'); body.classList.remove('workspace-open');

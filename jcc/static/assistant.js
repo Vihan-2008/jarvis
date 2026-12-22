@@ -36,12 +36,12 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-review-id]
 
 // Notifications persist locally even if Windows suppresses a balloon.
 const updates=document.createElement('button');updates.className='plain';updates.id='assistant-updates-button';updates.textContent='◷ Updates';$('info').before(updates);
-const dialog=document.createElement('dialog');dialog.className='assistant-updates';dialog.innerHTML='<div class="tool-heading"><h2>Updates</h2><button class="plain" id="updates-close">Close</button></div><div id="updates-list"></div>';document.body.append(dialog);
+const dialog=document.createElement('dialog');dialog.className='assistant-updates';dialog.innerHTML='<div class="tool-heading"><h2>Notifications</h2><button class="plain" id="updates-close">Close</button></div><div id="updates-list"></div>';document.body.append(dialog);
 $('updates-close').onclick=()=>dialog.close();
 function renderUpdates(){
  const rows=state?.alerts||[],read=Number(localStorage.getItem('jcc-alert-read')||0),unread=rows.filter(x=>x.at>read).length;
  updates.textContent='◷ Updates'+(unread?' ('+unread+')':'');
- $('updates-list').innerHTML=rows.map(x=>'<div class="assistant-notice"><span class="assistant-muted">'+new Date(x.at*1000).toLocaleString()+'</span><p>'+esc(x.message)+'</p><button class="plain" data-review-id="'+esc(x.id)+'">View activity</button></div>').join('')||'<p>No completion, review or failure alerts yet.</p>';
+ $('updates-list').innerHTML=rows.map(x=>'<div class="assistant-notice"><span class="assistant-muted">'+new Date(x.at*1000).toLocaleString()+'</span><p>'+esc(x.message)+'</p><button class="plain" data-review-id="'+esc(x.id)+'">View activity</button></div>').join('')||'<p>Nothing yet. Work that finishes, fails or needs you is listed here.</p>';
 }
 updates.onclick=()=>{renderUpdates();localStorage.setItem('jcc-alert-read',String(Date.now()/1000));dialog.showModal();renderUpdates()};
 dialog.addEventListener('click',async e=>{const b=e.target.closest('[data-review-id]');if(b){dialog.close();selected=b.dataset.reviewId;await showTool('activity')}});
