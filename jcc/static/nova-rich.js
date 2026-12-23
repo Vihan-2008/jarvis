@@ -35,9 +35,10 @@ const KIND_ICONS = { page: 'globe', picture: 'cam', diagram: 'work', app: 'code'
 // so even one line of them is the thing itself.
 const SHORTEST = { document: 10, sheet: 3, data: 1, slides: 1 };
 const WORDS = '((?:[^&\\n]|&amp;|&#39;|&quot;){2,80}?)';
+const whole = (lang, code) => !!KINDS[lang] && code.split('\n').length >= (SHORTEST[KINDS[lang]] || 6);
 function artifact(lang, info, code, given) {
   const kind = KINDS[lang], count = code.split('\n').length;
-  if (!kind || count < (SHORTEST[kind] || 6)) return null;
+  if (!whole(lang, code)) return null;
   info = info.trim();
   const said = (info.match(/(?:title|name)=(?:&quot;|&#39;)(.{1,80}?)(?:&quot;|&#39;)/i) || [])[1] || (/^[\w .()-]{2,60}\.\w{1,5}$/.test(info) ? info : '') || given;
   const found = kind === 'document' || kind === 'slides' ? (code.match(/^#{1,3}\s+(.{2,80})$/m) || [])[1]
@@ -82,9 +83,10 @@ function rich(text) {
     if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
       flush(); const stack = []; let html = '';
       while (i < lines.length && (m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/))) {
-        const indent = m[1].length, tag = /\d/.test(m[2]) ? 'ol' : 'ul';
+        const indent = m[1].length, tag = /\d/.test(m[2]) ? 'ol' : 'ul', number = Math.min(parseInt(m[2], 10) || 0, 99999);      // (a list keeps its own numbers, also when it was interrupted)
         while (stack.length && indent < stack[stack.length - 1].indent) html += '</li></' + stack.pop().tag + '>';
-        if (!stack.length || indent > stack[stack.length - 1].indent) { stack.push({ indent, tag }); html += '<' + tag + '><li>'; } else html += '</li><li>';
+        if (!stack.length || indent > stack[stack.length - 1].indent) { stack.push({ indent, tag, at: number || 1 }); html += '<' + tag + (number > 1 ? ' start="' + number + '"' : '') + '><li>'; }
+        else { const list = stack[stack.length - 1], skipped = list.tag === 'ol' && number > list.at + 1; list.at = skipped ? number : list.at + 1; html += '</li><li' + (skipped ? ' value="' + number + '"' : '') + '>'; }
         html += inline(m[3]); i++;
         while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) && !/^\s*```/.test(lines[i])) html += '<br>' + inline(lines[i++].trim());
       }
@@ -95,5 +97,5 @@ function rich(text) {
   }
   flush(); return out.join('');
 }
-root.NovaRich = { rich, inline, esc, KINDS, KIND_NAMES, KIND_ICONS };
+root.NovaRich = { whole, rich, inline, esc, KINDS, KIND_NAMES, KIND_ICONS };
 })(typeof window !== 'undefined' ? window : globalThis);

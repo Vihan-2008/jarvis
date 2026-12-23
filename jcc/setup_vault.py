@@ -76,6 +76,16 @@ LIMIT 15
 ![[System/Errors]]
 """
 
+OWN_DASHBOARD = """# Dashboard
+
+Your notes are plain text files on this computer. Type `/notes` in JARVIS to read, search and write them.
+
+- [[Priorities]]: what matters most right now
+- [[Tasks]]: what is still to do
+- [[Inbox]]: one line per request, and JARVIS does it
+- [[System/JARVIS Memory|JARVIS Memory]]: what you asked JARVIS to remember
+"""
+
 PRIORITIES = """# Priorities
 
 Tier 1 answers "what are my priorities" from this note (no AI).
@@ -151,6 +161,8 @@ def setup(cfg: Config) -> list[str]:
     v = Vault(cfg.vault)
     v.ensure_structure()
     log = []
+    from jcc.vaults import is_own
+    own = is_own(cfg)                      # (JARVIS's own vault has no Obsidian plugins to set up or to draw tables)
 
     def create(rel: str, text: str) -> None:
         p = v.path(rel)
@@ -161,11 +173,12 @@ def setup(cfg: Config) -> list[str]:
         log.append(f"created  {rel}")
 
     create("Inbox.md", INBOX)
-    create("Dashboard.md", DASHBOARD.format(jcc=JCC))
+    create("Dashboard.md", OWN_DASHBOARD if own else DASHBOARD.format(jcc=JCC))
     create("Priorities.md", PRIORITIES)
     create("Tasks.md", TASKS)
     create("Private/README.md", PRIVATE)
-    create("System/Setup Guide.md", GUIDE.format(jcc=JCC, root=str(ROOT)))
+    if not own:
+        create("System/Setup Guide.md", GUIDE.format(jcc=JCC, root=str(ROOT)))
     for folder, desc in FOLDER_NOTES.items():
         create(f"{folder}/_About {folder}.md", f"# {folder}\n\n{desc}\n")
     e = Engine(cfg)

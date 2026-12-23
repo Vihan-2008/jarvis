@@ -16,7 +16,7 @@ from jcc.vault import Vault
 
 MEMORY_NOTE = "System/JARVIS Memory.md"
 NOTES_NOTE = "Notes/Quick notes.md"
-MAX_FACTS = 80
+MAX_FACTS = 400            # kept; the newest of them are told to the AI (prompt_block), all of them are found by recall
 _WEATHER = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle",
             55: "heavy drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain", 71: "light snow",
             73: "snow", 75: "heavy snow", 77: "snow grains", 80: "light showers", 81: "showers", 82: "heavy showers", 85: "snow showers",
@@ -90,6 +90,38 @@ def _get(url: str, fetch=None) -> dict:
             return json.loads(response.read(400_000).decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise ValueError("The weather service did not answer. Try again in a moment.") from None
+
+
+def forecast(place: str, fetch=None) -> dict:
+    """The weather in a town as plain values, for the panel JARVIS pulls up: now, the next hours and three days."""
+    place = _clean(place, 80)
+    if not re.fullmatch(r"[\w .,'\-]{2,80}", place):
+        raise ValueError("Tell me a town or city.")
+    found = _get("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=" + urllib.parse.quote(place), fetch).get("results") or []
+    if not found:
+        raise ValueError(f"I could not find a place called {place}.")
+    spot = found[0]
+    data = _get("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&current=temperature_2m,apparent_temperature,weather_code"
+                "&hourly=temperature_2m,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,"
+                "precipitation_probability_max&timezone=auto&forecast_days=3" % (spot["latitude"], spot["longitude"]), fetch)
+    now, daily, hourly = data.get("current") or {}, data.get("daily") or {}, data.get("hourly") or {}
+    if now.get("temperature_2m") is None:
+        raise ValueError("The weather service gave no forecast. Try again in a minute.")
+    here = str(now.get("time") or "")[:13]                       # ("2026-12-23T19", in the town's own time)
+    ahead = [(str(at)[11:16], temp, rain or 0) for at, temp, rain in zip(hourly.get("time") or [], hourly.get("temperature_2m") or [],
+                                                                         hourly.get("precipitation_probability") or []) if str(at)[:13] >= here and temp is not None]
+    wet = next((at for at, _, rain in ahead[:12] if rain >= 50), "")
+    days = []
+    for i, label in enumerate(("Today", "Tomorrow", "The day after")):
+        try:
+            days.append({"name": label, "words": _WEATHER.get(daily["weather_code"][i], "mixed"), "rain": round(daily["precipitation_probability_max"][i] or 0),
+                         "low": round(daily["temperature_2m_min"][i]), "high": round(daily["temperature_2m_max"][i])})
+        except (KeyError, IndexError, TypeError):
+            break
+    return {"short": str(spot.get("name") or place), "now": {"temp": round(now["temperature_2m"]), "feels": round(now.get("apparent_temperature") or now["temperature_2m"]),
+                                                            "words": _WEATHER.get(now.get("weather_code"), "mixed conditions")},
+            "later": f"Rain likely around {wet}." if wet else "No rain expected in the next hours.",
+            "hours": [{"at": at, "temp": round(temp)} for at, temp, _ in ahead[:12:2]], "days": days}
 
 
 def weather(place: str, fetch=None) -> str:
