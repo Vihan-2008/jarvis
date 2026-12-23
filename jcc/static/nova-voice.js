@@ -1125,9 +1125,9 @@ N.researchChoices = () => {
   return { chosen, list, perplexity };
 };
 N.setResearch = async value => { options = { ...options, ...(await api('/api/voice', { action: 'settings', settings: { research: value } })) }; };
-let servicesProblem = '', signedBrains = [];   // signedBrains: AIs that answer through an account signed in to (ChatGPT, through Codex), not a key
+let servicesProblem = '', signedBrains = [], claudeOff = false;   // claudeOff: Claude is known to be signed out; signedBrains: AIs that answer through an account signed in to (ChatGPT, through Codex), not a key
 async function loadServices(look) {
-  try { const got = await api('/api/providers', { action: 'list', look: !!look }); services = got.items; signedBrains = got.accounts || []; servicesProblem = ''; } catch (error) { servicesProblem = error.message || 'The list could not be read.'; }
+  try { const got = await api('/api/providers', { action: 'list', look: !!look }); services = got.items; signedBrains = got.accounts || []; claudeOff = got.claude_off === true; servicesProblem = ''; } catch (error) { servicesProblem = error.message || 'The list could not be read.'; }
   fillPicker(); return services;
 }
 function fillPicker() {
@@ -1237,8 +1237,9 @@ N.brainMenu = p => {
     const waiting = parent => { parent.setAttribute('aria-busy', 'true'); link(parent, 'Loading models\u2026', '', () => {}, true).disabled = true; };
     const usual = usualBrain();
     row(group('Automatic', 'auto'), 'auto', 'Automatic', 'Uses your default: ' + brainName(usual) + '.' + (usual === 'auto' ? ' JARVIS picks a model for each request.' : ''));
-    const claude = group('Claude', 'claude');
-    for (const id of CLAUDE_PICKS) row(claude, id, titled(id), MENU_NOTES[id]);
+    // What can answer comes first: Claude signed out is one line, after the others.
+    const noClaude = claudeOff && !CLAUDE_PICKS.includes(brainPick);
+    if (!noClaude) { const claude = group('Claude', 'claude'); for (const id of CLAUDE_PICKS) row(claude, id, titled(id), MENU_NOTES[id]); }
     const gpt = group('ChatGPT \u00b7 your plan', 'chatgpt');
     if (!chatgpt) link(gpt, 'Sign in to ChatGPT\u2026', 'keys', () => openSettings('models'));
     else {
@@ -1285,6 +1286,7 @@ N.brainMenu = p => {
       }
       if (focusAfter === s.id) { focusAfter = ''; (filter || rows[0])?.focus(); moved = true; }
     }
+    if (noClaude) link(group('Claude', 'claude'), 'Sign in to Claude (paid plan)\u2026', 'keys', () => openSettings('models'));
     p.append(el('hr'));
     link(p, 'Set the default\u2026', 'gear', () => openSettings('models'));
     link(p, 'Add another AI\u2026', 'plus', () => openSettings('models'));

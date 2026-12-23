@@ -74,8 +74,8 @@ def read(output: str, ident: str, code: int) -> dict:
     if ident == "claude":
         try:
             data = json.loads(output[output.index("{"):output.rindex("}") + 1])
-        except ValueError:
-            return {"signed_in": False, "how": ""}
+        except ValueError:                             # (no answer, or not one that can be read: not the same as signed out)
+            return {"signed_in": False, "how": "", "unread": True}
         method = str(data.get("authMethod") or "")
         plan = str(data.get("subscriptionType") or data.get("planTier") or "").lower()[:20]
         out = {"signed_in": data.get("loggedIn") is True,
@@ -139,6 +139,12 @@ def known(cfg, ident: str, wait: bool = True) -> dict:
             threading.Thread(target=again, daemon=True, name="account-" + ident).start()
         return {"installed": True, **held[1]} if held else {}
     return _one(cfg, ident, most=SETTLED)
+
+
+def claude_off(cfg) -> bool:
+    """Is it known that Claude cannot answer here (not installed, not signed in, or on its free plan)? Not known: False."""
+    seen = known(cfg, "claude", wait=False)
+    return bool(seen) and not seen.get("unread") and bool(seen.get("note") or not (seen.get("installed") and seen.get("signed_in")))
 
 
 def chatgpt_ready(cfg, wait: bool = True) -> bool:

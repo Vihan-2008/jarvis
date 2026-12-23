@@ -13,7 +13,7 @@ const STEPS = ['ai', 'talk', ...(MAC ? ['control'] : []), 'ready'];
 const PART = { sign: 'ai', key: 'ai', hear: 'talk' };      // screens that belong to a question
 const AIS = [['codex', 'ChatGPT', 'A free account works'], ['claude', 'Claude', 'Needs a paid plan, such as Pro'], ['gemini', 'Gemini', 'A free key from Google']];
 let layer = null, ask = null, screen = '', round = 0, asleep = [], before = null;
-let accounts = null, gemini = null, loaded = null, only = false, stopHearing = null, joined = '';
+let accounts = null, gemini = null, loaded = null, only = false, stopHearing = null, joined = '', shownAt = 0;
 
 const mark = id => { if (!store.get('nv-start-' + id, '')) store.set('nv-start-' + id, '1'); };
 const isDone = id => !!store.get('nv-start-' + id, '');
@@ -52,7 +52,7 @@ N.watchSignIn = async (id, alive, each) => {
 // Draws a screen and returns "is it still the one shown?", which everything that waits asks before it changes anything.
 function show(id, title, text, inside = '', quiet = false) {
   if (id !== 'hear') quietEars();
-  const mine = ++round, moved = screen !== id; screen = id;
+  const mine = ++round, moved = screen !== id; screen = id; if (moved) shownAt = Date.now();
   if (!moved && quiet) ask.classList.remove('new'); else { ask.classList.remove('new'); void ask.offsetWidth; ask.classList.add('new'); }
   ask.innerHTML = '<h2 id="nv-setup-title" tabindex="-1">' + title + '</h2><p>' + text + '</p>' + inside;
   const at = STEPS.indexOf(PART[id] || id);
@@ -261,7 +261,7 @@ async function guide(at) {
   ask = layer.querySelector('.nv-setup-ask');
   layer.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.type === 'submit') return;
-    if (e.detail > 1) return;                            // the second press of a double-click belongs to the screen before
+    if (e.detail > 1 && Date.now() - shownAt < 500) return;                            // the second press of a double-click belongs to the screen before
     if (b.matches('[data-back]')) return back();
     if (b.matches('[data-skip]')) return finish();
     if (b.dataset.ai) return void pick(b.dataset.ai, b);

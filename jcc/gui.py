@@ -47,7 +47,7 @@ from jcc import project_policy, planning, evaluations, handoffs, operations, gov
 STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
-           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js",
+           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js",
            "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
@@ -1834,6 +1834,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         # (and the brains that answer through an account the owner signed in with, rather than a key)
                         result = {'items': providers.listing(state.cfg, look=body.get('look') is True),
                                   'accounts': [{'id': codex_brain.KEY, 'name': codex_brain.NAME, 'model': codex_brain.DEFAULT}] if accounts.chatgpt_ready(state.cfg) else [],
+                                  'claude_off': accounts.claude_off(state.cfg),
                                   'resting': state.assistant.resting()}
                     elif action == 'resting': result = {'resting': state.assistant.resting()}    # (for the model menu: which brains are at their limit just now)
                     elif action == 'account_models':                  # the models the owner's ChatGPT plan offers, for the model menu

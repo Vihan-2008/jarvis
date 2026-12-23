@@ -35,7 +35,7 @@ class TestItsOwnWords(unittest.TestCase):
 
     def test_no_windows_words_are_left_in_what_a_page_shows_on_a_mac(self):
         # (each of these is chosen by the page itself, or says "Windows and on a Mac")
-        fine = re.compile(r"Mac|/\* |navigator\.platform|Windows’? ?own default is|same name Windows")
+        fine = re.compile(r"Mac|MAC \? |/\* |navigator\.platform|Windows’? ?own default is|same name Windows")
         for path in [*STATIC.glob("*.js"), *STATIC.glob("*.html")]:
             for number, line in enumerate(self.mac(path.read_text("utf-8")).splitlines(), 1):
                 if line.strip().startswith(("//", "/*", "*")) or fine.search(line):

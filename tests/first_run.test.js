@@ -73,10 +73,12 @@ test('the microphone stays open while setup listens, even before "Hey JARVIS" is
 
 test('the second press of a double-click does not answer the next question', () => {
   const press = source.slice(source.indexOf("layer.addEventListener('click'"), source.indexOf("layer.addEventListener('submit'"));
-  let listener; const done = [], context = { layer: { addEventListener: (_, f) => { listener = f; } }, finish: say => done.push(say), back() {}, pick() {}, DO: {} };
+  let listener; const done = [], context = { Date, shownAt: Date.now(), layer: { addEventListener: (_, f) => { listener = f; } }, finish: say => done.push(say), back() {}, pick() {}, DO: {} };
   vm.createContext(context); vm.runInContext(press, context);
   const b = { type: 'button', matches: () => false, dataset: { try: 'What can you do?' } }, target = { closest: () => b };
   listener({ target, detail: 2 }); assert.equal(done.length, 0);
   listener({ target, detail: 1 }); listener({ target, detail: 0 });      // (0: pressed with the keyboard)
   assert.deepEqual(done, ['What can you do?', 'What can you do?']);
+  context.shownAt -= 600; listener({ target, detail: 2 });
+  assert.equal(done.length, 3, 'quick presses on a screen that has been there a while all count');
 });

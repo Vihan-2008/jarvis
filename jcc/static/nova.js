@@ -75,6 +75,7 @@ dark.addEventListener('change', applyTheme);
 /* ---------- the 3D core ---------- */
 const stage = el('div', { id: 'nv-stage', 'aria-hidden': 'true' }, '<canvas></canvas>');
 body.prepend(stage);
+stage.firstChild.addEventListener('nohologram', () => stage.classList.add('nv-nogl'));   // (found out a moment after mount)
 if (!window.NovaCore?.mount(stage.firstChild)) stage.classList.add('nv-nogl');
 // The figure prints itself from the floor up once, when the window opens (not in the small window, not with reduced motion).
 else if (!new URLSearchParams(location.search).has('mini') && !matchMedia('(prefers-reduced-motion: reduce)').matches) window.NovaCore.reveal?.();
@@ -764,7 +765,7 @@ $('workspace-tab').textContent = 'Recent'; $('history-tab').firstChild.textConte
 
 /* ---------- rich text (see nova-rich.js) ---------- */
 window.NovaNoteLink = note => obsidian(note);
-const rich = window.NovaRich.rich;
+const rich = window.NovaRich.rich, flow = window.NovaFlow;
 window.renderRichText = rich;
 const codeOf = b => b.closest('.nv-code').querySelector('pre code').textContent;
 document.addEventListener('click', async e => {
@@ -792,11 +793,12 @@ const wordFor = m => byYou(m) ? 'Cancelled by you' : m?.unfinished && m.status =
 let rendered = [], pinned = true, wasLive = new Map(), revealing = new Map(), eventsCache = new Map(), liveText = new Map(), openWork = new Map(), ratings = new Map();
 const jump = el('button', { class: 'nv-jump', type: 'button', 'aria-label': 'Jump to the latest message', data: { tip: 'Jump to the latest message' } }, icon('up'));
 document.querySelector('.composer-wrap').append(jump);
-jump.onclick = () => { pinned = true; box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
-box.addEventListener('scroll', () => { pinned = box.scrollHeight - box.scrollTop - box.clientHeight < 90; jump.classList.toggle('show', !pinned && !home); }, { passive: true });
+jump.onclick = () => { pinned = true; jump.classList.remove('show'); flow.glide(box); };
+box.addEventListener('scroll', () => { if (flow.gliding) return; pinned = box.scrollHeight - box.scrollTop - box.clientHeight < 90; jump.classList.toggle('show', !pinned && !home); }, { passive: true });
 const stick = () => { if (pinned) box.scrollTop = box.scrollHeight; };
+const follow = () => { if (pinned) flow.glide(box); };       // the same, gliding: for words and steps as they come in
 // A chat that has nothing further down to jump to never shows the button, whatever the last one was scrolled to.
-const syncJump = () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 90) pinned = true; jump.classList.toggle('show', !pinned && !home); };
+const syncJump = () => { if (flow.gliding) return; if (box.scrollHeight - box.scrollTop - box.clientHeight < 90) pinned = true; jump.classList.toggle('show', !pinned && !home); };
 const fmtTime = s => s < 60 ? Math.max(1, Math.round(s)) + 's' : Math.floor(s / 60) + 'm ' + String(Math.round(s % 60)).padStart(2, '0') + 's';
 function plainWait(text) {
   if (/too many/i.test(text)) return 'JARVIS is busy with your other requests, or with an earlier message in this chat or project. This one starts by itself as soon as there is room. You can keep chatting meanwhile.';
@@ -909,8 +911,8 @@ function reveal(node, text, rid) {
   cancelAnimationFrame(revealing.get(rid)); node.classList.add('nv-caret');
   const step = now => {
     const progress = Math.min(1, (now - started) / duration);
-    if (progress >= 1) { node.classList.remove('nv-caret'); node.innerHTML = rich(text); revealing.delete(rid); stick(); return; }
-    if (now - last > 34) { last = now; let cut = Math.floor(total * progress); const space = text.indexOf(' ', cut); if (space > 0 && space - cut < 14) cut = space; node.innerHTML = rich(text.slice(0, cut)); stick(); }
+    if (progress >= 1) { node.classList.remove('nv-caret'); flow.paint(node, rich(text)); revealing.delete(rid); follow(); return; }
+    if (now - last > 34) { last = now; let cut = Math.floor(total * progress); const space = text.indexOf(' ', cut); if (space > 0 && space - cut < 14) cut = space; flow.paint(node, rich(text.slice(0, cut))); follow(); }
     revealing.set(rid, requestAnimationFrame(step));
   };
   revealing.set(rid, requestAnimationFrame(step));
@@ -922,6 +924,7 @@ function draw(c) {
   if (!messages.length) { rendered = []; jump.classList.remove('show'); box.innerHTML = '<div class="welcome"></div><div class="nv-empty">' + (body.classList.contains('nv-panel') ? 'Type a message below to start this chat.' : '') + '</div>'; return; }
   let thread = box.querySelector('.nv-thread'); if (!thread) { box.replaceChildren(); thread = el('div', { class: 'nv-thread' }); box.append(thread); rendered = []; }
   const list = busy && messages[messages.length - 1].role === 'user' ? [...messages, { role: 'assistant', status: 'running', content: '', pending: true, receipt: '', at: Date.now() / 1000 }] : messages;
+  let sent = null;
   list.forEach((m, i) => {
     const sig = m.role + '|' + (m.status || '') + '|' + (m.model || '') + '|' + (m.receipt || '') + '|' + m.content.length + '|' + m.content.slice(0, 60) + m.content.slice(-40) + '|' + (m.pending ? 'p' : '');
     const live = LIVE.has(m.status), key = m.receipt || 'i' + i;
@@ -935,7 +938,7 @@ function draw(c) {
     else node.innerHTML = messageHtml(m, i, c);
     if (m.role === 'assistant' && !fresh && (arrived || (waited && node.querySelector('.content')))) node.classList.add('nv-arrive');
     if (finishedNow) node.classList.add('nv-just-done');      // (its done dot arrives once; the next redraw clears this)
-    if (!rendered[i]) thread.append(node);
+    if (!rendered[i]) { thread.append(node); if (m.role === 'user' && !fresh) sent = node; }
     rendered[i] = { sig, node };
     if (m.role === 'assistant' && !m.pending) {
       if (finishedNow && !liveText.get(m.receipt)) reveal(node.querySelector('.content'), m.content, key);
@@ -947,7 +950,9 @@ function draw(c) {
   drawChecklist(c);
   countChanges();
   setTimeout(() => drainQueue(c), 0);
-  requestAnimationFrame(() => { stick(); syncJump(); });
+  // (what was just sent is put in its place first, and rises there; everything else the view glides after)
+  if (sent && pinned) { flow.stop(); stick(); flow.sent(sent, box); }
+  requestAnimationFrame(() => { if (fresh) stick(); else follow(); syncJump(); });
   // A chat opens at its latest message, as in Claude, even when pictures and cards finish drawing a moment later.
   if (fresh) for (const ms of [60, 250, 700]) setTimeout(() => { if (pinned && lastChatId === (c?.id || '')) box.scrollTop = box.scrollHeight; }, ms);
 }
@@ -1045,14 +1050,14 @@ async function refreshSteps(rid) {
     if (shown && fresh) shown.outerHTML = fresh; else if (block && fresh) block.insertAdjacentHTML('afterend', fresh);
   }
   if (block && message && mark(events) !== before) {
-    block.querySelector('.nv-steps').innerHTML = stepsHtml(rid, message);
+    flow.steps(block.querySelector('.nv-steps'), stepsHtml(rid, message));
     if (LIVE.has(message.status)) { const latest = events[events.length - 1]; block.querySelector('summary b').textContent = latest.stage === 'tool' ? plainStep(latest.message) : stageWord(latest) || 'Working'; }
-    stick();
+    follow();
   }
   if (live?.text && message && LIVE.has(message.status) && live.text !== liveText.get(rid)) {
     liveText.set(rid, live.text);
     const article = block?.closest('.nv-msg'); if (!article) return;
-    contentOf(article).innerHTML = rich(live.text); stick();
+    flow.paint(contentOf(article), rich(live.text)); follow();
   }
 }
 // Where a reply's words go while it is being written: made as the first of them come, and the reply arrives with it.
@@ -1067,11 +1072,11 @@ function liveUpdate(rid, text, stepList) {
   if (text !== undefined) liveText.set(rid, text);
   const block = box.querySelector('.nv-work[data-rid="' + rid + '"]'), message = chat?.messages.find(m => m.receipt === rid && m.role === 'assistant');
   if (!block || !message) return;
-  if (stepList) { block.querySelector('.nv-steps').innerHTML = stepsHtml(rid, message); block.querySelector('summary b').textContent = plainStep(stepList[stepList.length - 1]); }
+  if (stepList) { flow.steps(block.querySelector('.nv-steps'), stepsHtml(rid, message)); block.querySelector('summary b').textContent = plainStep(stepList[stepList.length - 1]); }
   if (text !== undefined) {
-    contentOf(block.closest('.nv-msg')).innerHTML = rich(text);
+    flow.paint(contentOf(block.closest('.nv-msg')), rich(text));
   }
-  stick();
+  follow();
 }
 let fastTimer = 0;
 function fastPoll() {

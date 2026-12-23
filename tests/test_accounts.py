@@ -18,7 +18,7 @@ class TestWhatTheToolsSay(unittest.TestCase):
         said = '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "apiProvider": "firstParty"\n}'
         self.assertEqual(accounts.read(said, "claude", 0), {"signed_in": True, "how": "with your Claude account"})
         self.assertEqual(accounts.read('{"loggedIn": false}', "claude", 1)["signed_in"], False)
-        self.assertEqual(accounts.read("not json at all", "claude", 0), {"signed_in": False, "how": ""})
+        self.assertEqual(accounts.read("not json at all", "claude", 0), {"signed_in": False, "how": "", "unread": True})
 
     def test_codex(self):
         self.assertEqual(accounts.read("Logged in using ChatGPT\n", "codex", 0), {"signed_in": True, "how": "with your ChatGPT account"})

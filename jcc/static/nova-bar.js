@@ -23,6 +23,7 @@
 
   /* ---- the face: the hologram's head, in a 48px circle ---- */
   const core = window.NovaCore;
+  $('face').addEventListener('nohologram', () => $('face').parentNode.classList.add('flat'));
   if (core && core.mount($('face'))) {
     core.set({ badge: true, light: document.documentElement.dataset.theme === 'light' });
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) core.still(true);

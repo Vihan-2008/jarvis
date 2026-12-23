@@ -249,14 +249,29 @@ void main(){
 
   function compile(type, source) {
     const shader = gl.createShader(type); gl.shaderSource(shader, source); gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
     return shader;
   }
+  /* The program is asked for first and looked at once it is there: the graphics driver works on it beside the page. Asking
+     sooner whether it worked would hold the whole page up until the driver is done, over a second on the first opening. */
+  let built = false, building = 0;
   function build() {
+    built = false; clearTimeout(building);
+    const beside = gl.getExtension('KHR_parallel_shader_compile'), began = performance.now();
     prog = gl.createProgram();
     gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(prog));
+    if (!beside) { finish(); return; }
+    const look = () => {
+      if (!gl || gl.isContextLost()) return;                    // (a context that comes back builds again)
+      if (performance.now() - began < 20000 && !gl.getProgramParameter(prog, beside.COMPLETION_STATUS_KHR)) { building = setTimeout(look, 16); return; }
+      try { finish(); } catch { gl = null; canvas.dispatchEvent(new Event('nohologram')); return; }
+      if (performance.now() - revealAt < 21000) revealAt = performance.now();     // (it prints itself from the start, not from halfway)
+      due = true; wake();
+    };
+    building = setTimeout(look, 0);
+  }
+  function finish() {
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(prog) || 'the hologram did not compile');
     gl.useProgram(prog);
     figure = figure || buildFigure(COUNT);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, figure.data, gl.STATIC_DRAW);
@@ -265,6 +280,7 @@ void main(){
     for (const name of ['uTime', 'uVoice', 'uListen', 'uThink', 'uSpeak', 'uCode', 'uReveal', 'uSize', 'uLight', 'uPulse', 'uGlitch', 'uGlitchY', 'uZoom', 'uOff', 'uCalm', 'uFlick', 'uAspect', 'uScanT', 'uPx', 'uGlow', 'uTilt', 'uFace', 'uColA', 'uColB', 'uFrA', 'uFrB'])
       loc[name] = gl.getUniformLocation(prog, name);
     gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
+    built = true;
   }
   /* The picture is made for the size the figure has on screen (the stage is scaled and moved with CSS), and drawn finer
      than the screen (twice at 100%, less as the display's own scaling rises), so every point is a soft disc, not a
@@ -283,7 +299,7 @@ void main(){
   }
   function frame(now) {
     raf = 0;
-    if (!gl || document.hidden) return;
+    if (!gl || !built || document.hidden) return;
     const resting = away && quiet();
     if (resting && now - away > REST_AFTER && !due) { lastFrame = 0; return; }
     due = false;
@@ -329,7 +345,7 @@ void main(){
     const settled = Math.abs(look2.l - v.l) + Math.abs(look2.t - v.t) + Math.abs(look2.s - v.s) + Math.abs(look2.off - v.off) < 0.01 && Math.abs(to.zoom - v.zoom) < 0.005 && Math.abs(to.code - v.code) < 0.005;
     if (!still || !settled || fitting) raf = requestAnimationFrame(frame);
   }
-  function wake() { if (!raf && gl && !document.hidden) { lastFrame = 0; raf = requestAnimationFrame(frame); } }
+  function wake() { if (!raf && gl && built && !document.hidden) { lastFrame = 0; raf = requestAnimationFrame(frame); } }
   /* Callers that only give an energy (today's NovaCore callers) still get the right state. */
   const fromEnergy = e => e >= 0.85 ? 'thinking' : e >= 0.65 ? 'speaking' : e >= 0.5 ? 'listening' : 'idle';
 
