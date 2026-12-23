@@ -79,14 +79,14 @@ DATA_MAP: list[dict] = [
     {"key": "history", "name": "Browser history sync", "where": "Nowhere outside: the extension talks only to JARVIS on this computer",
      "what": "Pages you visit become vault notes. Those notes then reach cloud memory and the vault backup if those are on.",
      "when": "Only with the extension installed.", "off": "Remove the extension.", "hosts": ()},
-    {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; on Windows without an ElevenLabs key, Microsoft's "
-              "online voices (through a hidden Microsoft Edge); in a browser, its own speech service (often Microsoft or Google)",
+    {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; on Windows without an ElevenLabs key, when JARVIS's own voice is not in use, "
+              "Microsoft's online voices (through a hidden Microsoft Edge); in a browser, its own speech service (often Microsoft or Google)",
      "what": "Your voice, a hint made of names and words you added, and the words JARVIS says to you. The wake word and the end of your sentence are heard on "
-             "this computer only, and without a Groq or OpenAI key your words are written down here too. Those listening models "
-             "are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
-     "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, also choose one without 'natural' in its name "
-             "under Settings, Voice: Windows makes it on this computer.",
-     "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co")},
+             "this computer only, and without a Groq or OpenAI key your words are written down here too. JARVIS's own voice is made on this computer too. "
+             "Those models are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
+     "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, choose JARVIS's own under Settings, Voice, "
+             "or one from this computer without 'natural' in its name: both are made here.",
+     "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co", "github.com")},
     {"key": "decider", "name": "Who JARVIS is talking to",
      "where": "The fastest AI you have connected, or the one chosen in Settings: Claude Haiku (your Claude sign-in), a small "
               "ChatGPT model (your ChatGPT sign-in, through Codex) or a fast model of a provider whose API key you added",
@@ -123,12 +123,18 @@ DATA_MAP: list[dict] = [
      "off": "Don't add skills; pages are sealed unless you allow the internet for one.",
      "hosts": ("cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com", "cdn.tailwindcss.com", "fonts.googleapis.com", "fonts.gstatic.com",
                "claude.ai", "chatgpt.com")},
-    {"key": "phone", "name": "The phone app", "where": "Your own Supabase project and your own Cloudflare account; with laptop-off "
+    {"key": "phone", "name": "The phone app", "where": "Your own phone, directly. To find each other, and when a network blocks a direct link, the "
+     "phone and the computer use the public servers of iroh (n0). The link's program comes from PyPI",
+     "what": "Your chats, messages and files, encrypted end to end: a relay passes on data it cannot read. The servers see this computer's "
+             "and the phone's IP addresses and public keys. Private chats and notes are left out. AI keys you tick are copied to the phone. "
+             "Nothing goes to the JARVIS project.",
+     "when": "Only after you add a phone with /phone.", "off": "/phone, Remove.", "status": "phone_app", "hosts": ("files.pythonhosted.org",)},
+    {"key": "phone_page", "name": "The older phone page", "where": "Your own Supabase project and your own Cloudflare account; with laptop-off "
      "answers on, the AI services you switch on for it, and Whisper for voice notes",
      "what": "Messages, files and voice notes from your phone, and JARVIS's answers, sealed in your Supabase project for up to 7 "
              "days. Private notes are left out of the Phone chat. With laptop-off answers on, the chosen service reads the message "
              "and a short summary of what JARVIS remembers. Nothing goes to the JARVIS project.",
-     "when": "Only after you set it up with /phone.", "off": "/phone, Remove the phone app. A lost phone: Remove it there, or pause the "
+     "when": "Only if you set it up before the phone app came.", "off": "/phone, Manage it, Remove the phone app. A lost phone: Remove it there, or pause the "
      "project at supabase.com.", "status": "phone", "hosts": ("api.supabase.com", "api.cloudflare.com")},
 ]
 # Addresses in jcc/ that JARVIS never sends your data to by itself: links it opens in your browser when you ask (quick.py),
@@ -141,27 +147,27 @@ LINKS_ONLY = frozenset({
     "open.spotify.com", "outlook.live.com", "photos.google.com", "sheets.google.com", "stackoverflow.com", "translate.google.com",
     "web.telegram.org", "web.whatsapp.com", "www.amazon.in", "www.bing.com", "www.canva.com", "www.facebook.com", "www.flipkart.com",
     "www.hotstar.com", "www.imdb.com", "www.instagram.com", "www.linkedin.com", "www.netflix.com", "www.notion.so", "www.primevideo.com",
-    "www.reddit.com", "www.wikipedia.org", "x.com", "zoom.us"})
+    "www.reddit.com", "www.wikipedia.org", "x.com", "zoom.us", "vihan-2008.github.io"})
 
 PHONE_HELP = """\
 ## Set up the phone app
 
-Use JARVIS from your phone, from anywhere. About five minutes, free, in your own accounts. Type /phone on your computer.
+JARVIS for iPhone and Android. It works by itself, with your computer off, and connected to your computer it also has your
+chats there and can use the computer for you. Free, with no account to make.
 
-1. Relay: make an empty project at supabase.com, then make an access token (Account, Access Tokens) and paste it. JARVIS
-   creates the tables, the relay function and its secrets. The token is not kept.
-2. Phone page: make a free Cloudflare account, then an API token with only "Workers Scripts: Edit" and paste it. JARVIS
-   uploads the page and its security headers. A token that can do more is refused unless you let JARVIS use it once and
-   forget it.
-3. Laptop-off answers (optional): switch on "Use when my laptop is off" for each AI key you want the relay to use. Only
-   those keys are copied, with a daily limit. Subscriptions (Claude, ChatGPT) answer only while the laptop is on.
-4. Add a phone: scan the code on screen to open the page, add it to your Home Screen (iPhone: Share, Add to Home
-   Screen; Android: Install), open it from there, type the 8-letter code, then click "Yes, pair it" on the computer.
-   The phone can be anywhere; you can read the code out over a call. Needs iOS 17 or Chrome 137.
+1. Type /phone on your computer and choose Add a phone.
+2. Scan the code with your phone. If the app is not on it yet, the page that opens shows how to get it. Then, in the app,
+   press Connect my computer and scan the code again.
+3. Your computer asks "Pair this phone?" and shows a number. Check that your phone shows the same one, choose what the
+   phone may do, and choose Pair.
 
-The phone shares one chat called Phone. Private notes are left out of it. Anything that needs the computer itself
-(running commands, controlling apps), money, deleting or installing can only be approved on the computer.
-Lost phone: remove it in /phone, or pause the Supabase project from any browser.
+Chats only: ask and read from the phone. Chats and this computer: the phone can also have JARVIS open apps, find files and
+use the screen; commands ask first, on the phone or on the computer. Private chats and notes never reach the phone. Paying,
+deleting, installing and permissions can only be approved on the computer.
+With the computer off, the phone answers by itself with the AI keys you ticked for it, or with its own. Jobs for the
+computer wait on the phone until the computer is back.
+Change what a phone may do, or remove it, in /phone. A lost phone: remove it there, and replace the AI keys it was given.
+Needs a 64-bit Windows PC, a Mac with an Apple chip, or 64-bit Linux for pairing.
 """
 
 _WORDS = re.compile(r"[a-z0-9]+")
@@ -184,6 +190,10 @@ def _live(cfg, which: str) -> str:
         if which == "updates":
             from jcc import updates
             return "On this computer: " + str(updates.settings(cfg).get("mode", "auto")) + "."
+        if which == "phone_app":
+            from jcc import phone_link
+            count = sum(1 for row in phone_link.phones(cfg).values() if not row.get("removed"))
+            return f"On this computer: {count} paired." if count else "On this computer: no phone paired."
         if which == "phone":
             from jcc import phone
             saved = phone.settings(cfg)

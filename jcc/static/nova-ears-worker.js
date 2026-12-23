@@ -13,14 +13,15 @@
      turn    someone is expected to speak: the whole turn is returned when they have finished
      barge   JARVIS is speaking: only a person talking over it, for long enough, counts
      dictate like turn, with longer pauses allowed
-   and gets back: ready, error, wake, start, end (with the sound of the turn), soft (someone began over JARVIS), drop.
+   and gets back: ready, error, wake, start, end (with the sound of the turn), soft (someone began over JARVIS), drop, and
+   within a turn pause (the first moment of quiet, with the sound so far) and resume (they went on speaking).
 
    A second copy of this worker writes down what was said, for those with no transcription key: Moonshine (MIT), told
    'write-load' and then 'write' with a turn's sound; it answers 'written' with the text. (A copy of its own, so that
    listening for the name and for talking over JARVIS goes on while a turn is written down.) */
 'use strict';
 const RATE = 16000, VAD_N = 512, VAD_CTX = 64, STEP = 1280;
-const RING_S = 12;                                  // seconds of sound kept in memory, never longer
+const RING_S = 12;                                  // seconds of sound kept in memory (a turn that is being spoken keeps its own, however long)
 let rt = null, vad = null, turnModel = null, wakeMel = null, wakeEmbed = null, wakeModel = null, wakeInput = '';
 let mode = 'idle', opts = {}, wakeOn = false, loading = null;
 
@@ -117,8 +118,27 @@ async function wakeFeed(piece) {
 // ---------------------------------------------------------------- Smart Turn (Whisper features of the last 8 s)
 const N_FFT = 400, HOP = 160, BINS = 201, MELS = 80, FRAMES = 800, SPAN = RATE * 8;
 const hann = Float32Array.from({ length: N_FFT }, (_, n) => 0.5 - 0.5 * Math.cos(2 * Math.PI * n / N_FFT));   // periodic, as Whisper's
-const cosT = new Float32Array(BINS * N_FFT), sinT = new Float32Array(BINS * N_FFT);
-for (let k = 0; k < BINS; k++) for (let n = 0; n < N_FFT; n++) { const a = 2 * Math.PI * k * n / N_FFT; cosT[k * N_FFT + n] = Math.cos(a); sinT[k * N_FFT + n] = Math.sin(a); }
+// A fast Fourier transform for 400 points (4 x 4 x 5 x 5). Worked out the plain way, the 800 frames took a third of a second,
+// and that was a third of a second more after the last word before JARVIS did anything.
+const FACTORS = [4, 4, 5, 5], TW = 2 * Math.PI / N_FFT;
+const cosT = Float64Array.from({ length: N_FFT }, (_, i) => Math.cos(TW * i)), sinT = Float64Array.from({ length: N_FFT }, (_, i) => -Math.sin(TW * i));
+let fftRe = new Float64Array(N_FFT), fftIm = new Float64Array(N_FFT), nextRe = new Float64Array(N_FFT), nextIm = new Float64Array(N_FFT);
+function fft() {                                    // in fftRe/fftIm, answered in the same two (Stockham: no reordering at the end)
+  let done = 1;
+  for (const r of FACTORS) {
+    const m = N_FFT / (done * r);
+    for (let k = 0; k < done; k++) for (let j = 0; j < m; j++) for (let q = 0; q < r; q++) {
+      let re = 0, im = 0;
+      for (let p = 0; p < r; p++) {
+        const from = (k * r + p) * m + j;           // (sub-transform k, its p-th part, position j)
+        const t = (p * (k + q * done) * m) % N_FFT, c = cosT[t], d = sinT[t];
+        re += fftRe[from] * c - fftIm[from] * d; im += fftRe[from] * d + fftIm[from] * c;
+      }
+      nextRe[(k + q * done) * m + j] = re; nextIm[(k + q * done) * m + j] = im;
+    }
+    [fftRe, nextRe] = [nextRe, fftRe]; [fftIm, nextIm] = [nextIm, fftIm]; done *= r;
+  }
+}
 const melBank = (() => {           // Slaney-style, as Whisper's feature extractor
   const fft = Float64Array.from({ length: BINS }, (_, i) => i * RATE / N_FFT);
   const maxMel = 45.245640471924965, fsp = 200 / 3, minLogHz = 1000, minLogMel = minLogHz / fsp, step = Math.log(6.4) / 27;
@@ -133,19 +153,26 @@ const melBank = (() => {           // Slaney-style, as Whisper's feature extract
   }
   return bank;
 })();
-function melFrame(samples, scale) {                 // samples: N_FFT values; scale: the waveform's normalising factor
-  const power = new Float32Array(BINS), w = new Float32Array(N_FFT);
-  for (let n = 0; n < N_FFT; n++) w[n] = samples[n] * hann[n] * scale;
+// Each mel band only looks at a few of the bins: from where to where.
+const melSpan = Array.from({ length: MELS }, (_, m) => {
+  let from = 0, to = BINS; const at = b => melBank[m * BINS + b];
+  while (from < BINS && !at(from)) from++; while (to > from && !at(to - 1)) to--;
+  return [from, to];
+});
+function melPair(a, b, scale) {                     // two frames of N_FFT samples at once (sound has no imaginary part, so the second goes there)
+  for (let n = 0; n < N_FFT; n++) { const w = hann[n] * scale; fftRe[n] = a[n] * w; fftIm[n] = b[n] * w; }
+  fft();
+  const powerA = new Float64Array(BINS), powerB = new Float64Array(BINS);
   for (let k = 0; k < BINS; k++) {
-    let re = 0, im = 0; const base = k * N_FFT;
-    for (let n = 0; n < N_FFT; n++) { re += w[n] * cosT[base + n]; im -= w[n] * sinT[base + n]; }
-    power[k] = re * re + im * im;
+    const o = (N_FFT - k) % N_FFT, ar = (fftRe[k] + fftRe[o]) / 2, ai = (fftIm[k] - fftIm[o]) / 2, br = (fftIm[k] + fftIm[o]) / 2, bi = (fftRe[o] - fftRe[k]) / 2;
+    powerA[k] = ar * ar + ai * ai; powerB[k] = br * br + bi * bi;
   }
-  const mel = new Float32Array(MELS);
-  for (let m = 0; m < MELS; m++) { let s = 0; const base = m * BINS; for (let b = 0; b < BINS; b++) s += bank(base + b) * power[b]; mel[m] = s; }
-  return mel;
+  return [powerA, powerB].map(power => {
+    const mel = new Float32Array(MELS);
+    for (let m = 0; m < MELS; m++) { let s = 0; const base = m * BINS, [from, to] = melSpan[m]; for (let i = from; i < to; i++) s += melBank[base + i] * power[i]; mel[m] = s; }
+    return mel;
+  });
 }
-function bank(i) { return melBank[i]; }
 // The features Smart Turn was trained on: the last 8 s, zeros in front, normalised to zero mean and unit variance, then
 // Whisper's log-mel (n_fft 400, hop 160, centred with reflection, the last frame dropped). Frames that are only padding
 // are all the same, so they are worked out once.
@@ -157,15 +184,20 @@ function whisperFeatures(audio) {                   // audio: Float32Array (samp
   const scale = 1 / Math.sqrt(v + 1e-7);
   for (let i = 0; i < SPAN; i++) x[i] -= mean;
   const half = N_FFT / 2, at = i => (i < 0 ? x[-i] : i >= SPAN ? x[2 * SPAN - 2 - i] : x[i]);   // reflection at both ends
-  const firstReal = SPAN - take.length, out = new Float32Array(MELS * FRAMES), buf = new Float32Array(N_FFT);
-  let padMel = null, maxLog = -Infinity;
-  const logs = new Float32Array(MELS * FRAMES);
+  const firstReal = SPAN - take.length, out = new Float32Array(MELS * FRAMES), logs = new Float32Array(MELS * FRAMES);
+  const bufs = [new Float32Array(N_FFT), new Float32Array(N_FFT)];
+  let padMel = null, maxLog = -Infinity, held = -1;
+  const write = (f, mel) => { for (let m = 0; m < MELS; m++) { const l = Math.log10(Math.max(mel[m], 1e-10)); logs[m * FRAMES + f] = l; if (l > maxLog) maxLog = l; } };
   for (let f = 0; f < FRAMES; f++) {
     const start = f * HOP - half;
-    let mel;
-    if (start + N_FFT <= firstReal && -start <= firstReal) mel = padMel || (padMel = melFrame(buf.fill(-mean), scale));   // only padding (reflected padding is padding too)
-    else { for (let n = 0; n < N_FFT; n++) buf[n] = at(start + n); mel = melFrame(buf, scale); }
-    for (let m = 0; m < MELS; m++) { const l = Math.log10(Math.max(mel[m], 1e-10)); logs[m * FRAMES + f] = l; if (l > maxLog) maxLog = l; }
+    if (start + N_FFT <= firstReal && -start <= firstReal) {     // only padding (reflected padding is padding too)
+      if (!padMel) { bufs[0].fill(-mean); padMel = melPair(bufs[0], bufs[0], scale)[0]; }
+      write(f, padMel); continue;
+    }
+    const buf = bufs[held < 0 ? 0 : 1]; for (let n = 0; n < N_FFT; n++) buf[n] = at(start + n);
+    if (held < 0 && f < FRAMES - 1) { held = f; continue; }
+    const [one, two] = melPair(bufs[0], held < 0 ? bufs[0] : bufs[1], scale);
+    if (held < 0) write(f, one); else { write(held, one); write(f, two); held = -1; }
   }
   for (let i = 0; i < logs.length; i++) out[i] = (Math.max(logs[i], maxLog - 8) + 4) / 4;
   return out;
@@ -179,23 +211,32 @@ async function finished(audio) {                    // the probability that the 
 // ---------------------------------------------------------------- turns
 // A turn: speech begins (enough of it in a row), pauses, and ends when Smart Turn says it is finished, or when the pause
 // has gone on too long. Settings (all overridable by the window): see DEF.
-const DEF = { startMs: 96, threshold: 0.5, endThreshold: 0.35, pauseMs: 200, waitMs: 1500, capMs: 3000, minMs: 250, maxMs: 30000,
+const DEF = { startMs: 96, threshold: 0.5, endThreshold: 0.35, askMs: 100, pauseMs: 200, patientMs: 900, waitMs: 1500, capMs: 3000, minMs: 250, maxMs: 30000,
   preMs: 300, patienceMs: 8000, softMs: 150, bargeMs: 400, bargeThreshold: 0.7, turnSure: 0.5 };
 let turn = null;                                    // { begun, voiced, lastVoice, checked, checking, started }
-const CHECKS = [200, 500, 900];                     // ms of quiet at which Smart Turn is asked whether the turn is over
+// ms of quiet at which Smart Turn is asked whether the turn is over. (It takes a quarter of a second to answer on a busy PC,
+// and is as sure after a tenth of a second of quiet as after a fifth, so it is asked early; the turn still never ends
+// before pauseMs of quiet.)
+const CHECKS = [100, 300, 600, 900];
 let run = 0, listenFrom = 0;
 function cfg(name) { return opts[name] ?? DEF[name]; }
 function ms(samples) { return samples * 1000 / RATE; }
 function samplesOf(msValue) { return Math.round(msValue * RATE / 1000); }
 function startTurn(at, named) {
   turn = { begun: Math.max(0, at - samplesOf(cfg('preMs'))), voiced: 0, lastVoice: clock, checked: 0, checking: false, soft: false, started: clock,
-    named: named ? clock : 0 };
+    named: named ? clock : 0, sure: 0, told: false, patient: false, parts: null };
+  turn.parts = [slice(turn.begun, total)]; turn.begun = total - turn.parts[0].length;
   if (named) turn.voiced = probs.filter(([s, p]) => s >= at && p >= cfg('threshold')).length * VAD_N;
   if (mode !== 'barge') post({ type: 'start', at: turn.begun });
 }
+function soundOf(t) {                                // the whole turn so far, from its first moment
+  const out = new Int16Array(Math.max(0, clock - t.begun)); let at = 0;
+  for (const part of t.parts) { if (at >= out.length) break; out.set(part.length > out.length - at ? part.subarray(0, out.length - at) : part, at); at += part.length; }
+  return out;
+}
 function endTurn(reason, p) {
   const t = turn; turn = null; run = 0;
-  const sound = slice(t.begun, clock);
+  const sound = soundOf(t);
   post({ type: 'end', reason, turn: p, sound, began: t.begun, now: clock, voicedMs: ms(t.voiced), named: !!t.named }, [sound.buffer]);
 }
 function drop(reason) { turn = null; run = 0; post({ type: 'drop', reason }); }
@@ -211,7 +252,10 @@ async function onVad(p, at) {
     } else if (mode !== 'barge' && clock - listenFrom > samplesOf(cfg('patienceMs'))) { listenFrom = clock; post({ type: 'silent' }); }
     return;
   }
-  if (speech) { turn.voiced += VAD_N; turn.lastVoice = at + VAD_N; }
+  if (speech) {
+    turn.voiced += VAD_N; turn.lastVoice = at + VAD_N; turn.patient = false;
+    if (turn.told) { turn.told = false; post({ type: 'resume' }); }
+  }
   const length = ms(clock - turn.begun), quiet = ms(clock - turn.lastVoice);
   if (mode === 'barge') {
     if (turn.voiced >= samplesOf(cfg('bargeMs'))) { mode = 'turn'; post({ type: 'barge', at: turn.begun }); return; }
@@ -219,16 +263,20 @@ async function onVad(p, at) {
     return;
   }
   if (length >= cfg('maxMs')) return endTurn('long', null);
-  if (!speech && quiet >= cfg('pauseMs')) {
+  if (!speech && quiet >= cfg('askMs')) {
     if (ms(turn.voiced) < cfg('minMs')) { if (quiet >= 600) drop('short'); return; }
     if (quiet >= cfg('waitMs') + cfg('pauseMs') || quiet >= cfg('capMs')) return endTurn('pause', null);
     // Only the name so far ("Hey Jarvis..."): what they want is still to come, so the turn is not over at this pause.
     if (turn.named && turn.lastVoice <= turn.named + samplesOf(300)) return;
-    // Asked at 200 ms of quiet, and again at half a second and nearly a second: the same words can sound unfinished a
-    // moment after they stop and plainly finished a little later (measured: 0.05, then 0.6, then 0.9).
-    if (turn.checked !== turn.lastVoice) turn.asked = [];
+    // What was written down stopped at a comma, so the window took the turn up again: the rest is given a moment to come.
+    if (turn.patient) { if (quiet >= cfg('patientMs')) endTurn('pause', null); return; }
+    if (!turn.told) { turn.told = true; const sound = soundOf(turn); post({ type: 'pause', sound, began: turn.begun, now: clock }, [sound.buffer]); }
+    if (cfg('turnSure') > 1) return;                   // (dictation: only the length of the pause ends it)
+    // Asked again after longer quiet: the same words can sound unfinished a moment after they stop and plainly finished
+    // a little later (measured: 0.05, then 0.6, then 0.9).
+    if (turn.checked !== turn.lastVoice) { turn.asked = []; turn.sure = 0; }
     const due = CHECKS.findIndex(at => quiet >= at && !turn.asked.includes(at));
-    if (!turn.checking && due >= 0) {
+    if (!turn.checking && due >= 0 && turn.sure < cfg('turnSure')) {
       turn.checking = true; turn.checked = turn.lastVoice; turn.asked.push(CHECKS[due]);
       // A turn begun by the name is judged on what came after it: the name and the pause after it read as a sentence
       // that has ended.
@@ -238,9 +286,11 @@ async function onVad(p, at) {
       try { p2 = await finished(f); } catch (error) { post({ type: 'log', text: 'turn: ' + error.message }); p2 = 0; }
       post({ type: 'turnp', p: p2, ms: performance.now() - t0 });
       if (turn !== mine) return;
-      mine.checking = false;
-      if (p2 >= cfg('turnSure') && mine.lastVoice === mine.checked) return endTurn('finished', p2);
+      mine.checking = false; mine.sure = p2;
     }
+    // Over, once it has been quiet for long enough and what arrived while the model was thinking has been listened to
+    // as well: someone who went straight on is not cut off. (A PC that cannot keep up does not wait for ever.)
+    if (turn.sure >= cfg('turnSure') && turn.lastVoice === turn.checked && quiet >= cfg('pauseMs') && (queue.length <= 1 || quiet >= cfg('pauseMs') + 500)) return endTurn('finished', turn.sure);
   }
 }
 
@@ -281,7 +331,7 @@ async function pump() {
 
 // ---------------------------------------------------------------- Moonshine: writing down what was said
 // An encoder reads the whole turn once; a decoder then writes it a word-piece at a time (greedy, with its cache).
-let moonEnc = null, moonDec = null, moonVocab = null;
+let moonEnc = null, moonDec = null, moonVocab = null, writing = Promise.resolve(), newestWrite = 0;
 const MOON_LAYERS = 8, MOON_HEADS = 8, MOON_DIM = 52, MOON_EOS = 2, MOON_START = 1;
 async function writeLoad() {
   runtime();
@@ -320,7 +370,10 @@ function tighten(audio) {
   out.forEach((piece, i) => joined.set(piece, i * F));
   return joined;
 }
-async function write(sound) {                       // sound: Int16Array at 16 kHz. Returns the text.
+const breath = () => new Promise(done => { const line = new MessageChannel(); line.port1.onmessage = () => { line.port1.close(); done(); }; line.port2.postMessage(0); });      // (what was asked meanwhile is seen)
+async function write(sound, left) {                 // sound: Int16Array at 16 kHz. Returns the text. left(): nobody waits for it any more.
+  const given = async () => { if (left) { await breath(); if (left()) throw new Error('Left for newer words.'); } };
+  await given();
   const audio = tighten(Float32Array.from(sound, s => s / 32768));
   if (audio.length < RATE * 0.3) return '';
   const enc = await moonEnc.run({ input_values: new rt.Tensor('float32', audio, [1, audio.length]) });
@@ -329,6 +382,7 @@ async function write(sound) {                       // sound: Int16Array at 16 k
   for (const name of moonDec.inputNames) if (name.startsWith('past_key_values')) past[name] = new rt.Tensor('float32', empty, [1, MOON_HEADS, 0, MOON_DIM]);
   const ids = [MOON_START], limit = Math.ceil(audio.length / RATE * 6.5) + 10;
   for (let step = 0; step < limit; step++) {
+    await given();
     const out = await moonDec.run({ input_ids: new rt.Tensor('int64', new BigInt64Array([BigInt(ids[ids.length - 1])]), [1, 1]),
       encoder_hidden_states: hidden, use_cache_branch: new rt.Tensor('bool', new Uint8Array([step > 0 ? 1 : 0]), [1]), ...past });
     const logits = out.logits.data, size = logits.length;
@@ -349,7 +403,7 @@ async function write(sound) {                       // sound: Int16Array at 16 k
 function post(message, transfer) { self.postMessage(message, transfer || []); }
 self.onmessage = async e => {
   const m = e.data || {};
-  if (m.type === 'sound') { const before = total; put(m.piece); if (vad) { queue.push([m.piece, before]); pump(); } return; }
+  if (m.type === 'sound') { const before = total; put(m.piece); turn?.parts.push(m.piece); if (vad) { queue.push([m.piece, before]); pump(); } return; }
   if (m.type === 'mode') {
     const was = mode; mode = m.mode; opts = m.opts || {};
     if (mode !== was || m.fresh) { turn = null; run = 0; listenFrom = clock; }
@@ -364,6 +418,7 @@ self.onmessage = async e => {
     if (mode === 'idle' || mode === 'wake') mode = 'turn';
     turn = null; run = 0; startTurn(Math.max(0, total - m.samples) + samplesOf(cfg('preMs')), !!m.named);
     if (!m.named) turn.voiced = Math.max(turn.voiced, samplesOf(cfg('minMs')));
+    turn.patient = !!m.patient;
     return;
   }
   if (m.type === 'finish') { if (turn && mode !== 'barge') endTurn('told', null); return; }
@@ -380,9 +435,12 @@ self.onmessage = async e => {
     return;
   }
   if (m.type === 'write') {
-    const t0 = performance.now();
-    try { await writeLoad(); post({ type: 'written', id: m.id, text: await write(m.sound), ms: performance.now() - t0 }); }
-    catch (error) { post({ type: 'written', id: m.id, error: String(error && error.message || error) }); }
+    // One at a time, in order. What was begun early (at a pause) is left where it is when you have said more since.
+    const t0 = performance.now(); newestWrite = m.id;
+    writing = writing.then(async () => {
+      try { await writeLoad(); post({ type: 'written', id: m.id, text: await write(m.sound, m.early ? () => newestWrite !== m.id : null), ms: performance.now() - t0 }); }
+      catch (error) { post({ type: 'written', id: m.id, error: String(error && error.message || error) }); }
+    });
     return;
   }
   if (m.type === 'clock') { post({ type: 'clock', total, prob, id: m.id }); return; }

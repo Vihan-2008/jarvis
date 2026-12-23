@@ -3,7 +3,7 @@
 #
 #   bash install.sh [--install-dir DIR] [--vault DIR] [--bundle-dir DIR] [--no-app]
 #                   [--install-obsidian | --no-obsidian] [--wake-word | --no-wake-word]
-#                   [--login | --no-login] [--quiet] [--source DIR] [--python PATH]
+#                   [--login | --no-login] [--quiet] [--progress] [--source DIR] [--python PATH]
 #
 # What it does, in order:
 #   1. Finds python3, version 3.11 or newer. If there is none it says how to get one and stops.
@@ -15,7 +15,7 @@
 #   5. Installs JARVIS's small Mac programs (the one that tells the Mac's own sound from your voice, and the
 #      menu-bar icon with its shortcuts): built here when Apple's command line tools are installed, otherwise the
 #      ready-built ones from the download.
-#   6. Runs "python3 -m jcc.firstrun" to set up the notes vault (an Obsidian vault) and remember where it is.
+#   6. Runs "python3 -m jcc.firstrun" to set up the notes vault (JARVIS's own, or the folder named with --vault).
 #   7. Makes JARVIS.app, which shows JARVIS in a window of its own (on macOS 12 or older: a plain app that starts JARVIS,
 #      whose page then opens in a window of Chrome, Edge or Brave): in the Applications
 #      folder (/Applications) when this account may write there, as most can without a password, otherwise in
@@ -23,8 +23,12 @@
 #   8. With --login: starts JARVIS in the background when you log in, so the menu-bar icon and the shortcuts work without
 #      opening it first (a LaunchAgent in ~/Library/LaunchAgents; the uninstaller removes it). Off unless asked for, as on
 #      Windows: "Start JARVIS at login" in the icon's menu turns it on and off. An upgrade keeps it as it was.
-#   9. Optionally installs Obsidian (Homebrew, or opens its download page).
+#   9. With --install-obsidian installs Obsidian (Homebrew, or opens its download page).
 #  10. Writes uninstall.sh into the install folder, and offers to open JARVIS.
+#
+# What is big (JARVIS's own Python, the program that is JARVIS.app) is unpacked beside what is there before anything is
+# changed, and a JARVIS that is open stays open until then. If it stops half-way, a first install is taken away again;
+# with --progress (how "Install JARVIS" runs it) a JARVIS that was there is put back.
 #
 # It is run on a real Mac at GitHub for every change: once with --quiet, and once from the downloaded package through
 # "Install JARVIS.command" with its questions answered, then opened and uninstalled. Bash 3.2 (the one macOS ships) is
@@ -35,17 +39,50 @@ INSTALL_DIR="$HOME/Applications/JARVIS"
 BUNDLE_DIR=""
 VAULT=""
 MAKE_APP=1
-OBSIDIAN="ask"
+OBSIDIAN="no"
 WAKE="ask"
 LOGIN="ask"
 QUIET=0
 OPEN_AFTER=0
+PROGRESS=0
 GIVEN_DIR=0
 SOURCE=""
 PYTHON=""
 
 say() { printf '%s\n' "$*"; }
-fail() { printf 'JARVIS setup stopped: %s\n' "$*" >&2; exit 1; }
+# For the window of "Install JARVIS" (install_window.swift): "@@at 40", "@@now Copying JARVIS", "@@changing" (from here
+# on it cannot be stopped), "@@problem ...", "@@space MB".
+tell() { if [ "$PROGRESS" = 1 ]; then printf '@@%s\n' "$*"; fi; }
+fail() { tell "problem ${*% (see the message above).}"; printf 'JARVIS setup stopped: %s\n' "$*" >&2; exit 1; }
+
+work="$(mktemp -d)"
+installed=0 changed=0 upgrade=0 fresh_app="" old_app="" old_python="" bundle="" made_bundle=0
+undo() {   # always, at the end: tidies up, and takes back what was done when it stopped half-way
+  local code=$? name
+  trap '' TERM INT
+  set +e
+  if [ "$installed" = 0 ] && [ -n "${ours:-}" ]; then
+    rm -rf "$INSTALL_DIR/runtime/python.new"
+    if [ "$upgrade" = 0 ]; then
+      rm -rf "$INSTALL_DIR"
+      if [ "$made_bundle" = 1 ]; then rm -rf "$bundle"; fi
+    elif [ "$changed" = 1 ]; then
+      if [ -n "$old_python" ] && [ -d "$old_python" ]; then rm -rf "$INSTALL_DIR/runtime/python"; mv "$old_python" "$INSTALL_DIR/runtime/python"; fi
+      if [ -n "$old_app" ] && [ -d "$old_app" ]; then rm -rf "$bundle"; mv "$old_app" "$bundle"; fi
+      if [ -d "$work/before" ]; then
+        while IFS= read -r name; do [ -e "$work/before/$name" ] || rm -f "$INSTALL_DIR/$name"; done < "$work/files"
+        cp -pR "$work/before/." "$INSTALL_DIR/"
+      fi
+      if [ "$PROGRESS" = 1 ] && [ "${stopped:-0}" = 1 ] && [ -d "$bundle" ]; then open "$bundle"; fi
+    fi
+  fi
+  [ -n "$fresh_app" ] && rm -rf "$fresh_app"
+  if [ "$installed" = 1 ]; then rm -rf "$INSTALL_DIR"/runtime/python.old-*; [ -n "$old_app" ] && rm -rf "$old_app"; fi
+  rm -rf "$work"
+  exit "$code"
+}
+trap undo EXIT
+trap 'exit 143' TERM INT
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -61,9 +98,10 @@ while [ $# -gt 0 ]; do
     --no-login) LOGIN="no"; shift ;;
     --quiet) QUIET=1; shift ;;
     --open) OPEN_AFTER=1; shift ;;
+    --progress) PROGRESS=1; shift ;;
     --source) SOURCE="${2:?--source needs a folder}"; shift 2 ;;
     --python) PYTHON="${2:?--python needs a path}"; shift 2 ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) fail "unknown option: $1 (try --help)" ;;
   esac
 done
@@ -143,19 +181,107 @@ fi
 # ---------------------------------------------------------------------------------------------------------- files
 mkdir -p "$INSTALL_DIR"
 INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd)"
-upgrade=0
 [ -f "$INSTALL_DIR/jcc/__init__.py" ] && upgrade=1
 if [ "$upgrade" = 0 ] && [ -n "$(ls -A "$INSTALL_DIR")" ]; then
   fail "the folder $INSTALL_DIR already has other files in it and is not a JARVIS install. Choose an empty folder with --install-dir."
 fi
+ours=1                                                # (from here on what is in it is this installer's to take away)
+if [ "$upgrade" = 1 ]; then tell "updating $INSTALL_DIR"; else tell "folder $INSTALL_DIR"; fi
 
 # Enough room for the app and its own Python?
 free_mb="$(df -Pm "$INSTALL_DIR" | awk 'NR==2 {print $4}')"
 need_mb=300
 [ -f "$SOURCE/runtime/DESKTOP" ] && need_mb=800
 if [ -n "$free_mb" ] && [ "$free_mb" -lt "$need_mb" ]; then
+  tell "space $((need_mb - free_mb))"
   fail "JARVIS needs about $need_mb MB free, and there is ${free_mb} MB. Free some space (for example, empty the Trash), then run the installer again."
 fi
+# ---- what is big, unpacked beside what is there
+new_python="" python_now="$PY"
+if [ -n "$bundled" ]; then
+  # Only when it is new or another version. (A JARVIS, or an update, still running on the old one is not disturbed.)
+  target="$INSTALL_DIR/runtime/python"
+  want="$(head -n 1 "$SOURCE/runtime/VERSION")-$(basename "$bundled")"
+  have="$(head -n 1 "$target/.jarvis-runtime" 2>/dev/null || true)"
+  if [ "$have" = "$want" ] && [ -x "$target/bin/python3" ]; then
+    say "JARVIS's own Python is already in place."
+    python_now="$target/bin/python3"
+  else
+    say "Unpacking JARVIS's own Python..."
+    new_python="$INSTALL_DIR/runtime/python.new"
+    rm -rf "$new_python" && mkdir -p "$new_python"
+    tar -xzf "$bundled" -C "$new_python" --strip-components 1 || fail "JARVIS's own Python could not be unpacked. Check there is free space, then run the installer again."
+    printf '%s\n' "$want" > "$new_python/.jarvis-runtime"
+    xattr -dr com.apple.quarantine "$new_python" 2>/dev/null || true
+    python_now="$new_python/bin/python3"
+  fi
+  good_python "$python_now" >/dev/null || fail "JARVIS's own Python does not start on this Mac ($(uname -m)). Please report this, with the macOS version."
+fi
+tell "at 20"
+tell "now Unpacking the window"
+# ---- JARVIS.app: where it goes, and the program that is it, made ready beside the one that is there
+sign_app() {   # sign_app <bundle>
+  # Signed here, on this Mac ("ad hoc": no Apple certificate is involved), so macOS knows JARVIS as one and the same app
+  # from one opening to the next. What came in the download is not marked as downloaded any more: you chose to install it.
+  xattr -dr com.apple.quarantine "$1" 2>/dev/null || true
+  if ! codesign --force --deep -s - "$1" >/dev/null 2>&1; then
+    say "JARVIS.app could not be signed on this Mac; macOS may ask about it more often."
+    return 1
+  fi
+}
+unpack_desktop() {   # leaves the app, signed, in $fresh_app
+  local app
+  say "Unpacking JARVIS's window program..."
+  fresh_app="$BUNDLE_DIR/.jarvis-new-$$"
+  rm -rf "$fresh_app"
+  if [ "$PROGRESS" = 1 ]; then
+    "$python_now" -I "$SOURCE/runtime/unpack.py" "$desktop" "$fresh_app" --progress 2>"$work/desktop.err" | while IFS= read -r done_; do tell "at $((20 + done_ * 45 / 100))"; done
+  else
+    "$python_now" -I "$SOURCE/runtime/unpack.py" "$desktop" "$fresh_app" 2>"$work/desktop.err"
+  fi || { say "JARVIS's window program could not be unpacked, so JARVIS opens in a browser window. $(tail -n 1 "$work/desktop.err" 2>/dev/null || true)"; return 1; }
+  app="$fresh_app/JARVIS.app"
+  printf '%s\n' "$INSTALL_DIR" > "$app/Contents/Resources/install-dir"
+  sign_app "$app"
+}
+app_ready=""                                          # "there" (nothing to do), "new" (in $fresh_app) or "" (the plain app)
+if [ "$MAKE_APP" = 1 ]; then
+  if [ -z "$BUNDLE_DIR" ]; then
+    earlier="$(head -n 1 "$INSTALL_DIR/.app-bundle" 2>/dev/null || true)"
+    if [ -n "$earlier" ] && [ -f "$earlier/Contents/MacOS/JARVIS" ]; then BUNDLE_DIR="$(dirname "$earlier")"     # (an upgrade: where it was)
+    elif [ -d /Applications ] && [ -w /Applications ]; then BUNDLE_DIR="/Applications"
+    else BUNDLE_DIR="$HOME/Applications"; fi
+  fi
+  mkdir -p "$BUNDLE_DIR"
+  bundle="$BUNDLE_DIR/JARVIS.app"
+  # JARVIS.app is the program that shows JARVIS's window (installer/desktop_runtime.py), made for both kinds of Mac. It
+  # is put in place only when it is not there yet or is another version: left alone, it stays the same app to macOS, and
+  # what you allowed it (the microphone, Accessibility) stays allowed from one update of JARVIS to the next.
+  desktop="" want_desktop="$(head -n 1 "$SOURCE/runtime/DESKTOP" 2>/dev/null || true)"
+  if [ -n "$want_desktop" ]; then
+    chip="$(uname -m)"
+    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ] && chip=arm64
+    desktop="$SOURCE/runtime/desktop-$chip.pack"
+    [ -f "$desktop" ] || desktop=""
+  fi
+  macos="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+  if [ -n "$desktop" ] && [ "${macos:-0}" -lt 13 ]; then
+    say "JARVIS's own window needs macOS 13 or newer. On this Mac JARVIS opens in a window of Chrome, Edge or Brave."
+    desktop=""
+  fi
+  resources="$bundle/Contents/Resources"
+  if [ -n "$desktop" ] && [ "$(head -n 1 "$resources/jarvis-desktop" 2>/dev/null || true)" = "$want_desktop" ] && \
+     [ "$(cat "$resources/install-dir" 2>/dev/null || true)" = "$INSTALL_DIR" ] && codesign --verify --deep "$bundle" >/dev/null 2>&1; then
+    say "JARVIS's window program is already in place."
+    app_ready=there
+  elif [ -n "$desktop" ] && unpack_desktop; then
+    app_ready=new
+  fi
+fi
+
+# ---- from here on what is there is changed
+tell "changing"
+tell "at 72"
+tell "now Copying JARVIS"
 # A JARVIS already running from this folder (installing again, or over an older version) is stopped first, so it does
 # not go on running the old files; it is opened again at the end.
 stopped=0
@@ -172,32 +298,14 @@ if [ -f "$INSTALL_DIR/jcc/__init__.py" ]; then
   if [ "$stopped" = 1 ]; then say "Stopped the JARVIS that was running, so it can be replaced."; sleep 2; fi
 fi
 
-if [ -n "$bundled" ]; then
-  # Unpacked only when it is new or another version, beside the old one, then swapped in: a JARVIS (or an update) still
-  # running on the old one is never broken half-way.
-  target="$INSTALL_DIR/runtime/python"
-  want="$(head -n 1 "$SOURCE/runtime/VERSION")-$(basename "$bundled")"
-  have="$(head -n 1 "$target/.jarvis-runtime" 2>/dev/null || true)"
-  if [ "$have" = "$want" ] && [ -x "$target/bin/python3" ]; then
-    say "JARVIS's own Python is already in place."
-  else
-    say "Unpacking JARVIS's own Python..."
-    mkdir -p "$INSTALL_DIR/runtime"
-    rm -rf "$INSTALL_DIR/runtime/python.new" && mkdir -p "$INSTALL_DIR/runtime/python.new"
-    tar -xzf "$bundled" -C "$INSTALL_DIR/runtime/python.new" --strip-components 1 || fail "JARVIS's own Python could not be unpacked. Check there is free space, then run the installer again."
-    printf '%s\n' "$want" > "$INSTALL_DIR/runtime/python.new/.jarvis-runtime"
-    xattr -dr com.apple.quarantine "$INSTALL_DIR/runtime/python.new" 2>/dev/null || true
-    [ -d "$target" ] && mv "$target" "$INSTALL_DIR/runtime/python.old-$$"
-    mv "$INSTALL_DIR/runtime/python.new" "$target"
-    rm -rf "$INSTALL_DIR"/runtime/python.old-* 2>/dev/null || true
-  fi
-  PY="$target/bin/python3"
-  good_python "$PY" >/dev/null || fail "JARVIS's own Python does not start on this Mac ($(uname -m)). Please report this, with the macOS version."
-  say "Using Python: $PY"
+changed=1
+if [ -n "$new_python" ]; then
+  # Swapped in: the old one goes at the very end, when everything worked.
+  if [ -d "$target" ]; then old_python="$INSTALL_DIR/runtime/python.old-$$"; mv "$target" "$old_python"; fi
+  mv "$new_python" "$target"
 fi
+if [ -n "$bundled" ]; then PY="$target/bin/python3"; say "Using Python: $PY"; fi
 
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 # Files that are never copied: the person's own settings, build and test material, the owner's deployment tool.
 ( cd "$SOURCE" && find . -type f \
     ! -path './.git/*' ! -path './.github/*' ! -path './.claude/*' ! -path './tests/*' ! -path './installer/*' ! -path './runtime/*' \
@@ -208,6 +316,14 @@ trap 'rm -rf "$work"' EXIT
     ! -path './.login-agent' ! -path './Read me first.txt' | sed 's|^\./||' | LC_ALL=C sort ) > "$work/files"
 
 if [ "$SOURCE" != "$INSTALL_DIR" ]; then
+  if [ "$upgrade" = 1 ] && [ "$PROGRESS" = 1 ]; then
+    # The version before, kept until this one is in place.
+    mkdir -p "$work/before"
+    { cat "$work/files" "$INSTALL_DIR/.jarvis-files" 2>/dev/null || true; printf '%s\n' .jarvis-files .python .app-bundle uninstall.sh; } | LC_ALL=C sort -u | while IFS= read -r name; do
+      case "$name" in ""|/*|*..*) continue ;; esac
+      if [ -f "$INSTALL_DIR/$name" ]; then mkdir -p "$work/before/$(dirname "$name")"; cp -p "$INSTALL_DIR/$name" "$work/before/$name"; fi
+    done
+  fi
   # A plain copy loop: newer macOS versions ship a different rsync, and cp behaves the same everywhere.
   while IFS= read -r name; do
     mkdir -p "$INSTALL_DIR/$(dirname "$name")"
@@ -241,8 +357,9 @@ printf '%s\n' "$PY" > "$INSTALL_DIR/.python"
 # packages go into a Python environment of JARVIS's own inside the install folder, so nothing else on the Mac changes.
 venv="$INSTALL_DIR/.venv"
 has_wake() { [ -x "$venv/bin/python" ] && "$venv/bin/python" -c 'import numpy, onnxruntime' >/dev/null 2>&1; }
-want_wake=0
+want_wake=0 wake_later=0
 if has_wake; then want_wake=1                     # set up by an earlier install: kept, and brought up to date below
+elif [ "$WAKE" = yes ] && [ "$PROGRESS" = 1 ]; then wake_later=1      # (fetched once JARVIS is open: nobody waits for it)
 elif [ "$WAKE" = yes ]; then want_wake=1
 elif [ "$WAKE" = ask ] && [ "$QUIET" = 0 ]; then
   say ""
@@ -267,6 +384,8 @@ if [ "$want_wake" = 1 ]; then
   fi
 fi
 
+tell "at 82"
+tell "now Adding JARVIS to your apps"
 # ------------------------------------------------------------------------------- JARVIS's small Mac programs
 # jarvis-sound-level reports how loud the Mac's own sound is (and nothing else), so a film is not taken for you.
 # jarvis-menu is the icon in the menu bar and the keyboard shortcuts that work from any app.
@@ -304,56 +423,15 @@ install_program jarvis-marks marks.swift "the line and the marks that show on th
 install_program jarvis-launcher launcher.swift "the program that starts JARVIS when you click its icon"
 
 # ---------------------------------------------------------------------------------------------------------- vault
+# Without --vault: the one that is in use, or on a first install JARVIS's own, beside its data. It needs no other program.
 firstrun=(-m jcc.firstrun --app-dir "$INSTALL_DIR" --yes)
 if [ -n "$VAULT" ]; then
   firstrun+=(--vault "$VAULT")
-elif [ "$QUIET" = 0 ] && ! grep -Eq '^[[:space:]]*vault[[:space:]]*=' "$INSTALL_DIR/config/local.toml" 2>/dev/null; then
-  offered="$HOME/Documents/JARVIS Vault"
-  say ""
-  say "JARVIS keeps its memory as plain notes in a folder you own (an Obsidian vault)."
-  answer=""
-  read -r -p "Where should your notes be kept? Press Return for $offered: " answer || true
-  firstrun+=(--vault "${answer:-$offered}")
 fi
-[ "$QUIET" = 1 ] && firstrun+=(--no-open)
+if [ "$QUIET" = 1 ] || [ -z "$VAULT" ]; then firstrun+=(--no-open); fi
 ( cd "$INSTALL_DIR" && "$PY" "${firstrun[@]}" ) || fail "setting up the notes vault did not finish (see the message above)."
 
 # -------------------------------------------------------------------------------------------------------- the app
-# ---- JARVIS.app, one way or the other
-sign_app() {   # sign_app <bundle>
-  # Signed here, on this Mac ("ad hoc": no Apple certificate is involved), so macOS knows JARVIS as one and the same app
-  # from one opening to the next. What came in the download is not marked as downloaded any more: you chose to install it.
-  xattr -dr com.apple.quarantine "$1" 2>/dev/null || true
-  if ! codesign --force --deep -s - "$1" >/dev/null 2>&1; then
-    say "JARVIS.app could not be signed on this Mac; macOS may ask about it more often."
-    return 1
-  fi
-}
-unpack_desktop() {   # beside the app that is there, then swapped in, so one that is there is never left half-replaced
-  local fresh="$BUNDLE_DIR/.jarvis-new-$$" before="$BUNDLE_DIR/.jarvis-old-$$" app
-  say "Unpacking JARVIS's window program..."
-  rm -rf "$fresh"
-  if ! "$PY" -I -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter="data")' "$desktop" "$fresh" 2>"$work/desktop.err"; then
-    say "JARVIS's window program could not be unpacked, so JARVIS opens in a browser window. $(tail -n 1 "$work/desktop.err" 2>/dev/null || true)"
-    rm -rf "$fresh"
-    return 1
-  fi
-  app="$fresh/JARVIS.app"
-  printf '%s\n' "$INSTALL_DIR" > "$app/Contents/Resources/install-dir"
-  if ! sign_app "$app"; then rm -rf "$fresh"; return 1; fi
-  if [ -e "$bundle" ] && ! mv "$bundle" "$before"; then
-    say "The JARVIS.app that is there could not be replaced, so it is kept."
-    rm -rf "$fresh"
-    return 0
-  fi
-  if ! mv "$app" "$bundle"; then
-    [ -e "$before" ] && mv "$before" "$bundle"
-    rm -rf "$fresh"
-    return 1
-  fi
-  rm -rf "$fresh" "$before"
-  touch "$bundle"                                     # (so Finder shows the new icon at once)
-}
 plain_app() {   # without that program: an app that only starts JARVIS, whose page then opens in a browser's app window
   local version iconset made_icon size twice
   version="$(head -n 1 "$INSTALL_DIR/VERSION" 2>/dev/null || echo 0.0.0)"
@@ -372,6 +450,7 @@ plain_app() {   # without that program: an app that only starts JARVIS, whose pa
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleVersion</key><string>${version}</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSCameraUsageDescription</key><string>JARVIS shows your camera in a panel when you ask for it.</string>
   <key>NSMicrophoneUsageDescription</key><string>JARVIS listens when you talk to it, and for "Hey JARVIS" when you have switched that on.</string>
   <key>NSAppleEventsUsageDescription</key><string>JARVIS opens and works in other apps when you ask it to.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>JARVIS keeps its memory as notes in a folder you chose, and reads and writes them there.</string>
@@ -425,36 +504,20 @@ PLIST
   sign_app "$bundle" || true
 }
 if [ "$MAKE_APP" = 1 ]; then
-  if [ -z "$BUNDLE_DIR" ]; then
-    earlier="$(head -n 1 "$INSTALL_DIR/.app-bundle" 2>/dev/null || true)"
-    if [ -n "$earlier" ] && [ -f "$earlier/Contents/MacOS/JARVIS" ]; then BUNDLE_DIR="$(dirname "$earlier")"     # (an upgrade: where it was)
-    elif [ -d /Applications ] && [ -w /Applications ]; then BUNDLE_DIR="/Applications"
-    else BUNDLE_DIR="$HOME/Applications"; fi
-  fi
-  mkdir -p "$BUNDLE_DIR"
-  bundle="$BUNDLE_DIR/JARVIS.app"
-  # JARVIS.app is the program that shows JARVIS's window (installer/desktop_runtime.py), made for both kinds of Mac. It
-  # is put in place only when it is not there yet or is another version: left alone, it stays the same app to macOS, and
-  # what you allowed it (the microphone, Accessibility) stays allowed from one update of JARVIS to the next.
-  desktop="" want_desktop="$(head -n 1 "$SOURCE/runtime/DESKTOP" 2>/dev/null || true)"
-  if [ -n "$want_desktop" ]; then
-    chip="$(uname -m)"
-    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ] && chip=arm64
-    desktop="$SOURCE/runtime/desktop-$chip.tar.xz"
-    [ -f "$desktop" ] || desktop=""
-  fi
-  macos="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
-  if [ -n "$desktop" ] && [ "${macos:-0}" -lt 13 ]; then
-    say "JARVIS's own window needs macOS 13 or newer. On this Mac JARVIS opens in a window of Chrome, Edge or Brave."
-    desktop=""
-  fi
-  resources="$bundle/Contents/Resources"
-  if [ -n "$desktop" ] && [ "$(head -n 1 "$resources/jarvis-desktop" 2>/dev/null || true)" = "$want_desktop" ] && \
-     [ "$(cat "$resources/install-dir" 2>/dev/null || true)" = "$INSTALL_DIR" ] && codesign --verify --deep "$bundle" >/dev/null 2>&1; then
-    say "JARVIS's window program is already in place."
-  elif [ -n "$desktop" ] && unpack_desktop; then
-    say "JARVIS.app shows JARVIS in a window of its own."
-  else
+  [ -e "$bundle" ] || made_bundle=1
+  if [ "$app_ready" = new ]; then
+    # Swapped in, so one that is there is never left half-replaced.
+    if [ -e "$bundle" ]; then
+      old_app="$BUNDLE_DIR/.jarvis-old-$$"
+      if ! mv "$bundle" "$old_app"; then say "The JARVIS.app that is there could not be replaced, so it is kept."; old_app="" app_ready=there; fi
+    fi
+    if [ "$app_ready" = new ]; then
+      mv "$fresh_app/JARVIS.app" "$bundle"
+      touch "$bundle"                                 # (so Finder shows the new icon at once)
+      say "JARVIS.app shows JARVIS in a window of its own."
+    fi
+  elif [ -z "$app_ready" ]; then
+    if [ "$upgrade" = 1 ] && [ -d "$bundle" ]; then old_app="$BUNDLE_DIR/.jarvis-old-$$"; cp -pR "$bundle" "$old_app"; fi
     plain_app
   fi
   printf '%s\n' "$bundle" > "$INSTALL_DIR/.app-bundle"
@@ -495,12 +558,8 @@ elif [ -f "$agent" ] && [ "$LOGIN" = no ]; then
 fi
 
 # ------------------------------------------------------------------------------------------------------- Obsidian
-want=0
-if [ "$OBSIDIAN" = yes ]; then want=1
-elif [ "$OBSIDIAN" = ask ] && [ "$QUIET" = 0 ] && [ ! -d /Applications/Obsidian.app ]; then
-  if ask_yes "Install Obsidian (a free app to read and edit your notes)?" y; then want=1; fi
-fi
-if [ "$want" = 1 ]; then
+# Only when asked for: JARVIS shows and changes your notes itself.
+if [ "$OBSIDIAN" = yes ]; then
   if command -v brew >/dev/null 2>&1; then
     brew install --cask obsidian || say "Homebrew could not install Obsidian; get it from https://obsidian.md/download"
   else
@@ -509,6 +568,8 @@ if [ "$want" = 1 ]; then
   fi
 fi
 
+installed=1                                           # (nothing to take back from here on)
+tell "at 95"
 say ""
 say "JARVIS is installed."
 say "  App:          $INSTALL_DIR"
@@ -523,6 +584,19 @@ if [ "$QUIET" = 0 ] && [ "$MAKE_APP" = 1 ]; then
   say ""
   if ask_yes "Open JARVIS now?" y; then open "$bundle" || true; fi
 elif [ "$MAKE_APP" = 1 ] && { [ "$OPEN_AFTER" = 1 ] || [ "$stopped" = 1 ]; }; then
+  tell "now Opening JARVIS"
   open "$bundle" || true
+fi
+if [ "$wake_later" = 1 ]; then
+  # On its own from here: JARVIS is open already, and finds the packages in .venv when they are there (jcc/wakeword.py).
+  mkdir -p "$HOME/Library/Logs/JARVIS"
+  (
+    trap '' HUP
+    set +e
+    cd "$INSTALL_DIR" || exit
+    # The model comes last: JARVIS uses none of it until all of it is there.
+    "$PY" -m venv "$venv" && "$venv/bin/python" -m pip install --quiet --disable-pip-version-check numpy onnxruntime &&
+      "$venv/bin/python" scripts/get_wake_word.py && echo '"Hey JARVIS" is ready.'
+  ) </dev/null >"$HOME/Library/Logs/JARVIS/hey-jarvis.log" 2>&1 &
 fi
 exit 0
