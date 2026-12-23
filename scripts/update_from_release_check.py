@@ -1,6 +1,6 @@
 """Does the JARVIS people already have update itself to this one, and come back when that fails?
 
-    python scripts/update_from_release_check.py --package dist/JARVIS-windows.zip [--from v1.0.1] [--shots folder]
+    python scripts/update_from_release_check.py --package dist/JARVIS-windows.zip [--from v1.1.0] [--shots folder]
 
 Installs a published release as a person would, in a temporary folder, and has THAT version's own update helper install
 two updates: one that never starts (the old version must come back and answer, opened from its icon too), and the
@@ -79,7 +79,7 @@ def stop(app: Path, state: Path) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", required=True)
-    parser.add_argument("--from", dest="tag", default="v1.0.1")
+    parser.add_argument("--from", dest="tag", default="v1.1.0")
     parser.add_argument("--shots", default="")
     args = parser.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -129,7 +129,7 @@ def main(argv=None) -> int:
         shot = str(Path(args.shots).resolve() / f"after-update-{'windows' if WINDOWS else 'mac'}.png") if args.shots else ""
         check(window_check.main(["--app-dir", str(app), "--no-open", *(["--shot", shot] if shot else [])]) == 0, "and its window opened by itself after the update")
         left = window_check.left_over()
-        check(not left, f"and the browser window {old} was shown in has closed itself" + (f": {left}" if left else ""))
+        check(not left, f"and no browser window of {old} is left" + (f": {left}" if left else ""))
         if WINDOWS:
             link = str(tmp / "Links" / "JARVIS.lnk").replace("'", "''")
             target = window_check.powershell(f"(New-Object -ComObject WScript.Shell).CreateShortcut('{link}').TargetPath").strip()

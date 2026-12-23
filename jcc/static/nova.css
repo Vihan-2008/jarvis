@@ -1656,13 +1656,14 @@ details.nv-adv{margin:6px 0 10px}details.nv-adv>summary{cursor:pointer;font-size
 /* ---------- JARVIS's own app window (jcc/window) ----------
    It has no title bar of its own: the top of the page is what it is moved by, and the window's buttons lie over it. A Mac
    has them on the left (--lights is the room they take), Windows on the right (--buttons). In full screen Windows shows none, and
-   the page's own three take their place (nova.js). */
+   the page's own three take their place (nova.js). "no-drag" holds for a layer's whole box even while it is invisible, so
+   the shades that lie over the whole page must never have it: with it, the window could not be moved at all (1.1.0). */
 html[data-shell=mac]:not(.nv-full){--lights:72px}
 html[data-shell=windows]{--buttons:138px}
 html[data-shell=windows]:not(.nv-full){--buttons:calc(100vw - env(titlebar-area-width,calc(100vw - 138px)))}
 html[data-shell] :is(.topbar,.sidebar .brand,.nv-panel-head){-webkit-app-region:drag}
-html[data-shell] :is(.topbar,.sidebar .brand,.nv-panel-head) :is(button,a,input,select,textarea,[role=button],[role=tab],[contenteditable],.nv-modes,#project-pill,.nv-tabs>*),
-html[data-shell] :is(#nv-side-toggle,#nv-resize,dialog,.nv-pop,.nv-toast,.toast,#nv-tip,.details,.close-drawer-shade,.nv-side-shade){-webkit-app-region:no-drag}
+html[data-shell] :is(.topbar,.sidebar .brand,.nv-panel-head) :is(button,a,input,select,textarea,[role=button],[role=tab],[contenteditable],.nv-modes,#project-pill,#chat-title,.nv-tabs>*),
+html[data-shell] :is(#nv-side-toggle,#nv-resize,dialog,.nv-pop,.nv-toast,.toast,#nv-tip,.details){-webkit-app-region:no-drag}
 html[data-shell] .topbar{padding-right:calc(12px + var(--buttons))}
 /* The window's buttons take room the page used to have. In a narrow window the switch and the icons move closer; in the narrowest the
    small figure in the corner gives way too, so that nothing lies over anything else (down to the 460 the window stops at). */

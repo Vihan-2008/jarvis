@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.1.1",
+    "date": "2026-12-23",
+    "new": [
+      "The JARVIS window can be moved again: drag it by the top of the window, on Windows and on a Mac.",
+      "Removing JARVIS from Windows no longer stops halfway when JARVIS was still open."
+    ]
+  },
+  {
     "version": "1.1.0",
     "date": "2026-12-23",
     "new": [

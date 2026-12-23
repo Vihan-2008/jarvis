@@ -71,14 +71,27 @@ if (-not $Quiet) {
     }
 }
 
-# A JARVIS running from this folder (its own Python is in it) is stopped first.
-$prefix = $InstallDir + '\'
-foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
-    $exe = [string]$process.ExecutablePath
-    if ($exe -and $exe.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-        try { Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop } catch { }
+# A JARVIS running from this folder (its own Python and its window program are in it) is stopped first: looked for again
+# until none is left, since its window and its service each start the other, and Windows takes a moment to end a program.
+function Stop-Jarvis {
+    $prefix = $InstallDir + '\'
+    for ($i = 0; $i -lt 30; $i++) {
+        $left = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+        if (-not $left) { return }
+        foreach ($process in $left) { try { Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop } catch { } }
+        Start-Sleep -Milliseconds 500
     }
 }
+function Remove-App {
+    for ($i = 0; ; $i++) {
+        try { Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction Stop; return }
+        catch { if ($i -ge 10) { throw } }                               # (a file of it is still in use for a moment)
+        Start-Sleep -Seconds 1
+        Stop-Jarvis
+    }
+}
+Stop-Jarvis
 Start-Sleep -Milliseconds 800
 
 $list = Join-Path $InstallDir '.shortcuts'
@@ -93,7 +106,7 @@ if (Test-Path -LiteralPath $list) {
 }
 
 Set-Location -LiteralPath ([IO.Path]::GetTempPath())
-Remove-Item -LiteralPath $InstallDir -Recurse -Force
+Remove-App
 Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path 'HKCU:\Software\Classes\AppUserModelId\JarvisCommand.JARVIS' -Recurse -Force -ErrorAction SilentlyContinue   # (the name its notifications show)
 Write-Host "Removed the app from $InstallDir."

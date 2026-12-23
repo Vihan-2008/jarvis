@@ -3,7 +3,8 @@
     python scripts/window_check.py --app-dir <install folder> [--shot picture.png] [--no-open]
 
 Opens JARVIS the way a click on its icon does (--no-open: it is open already), waits for its window, and says how large
-it is. Used on GitHub's machines after installing the real package; the picture is for a person to look at.
+it is, and that it can be moved with the mouse. Used on GitHub's machines after installing the real package; the
+picture is for a person to look at.
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ public static class Look {
   public static List<string> All() {
     var found = new List<string>();
     EnumWindows((h, p) => { uint pid; var s = new StringBuilder(300); Box b; GetWindowThreadProcessId(h, out pid); GetWindowText(h, s, 300); GetWindowRect(h, out b);
-      if (IsWindowVisible(h) && s.Length > 0) found.Add(pid + "|" + (b.r - b.l) + "|" + (b.b - b.t) + "|" + s); return true; }, IntPtr.Zero);
+      if (IsWindowVisible(h) && s.Length > 0) found.Add(pid + "|" + (b.r - b.l) + "|" + (b.b - b.t) + "|" + b.l + "|" + b.t + "|" + s); return true; }, IntPtr.Zero);
     return found; } }
 '@
 $mine = @(Get-Process JARVIS -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
@@ -55,11 +56,12 @@ def open_it(app: Path) -> None:
 def its_windows(own: bool = True) -> list[dict]:
     """The windows JARVIS's own program shows: {title, width, height}; with own=False, what every other program shows."""
     if WINDOWS:
-        rows = [line.strip().split("|", 3) for line in powershell(FIND.replace("WHICH", "" if own else "-not")).splitlines() if line.count("|") >= 3]
-        return [{"title": title, "width": int(width), "height": int(height)} for _, width, height, title in rows]
+        rows = [line.strip().split("|", 5) for line in powershell(FIND.replace("WHICH", "" if own else "-not")).splitlines() if line.count("|") >= 5]
+        return [{"title": title, "width": int(width), "height": int(height), "x": int(x), "y": int(y)} for _, width, height, x, y, title in rows]
     sys.path.insert(0, str(ROOT))
     from jcc import macax
-    return [{"title": row.get("name") or "", "width": row["box"][2] - row["box"][0], "height": row["box"][3] - row["box"][1]}
+    return [{"title": row.get("name") or "", "width": row["box"][2] - row["box"][0], "height": row["box"][3] - row["box"][1],
+             "x": row["box"][0], "y": row["box"][1]}
             for row in macax.mac().rows() if (row.get("app") == "JARVIS") is own]
 
 
@@ -71,6 +73,52 @@ def left_over(seconds: float = 60) -> list[str]:
         if not found or time.time() > until:
             return found
         time.sleep(2)
+
+
+def pull(x: int, y: int, right: int, down: int) -> None:
+    """Take hold of what is at this point of the screen with the real mouse, move it, and let go."""
+    if WINDOWS:
+        import ctypes
+        user = ctypes.windll.user32
+
+        def mouse(what: str, x: int, y: int) -> None:
+            user.SetCursorPos(x, y)
+            if what in ("press", "release"):
+                user.mouse_event(2 if what == "press" else 4, 0, 0, 0, 0)
+    else:
+        sys.path.insert(0, str(ROOT))
+        from jcc import macax
+        kinds = {"move": 5, "press": 1, "drag": 6, "release": 2}
+
+        def mouse(what: str, x: int, y: int) -> None:
+            macax.mac()._mouse(kinds[what], x, y)
+    mouse("move", x, y)
+    time.sleep(0.4)
+    mouse("press", x, y)
+    try:
+        for step in range(1, 21):
+            time.sleep(0.04)
+            mouse("drag", x + right * step // 20, y + down * step // 20)
+        time.sleep(0.3)
+    finally:
+        mouse("release", x + right, y + down)
+    time.sleep(1)
+
+
+def can_be_moved() -> bool:
+    """Its owner moves the window by the top of the page. Tried a few times: on a small screen it opens maximised, and the
+    first pull then only takes it out of that."""
+    for part in (0.45, 0.3, 0.6):
+        before = next((row for row in its_windows() if row["width"] > 500), None)
+        if not before:
+            return False
+        pull(before["x"] + int(before["width"] * part), max(before["y"], 0) + 48, -60, 40)       # (maximised, its edge lies outside the screen)
+        after = next((row for row in its_windows() if row["width"] > 500), before)
+        moved = (after["x"] - before["x"], after["y"] - before["y"])
+        print(f"dragged by the top of its page: the window moved by {moved[0]}, {moved[1]}" + (f" and is now {after['width']} x {after['height']}" if after["width"] != before["width"] else ""))
+        if abs(moved[0] + 60) < 25 and abs(moved[1] - 40) < 25:
+            return True
+    return False
 
 
 def main(argv=None) -> int:
@@ -100,6 +148,9 @@ def main(argv=None) -> int:
         print("JARVIS's own window did not open. What its program shows:", json.dumps(its_windows()))
         return 1
     print(f"JARVIS opened in a window of its own: {found[0]['width']} x {found[0]['height']}" + (f", \"{found[0]['title']}\"" if found[0]["title"] else ""))
+    if not can_be_moved():
+        print("JARVIS's window could not be moved by dragging the top of it.")
+        return 1
     return 0
 
 

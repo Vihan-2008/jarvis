@@ -4,6 +4,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -199,6 +200,27 @@ class TestStarting(ShellCase):
                 {"pid": 7, "ppid": 1, "name": "JARVIS.exe", "exe": r"C:\Dev\runtime\desktop\JARVIS.exe", "cmd": "JARVIS.exe"}]
         self.assertEqual(sorted(shutdown.targets(rows, [], Path(r"C:\S"), 0, 99, r"C:\J\runtime\desktop\JARVIS.exe")), [5, 6])
         self.assertEqual(shutdown.targets(rows, [], Path(r"C:\S"), 0, 99, ""), [])
+
+
+class TestMovingTheWindow(unittest.TestCase):
+    """Its owner moves the window by the top of its page. (On GitHub's machines scripts/window_check.py does it with the mouse.)"""
+    CSS = re.sub(r"/\*.*?\*/", "", (config.ROOT / "jcc" / "static" / "nova.css").read_text("utf-8"), flags=re.S)
+
+    def rules(self, wanted):
+        return [names for names, body in re.findall(r"([^{}]+)\{([^{}]*)\}", self.CSS) if re.search(wanted, body)]
+
+    def test_the_top_of_the_page_moves_it(self):
+        self.assertTrue(any(".topbar" in names for names in self.rules(r"app-region:drag")))
+
+    def test_nothing_that_lies_over_the_whole_page_stops_that(self):
+        """An invisible layer counts too: in 1.1.0 two of them made the window impossible to move."""
+        layers = {name for names in self.rules(r"position:fixed;inset:0[;}]?") for name in re.findall(r"[.#][\w-]+(?=\s*(?:,|$))", names.strip())}
+        self.assertIn(".nv-side-shade", layers)
+        held = " ".join(self.rules(r"app-region:no-drag"))
+        self.assertEqual([name for name in sorted(layers) if re.search(re.escape(name) + r"(?![\w-])", held)], [])
+
+    def test_the_chat_title_is_still_there_to_be_renamed(self):
+        self.assertTrue(any("#chat-title" in names for names in self.rules(r"app-region:no-drag")))
 
 
 class TestProof(unittest.TestCase):
