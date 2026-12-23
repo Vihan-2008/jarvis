@@ -80,7 +80,14 @@ const holoPicture = () => { const core = window.NovaCore; if (core) stage.style.
 const holoWaits = setTimeout(() => { holoPicture(); stage.classList.add('nv-getting'); }, window.NovaCore?.PICTURE_AFTER || 0);
 stage.firstChild.addEventListener('hologram', () => { clearTimeout(holoWaits); stage.classList.remove('nv-getting', 'nv-nogl'); drawAvatar(); });
 stage.firstChild.addEventListener('nohologram', () => { clearTimeout(holoWaits); holoPicture(); stage.classList.remove('nv-getting'); stage.classList.add('nv-nogl'); });
-if (!window.NovaCore?.mount(stage.firstChild)) stage.firstChild.dispatchEvent(new Event('nohologram'));
+// The window is painted first; the hologram, which can take a second to start on a computer that was just switched on, comes after.
+const holoStarts = () => { if (!window.NovaCore?.mount(stage.firstChild)) stage.firstChild.dispatchEvent(new Event('nohologram')); applyLight(); };
+const painted = new Promise(done => {
+  if (document.hidden) { setTimeout(done, 0); return; }                 // (nothing is painted in a hidden window)
+  setTimeout(done, 2500);
+  try { new PerformanceObserver(list => { if (list.getEntriesByName('first-contentful-paint').length) done(); }).observe({ type: 'paint', buffered: true }); } catch { setTimeout(done, 100); }
+});
+painted.then(() => window.NovaCore?.warm?.()).then(holoStarts);
 // When the figure has finished moving or changing size, it is drawn once more at its new size (it may be standing still).
 stage.addEventListener('transitionend', event => { if (event.target === stage) window.NovaCore?.set({}); });
 // The orb is sized to the window. In voice chat it takes the room that is left above the captions, the buttons and the
@@ -145,7 +152,9 @@ new MutationObserver(() => { coreMood(); sizeStage(); }).observe(body, { attribu
 if (offlineNote) new MutationObserver(coreMood).observe(offlineNote, { attributes: true, attributeFilter: ['class'] });
 
 /* ---------- light mode for modest PCs ---------- */
-function applyLight(serverSays) {
+let lightHint;
+function applyLight(serverSays = lightHint) {
+  lightHint = serverSays;
   const choice = store.get('nv-light', 'auto');
   const weak = window.NovaCore?.software || (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2);
   const on = choice === 'on' || (choice === 'auto' && (weak || serverSays === true));

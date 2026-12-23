@@ -57,7 +57,7 @@ void main(){float k=float(gl_VertexID/2)/uSeg,s=float(gl_VertexID%2)*2.0-1.0,e=1
   const RIBBON_F = COMMON + `in vec4 vC; in float vS; out vec4 o; void main(){float a=1.0-vS*vS; o=vec4(vC.rgb*a,vC.a*a);}`;
   const DOT_F = COMMON + `in vec4 vC; out vec4 o; void main(){vec2 q=gl_PointCoord*2.0-1.0; float d=dot(q,q); if(d>1.0) discard; float a=(1.0-d); a*=a; o=vec4(vC.rgb*a,vC.a*a);}`;
 
-  let gl = null, canvas = null, float16 = false, beside = null, U = {}, post = null, box = {};
+  let gl, canvas = null, float16 = false, beside = null, U = {}, post = null, box = {};
   /* A program is asked for here and looked at in settle(): the graphics driver works on it beside the page. Asking sooner
      whether it worked would hold the whole page up until the driver is done, over a second on the first opening. */
   function program(vs, fs, name) {
@@ -257,6 +257,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   let weak;
   function software() {
     if (weak !== undefined) return weak;
+    if (gl === undefined) return false;                              // (not known before it is mounted)
     if (!gl) return true;
     try { const info = gl.getExtension('WEBGL_debug_renderer_info'), name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''; return weak = /swiftshader|llvmpipe|software|basic render/i.test(name); } catch { return weak = false; }
   }
@@ -306,6 +307,16 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
 
   return {
     LIST, PICTURE_AFTER, add: idea => ideas.set(idea.id, idea), get id() { return chosen; }, picture: (id, day) => HOME + id + (day ? '-day' : '') + '.webp',
+    /* The first use of the graphics driver can take a second, and holds up whoever asks. A worker asks first, so the page does not wait. */
+    warm() {
+      return new Promise(done => {
+        let worker, address = ''; const over = () => { clearTimeout(late); worker?.terminate(); if (address) URL.revokeObjectURL(address); done(); }, late = setTimeout(over, 3000);
+        try {
+          address = URL.createObjectURL(new Blob(["let g=null;try{g=new OffscreenCanvas(8,8).getContext('webgl2',{powerPreference:'high-performance'});g&&g.getExtension('WEBGL_debug_renderer_info')}catch{}postMessage(!!g)"], { type: 'text/javascript' }));
+          worker = new Worker(address); worker.onmessage = worker.onerror = over;
+        } catch { over(); }
+      });
+    },
     mount(target) {
       canvas = target;
       gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: 'high-performance' });
@@ -358,6 +369,6 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
       } catch {}
     },
     get shown() { return classic ? 'classic' : live ? live.id : ''; },
-    get state() { return state; }, get running() { return !!(live || classic); }, get ok() { return !!gl && !failed; }, get sharpness() { return SHARP[sharp]; },
+    get state() { return state; }, get running() { return !!(live || classic); }, get ok() { return gl !== null && !failed; }, get sharpness() { return SHARP[sharp]; },
   };
 })();
