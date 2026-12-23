@@ -19,7 +19,7 @@ def query(cfg,filters=None):
     text=str(filters.get('q','')).strip().lower()
     if len(text)>180:raise ValueError('Search is limited to 180 characters.')
     prefs=preferences(cfg);rows=[];chats=Chats(cfg)
-    for row in chats.list()[:1500]:
+    for row in chats.list_soon()[0][:1500]:      # (while thousands are read for the first time: those that are ready)
         meta=prefs['chats'].get(row['id'],{});row={**row,**meta}
         if any(filters.get(k) and row.get(k)!=filters[k] for k in ('project','folder','source')):continue
         if filters.get('tag') and filters['tag'] not in row.get('tags',[]):continue

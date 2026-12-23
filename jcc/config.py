@@ -197,3 +197,39 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
         projects={k: _project(k, v) for k, v in data.get("projects", {}).items()},
         raw=data,
     )
+
+
+# ---------------------------------------------------------------------- a copy being worked on keeps to its own data
+REAL_DATA = "JCC_REAL_DATA"
+
+
+def installed_copy() -> Path | None:
+    """The JARVIS its owner uses on this computer, where the installers put it, or None."""
+    usual = [Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Programs" / "JARVIS"] if os.name == "nt" \
+        else [Path.home() / "Applications" / "JARVIS"]
+    return next((place for place in usual if (place / ".jarvis-files").is_file()), None)
+
+
+def not_ours(cfg: Config, root: Path | None = None) -> str:
+    """Why this copy must not run on this data, or "". A copy of the source code (a git clone or worktree) never opens the
+    data of the JARVIS that is installed here, unless that is asked for with JCC_REAL_DATA=1. (Twice in one evening a copy
+    under test did.) With no JARVIS installed, running from source is how it is used, and the data is its own."""
+    root = root or ROOT
+    if not (root / ".git").exists() or os.environ.get(REAL_DATA) == "1":
+        return ""
+    installed = installed_copy()
+    if installed is None or installed.resolve() == root.resolve():
+        return ""
+    if os.path.normcase(cfg.state_dir.resolve()) != os.path.normcase((data_home() / "JarvisCommand").resolve()):
+        return ""
+    return (f"This is a copy of JARVIS's source code ({root}), and the data in {cfg.state_dir} belongs to the JARVIS installed on this "
+            f"computer, so it was not started. Set JCC_STATE_DIR to a folder of its own (and JCC_PORT to a free port), or {REAL_DATA}=1 "
+            "to use the real data anyway.")
+
+
+def keep_apart(cfg: Config) -> Config:
+    """The same settings, or an end with the reason."""
+    problem = not_ours(cfg)
+    if problem:
+        raise SystemExit(problem)
+    return cfg

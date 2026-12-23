@@ -1,0 +1,36 @@
+<!doctype html><body style="margin:0;background:#c9ccd3"><canvas id=c width=1024 height=1024 style="display:block"></canvas><script>
+const q=new URLSearchParams(location.search),n=+q.get('n')||1,day=+q.get('day')||0;const gl=c.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true,alpha:false});
+const F=`#version 300 es
+precision highp float;out vec4 o;uniform int N;uniform float W;
+float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
+mat2 R(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
+const float FL=-.92;
+/* the lettering of the name: square ends, a flat-sided bowl */
+float J2(vec2 p){float r=.40,h=.155;vec2 q=p-vec2(.0,-.36);if(q.y<0.)return abs(length(q)-r)-h;float st=max(abs(q.x-r)-h,q.y-1.20),lip=max(abs(q.x+r)-h,q.y-.10);return min(st,lip);}
+float map(vec3 p){float bev=.035;
+ if(N==1){float d=J2(p.xy);vec2 w=vec2(d,abs(p.z)-.15)+bev;return min(max(w.x,w.y),0.)+length(max(w,0.))-bev;}
+ /* N 2: the front of a ring on the floor, and a post that rises from it */
+ vec3 q=p-vec3(-.0,FL+.10,0.);float a=length(q.xz);vec2 e=vec2(abs(a-.60)-.135,abs(q.y)-.10);e.x=max(e.x,-q.z-.0);vec2 w=e+bev;float ring=min(max(w.x,w.y),0.)+length(max(w,0.))-bev;
+ vec3 b=abs(p-vec3(.60,FL+.93,.0))-vec3(.135,.93,.10)+bev;float post=min(max(b.x,max(b.y,b.z)),0.)+length(max(b,0.))-bev;return min(ring,post);}
+vec3 nor(vec3 p){vec2 e=vec2(.0012,0);return normalize(vec3(map(p+e.xyy)-map(p-e.xyy),map(p+e.yxy)-map(p-e.yxy),map(p+e.yyx)-map(p-e.yyx)));}
+float march(vec3 ro,vec3 rd){float t=0.;for(int i=0;i<150;i++){float h=map(ro+rd*t);if(h<.0006)return t;t+=h*.9;if(t>12.)break;}return 99.;}
+float bump(float x,float w){return exp(-x*x/(w*w));}
+uniform int C;uniform int T; /* 1: the rings carry the colours of listening and thinking */
+vec3 rings(vec2 p){float r=length(p);vec3 I=vec3(.36,.52,1.),A=C==1?vec3(.10,.85,.66):I,B=C==1?vec3(.50,.34,1.):I;vec3 c=vec3(0);
+ float s=N==1?1.:1.;if(T==1)return I*bump(r-.72,.055)*1.5+I*bump(r-.72,.2)*.4+I*exp(-r*r*2.2)*.4;c+=I*bump(r-.52*s,.020)*1.5+I*bump(r-.52*s,.12)*.32;c+=A*bump(r-.92*s,.018)*1.15+A*bump(r-.92*s,.12)*.22;c+=B*bump(r-1.34*s,.016)*.85+B*bump(r-1.34*s,.12)*.15;c+=I*exp(-r*r*2.2)*.34;return c;}
+vec3 env(vec3 d){vec3 c=mix(vec3(.05,.08,.22),vec3(.16,.22,.42),smoothstep(-.4,1.,d.y));c+=vec3(1.)*smoothstep(.55,.9,dot(d,normalize(vec3(-.45,.8,.5))))*1.5;c+=vec3(.5,.65,1.)*smoothstep(.16,.0,abs(d.x-.75))*smoothstep(-.6,.3,d.y)*.9;return c;}
+vec3 body(vec3 p,vec3 rd){vec3 n=nor(p),L=normalize(vec3(-.45,.75,.65));float f=pow(1.-max(0.,dot(-rd,n)),4.);float h=clamp((p.y-FL)/1.8,0.,1.);
+ vec3 base=mix(vec3(.30,.46,1.),vec3(.94,.965,1.),smoothstep(.0,.62,h));vec3 c=base*(.34+.98*max(0.,dot(n,L)))+env(reflect(rd,n))*(.16+.6*f);
+ c+=vec3(.30,.48,1.)*exp(-(p.y-FL)*3.2)*(.55-.35*n.y);return c;}
+vec3 shade(vec2 uv){vec3 bg=mix(vec3(.0035,.0055,.016),vec3(.020,.034,.105),smoothstep(-.9,1.,uv.y));
+ float a=N==1?-.30:.0,b=N==1?.24:.40;vec3 ro=vec3(0,0.,7.),rd=normalize(vec3(uv*(N==1?1.32:1.42)+vec2(0,N==1?-.05:-.02),-7.));rd.yz*=R(b);ro.yz*=R(b);rd.xz*=R(a);ro.xz*=R(a);
+ float t=march(ro,rd);float tf=(FL-ro.y)/rd.y;vec3 c=bg;
+ if(t<12.&&(tf<0.||t<tf))return body(ro+rd*t,rd);
+ if(tf>0.){vec3 p=ro+rd*tf;float r=length(p.xz);float fade=exp(-r*r*.16);c=mix(bg,vec3(.008,.013,.045),fade*.8)+rings(p.xz)*fade;vec3 q=reflect(rd,vec3(0,1,0));float tr=march(p+q*.004,q);if(tr<12.){vec3 h=p+q*tr;c=mix(c,body(h,q),.42*exp(-(h.y-FL)*2.2));}
+  float sh=clamp(map(p+vec3(0,.05,0))/.22,0.,1.);c*=.55+.45*sh;}
+ return c;}
+void main(){vec2 px=gl_FragCoord.xy;float z=T==1?.80:1.;vec2 mv=T==1?vec2(0.,-.02):vec2(0.);vec3 c=vec3(0);for(int i=0;i<9;i++){vec2 s=(vec2(i%3,i/3)+.5)/3.;c+=min(shade((((px+s-.5)/W*2.-1.)*z+mv)),1.3);}c/=9.;c=pow(clamp(c/(1.+max(c.r,max(c.g,c.b))*.04),0.,1.),vec3(1./2.1));o=vec4(c,1);}`;
+const V=`#version 300 es
+void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0,1);}`;
+const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,V],[gl.FRAGMENT_SHADER,F]]){const h=gl.createShader(t);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))document.body.innerHTML='<pre>'+gl.getShaderInfoLog(h);gl.attachShader(p,h);}
+gl.linkProgram(p);gl.useProgram(p);gl.uniform1i(gl.getUniformLocation(p,'N'),n);gl.uniform1i(gl.getUniformLocation(p,'C'),day);gl.uniform1i(gl.getUniformLocation(p,'T'),+q.get('t')||0);gl.uniform1f(gl.getUniformLocation(p,'W'),1024);gl.drawArrays(gl.TRIANGLES,0,3);</script>

@@ -48,7 +48,8 @@ OFFLINE_ANSWER = "(Answered on the phone by the laptop-off assistant while this 
 
 # Never done for a phone turn, whatever is said (the screen, clicking or typing in other apps, the clipboard).
 NEVER_DO = frozenset({"see_screen", "list_controls", "list_windows", "click", "click_control", "type_text", "type_into", "press_keys",
-                      "scroll", "focus_window", "move_window", "read_clipboard", "write_clipboard", "lock_pc", "point_at", "clear_marks", "read_window", "do_steps"})
+                      "scroll", "focus_window", "move_window", "read_clipboard", "write_clipboard", "lock_pc", "point_at", "clear_marks", "read_window", "do_steps", "pull_up", "get_ready",
+                      "draft_email", "show_answer", "camera"})
 # Only ever approved in the window on this computer: commands, coding agents, projects.
 NEEDS_COMPUTER = frozenset({"run_command", "build_with_coding_agents", "create_project"})
 VAULT_TOOLS = frozenset({"read_file", "open_file", "write_file", "find_files"})

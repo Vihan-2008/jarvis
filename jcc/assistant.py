@@ -25,8 +25,12 @@ from pathlib import Path
 
 from jcc import system
 from jcc import failover, live, memory, notch, pcsound, policy, quick, receipts
+from jcc import cards
+from jcc.camera import Camera
+from jcc.cards import Cards
 from jcc.chats import Chats
 from jcc.config import ROOT
+from jcc.ready import Ready
 from jcc.redact import redact
 from jcc.reminders import Reminders
 from jcc.vault import atomic_write
@@ -112,6 +116,7 @@ STEP_WORDS = {"open_app": "Opening {name}", "open_website": "Opening {address_or
               "point_at": "Showing you where", "clear_marks": "Clearing the marks", "read_window": "Reading the window", "do_steps": "Doing the steps",
               "type_into": "Filling in a box", "click": "Clicking", "type_text": "Typing", "press_keys": "Pressing {keys}", "scroll": "Scrolling",
               "wait": "Waiting a moment", "list_windows": "Checking open windows", "focus_window": "Switching to {title}", "move_window": "Moving the window",
+              "pull_up": "Showing you", "draft_email": "Writing the email", "show_answer": "Putting the answer together", "camera": "Looking through the camera", "get_ready": "Getting your apps ready",
               "run_command": "Running a command", "write_file": "Writing a file", "read_file": "Reading a file",
               "create_project": "Creating the project {name}", "build_with_coding_agents": "Handing the build to the coding agents",
               "list_projects": "Checking your projects", "send_email": "Writing an email to {to}", "make_image": "Making a picture",
@@ -121,7 +126,7 @@ STEP_WORDS = {"open_app": "Opening {name}", "open_website": "Opening {address_or
               "write_clipboard": "Copying it for you", "media": "Controlling playback", "set_volume": "Changing the volume",
               "set_brightness": "Changing the brightness", "lock_pc": "Locking the PC", "read_web_page": "Reading a web page",
               "find_videos": "Looking for {query} on YouTube", "play_music": "Playing {query}", "play_show": "Putting on {title}",
-              "where_to_watch": "Finding where {title} is streaming", "use_outlook": "Looking in Outlook",
+              "where_to_watch": "Finding where {title} is streaming", "use_outlook": "Looking in Outlook", "use_accounts": "Checking your accounts",
               "WebSearch": "Searching the web"}
 
 
@@ -138,7 +143,7 @@ LEAD_WORDS = {"open_app": "Opening {name}.", "play_music": "Putting on {query}."
 # A request that will take the AI a moment gets a word at once, so its owner is not left in silence wondering whether it
 # was heard. Only for what is plainly something to do, said to JARVIS itself: the answer to a question is its own reply,
 # and what was merely overheard may not be answered at all.
-ACK_AFTER = 1.2
+ACK_AFTER = 0.5
 # A window says every few seconds what its spoken conversation is doing; one that has not said so for this long has none.
 # (It was 12 s against a word every 5 to 10 s: one late word, and "Hey JARVIS" was taken for the start of a new conversation.)
 VOICE_FRESH = 20
@@ -154,6 +159,29 @@ ASKS_TO_DO = re.compile(
     r"update|change|compare|summari[sz]e|translate|copy|save|print|share|upload|generate|plan|research|launch|bring|get|pull up|type|click|scroll|select|"
     r"log in|sign in|connect|mute|unmute|skip|rewind|restart|shut|lock|delete|remove|cancel|order|reply|forward|archive|watch|listen|note|record|"
     r"reschedule|invite|join|export|import|convert|test|deploy|commit|review|explain this|tell (?:him|her|them)|ask (?:him|her|them))\b", re.I)
+
+
+# A question about the owner's own mail, homework or GitHub: what JARVIS is about to look at is plain from the words, so it
+# says so the moment they are heard, not when the AI has made up its mind a second or two later. Only questions and "read
+# me": anything that writes, sends or changes is left to the AI and its approval steps.
+_LOOKS_IN = ((re.compile(r"\b(?:e-?mails?|mails?|inbox|gmail)\b", re.I), "Checking your email."),
+             (re.compile(r"\b(?:homework|google classroom|assignments?)\b", re.I), "Checking your homework."),
+             (re.compile(r"\b(?:git\s?hub|pull requests?)\b", re.I), "Checking GitHub."))
+_ASKS_AFTER = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis\W+)?(?:(?:please|now|and|also|can you|could you)\s+)*(?:any\b|(?:do|have) i\b|did (?!you\b)|"
+                         r"(?:is|are) (?:there|any)|what(?:'s| is| are| homework| emails?| mails?| assignments?)\b|which\b|how many\b|who (?:has )?(?:e-?mailed|wrote)\b|"
+                         r"(?:check|read|tell me|list)\b)", re.I)
+_NOT_ONLY_LOOKING = re.compile(r"\b(?:send|reply|respond|forward|write|draft|compose|delete|remove|archive|mark|move|unsubscribe|open|close|merge|create|make|add|"
+                               r"password|address|app|website|page|screen|best|difference|mean|work)\b", re.I)
+_OWN = re.compile(r"\b(?:my|i|me|any|new|unread|latest|last|due|waiting)\b", re.I)
+
+
+def looks_in(text: str) -> str:
+    """What to say at once for a question about the owner's mail, homework or GitHub ("" for anything else)."""
+    text = " ".join(str(text or "").split())
+    if len(text) > 120 or not _ASKS_AFTER.match(text) or _NOT_ONLY_LOOKING.search(text) or not _OWN.search(text):
+        return ""
+    found = [word for pattern, word in _LOOKS_IN if pattern.search(text)]
+    return "" if not found else found[0] if len(found) == 1 else "Checking both." if len(found) == 2 else "Checking."
 
 
 # Words that say "this is how I want it from now on" (a correction, or a standing wish). Worth remembering.
@@ -217,6 +245,9 @@ PUSHBACK = re.compile(r"^\W*(?:no|nope|wrong|stop)\b(?!\s+(?:idea|worries|proble
                       r"\b(?:moron|idiot|stupid|dumb|useless|wtf|ffs)\b", re.I)
 STRONGER = ("sonnet", "opus", "fable")
 # Talk about email: the model is told every account it can send from, so "use the connected one" means something to it.
+# Asked about what is in front of them: the short answer first, so that the card can show it on its own.
+ON_SCREEN = re.compile(r"\b(?:worksheet|homework|quiz|test paper|assignment|exercise)s?\b|\bon (?:my|the|this) (?:screen|page|sheet)\b|\bthese (?:questions|problems|sums)\b|"
+                       r"\b(?:what|who|how|why|which|where|solve|answer|explain|translate|summari[sz]e|check|work out|help me with)\b.{0,60}\b(?:this|these)\b", re.I)
 EMAILISH = re.compile(r"\be-?mails?\b|\bmail\b|\binbox\b|\bgmail\b|\boutlook\b|\bconnected account\b", re.I)
 
 
@@ -609,7 +640,7 @@ def for_this_system(text: str) -> str:
     text = re.sub(r" Every call to a tool costs the user seconds.*?the part scrolled out of view too\.", "", text)   # (do_steps and read_window: Windows only)
     return (text.replace("their Windows PC", "their " + computer) +
             f"\n\nThis computer is a {computer}. The tools that work inside other apps' windows (list_controls, click_control, type_into, see_screen, "
-            "click, type_text, press_keys, scroll, focus_window, list_windows, move_window) and play_show are not available on Linux, so you do not "
+            "click, type_text, press_keys, scroll, focus_window, list_windows, move_window, get_ready) and play_show are not available on Linux, so you do not "
             "have them here: open apps, files and web pages, run commands and use the other tools instead, and tell the user plainly when something "
             "needs them.")
 
@@ -757,9 +788,12 @@ class Turn:
         self.heard = False            # picked up by the open microphone: JARVIS may answer that it was not meant for it
         self.noisy = False            # heard while other voices or a film were sounding: only part of it may be the request
         self.near = False             # ...and plainly said by someone nearer the microphone than that other sound
+        self.phone = ""               # sent from a paired phone's app: what that phone may do ("chat" or "computer", jcc/phone_link.py)
+        self.phone_key = ""           # ...and which phone it was: when it is removed, what it asked for ends with it
         self.interrupts: list[str] | None = None   # said while the last request was still being worked on (what had been done by then)
         self.held = 0.0               # its owner has started to speak: nothing new is begun before this moment
         self.voiced = False           # something has been said for it already (a word of acknowledgement, a first line, or the answer itself)
+        self.looked = self.worked = self.carded = False      # it looked at the screen; it did something in another program; its answer is on a card
         self.doing = ""               # the step it is on this moment, for the list of what every agent is doing (jcc/dashboard.py)
         # What was asked, so that another brain can take it over part of the way through.
         self.text, self.research, self.attached, self.before, self.seen = "", False, "", "", ""
@@ -784,6 +818,7 @@ class Turn:
 
 
 NOT_FOR_ME = "[not for me]"
+LIMIT_SAID = re.compile(r"\b(?:hit|reached) your\b.{0,40}\blimit\b|\busage limit reached\b", re.I)   # (a used-up allowance, told as if it were a reply)
 # Overheard and judged to be for JARVIS: still never bought, paid for or deleted without asking (see ACTS for sending).
 RISKY = re.compile(r"\b(?:buy\w*|bought|purchas\w*|order\w*|pay\w*|paid|delet\w*|remov\w*|eras\w*|uninstall\w*|wip(?:e|es|ed|ing)|send\w*|sent|forward\w*|transfer\w*|post(?:s|ed|ing)?)\b", re.I)
 # The owner telling JARVIS that it got the question "was that for me?" wrong. Deterministic: never weighed by a model.
@@ -810,6 +845,8 @@ class Assistant:
         self.sessions: dict[str, Session] = {}        # chat id -> its session
         self.session_chat: dict[str, str] = {}        # session id -> chat id
         self.spare: Session | None = None
+        self.spare_up: Session | None = None      # the stronger model, ready as well (see _roomy): a bigger request does not start from cold
+        self.want_up = False
         self.events: list[dict] = []
         self.base = 0
         self.turns: dict[str, Turn] = {}              # chat id -> the turn running there
@@ -824,11 +861,14 @@ class Assistant:
         self.chosen: dict[str, dict] = {}              # chat id -> the owner's answer to "switch or wait?", until the limit resets
         self.waiting: list[dict] = []                  # requests that wait for an allowance to come back, and are then carried on with
         self.stream, self.tool_helper = None, None     # (tests put stand-ins here)
+        self.shelves: dict[bool, dict] = {}            # the list of tools the services with a key are sent, with and without PC control
         # What the sign-ins say, for choosing a brain (see _accounts), and how ChatGPT's Codex is started. (Tests put stand-ins here.)
         self.brains, self.codex_with = None, {}
         # The small "listening" window (jcc/mini.py), where there is one: which kind each open window is, and the thread
         # that puts the small one on screen while a conversation is going on and the app window is not the one in use.
         self.popup, self.kinds, self.popup_thread, self.popup_until = None, {}, None, 0.0
+        from jcc.glance import Glance
+        self.glance = Glance(self)                 # what is seen of JARVIS's work while its window is out of sight
         self.own_window = 0.0           # when JARVIS's own app window last asked for news (jcc/window)
         self.shell = None                          # JARVIS's own app window program (jcc/shell.py), set up by jcc/gui.py
         self.chatbar = None                        # the Chat bar (jcc/mini.py), set up by jcc/gui.py
@@ -845,6 +885,10 @@ class Assistant:
         self.reminders = Reminders(cfg, self._announce)
         self.apps = quick.Apps(cfg)
         self.quick = quick.Quick(cfg, self.apps, self.reminders, act)
+        self.ready = self.quick.ready = Ready(cfg, self.apps, self.emit)     # "get everything ready": its owner's own list of apps
+        self.cards = self.quick.cards = Cards(cfg, self.emit)                # the answer or the email draft that is on screen
+        self.camera = self.quick.camera = Camera(self.emit)                  # the camera panel in Talk
+        self.cards.showing, self.cards.pressing = self._popup_kick, lambda: self.glance.acted()
         # Was an overheard line said to JARVIS, and was a quick action what was meant (jcc/decide.py). Made when first
         # needed; tests put a stand-in here. JCC_NO_DECIDER (the tests): there is none, as with the setting "Off".
         self.decider = None
@@ -899,6 +943,8 @@ class Assistant:
                 self.events, self.base = self.events[drop:], self.base + drop
             self.changed.notify_all()
         notch.chat_event(self.cfg, what, fields, self.turns)   # (the NotchPixel island, where the owner has switched it on)
+        if what in ("start", "confirm", "confirmed", "done"):
+            self._popup_kick()
 
     def _seen(self, window: str) -> None:
         now = time.time()
@@ -932,7 +978,7 @@ class Assistant:
             self.kinds[str(window)[:40]] = kind if kind in ("mini", "bar") else "main"
             if kind == "own":                           # JARVIS's own program, not a browser: an app window left over in one closes itself
                 self.own_window = time.time()
-        if self.started and not self.spare and not self.warming:
+        if self.started and not self.warming and (not self.spare or self.want_up and not self.spare_up):
             self._prewarm_soon(0.2)
         deadline = time.monotonic() + max(0.0, min(wait, 25.0))
         with self.changed:
@@ -948,7 +994,7 @@ class Assistant:
             self._seen(window)
         with self.lock:
             waiting = min(self.pending.values(), key=lambda p: p["asked"]) if self.pending else None
-            running = [{"id": t.id, "chat": t.chat} for t in self.turns.values()]
+            running = [{"id": t.id, "chat": t.chat, "step": t.doing, "seconds": round(time.time() - t.started, 1), "compact": t.compact} for t in self.turns.values()]
         helper = active_assistant(self.cfg)
         return {"events": events, "next": upto, "own_window": time.time() - self.own_window < 45, "busy": bool(running), "running": running, "waiting": self._waiting(), "brain": self.brain_now(),
                 "confirm": {k: waiting.get(k, "") for k in ("id", "question", "detail", "kind", "chat", "yes", "no", "why", "say")} if waiting else None,
@@ -1032,15 +1078,40 @@ class Assistant:
         except Exception:  # noqa: BLE001 - if that cannot be told, the app window is taken to be in use
             return True
 
+    def main_in_sight(self) -> bool:
+        """Can JARVIS's app window be seen right now, in use or beside another program? Not when it is closed, minimised,
+        on another desktop, or (all but) covered by other windows."""
+        if self.main_in_front():
+            return True
+        if not (self.shell and self.shell.alive()):
+            return False                           # (a browser window cannot say: only the one in use counts, as before)
+        if not self.shell.main_shown():
+            return False
+        try:
+            from jcc import winctl
+            return winctl.in_view(policy.MAIN_WINDOW)
+        except Exception:  # noqa: BLE001 - if that cannot be told, it is taken to be in sight
+            return True
+
+    def marks_on(self) -> bool:
+        return settings(self.cfg).get("marks", True) is not False
+
+    def voice_showing(self) -> bool:
+        """Is the small window up for a spoken conversation?"""
+        try:
+            return self._popup_wanted()
+        except Exception:  # noqa: BLE001
+            return False
+
     def _popup_wanted(self) -> bool:
-        """The small window is on screen while a conversation is going on and the app window is not the one in use."""
+        """The small window is on screen while a conversation is going on and the app window cannot be seen."""
         now = time.time()
         with self.lock:
             lively = {self.kinds.get(key, "main") for key, (phase, at) in self.voices.items() if phase != "idle" and now - at < 12 and now - self.windows.get(key, 0) < 45}
             waiting = self.pending_voice
         if "mini" in lively or (waiting and now - waiting[1] < 15 and waiting[5] == "mini"):
             return True
-        return "main" in lively and not self.main_in_front()
+        return "main" in lively and not self.main_in_sight()
 
     def _popup_kick(self) -> None:
         if not self.popup:
@@ -1056,9 +1127,18 @@ class Assistant:
         quiet = 0.0
         while self.started and time.time() < self.popup_until:
             try:
-                if self._popup_wanted():
+                works = self.glance.able()
+                if works:
+                    doing = self.glance.state()
+                    self.shell.work(doing)              # its taskbar button says so too
+                    if doing:
+                        self.popup_until = time.time() + 15     # (the app window may be minimised at any moment)
+                    self.popup.through(self.glance.loose())
+                if self._popup_wanted() or self.glance.wanted():
                     quiet, self.popup_until = 0.0, time.time() + 15
                     self.popup.show()
+                elif works and self.main_in_sight():
+                    self.popup.hide()                   # never beside the window that shows the same
                 else:
                     quiet = quiet or time.time()
                     if time.time() - quiet > 1.2:
@@ -1156,9 +1236,9 @@ class Assistant:
         taken = threading.Event()
         self.last_poll = time.time()              # its name was just said: someone is about to ask for something
         self._prewarm_soon(0.0)                   # ... so a session is made ready while they are still speaking
-        # Who answers: the app window when it is the one in use; otherwise the small "listening" window, which appears in
+        # Who answers: the app window when it can be seen; otherwise the small "listening" window, which appears in
         # a corner without taking the keyboard from the program in front.
-        target = "main" if not self.popup or self.main_in_front() else "mini"
+        target = "main" if not self.popup or self.main_in_sight() else "mini"
         # One conversation at a time: while a window is holding one, what is heard belongs to it. (0.1.53 and before: with
         # the app window behind another program, "Hey JARVIS" during a long answer could go to the small window, which
         # then began a second conversation: two chats, and two voices answering every sentence.)
@@ -1306,7 +1386,7 @@ class Assistant:
             # more: not what JARVIS remembers about its owner, and (see _compose) not what is on the screen.
             plain = not providers.CATALOG.get(spec[1], {}).get("tools", True)
             session = standin.ApiSession(self.cfg, spec[1], spec[2], PLAIN.format(name=helper["name"]) if plain else standin_prompt(self.cfg, options, helper),
-                                         ident, helper=make, stream=self.stream)
+                                         ident, helper=make, stream=self.stream, shelf=self.shelves.setdefault(bool(pc), {}))
             session.spec, session.heard, session.screen, session.context, session.cost, session.retire = spec, 0, None, 0, 0.0, False
             session.plain = plain
             session.signature = self._signature(spec, options, helper)
@@ -1346,7 +1426,10 @@ class Assistant:
         env = scrub_env(dict(os.environ))
         from jcc import connectors
         env.update(connectors.secret_env(self.cfg))           # (filled into connectors.json's ${JCC_CONNECTOR_...} placeholders)
-        session = Session(argv, work, env, self.popen, ident, config)
+        try:
+            session = Session(argv, work, env, self.popen, ident, config)
+        except OSError:                                    # (there, but it cannot be started: another AI may still answer)
+            raise ValueError("Claude Code could not be started on this computer.") from None
         session.signature, session.spec, session.key = self._signature(spec, options, helper), spec, spec_key(spec)
         return session
 
@@ -1373,12 +1456,10 @@ class Assistant:
             session = None
         if session:
             return session, False
-        spare, self.spare = (self.spare, None) if spec[0] == "claude" else (None, self.spare)
-        if spare and spare.alive() and spare.signature == signature:
+        spare = self._take_spare(signature, options, helper) if spec[0] == "claude" else None
+        if spare:
             session = spare      # ready and waiting: this is what makes a new chat answer quickly
         else:
-            if spare:
-                spare.close()
             most = limits(self.cfg)[0]
             while len(self.sessions) + len(self.alt) >= most:
                 idle = [s for (chat, _), s in self.alt.items() if chat not in self.turns] or [s for chat, s in self.sessions.items() if chat not in self.turns]
@@ -1390,6 +1471,26 @@ class Assistant:
         if spec[0] == "claude":
             self._prewarm_soon(1.5)
         return session, True
+
+    def _take_spare(self, signature: tuple, options: dict, helper: dict):
+        """The spare session made for exactly this, or None. (Called with the lock held.) One made for the other model stays
+        ready; one that has stopped, or was made before the settings changed, is closed."""
+        found = None
+        for place in ("spare", "spare_up"):
+            held = getattr(self, place)
+            if not held:
+                continue
+            if held.alive() and held.signature == signature and not found:
+                found = held
+                setattr(self, place, None)
+            elif not held.alive() or held.signature != self._signature(held.spec, options, helper):
+                setattr(self, place, None)
+                held.close()
+        return found
+
+    def _roomy(self) -> bool:
+        """Enough memory for a second session in waiting (each is a program of a few hundred MB)."""
+        return ram_gb() >= 14.0
 
     def _end(self, session) -> None:
         """Close one session, wherever it is kept."""
@@ -1418,21 +1519,30 @@ class Assistant:
             time.sleep(delay)
             try:
                 options, helper = settings(self.cfg), active_assistant(self.cfg)
-                spec = self._first(helper["model"] or options["model"], "")
+                choice = helper["model"] or options["model"]
+                spec = self._first(choice, "")
+                self.want_up = False
                 if spec[0] != "claude" or self._blocked(spec) or self._accounts(wait=False)["claude"] in ("free", "off"):
                     return                                 # a stand-in needs no warming up, and a Claude that is out would only fail
-                with self.lock:
-                    if self.spare and self.spare.alive() and self.spare.signature == self._signature(spec, options, helper):
-                        return
-                    old, self.spare = self.spare, None
-                if old:
-                    old.close()
-                fresh = self._spawn(spec, options, helper)
-                with self.lock:
-                    if self.spare is None and self.started:
-                        self.spare, fresh = fresh, None
-                if fresh:
-                    fresh.close()
+                wanted = [("spare", spec)]
+                if choice not in MODELS and spec == ("claude", "haiku") and self._roomy() and not self._blocked(("claude", "sonnet")):
+                    self.want_up = True                    # left to JARVIS: tasks of several steps go to the stronger one
+                    wanted.append(("spare_up", ("claude", "sonnet")))
+                for place, spec in wanted:
+                    with self.lock:
+                        held = getattr(self, place)
+                        if held and held.alive() and held.signature == self._signature(spec, options, helper):
+                            continue
+                        setattr(self, place, None)
+                    if held:
+                        held.close()
+                    fresh = self._spawn(spec, options, helper)
+                    with self.lock:
+                        if getattr(self, place) is None and self.started:
+                            setattr(self, place, fresh)
+                            fresh = None
+                    if fresh:
+                        fresh.close()
             except (ValueError, OSError):
                 pass
             finally:
@@ -1653,8 +1763,10 @@ class Assistant:
             if outcome["limit"] == "limit":
                 self.limited[scope] = until
             self._end(session)
-            spare, self.spare = (self.spare, None) if spec[0] == "claude" else (None, self.spare)
-        if spare:
+            spares = [held for held in (self.spare, self.spare_up) if held] if spec[0] == "claude" else []
+            if spares:
+                self.spare = self.spare_up = None
+        for spare in spares:
             spare.close()
         try:
             from jcc.usage import Usage
@@ -1782,7 +1894,7 @@ class Assistant:
         out, until = turn.wait_for
         if not turn.options.get("resume", True):
             return f"{'Claude' if out[0] == 'claude' else spec_name(self.cfg, out)} has reached its limit. It is available again at {clock(until)}.", False
-        entry = {"id": turn.id, "chat": turn.chat, "text": turn.text, "spoken": bool(turn.spoken), "choice": turn.choice, "research": bool(turn.research), "how": turn.how,
+        entry = {"id": turn.id, "chat": turn.chat, "text": turn.text, "spoken": bool(turn.spoken), "choice": turn.choice, "research": bool(turn.research), "how": turn.how, "phone": turn.phone, "phone_key": turn.phone_key,
                  "until": until + 20, "asked": turn.started, "steps": state["steps"][-20:], "said": state["text"][-600:], "for": list(out)}
         with self.lock:
             self.waiting = [w for w in self.waiting if w["id"] != turn.id] + [entry]
@@ -1807,7 +1919,7 @@ class Assistant:
             return (turn.trouble if turn.trouble != NO_CLAUDE else "") or (" and ".join(names) or "The AI you connected") + " could not be reached. Check the internet connection, or your AI accounts in Settings.", False
         if not turn.options.get("resume", True) or turn.compact:
             return f"Every AI I can use has reached its limit. They are available again at {clock(until)}.", False
-        entry = {"id": turn.id, "chat": turn.chat, "text": turn.text, "spoken": bool(turn.spoken), "choice": turn.choice, "research": bool(turn.research), "how": turn.how,
+        entry = {"id": turn.id, "chat": turn.chat, "text": turn.text, "spoken": bool(turn.spoken), "choice": turn.choice, "research": bool(turn.research), "how": turn.how, "phone": turn.phone, "phone_key": turn.phone_key,
                  "until": until + 20, "asked": turn.started, "steps": state["steps"][-20:], "said": state["text"][-600:]}
         with self.lock:
             self.waiting = [w for w in self.waiting if w["id"] != turn.id] + [entry]
@@ -1853,7 +1965,7 @@ class Assistant:
         timer.daemon = True
         timer.start()
 
-    def unwait(self, ident: str) -> dict:
+    def unwait(self, ident: str, why: str = "You asked JARVIS not to carry on with it.") -> dict:
         """The owner does not want a waiting request carried on with after all."""
         with self.lock:
             gone = [w for w in self.waiting if w["id"] == str(ident)]
@@ -1863,7 +1975,7 @@ class Assistant:
         for entry in gone:
             try:
                 Chats(self.cfg).update(entry["chat"], message={"role": "assistant", "receipt": entry["id"], "status": "cancelled",
-                                                               "content": "This was waiting for an AI to be available again. You asked JARVIS not to carry on with it."})
+                                                               "content": "This was waiting for an AI to be available again. " + why})
             except (ValueError, OSError):
                 pass
         return {"ok": found}
@@ -1879,10 +1991,22 @@ class Assistant:
         return taken
 
     def _resume(self, entry: dict) -> bool:
+        level = str(entry.get("phone") or "")
+        if level:                                           # asked from a phone: only while it is paired, and may still do as much
+            from jcc import phone_link
+            try:
+                level = phone_link.still(self.cfg, str(entry.get("phone_key") or ""), level)
+            except OSError:                                 # the list of phones cannot be read right now: asked again in a minute
+                self._wake_at(time.time() + 60)
+                return False
+            if not level:
+                self.unwait(entry["id"], phone_link.NO_LONGER)
+                return False
         options, helper = settings(self.cfg), active_assistant(self.cfg)
         turn = Turn(entry["id"], entry["chat"], "", False, None)
         turn.text, turn.research, turn.choice, turn.options, turn.helper = entry["text"], bool(entry.get("research")), entry.get("choice") or "auto", options, helper
         turn.how = str(entry.get("how") or "")
+        turn.phone, turn.phone_key = level, str(entry.get("phone_key") or "")      # (held to what that phone may do when carried on, too)
         turn.plan = self._plan(turn)
         blocked = [self._blocked(spec) for spec in turn.plan]
         if isinstance(entry.get("for"), list) and entry["for"]:
@@ -1911,7 +2035,7 @@ class Assistant:
             self._save_waiting()
             turn.carry = {"steps": list(entry.get("steps") or []), "said": str(entry.get("said") or "")}
             self.turns[entry["chat"]] = turn
-        turn.seen = self.look() if options["pc_control"] else ""
+        turn.seen = self.look() if options["pc_control"] and not turn.phone else ""
         words = f'I can answer again, so I am carrying on with: "{entry["text"][:80]}"'
         self.emit("notice", kind="resumed", say=False, text=words)
         if not self.window_open():
@@ -1923,19 +2047,24 @@ class Assistant:
     # ------------------------------------------------------------------ a turn
     def say(self, text: str, chat_id: str | None = None, spoken: bool = False, model: str | None = None, attached: str = "",
             project: str | None = None, research: bool = False, heard: bool = False, how: str = "", noisy: bool = False, interrupts=None,
-            near: bool = False, decided: str = "") -> dict:
-        """noisy: this was heard while other voices or a film were sounding, so more than the request may be in it.
+            near: bool = False, decided: str = "", phone: str = "", phone_key: str = "", panels: dict | None = None) -> dict:
+        """phone: sent from a paired phone's app (jcc/phone_link.py), and what that phone may do: "chat" or "computer". phone_key: which phone.
+        noisy: this was heard while other voices or a film were sounding, so more than the request may be in it.
         near: ...and it was plainly said by someone nearer the microphone than that other sound.
         interrupts: it was said while the last request was still being worked on (a list of what had been done by then).
-        decided: it was said over JARVIS and weighed first (see weigh): that decision's id."""
+        decided: it was said over JARVIS and weighed first (see weigh): that decision's id.
+        panels: the panels up in Talk and those put away, as the window has them ({"open": [...], "gone": [...]}); None outside Talk."""
+        self.quick.chat = str(chat_id or "")
+        self.quick.panels = {key: [str(one)[:200] for one in (panels.get(key) or [])[:8]] for key in ("open", "gone")} if panels else None
         text = redact(str(text).strip())
         if not text or len(text) > 400_000:
             raise ValueError("Say or type something first (up to 4,000 characters).")
         options, helper = settings(self.cfg), active_assistant(self.cfg)
         from jcc import mods
         # One of the owner's own commands (/name): what it stands for is what is asked. The chat keeps what was typed.
-        from jcc import phone
-        from_phone = phone.is_phone_chat(self.cfg, chat_id)      # the Phone chat: careful always; nothing done without the gate
+        from jcc import phone as phone_page
+        phone_chat = phone_page.is_phone_chat(self.cfg, chat_id)      # the Phone chat: careful always; nothing done without the gate
+        from_phone = bool(phone) or phone_chat
         # (the owner's own /commands and skills run only from the computer: a phone message is never expanded into one)
         asked, command = mods.expand(self.cfg, text) if not spoken and not from_phone else (text, "")
         promoted = None                 # (overheard, and the decision said it was for JARVIS: {"id", "p", "who"})
@@ -2028,7 +2157,7 @@ class Assistant:
             turn = Turn(rid, chat_id, spec[-1], spoken, None)
             turn.text, turn.research, turn.attached, turn.before = asked, bool(research), attached, before
             turn.choice, turn.options, turn.helper, turn.how, turn.recent = choice, options, helper, how, recent
-            turn.heard = overheard
+            turn.heard, turn.phone, turn.phone_key = overheard, str(phone or ""), str(phone_key or "")
             if promoted:
                 self.last_gate = {"id": promoted.get("id", ""), "chat": chat_id, "rid": rid, "at": time.time()}
             turn.noisy = bool(noisy and spoken)
@@ -2047,7 +2176,7 @@ class Assistant:
                 (self.cfg.state_dir / "computer-stop").unlink(missing_ok=True)
             self.turns[chat_id] = turn
         turn.seen = self.look() if options["pc_control"] and not from_phone else ""
-        if from_phone:
+        if phone_chat:
             self.mark(chat_id, exposed=True, private=True)
         if turn.seen:
             self.mark(chat_id, private=True)        # window titles are the owner's own data
@@ -2060,7 +2189,11 @@ class Assistant:
             # (A line without its name gets that word too, once it has been judged as plainly said to JARVIS: in a
             # conversation nearly every line is one, and a task of several steps was 10 to 25 seconds of silence.)
             sure = bool(promoted) and isinstance(promoted.get("p"), (int, float)) and promoted["p"] >= 0.9
-            if (not turn.heard or sure) and not research and ASKS_TO_DO.match(text):
+            looking = looks_in(text) if (not turn.heard or sure) and not research and not attached else ""
+            if looking and self._reaches_accounts():
+                turn.voiced = True
+                self.emit("lead", id=rid, t=looking, ack=True)
+            elif (not turn.heard or sure) and not research and ASKS_TO_DO.match(text):
                 word = threading.Timer(self.ack_after, self._acknowledge, args=(turn,))
                 word.daemon = True
                 word.start()
@@ -2251,6 +2384,8 @@ class Assistant:
         other sound, a short command at the start of a longer line, or more than one quick action could fit), the
         decider is asked first, and the quick action runs only when it is fairly sure; otherwise the AI takes it."""
         said = quick.normalise(text)
+        # (Said to whoever asked, before a quick action that takes seconds: the window that is waiting for this answer says it.)
+        saying = (lambda words: self.emit("saying", chat=chat_id, t=redact(words)[:200])) if spoken else None
         if not spoken or quick.session_word(said, asked_back):
             return self.quick.handle(text, allow_pc, asked_back)      # stop, sleep, end: always at once
         found = self.quick.probe(text, allow_pc, asked_back)
@@ -2262,7 +2397,7 @@ class Assistant:
         ambiguous = bool((whole and len(whole) >= 2 * len(text)) or len(found) > 1) and not budget["asked"]
         decider = self._get_decider() if ambiguous else None
         if decider is None or decider.backend() == "off":
-            return self.quick.handle(text, allow_pc, asked_back)
+            return self.quick.handle(text, allow_pc, asked_back, saying)
         from jcc import decide
         options = {"quick_" + name: quick.ABOUT.get(name, name) for name in found}
         options[decide.AI_OPTION] = "Hand it to the AI assistant, which understands longer or unclear requests"
@@ -2270,7 +2405,7 @@ class Assistant:
         probs, who = decider.choice({**context, "utterance": whole or text}, decide.CHOOSER, options)
         budget["asked"] = True
         if probs is None:
-            return self.quick.handle(text, allow_pc, asked_back)      # (no decision: as before)
+            return self.quick.handle(text, allow_pc, asked_back, saying)      # (no decision: as before)
         first = "quick_" + found[0]
         chosen = first if probs.get(first, 0.0) >= decide.settings(self.cfg)["quick"] and probs.get(first, 0.0) >= max(probs.values()) else decide.AI_OPTION
         ident = decider.log.record("chooser", whole or text, context, who, {k: round(v, 3) for k, v in probs.items()}, chosen,
@@ -2279,7 +2414,19 @@ class Assistant:
             budget["ai"] = True
             return None
         self.last_choice = {"id": ident, "chat": chat_id, "at": time.time()}
-        return self.quick.handle(text, allow_pc, asked_back)
+        return self.quick.handle(text, allow_pc, asked_back, saying)
+
+    def _reaches_accounts(self) -> bool:
+        """Whether online accounts are connected. If so the line to them is opened now, while the AI is still reading the
+        request (a greeting only: nothing is looked up before the AI asks for it, through the gate)."""
+        from jcc import online
+        try:
+            if not online.connected(self.cfg):
+                return False
+        except Exception:  # noqa: BLE001 - then nothing is said ahead of time
+            return False
+        threading.Thread(target=online.greet, daemon=True, name="accounts-greeting").start()
+        return True
 
     ack_after = ACK_AFTER
 
@@ -2296,6 +2443,14 @@ class Assistant:
             word = ACKS[(ACKS.index(word) + 1) % len(ACKS)]
         self._last_ack = word
         self.emit("lead", id=turn.id, t=word, ack=True)
+
+    def still_working(self, turn: Turn | None) -> None:
+        """Something slow is still being done for a spoken request: say so once, rather than leave the owner in silence."""
+        with self.lock:
+            if turn is None or not turn.spoken or turn.stopping or self.turns.get(turn.chat) is not turn or getattr(turn, "waited", False):
+                return
+            turn.waited = True
+        self.emit("lead", id=turn.id, t="Still on it. A few more seconds.", ack=True)
 
     def _compose(self, turn: Turn, session, fresh: bool, steps=(), said: str = "") -> str:
         """What a brain is sent for this turn: the request, the moment, the screen, and whatever it needs to know that it
@@ -2330,11 +2485,26 @@ class Assistant:
         if LASTING.search(text) and not plain:
             # Said so that it holds from now on. The AI is reminded to keep it, so the user never has to say it twice.
             prompt += "\n(This sounds like something the user wants from now on: do it, and save it with remember.)"
+        from jcc import phone
+        turn_phone = phone.is_phone_chat(self.cfg, chat_id)
+        if not plain and not turn_phone and self.camera.on:
+            prompt += ("\n(The camera panel is open" + (", with boxes on: " + ", ".join(self.camera.names) if self.camera.names else "") + ". “This”, “what am I holding” or “highlight the mug” are "
+                       "about what is in front of the camera: camera with do look, then mark.)")
+        elif not plain and not turn_phone and ON_SCREEN.search(text):
+            prompt += ("\n(If this is about what is on their screen, look at it (read_window, see_screen) before answering. The first paragraph is the short "
+                       "answer on its own, then a blank line, then the working in a few lines: it is shown on a card. For a worksheet, quiz or any list of "
+                       "questions, find every question first: read on with read_window's start, and scroll and look again where it cannot be read; then "
+                       "put them on the card with show_answer: answer = one line on how it went, working = every question by number, its answer in bold and "
+                       "a line of working. Say plainly which you could not read and which you are not sure of. Do not fill in or submit anything unless asked.)")
         if not plain and (EMAILISH.search(text) or any(EMAILISH.search(str(m.get("content") or "")) for m in turn.recent[-2:])):
             ways = self._mail_ways(seen)
             if ways:
                 prompt += ("\n(Email can be sent from: " + ways + ". send_email sends from any of these, the connected account "
-                           "included: pass the user's own words for the account as using. If they have not said which, ask them.)")
+                           "included: pass the user's own words for the account as using." +
+                           (" If they have not said which, ask them.)" if turn_phone else
+                            " An email you write for them goes on a card first, with draft_email: To, the subject and the text are theirs to change "
+                            "there, and it is sent when they press Send or say so. Leave to empty when you do not know the address (“my boss”) and ask; "
+                            "never guess it. If they have not said which account, the card asks.)"))
             if "Outlook on this PC (" in ways:
                 prompt += "\n(Their mail and calendar in Outlook on this PC are read with use_outlook.)"
         with self.lock:
@@ -2388,6 +2558,8 @@ class Assistant:
     def _instant(self, text: str, done: quick.Result, chat_id: str | None, spoken: bool, project: str | None) -> dict:
         """A request JARVIS carried out itself, with no AI involved."""
         if done.ui:   # an instruction for the window itself: nothing to keep in a chat
+            if done.ui in ("rest", "sleep", "end"):
+                self.ready.stop()
             self.emit("ui", do=done.ui, say=done.say, spoken=spoken)
             return {"id": None, "chat": chat_id, "model": "instant", "instant": True, "ui": done.ui, "say": done.say}
         chats = Chats(self.cfg)
@@ -2408,6 +2580,8 @@ class Assistant:
             self.emit("step", id=rid, t=step)
         self.emit("text", id=rid, t=reply)
         self.emit("done", id=rid, chat=chat_id, status="done", text=reply, seconds=0.0, instant=True)
+        if done.panel:
+            self.emit("panel", chat=chat_id, kind=done.panel[0], args=done.panel[1])
         return {"id": rid, "chat": chat_id, "model": "instant", "instant": True}
 
     def _run(self, turn: Turn, prompt: str | None) -> None:
@@ -2500,7 +2674,12 @@ class Assistant:
                             self.emit("text", id=rid, t=piece)
                         elif delta.get("type") == "input_json_delta" and index in tools:
                             tools[index]["json"] += delta.get("partial_json", "")
-                    elif what == "content_block_stop" and index in tools:
+                    elif what == "content_block_stop" and index not in tools:
+                        # The words are complete: the window says the last sentence now, not after the turn has ended.
+                        # (Unless it may still be the mark, or a used-up allowance told as a reply: those are never said.)
+                        if state["text"][base:].strip() and state["shown"] == len(state["text"]) and not LIMIT_SAID.search(state["text"][base:]):
+                            self.emit("said", id=rid)
+                    elif what == "content_block_stop":
                         tool = tools.pop(index)
                         try:
                             args = json.loads(tool["json"] or "{}")
@@ -2545,7 +2724,7 @@ class Assistant:
         except (OSError, ValueError) as problem:
             error = "" if turn.stopping else "The assistant could not answer: " + redact(str(problem))[:200]
         said = state["text"][base:].strip()
-        if not error and not steps[len(turn.carry.get("steps") or []):] and len(said) < 200 and re.search(r"\b(?:hit|reached) your\b.{0,40}\blimit\b|\busage limit reached\b", said, re.I):
+        if not error and not steps[len(turn.carry.get("steps") or []):] and len(said) < 200 and LIMIT_SAID.search(said):
             # Some versions say this as an ordinary reply. It is the limit all the same, and not an answer to show.
             error, limit, until = said, "limit", limit_until(said)
             state["text"] = state["text"][:base]
@@ -2636,15 +2815,17 @@ class Assistant:
                 from jcc import hindsight, phone
                 marks = self.flags(chat_id)
                 hindsight.save_exchange(self.cfg, turn.text, content, private=marks["private"],
-                                        careful=marks["exposed"] or phone.is_phone_chat(self.cfg, chat_id))
+                                        careful=marks["exposed"] or bool(turn.phone) or phone.is_phone_chat(self.cfg, chat_id))
             except Exception:  # noqa: BLE001 - a memory server that is away must never break an answer
                 pass
         try:                                                   # (the Windows notification, when the owner is not looking: jcc/notices.py)
             from jcc import notices
-            notices.finished(self.cfg, rid, status, chat=chat_id, seconds=time.time() - turn.started, background=bool(turn.carry),
-                             spoken=bool(turn.spoken) and self.voice_busy())
+            if not self.glance.finished(turn, status):         # (or the capsule says it: never both)
+                notices.finished(self.cfg, rid, status, chat=chat_id, seconds=time.time() - turn.started, background=bool(turn.carry),
+                                 spoken=bool(turn.spoken) and self.voice_busy())
         except Exception:  # noqa: BLE001 - a notification must never break an answer
             pass
+        self.cards.finished(turn, status, content)             # (an answer about what is on the screen: jcc/cards.py)
         self.emit("done", id=rid, chat=chat_id, status=status, text=content, seconds=round(time.time() - turn.started, 1),
                   model=spec[-1], agent="claude" if spec[0] == "claude" else spec[1])
 
@@ -2702,8 +2883,76 @@ class Assistant:
         self.emit("text", id=rid, t=content)
         self.emit("done", id=rid, chat=chat_id, status="done" if good else "failed", text=content, seconds=round(time.time() - turn.started, 1), compact=True)
 
+    def pull_up(self, what: str, name: str, do: str, chat: str) -> str:
+        """Show a panel beside the figure while its owner talks to JARVIS, or change one that is up. The window does it; what
+        is in the panel is for its owner's eyes and does not come back here."""
+        from jcc import pull
+        with self.lock:
+            talking = bool(self.held)
+        if not talking:
+            return "Panels are only for a spoken conversation, and there is none now. Answer in the chat instead."
+        verbs = {"bigger": "bigger", "smaller": "smaller", "close": "away", "close_all": "clear", "back": "back"}
+        if do in verbs:
+            words = " ".join(re.sub(r"[^\w\s-]", " ", name or what).lower().split())
+            self.emit("ui", do=f"pull:{verbs[do]} {words}".strip(), say="", spoken=False)
+            return "Done."
+        kinds = {"weather": {"place": name}, "day": {}, "job": {}, "made": {"name": name}, "shape": {"name": pull.shape(name)}}
+        if what not in kinds:
+            return "what is weather, day, job, made or shape."
+        if what == "shape" and not kinds["shape"]["name"]:
+            return "The shapes there are: " + ", ".join(pull.SHAPES) + "."
+        if what == "weather" and not name and not pull.last_place(self.cfg):
+            return "Ask the user which town."
+        self.emit("panel", chat=chat, kind=what, args=kinds[what])
+        return "It is on their screen now, beside you. Do not read it out."
+
+    def show_answer(self, turn, short: str, working: str) -> str:
+        """An answer made for the card: the short one first, all of the working under it."""
+        if not (str(short).strip() or str(working).strip()):
+            return "Give the answer, and the working under it."
+        turn.carded = True
+        self.cards.answer(turn.chat, turn.text, short, working, made=True)
+        return "It is on the card on their screen. Now say only the short answer, in a sentence or two; they can read the rest there."
+
+    def draft_email(self, turn, do: str, args: dict) -> str:
+        """Write an email on the card, change it, or send it. Only its owner's Send, "send it" or yes lets it go."""
+        turn.carded, card = True, self.cards.writing(turn.chat)
+        if do in ("read", "send", "discard") and not card:
+            return "There is no draft on the card in this chat."
+        if do == "discard":
+            self.cards.close(card["id"])
+            return "The draft is gone. Nothing was sent."
+        if do == "send":
+            sender = next((row["label"] for row in card["ways"] if row["way"] == card["way"]), "")
+            asked = policy.decide("send_email", {**{name: card[name] for name in cards.FIELDS}, "from": sender}, policy.Context())
+            if self.cards.view().get("missing"):
+                return "NOT sent. " + self.cards.view()["missing"] + " Ask the user for that."
+            if not self.ask_owner(turn, asked.question, asked.detail, asked.kind):
+                return "NOT sent. The user said no (or did not answer). The draft is still on the card."
+            try:
+                done = self.cards.send(card["id"], v=card["v"], wait=True)
+            except ValueError as problem:
+                return "NOT sent. " + str(problem)
+            return done["note"] if done["state"] != "writing" else done["note"] + " The draft is still on the card."
+        if do != "read":
+            to = str(args.get("to") or "")
+            given = {name: args[name] for name in cards.FIELDS if args.get(name) is not None}
+            lost = to and "@" not in to
+            if lost:
+                given.pop("to")                    # (a name is not an address: the card stays empty there, and its owner is asked)
+            card = self.cards.draft(turn.chat, str(args.get("using") or ""), **given)
+        else:
+            card = self.cards.open(card["id"])     # (in sight again, if it had been put away)
+        rows = "\n".join(f"{name.title()}: {card[name]}" for name in cards.FIELDS if card[name] or name == "to")
+        missing = card.get("missing", "")
+        return ("The draft is on a card on the user's screen, where they can change it. It is NOT sent. It says now:\n" + rows +
+                ("\nBefore it can go: " + missing + " Ask the user for that in one short question; never guess an address or an account."
+                 if missing else "\nTell them it is ready to check, and that it goes when they press Send or say “send it”."))
+
     def stop(self, chat_id: str | None = None) -> dict:
-        """Stop the answer in one chat, or everything when no chat is named (the emergency stop)."""
+        """Stop the answer in one chat, or everything when no chat is named (the emergency stop). Nothing more of "get
+        everything ready" is opened either way."""
+        opening = self.ready.stop()
         with self.lock:
             targets = [self.turns[chat_id]] if chat_id and chat_id in self.turns else ([] if chat_id else list(self.turns.values()))
             for turn in targets:
@@ -2723,10 +2972,11 @@ class Assistant:
             atomic_write(self.cfg.state_dir / "computer-stop", "stop")
         for session in closing:
             session.close()
-        return {"stopped": bool(targets)}
+        return {"stopped": bool(targets) or opening}
 
     def close(self) -> None:
         self.started = False
+        self.ready.stop()
         self.reminders.close()
         if self.popup:
             self.popup.close()
@@ -2735,9 +2985,8 @@ class Assistant:
         with self.lock:
             sessions, self.sessions, self.session_chat = [*self.sessions.values(), *self.alt.values()], {}, {}
             self.alt = {}
-            if self.spare:
-                sessions.append(self.spare)
-                self.spare = None
+            sessions += [held for held in (self.spare, self.spare_up) if held]
+            self.spare = self.spare_up = None
         for session in sessions:
             session.close()
 
@@ -2747,13 +2996,12 @@ class Assistant:
             for session in [s for chat, s in [*self.sessions.items(), *((chat, s) for (chat, _), s in self.alt.items())]
                             if chat not in self.turns and (time.time() - s.used > idle or not s.alive())]:
                 self._end(session)
-            spare = self.spare
-            if spare and (not spare.alive() or time.time() - self.last_poll > 600 or light_mode(self.cfg)):
-                self.spare = None
-            else:
-                spare = None
+            unused = [(place, held) for place, held in (("spare", self.spare), ("spare_up", self.spare_up))
+                      if held and (not held.alive() or time.time() - self.last_poll > 600 or light_mode(self.cfg))]
+            for place, _ in unused:
+                setattr(self, place, None)
             self.cool = {scope: until for scope, until in self.cool.items() if until > time.time()}
-        if spare:
+        for _, spare in unused:
             spare.close()
         self.resume_check()
 
@@ -2774,25 +3022,34 @@ class Assistant:
         marks = self.flags(chat_id)
         ctx = policy.Context(exposed=marks["exposed"], private=marks["private"], level=options["ask"], window=str(window)[:200],
                              control=str(control)[:120], vault=str(self.cfg.vault), app_dir=str(ROOT), state_dir=str(self.cfg.state_dir))
-        from jcc import phone
-        from_phone = phone.is_phone_chat(self.cfg, chat_id)
+        from jcc import phone, phone_link
+        phone_chat = phone.is_phone_chat(self.cfg, chat_id)
+        from_phone = phone_chat or bool(turn.phone)          # (it goes by who asked, whichever chat it was asked in)
         if from_phone:
-            ctx.exposed = True                    # the Phone chat never leaves careful mode
+            ctx.exposed = True                    # a request from a phone never leaves careful mode
             ctx.level = ctx.level if ctx.level in ("all", "plan") else "risky"     # careful: every question is asked
         decision = policy.decide(str(tool), args if isinstance(args, dict) else {}, ctx)
         if decision.verdict == policy.DENY:
             return {"ok": False, "reason": decision.reason}
-        rule = phone.restrict(str(tool), args, decision, self.cfg.vault, chat_id) if from_phone else None
+        rule = None
+        if phone_chat or turn.phone:
+            level = "chat" if phone_chat else turn.phone
+            rule = phone_link.rule(str(tool), args, decision, self.cfg.vault, chat_id, level)
         if rule and rule[0] == "deny":
             return {"ok": False, "reason": rule[1]}
-        phone_ok = rule is None
+        phone_ok = (rule is None or rule[0] == "ask") if from_phone else phone_link.may_approve(str(tool), args, decision)
         if rule and decision.verdict != policy.CONFIRM:
             decision = policy.Decision(policy.CONFIRM, "risky", "Shall I " + str(tool).split("__")[-1].replace("_", " ") + "?",
                                        redact(str(args))[:300], core=True)
-        careful = from_phone and decision.verdict == policy.CONFIRM          # (the Phone chat asks every question)
-        if (policy.needs_owner(decision, ctx) or rule or careful) and not self.ask_owner(turn, decision.question, decision.detail, decision.kind, phone_ok=phone_ok):
+        careful = from_phone and decision.verdict == policy.CONFIRM          # (a request from a phone asks every question)
+        if (policy.needs_owner(decision, ctx) or rule or careful) and not self.ask_owner(turn, decision.question, decision.detail, decision.kind, phone_ok=phone_ok,
+                                                                                                 full=phone_link.in_full(str(tool), args, decision)):
             return {"ok": False, "reason": "The user said no (or did not answer). Do not do it, and do not try another way."}
         self.mark(chat_id, *policy.marks(str(tool), args if isinstance(args, dict) else {}))
+        from jcc.voice_tools import DOING
+        turn.looked, turn.worked = turn.looked or tool in cards.LOOKS, turn.worked or (tool in DOING and tool not in cards.AROUND)
+        if tool == "weather":                     # (in Talk the forecast comes up as a panel too, with nothing more asked of the AI)
+            self.emit("panel", chat=chat_id, kind="weather", args={"place": str((args if isinstance(args, dict) else {}).get("place") or "")[:80]})
         return {"ok": True}
 
     def turn_for(self, session_id: str) -> Turn | None:
@@ -2801,14 +3058,17 @@ class Assistant:
             return self.turns.get(chat_id) if chat_id else None
 
     def ask_owner(self, turn: Turn, question: str, detail: str = "", kind: str = "risky", timeout: float = 150.0, phone_ok: bool = True,
-                  labels: dict | None = None) -> bool:
+                  labels: dict | None = None, full: str = "") -> bool:
         """Blocks until the owner answers in the window (or by voice, or, in the Phone chat, with a signed yes on a paired phone,
         unless phone_ok is False: then only the window can say yes). No answer counts as no.
         labels: for a question that is not "do it?": what its two buttons say ("yes", "no"), the line under it ("why"), and
         what is said out loud instead of the question ("say"). Yes is always the first answer named."""
         entry = {"id": _rand.token_hex(6), "question": redact(question)[:200], "detail": redact(detail)[:700], "kind": kind, "chat": turn.chat, "phone_ok": phone_ok,
-                 "turn": turn.id, "approved": None, "asked": time.time(), "event": threading.Event(),
+                 "phone": bool(turn.phone), "turn": turn.id, "approved": None, "asked": time.time(), "event": threading.Event(),
                  **{name: redact(str((labels or {}).get(name) or ""))[:240] for name in ("yes", "no", "why", "say")}}
+        entry["full"] = redact(full or detail)    # (all of it, for the JARVIS app on a phone, which has room to show it)
+        if len(entry["full"]) > 20_000:
+            entry["phone_ok"] = False             # (no yes from a phone to words it is not shown)
         with self.lock:
             if turn.stopping or self.turns.get(turn.chat) is not turn:
                 return False
