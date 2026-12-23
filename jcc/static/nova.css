@@ -1312,7 +1312,8 @@ body.nv-setup .toast{z-index:92}
 .nv-setup-list [data-ai] svg.i,.nv-setup-list [data-try] svg.i{transform:rotate(-90deg)}.nv-setup-list small.ok{color:var(--ok)}.nv-setup-list button:has(small.ok) svg.i{transform:none}.nv-setup-key{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.nv-setup-key input{flex:1 1 220px;min-width:0;min-height:44px;padding:0 14px;border:1px solid var(--line-2);border-radius:11px;background:var(--bg-2);color:var(--ink);font:15px var(--font)}
 .nv-setup-ask>p.nv-setup-bad{color:var(--bad);font-size:15px}.nv-setup-ask>p.nv-setup-bad:empty,.nv-setup-ask>p[role=status]:empty{display:none}
 .nv-setup-meter{display:flex;align-items:center;gap:5px;height:56px;margin-top:20px}.nv-setup-meter i{width:7px;height:100%;border-radius:7px;background:var(--holo);transform:scaleY(.1);transition:transform .09s linear}
-.nv-setup-foot{grid-area:3/1/4/3;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 20px 14px}
+.nv-setup-foot{grid-area:3/1/4/3;display:flex;align-items:center;gap:16px;padding:8px 20px 14px}
+.nv-setup-foot [data-skip]{margin-left:auto}.nv-setup-ok{display:flex;align-items:center;gap:8px;margin-bottom:8px;color:var(--ink)}.nv-setup-ok svg{width:18px;height:18px;color:var(--h-listening,var(--accent))}
 .nv-setup-foot button{min-height:40px;padding:0 10px;border:0;font:14px var(--font);cursor:pointer}
 .nv-setup-dots{list-style:none;display:flex;gap:8px;margin:0 0 0 10px;padding:0}.nv-setup-dots li{width:22px;height:4px;border-radius:4px;background:var(--surface-3);transition:background var(--mid)}.nv-setup-dots li.on{background:var(--h-idle)}
 @media (max-width:760px){
@@ -1321,6 +1322,8 @@ body.nv-setup .toast{z-index:92}
   .nv-setup-ask h2{font-size:26px}
 }
 @media (max-height:560px){.nv-setup-main{align-items:start}.nv-setup-list button{min-height:54px;padding:7px 16px}}
+/* A small window: the question and its buttons come before the hologram. */
+@media (max-width:760px) and (max-height:620px){.nv-setup-layer{grid-template:var(--top-h) minmax(0,1fr) auto/minmax(0,1fr)}body.nv-setup #nv-stage{opacity:0}.nv-setup-ask h2{font-size:23px}}
 @media (prefers-reduced-motion:reduce){.nv-setup-ask.new>*,.nv-setup-wait i{animation:none}.nv-setup-wait i{width:100%;opacity:.6}}
 .nv-advanced{display:grid;gap:12px;margin-bottom:16px}
 .nv-set-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
@@ -1863,3 +1866,76 @@ html[data-shell=windows].nv-full #nv-window-buttons{position:fixed;right:0;top:0
 body.nv-mini #nv-window-buttons{display:none!important}
 html[data-shell] body.nv-mini::after{border-radius:8px}
 @media(max-width:900px){html[data-shell] .nv-panel-head{padding-left:calc(96px + var(--lights))}html[data-shell] body.nv-panel .topbar{padding-right:calc(12px + var(--buttons))}}
+
+/* ================= THE CAPSULE (jcc/static/nova-capsule.js) =================
+   The small window over other programs. Its window is see-through; this is the glass in it. It reads on any wallpaper
+   because the glass is all but solid. The light that travels round its edge is the only sign of "at work". */
+@property --cap-a{syntax:"<angle>";inherits:false;initial-value:0deg}
+html[data-shell]:has(body.nv-mini),html[data-shell] body.nv-mini{background:transparent!important}
+body.nv-mini::after{display:none}
+body.nv-mini{--cap-tone:var(--holo);cursor:pointer}
+body.nv-mini[data-cap="end"]{--cap-tone:var(--h-listening)}
+body.nv-mini.nv-cap-bad[data-cap]{--cap-tone:#ff8f8f}
+:root[data-theme="light"] body.nv-mini.nv-cap-bad[data-cap]{--cap-tone:#b3261e}
+body.nv-mini .nv-cap-glass{position:fixed;inset:0;z-index:0;background:radial-gradient(90% 160% at 0% 50%,color-mix(in srgb,var(--cap-tone) 20%,transparent),transparent 62%),linear-gradient(color-mix(in srgb,var(--surface) 88%,var(--bg)),var(--bg-2));transition:opacity var(--fast)}
+html[data-shell] body.nv-mini .nv-cap-glass{inset:12px;border-radius:26px;box-shadow:0 6px 12px rgba(0,2,14,.34),inset 0 1px 0 rgba(255,255,255,.09)}
+:root[data-theme="light"][data-shell] body.nv-mini .nv-cap-glass{box-shadow:0 5px 12px rgba(20,35,90,.22),inset 0 1px 0 #fff}
+body.nv-mini .nv-cap-glass::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:color-mix(in srgb,var(--cap-tone) 38%,transparent);
+  -webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+body.nv-mini[data-cap="work"] .nv-cap-glass::after{background:conic-gradient(from var(--cap-a),color-mix(in srgb,var(--cap-tone) 24%,transparent) 0 58%,var(--cap-tone) 84%,var(--accent-2) 92%,color-mix(in srgb,var(--cap-tone) 24%,transparent) 100%);animation:nv-cap-round 3.2s linear infinite}
+body.nv-mini[data-cap="ask"] .nv-cap-glass::after{background:var(--cap-tone)}
+@keyframes nv-cap-round{to{--cap-a:360deg}}
+/* The hologram's head, in a round place of its own. */
+body.nv-mini #nv-stage{left:48px;top:50%;transform:translate(-50%,-50%) scale(var(--cap-s,.1))!important;clip-path:circle(50%);border-radius:50%;background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--cap-tone) 30%,transparent),color-mix(in srgb,var(--cap-tone) 8%,transparent) 72%)}
+body.nv-mini[data-cap="ask"] #nv-stage{top:46px}
+/* What it says. */
+body.nv-mini .nv-cap-say,body.nv-mini .nv-cap-ask,body.nv-mini #nv-captions{position:fixed;left:84px;right:84px;top:50%;bottom:auto;transform:translateY(-50%);z-index:3;width:auto;margin:0!important;gap:2px}
+body.nv-mini .nv-cap-say,body.nv-mini .nv-cap-ask{display:none}
+body.nv-mini[data-cap="work"] .nv-cap-say,body.nv-mini[data-cap="end"] .nv-cap-say,body.nv-mini[data-cap="ask"] .nv-cap-ask{display:block}
+body.nv-mini:not([data-cap="voice"]) #nv-captions{display:none!important}
+body.nv-mini .nv-cap-say p{margin:0;overflow:hidden}
+body.nv-mini .nv-cap-say .what{font:500 14.5px/1.4 var(--font-b,inherit);color:var(--ink)}
+body.nv-mini .nv-cap-say .what>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;animation:nv-cap-words var(--mid) var(--ease)}
+body.nv-mini[data-cap="end"] .nv-cap-say .what{color:var(--cap-tone)}
+body.nv-mini .nv-cap-say .more{font-size:12px;line-height:1.45;color:var(--ink-2);font-variant-numeric:tabular-nums}
+@keyframes nv-cap-words{from{opacity:0;transform:translateY(7px)}}
+body.nv-mini #nv-captions .state{font-size:15px;margin:0}
+body.nv-mini #nv-captions .state::after{display:none}
+body.nv-mini #nv-captions p{width:100%;text-align:left}
+body.nv-mini #nv-captions .me{font-size:13px;-webkit-line-clamp:3}
+body.nv-mini .toast{display:none!important}
+/* Its buttons. */
+body.nv-mini .nv-mini-bar{top:50%;right:24px;transform:translateY(-50%);flex-direction:row;gap:0}
+body.nv-mini .nv-mini-bar .nv-icon{width:28px;height:28px;opacity:.75;border-radius:14px}
+body.nv-mini .nv-mini-bar .nv-icon[disabled]{opacity:.3}
+body.nv-mini .nv-mini-bar .nv-icon:nth-child(3),body.nv-mini .nv-mini-bar .nv-icon:nth-child(4){display:none}
+body.nv-mini[data-cap="work"] .nv-mini-bar .nv-icon,body.nv-mini[data-cap="end"] .nv-mini-bar .nv-icon:nth-child(4){display:inline-flex}
+body.nv-mini[data-cap="work"] .nv-mini-bar .nv-icon:nth-child(-n+2),body.nv-mini[data-cap="end"] .nv-mini-bar .nv-icon:nth-child(-n+3),body.nv-mini[data-cap="ask"] .nv-mini-bar{display:none}
+body.nv-mini .nv-mini-bar [aria-label="Stop"]{opacity:1;margin-right:4px;background:color-mix(in srgb,var(--ink) 11%,transparent)}
+body.nv-mini .nv-mini-bar [aria-label="Stop"] svg{fill:currentColor;stroke:none}
+body.nv-mini[data-cap="ask"]{--cap-tone:var(--h-idle)}
+body.nv-mini .nv-cap-ask .primary[disabled]{opacity:.45}
+/* The question. */
+body.nv-mini .nv-cap-ask{right:30px;cursor:default}
+body.nv-mini .nv-cap-ask p{margin:0}
+body.nv-mini .nv-cap-ask .q{font:500 14px/1.4 var(--font-b,inherit);color:var(--ink);max-height:calc(7em + 4px);overflow:auto}
+body.nv-mini .nv-cap-ask .detail{margin:7px 0 0;padding:7px 10px;max-height:92px;overflow:auto;border-radius:10px;background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink-2);font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+body.nv-mini .nv-cap-ask .why{margin-top:7px;font-size:12px;line-height:1.4;color:var(--ink-2)}
+body.nv-mini .nv-cap-ask .below{display:none;margin-right:auto;align-self:center;font-size:12px;color:var(--cap-tone)}
+body.nv-mini .nv-cap-ask.more .below{display:block}
+body.nv-mini .nv-cap-ask .keys{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+body.nv-mini .nv-cap-ask .keys button{min-height:32px;padding:5px 14px;font-size:13px}
+/* Where the window cannot grow (a browser's, jcc/mini.py) the words scroll and the answers stay in reach. */
+html:not([data-shell]) body.nv-mini[data-cap="ask"] .nv-cap-ask{display:flex;flex-direction:column;max-height:calc(100vh - 16px)}
+html:not([data-shell]) body.nv-mini .nv-cap-ask .words{min-height:0;overflow:auto}
+html:not([data-shell]) body.nv-mini .nv-cap-ask .words>*{max-height:none}
+html:not([data-shell]) body.nv-mini .nv-cap-ask .keys{flex:none;margin-top:6px}
+/* It rises into place and sinks away. */
+html[data-shell] body.nv-mini>*{transition:opacity var(--fast) ease-in}
+html[data-shell]:not(.nv-cap-in) body.nv-mini>*{opacity:0}
+html[data-shell].nv-cap-in body.nv-mini .nv-cap-glass{animation:nv-cap-in var(--enter) var(--ease)}
+html[data-shell].nv-cap-in body.nv-mini :is(.nv-cap-say,.nv-cap-ask,#nv-captions,.nv-mini-bar){animation:nv-cap-fade var(--mid) var(--ease) .07s backwards}
+@keyframes nv-cap-in{from{opacity:0;transform:translateY(12px) scale(.965)}}
+@keyframes nv-cap-fade{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){body.nv-mini .nv-cap-glass,body.nv-mini .nv-cap-glass::after,body.nv-mini .nv-cap-say .what>span{animation:none!important}}
+body.nv-lite.nv-mini .nv-cap-glass::after,body.quiet.nv-mini .nv-cap-glass::after{animation:none}

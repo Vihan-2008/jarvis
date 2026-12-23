@@ -17,11 +17,14 @@ contextBridge.exposeInMainWorld('jarvisShell', {
   onFull: tell => { if (typeof tell === 'function') listeners.push(tell); },
   look: (background, ink) => ipcRenderer.send('look', String(background), String(ink)),   // the window's own buttons take the page's colours
   press: what => ipcRenderer.send('press', String(what)),       // full, window, minimize, close
+  high: value => ipcRenderer.send('high', Number(value)),       // the capsule: as tall as what it says
   retry: () => ipcRenderer.send('retry'),
 });
 // (The page's first style must already know which kind of window it is in, or it would jump once.)
 if (document.documentElement) mark();
 else new MutationObserver((_, watch) => { if (document.documentElement) { watch.disconnect(); mark(); } }).observe(document, { childList: true });
 if (kind === 'mini') {        // it is being moved (see main.js follow): the button was let go, wherever the pointer is
+  ipcRenderer.on('capsule', (_, on) => { document.documentElement?.classList.toggle('nv-cap-in', !!on); dispatchEvent(new Event(on ? 'nv-cap-in' : 'nv-cap-out')); });
+  addEventListener('pointerdown', () => ipcRenderer.send('held'), true);
   for (const what of ['pointerup', 'pointercancel', 'mouseup']) addEventListener(what, () => ipcRenderer.send('let-go'), true);
 }

@@ -11,7 +11,21 @@
   const os = phone ? '' : /Windows/i.test(ua) ? 'windows' : /Macintosh/i.test(ua) ? 'mac' : '';
   if (os) {
     for (const a of $$('[data-get]')) { a.href = a.dataset[os]; $('span', a).textContent = os === 'mac' ? 'Download for Mac' : 'Download for Windows'; }
-    $('#' + os)?.classList.add('yours');
+  }
+  const pick = $('.pick');
+  if (pick) {                                          // the download page: one computer at a time, this one first
+    const names = { windows: 'Windows', mac: 'Mac' };
+    const choose = (which, known) => {
+      for (const b of $$('button', pick)) b.setAttribute('aria-pressed', String(b.dataset.os === which));
+      for (const name of Object.keys(names)) $('#' + name).hidden = name !== which;
+      $('#get-title').textContent = known ? 'Get JARVIS for ' + names[which] : 'Get JARVIS';
+    };
+    pick.hidden = false; pick.closest('.getting').classList.add('picked');
+    $('.elsewhere').hidden = !phone;
+    pick.addEventListener('click', event => { const b = event.target.closest('button'); if (b) choose(b.dataset.os, true); });
+    const asked = location.hash.slice(1);
+    choose(names[asked] ? asked : os || 'windows', !!(names[asked] || os));
+    addEventListener('hashchange', () => { const to = location.hash.slice(1); if (names[to]) choose(to, true); });
   }
 
   /* ---------- the hologram ---------- */

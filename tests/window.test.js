@@ -17,10 +17,18 @@ test('nonsense in the file is no place', () => {
   for (const saved of [null, [], { x: 'a' }, { x: 1, y: 1, width: 5, height: 5 }]) assert.equal(place.main(saved, [BIG]).width, 1280);
 });
 test('the listening window keeps its distance from the corner, wholly on the screen', () => {
-  assert.deepEqual(place.panel(BIG, null), { x: 1920 - 384 - 18, y: 1040 - 128 - 18, width: 384, height: 128 });
+  assert.deepEqual(place.panel(BIG, null), { x: 1920 - 400 - 12, y: 1040 - 88 - 12, width: 400, height: 88 });
   const put = place.panel(SECOND, [5000, 40]);
   assert.equal(put.x, 1920);
   assert.deepEqual(place.gapOf(BIG, place.panel(BIG, [70, 90])), [70, 90]);
+});
+test('the capsule grows upwards with what it says, and its foot stays put', () => {
+  const low = place.panel(BIG, [12, 12]), tall = place.panel(BIG, [12, 12], 210);
+  assert.equal(tall.height, 210);
+  assert.equal(tall.y + tall.height, low.y + low.height);
+  assert.equal(place.panel(BIG, null, 5000).height, 420);
+  assert.equal(place.panel(BIG, null, 0).height, 88);
+  assert.ok(place.panel({ x: 0, y: 0, width: 800, height: 200 }, null, 320).y >= 0);
 });
 test('the Chat bar grows with what is typed, within limits', () => {
   assert.equal(place.bar(BIG).height, 60);

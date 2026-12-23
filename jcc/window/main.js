@@ -53,12 +53,13 @@ app.commandLine.appendSwitch('dns-prefetch-disable');
 
 const windows = { main: null, mini: null, bar: null }, wanted = { mini: false, bar: false }, ready = { mini: false, bar: false };
 const extras = new Set();                                               // a page opened on its own ("Open in a window")
-let known = '', here = true, quitting = false, starting = 0, problem = '', gap = null, barHigh = place.BAR.line, moving = null, seen = 0;
+let known = '', here = true, quitting = false, starting = 0, problem = '', gap = null, barHigh = place.BAR.line, panelHigh = place.PANEL.high, leaving = 0, work = '', moving = null, held = false, seen = 0;
 
 if (!app.requestSingleInstanceLock()) app.exit(0);                       // the one that runs is told (second-instance)
 else begin();
 
 /* ---- the app window ---- */
+const inUse = window => window.isFocused() && !window.isMinimized();     // (a window just minimised may still have the keyboard)
 const alive = window => !!window && !window.isDestroyed();
 const areas = () => { const first = screen.getPrimaryDisplay(); return [first, ...screen.getAllDisplays().filter(d => d.id !== first.id)].map(d => d.workArea); };
 const prefs = () => readJson(path.join(state, 'window-prefs.json'));
@@ -89,8 +90,8 @@ function showMain({ listen = false, quiet = false } = {}) {
   window.once('ready-to-show', () => { if (quiet) window.showInactive(); else { window.show(); window.focus(); if (MAC) app.focus({ steal: true }); } });
   const fullNow = on => { window.webContents.send('full', on); tellSoon(); };
   window.on('enter-full-screen', () => fullNow(true)); window.on('leave-full-screen', () => fullNow(false));
-  for (const what of ['focus', 'blur']) window.on(what, () => { window.webContents.send('active', what === 'focus'); tellSoon(); });
-  for (const what of ['show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize', 'resize', 'move']) window.on(what, tellSoon);
+  for (const what of ['focus', 'blur']) window.on(what, () => { window.webContents.send('active', what === 'focus'); tellSoon(); button(); });
+  for (const what of ['show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize', 'resize', 'move']) window.on(what, () => { tellSoon(); if (/mini|restore/.test(what)) button(); });
   window.on('closed', () => { windows.main = null; if (MAC && !quitting) { app.setActivationPolicy('accessory'); app.dock?.hide(); } tellSoon(); idle(); });
   if (known) load(window, home + (listen ? '?listen' : '')); else { window.later = listen ? '?listen' : ''; waiting(window); }
 }
@@ -104,15 +105,16 @@ function waiting(window) {
 /* ---- the small windows ---- */
 function ensure(kind) {
   if (alive(windows[kind])) return windows[kind];
-  const mini = kind === 'mini', spot = mini ? place.panel(areas()[0], gap) : place.bar(areas()[0]);
+  const mini = kind === 'mini', spot = mini ? place.panel(areas()[0], gap, panelHigh) : place.bar(areas()[0]);
   const window = windows[kind] = new BrowserWindow({ ...spot, show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, alwaysOnTop: true, focusable: !mini, acceptFirstMouse: true, title: mini ? 'JARVIS · Listening' : 'JARVIS · Chat bar', icon: icon(),
-    backgroundColor: isLight() ? '#eef1f7' : '#05070f', ...(MAC ? { type: 'panel', hiddenInMissionControl: true } : {}), webPreferences: web(kind) });
+    ...(mini ? { transparent: true, backgroundColor: '#00000000', hasShadow: false } : { backgroundColor: isLight() ? '#eef1f7' : '#05070f' }), ...(MAC ? { type: 'panel', hiddenInMissionControl: true } : {}), webPreferences: web(kind) });
   window.setAlwaysOnTop(true, 'screen-saver');
+  if (mini) window.setContentProtection(true);                           // not in the pictures JARVIS takes of the screen
   if (MAC) window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   watch(window, kind);
   ready[kind] = false;
-  window.webContents.on('did-finish-load', () => { ready[kind] = true; if (wanted[kind] && !window.isVisible()) put(kind); tellSoon(); });
+  window.webContents.on('did-finish-load', () => { ready[kind] = true; if (wanted[kind] && !window.isVisible()) put(kind); else if (mini && wanted.mini) window.webContents.send('capsule', true); tellSoon(); });
   for (const what of ['focus', 'blur', 'show', 'hide']) window.on(what, tellSoon);
   window.on('closed', () => { windows[kind] = null; ready[kind] = false; tellSoon(); });
   if (known) load(window, service.url + PAGES[kind]);
@@ -129,28 +131,37 @@ function put(kind, at) {
   const window = ensure(kind), mini = kind === 'mini';
   if (!ready[kind]) { last = at; return; }                               // shown as soon as its page is there (did-finish-load)
   if (mini) {
+    if (leaving) { clearTimeout(leaving); leaving = 0; window.webContents.send('capsule', true); }
     if (moving || window.isVisible()) return;
-    window.setBounds(place.panel(area(at || last), gap)); window.showInactive(); window.setAlwaysOnTop(true, 'screen-saver');
+    window.setBounds(place.panel(area(at || last), gap, panelHigh)); window.showInactive(); window.setAlwaysOnTop(true, 'screen-saver');
+    window.webContents.send('capsule', true);
   } else {
     barHigh = place.BAR.line;
     window.setBounds(place.bar(area(at || last), barHigh)); window.show(); window.focus(); window.webContents.focus();
   }
   last = null;
 }
-function away(kind) {
+function away(kind, now) {
   wanted[kind] = false;
-  if (kind === 'mini' && moving) return;                                 // (it goes when it is let go of)
+  if (kind === 'mini') {
+    if (moving && !now) return;                                          // (it goes when it is let go of)
+    if (!alive(windows.mini) || !windows.mini.isVisible() || leaving && !now) return;
+    windows.mini.webContents.send('capsule', false);
+    clearTimeout(leaving);
+    leaving = now ? 0 : setTimeout(() => { leaving = 0; if (!wanted.mini && alive(windows.mini)) windows.mini.hide(); }, 200);
+    if (!now) return;
+  }
   if (alive(windows[kind]) && windows[kind].isVisible()) windows[kind].hide();
 }
 /* Taken hold of: the listening window follows the pointer until the button is let go, and stays where it was put. */
 function follow() {
   const window = windows.mini;
-  if (moving || !alive(window) || !window.isVisible()) return;
+  if (moving || !held || !alive(window) || !window.isVisible()) return;     // (a quick flick is over before the order to follow it arrives)
   const grip = screen.getCursorScreenPoint(), from = window.getBounds(), began = Date.now();
   moving = setInterval(() => {
     if (!alive(window) || Date.now() - began > 120000) return letGo();
     const now = screen.getCursorScreenPoint();
-    window.setBounds({ x: from.x + now.x - grip.x, y: from.y + now.y - grip.y, width: place.PANEL.wide, height: place.PANEL.high });
+    window.setBounds({ x: from.x + now.x - grip.x, y: from.y + now.y - grip.y, width: place.PANEL.wide, height: from.height });
   }, 12);
 }
 function letGo() {
@@ -159,9 +170,34 @@ function letGo() {
   if (!alive(windows.mini)) return;
   const box = windows.mini.getBounds(), room = screen.getDisplayMatching(box).workArea;
   gap = place.gapOf(room, box);
-  windows.mini.setBounds(place.panel(room, gap));
+  windows.mini.setBounds(place.panel(room, gap, panelHigh));
   tellSoon();
   if (!wanted.mini) away('mini');
+}
+
+/* As tall as what it says. Its foot stays where it is. */
+function high(value) {
+  if (!Number.isFinite(value)) return;
+  panelHigh = value;
+  const window = windows.mini;
+  if (!alive(window) || moving) return;
+  const box = window.getBounds(), room = screen.getDisplayMatching(box).workArea, next = place.panel(room, gap || place.gapOf(room, box), panelHigh);
+  if (next.height !== box.height) window.setBounds(next);
+}
+/* The app window's button on the taskbar (its icon in the Dock) says that JARVIS is at work, or waits for an answer,
+   while the window itself is not in use. */
+let asked = false;
+function button() {
+  const window = windows.main;
+  if (!alive(window)) { asked = false; return; }
+  const now = inUse(window) ? '' : work;
+  if (!now) window.setProgressBar(-1);
+  else if (now === 'ask') window.setProgressBar(1, { mode: 'paused' });
+  else window.setProgressBar(2, { mode: 'indeterminate' });
+  if ((now === 'ask') !== asked) {
+    asked = now === 'ask';
+    if (MAC) { if (asked) app.dock?.bounce('informational'); } else window.flashFrame(asked);
+  }
 }
 
 /* ---- what every window may and may not do ---- */
@@ -259,7 +295,7 @@ function again() {
   setTimeout(() => app.exit(0), 300);                                     // (a half-written message is on the disk by then)
 }
 const report = () => ({
-  main: alive(windows.main) ? { open: true, focused: windows.main.isFocused(), shown: windows.main.isVisible() && !windows.main.isMinimized(), full: windows.main.isFullScreen(), ...geometry() } : { open: false },
+  main: alive(windows.main) ? { open: true, focused: inUse(windows.main), shown: windows.main.isVisible() && !windows.main.isMinimized(), full: windows.main.isFullScreen(), ...geometry() } : { open: false },
   mini: small('mini'), bar: small('bar'), gap });
 const small = kind => ({ alive: alive(windows[kind]) && ready[kind], shown: alive(windows[kind]) && windows[kind].isVisible(), focused: alive(windows[kind]) && windows[kind].isFocused() });
 function geometry() {
@@ -277,7 +313,9 @@ function act(what) {
   else if (name === 'full') { if (alive(windows.main)) windows.main.setFullScreen(what.on === true); }
   else if (name === 'ensure') { if (Array.isArray(what.gap)) gap = what.gap; ensure(what.kind === 'bar' ? 'bar' : 'mini'); }
   else if (name === 'show') { const kind = what.kind === 'bar' ? 'bar' : 'mini'; if (Array.isArray(what.gap) && !moving) gap = what.gap; wanted[kind] = true; put(kind, what.at); }
-  else if (name === 'hide') away(what.kind === 'bar' ? 'bar' : 'mini');
+  else if (name === 'hide') away(what.kind === 'bar' ? 'bar' : 'mini', what.now === true);
+  else if (name === 'through') { if (alive(windows.mini)) windows.mini.setIgnoreMouseEvents(what.on === true); }
+  else if (name === 'work') { work = ['busy', 'ask'].includes(what.state) ? what.state : ''; button(); }
   else if (name === 'drag') follow();
   else if (name === 'size') { barHigh = what.high; if (alive(windows.bar)) { const box = windows.bar.getBounds(); windows.bar.setBounds({ ...box, height: place.bar(screen.getDisplayMatching(box).workArea, barHigh).height }); } }
   else if (name === 'notify') alert(what);
@@ -341,7 +379,9 @@ function begin() {
     else if (what === 'minimize') window.minimize();
     else if (what === 'close') window.close();
   });
-  ipcMain.on('let-go', event => { if (alive(windows.mini) && event.sender === windows.mini.webContents) letGo(); });
+  ipcMain.on('let-go', event => { if (alive(windows.mini) && event.sender === windows.mini.webContents) { held = false; letGo(); } });
+  ipcMain.on('held', event => { if (alive(windows.mini) && event.sender === windows.mini.webContents) held = true; });
+  ipcMain.on('high', (event, value) => { if (alive(windows.mini) && event.sender === windows.mini.webContents) high(value); });
   ipcMain.on('look', (event, background, ink) => {
     if (MAC || !alive(windows.main) || event.sender !== windows.main.webContents || !/^#[0-9a-f]{6,8}$/i.test(background + '') || !/^#[0-9a-f]{6}$/i.test(ink + '')) return;
     try { windows.main.setTitleBarOverlay({ color: background, symbolColor: ink, height: BAR }); } catch {}

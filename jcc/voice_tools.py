@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -22,8 +23,13 @@ from pathlib import Path
 from jcc import system
 from jcc.redact import redact
 
+# These only look something up on the internet: nothing on the PC or in an account changes, and no window is touched. They
+# say so, and several asked for together are done at the same time (the weather in two cities, three pages to read).
+LOOKUPS = {"weather", "read_web_page", "find_videos"}
+
+
 def _tool(name: str, description: str, properties: dict | None = None, required: list | None = None) -> dict:
-    return {"name": name, "description": description,
+    return {"name": name, "description": description, **({"annotations": {"readOnlyHint": True}} if name in LOOKUPS else {}),
             "inputSchema": {"type": "object", "properties": properties or {}, **({"required": required} if required else {})}}
 
 
@@ -156,6 +162,7 @@ NAMES = {tool["name"] for tool in TOOLS}
 # Tools whose arguments and results are mail: only these arguments go into the assistant's log, and only how it went.
 PRIVATE_ARGS = {"send_email": ("using",), "use_outlook": ("action", "folder", "limit", "unread")}
 # A browser's window, by the end of its title; and how the pages of the sites people keep open are titled.
+UNLOADED = re.compile(r"\s*(?:new tab|untitled|loading|about:blank|https?://)", re.I)      # a browser window whose page has no title yet
 BROWSER = re.compile(r"\s[-\u2013\u2014]\s(?:Google Chrome|Microsoft\W{0,3}Edge|Mozilla Firefox|Firefox|Brave|Opera(?: GX)?|Vivaldi|Comet|Arc|Chromium|Zen Browser|Safari(?: Technology Preview)?)(?:\s.{0,30})?$", re.I)
 TAB_NAMES = {"netflix": ("netflix",), "prime video": ("prime video",), "hotstar": ("hotstar",), "youtube": ("youtube",), "gmail": ("gmail",),
              "whatsapp": ("whatsapp",), "spotify": ("spotify",)}
@@ -421,6 +428,7 @@ class Toolbox:
         # never draws on the screen it runs on.
         from jcc import overlay
         self.screen, self.hands, self._kept = overlay.Screen(), None, (None, {})
+        self._asking = threading.Lock()                # (look-ups run at the same time; what they ask the owner does not)
         self.written: set[str] = set()                 # files JARVIS itself wrote in this conversation (they may be rewritten without asking)
         from jcc.config import data_home
         self.state_dir = Path(os.environ.get("JCC_VOICE_STATE") or data_home() / "JarvisCommand")
@@ -440,7 +448,8 @@ class Toolbox:
         exactly what was approved."""
         if (self.state_dir / "computer-stop").exists():
             raise Refused("The user pressed stop. Do nothing more and tell them you stopped.")
-        answer = self.service("gate", {"tool": tool, "args": args or {}, "window": str(window)[:200], "control": str(control)[:120]})
+        with self._asking:                             # one question at a time, so a "yes" can only be meant for the one just asked
+            answer = self.service("gate", {"tool": tool, "args": args or {}, "window": str(window)[:200], "control": str(control)[:120]})
         if answer.get("ok") is not True:
             raise Refused(answer.get("reason") or "The user said no (or did not answer). Do not do it, and do not try another way.")
         if tool in DOING:                              # allowed: say on the screen what is being done
@@ -705,7 +714,11 @@ class Toolbox:
                 return (f"No app called {name} is installed." + (" Installed apps with similar names: " + ", ".join(near) + ". If one of them is what the user "
                         "meant, open it by that name." if near else "") + " If it is a website or a web app, use open_website. Otherwise ask the user what it is called.")
             opened = name
-        time.sleep(1.2)
+        for _ in range(8):                             # up to 1.2 seconds, less when its window is there sooner
+            time.sleep(0.15)
+            if self._app_window(opened) or self._app_window(name):
+                time.sleep(0.25)                       # (a moment to be ready for typing)
+                break
         # Apps that start slowly (Outlook, Teams) open their window after a few seconds, often behind JARVIS: it is waited
         # for, and brought to the front when it appears.
         for _ in range(8):
@@ -807,10 +820,15 @@ class Toolbox:
                 return f'{name.title()} was already open, so its own tab is used: {shown} ("{self.win.title(same)[:70]}").'
             except Refused:
                 pass                                   # (it would not come forward: a new tab, as before)
-        webbrowser.open(url)
-        time.sleep(1.2)
         front = self.win.foreground()
-        title = self.win.title(front) if front else ""
+        before = (front, self.win.title(front) if front else "")
+        webbrowser.open(url)
+        for _ in range(8):                             # up to 1.2 seconds, less when the page shows its title sooner
+            time.sleep(0.15)
+            front = self.win.foreground()
+            title = self.win.title(front) if front else ""
+            if (front, title) != before and BROWSER.search(title) and not UNLOADED.match(title):
+                break
         if front and not self._own(title):
             self.working = front                       # the browser that came forward is the one to work in
         return "Opened " + what + (f' in "{title[:70]}".' if front and not self._own(title) else ".")
@@ -1988,16 +2006,32 @@ def main() -> int:
 
         box.screen, box.hands = overlay.Live(on_stop=stop, alive=alive, quiet=lambda: not box.prefs()["marks"]), overlay.Hands()
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
+    writing, looking = threading.Lock(), []
+
+    def answer(message: dict) -> None:
+        reply = handle(box, message)
+        if reply is not None:
+            with writing:
+                stdout.write(json.dumps(reply).encode("utf-8") + b"\n")
+                stdout.flush()
     try:
         for raw in stdin:
             try:
                 message = json.loads(raw.decode("utf-8"))
             except ValueError:
                 continue
-            reply = handle(box, message) if isinstance(message, dict) else None
-            if reply is not None:
-                stdout.write(json.dumps(reply).encode("utf-8") + b"\n")
-                stdout.flush()
+            if not isinstance(message, dict):
+                continue
+            if message.get("method") == "tools/call" and (message.get("params") or {}).get("name") in LOOKUPS:
+                looking = [thread for thread in looking if thread.is_alive()]
+                looking.append(threading.Thread(target=answer, args=(message,), daemon=True, name="lookup"))
+                looking[-1].start()
+                continue
+            for thread in looking:                     # anything else keeps its place: after the look-ups asked for before it
+                thread.join()
+            answer(message)
+        for thread in looking:
+            thread.join(30)
     finally:
         box.screen.close()
         box.uia.close()

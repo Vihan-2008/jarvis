@@ -180,18 +180,45 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .nothing{color:var(--ink-2);font-size:15.5px}
 .nothing:not(:empty){margin-bottom:14px}
 [hidden]{display:none!important}
-.get{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.get>section{padding:clamp(22px,3vw,36px);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--bg-2)}
-.get>section.yours{border-color:color-mix(in srgb,var(--holo) 60%,transparent)}
-.get h2{margin-bottom:10px;font-size:32px}
-.get p{color:var(--ink-2)}
-.get .actions{margin:22px 0}
-.get .size{margin:-12px 0 22px;color:var(--ink-3);font-size:15px}
-.get .size:empty{display:none}
-.steps{padding-left:1.4em;color:var(--ink-2)}
-.steps li{padding-left:6px}
-.steps li+li{margin-top:10px}
-.steps b{color:var(--ink);font-weight:600}
+.getting{padding-block:clamp(56px,8vw,104px) 0}
+.get-head .lede{margin-top:16px}
+.elsewhere{margin-top:16px;color:var(--ink)}
+.pick{display:inline-flex;gap:4px;margin-top:28px;padding:4px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--bg-2)}
+.pick[hidden]{display:none}
+.pick button{min-height:44px;padding:0 22px;border:0;border-radius:10px;background:none;color:var(--ink-2);font:inherit;cursor:pointer;transition:background-color var(--fast),color var(--fast)}
+.pick button:hover{color:var(--ink)}
+.pick button[aria-pressed=true]{background:var(--surface-3);color:var(--ink)}
+.sys-get{padding-top:36px;scroll-margin-top:480px}
+.sys-get[hidden]{display:none}
+.sys-get h2{margin-bottom:18px;font-size:32px}
+.picked .sys-get{padding-top:24px}
+.picked .sys-get h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.sys-get .actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.sys-get .size{color:var(--ink-3);font-size:15px}
+.sys-get .size:empty{display:none}
+.needs{max-width:44em;margin-top:20px;color:var(--ink-2)}
+.press{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:40px;padding:0;list-style:none;counter-reset:press}
+.press li{display:grid;grid-template-rows:subgrid;grid-row:span 2;gap:18px;counter-increment:press}
+.press p{padding-left:40px;position:relative;color:var(--ink-2)}
+.press p::before{content:counter(press);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:var(--surface-3);color:var(--ink);font-size:15px;line-height:28px;text-align:center}
+.press p b{color:var(--ink);font-weight:600}
+/* Drawings of what Windows and macOS show, with what to press ringed. */
+.shot{display:flex;flex-direction:column;gap:12px;min-height:236px;padding:24px;border-radius:var(--r);font-size:14px;line-height:1.45}
+.shot b{font-size:19px;font-weight:600;line-height:1.25}
+.shot i{display:flex;flex-wrap:wrap;gap:12px;margin-top:auto;font-style:normal}
+.shot em{flex:1;padding:8px 12px;font-style:normal;text-align:center;white-space:nowrap}
+.shot .here{outline:3px solid #ffa056;outline-offset:4px;border-radius:4px}
+.shot.file{align-items:center;justify-content:center;border:1px solid var(--line-2);background:var(--bg-2);color:var(--ink)}
+.shot.smart{background:#0b5cad;color:#fff}
+.shot.smart u{align-self:flex-start}
+.shot.smart em{flex:0 1 auto;min-width:96px;border:1px solid rgba(255,255,255,.75)}
+.shot.smart i{justify-content:flex-end}
+.shot.mac{background:#ececee;color:#1d1d1f;text-align:center}
+.shot.mac em{border-radius:8px;background:#d3d3d8}
+.shot.mac em.here{background:#0a66d8;color:#fff;border-radius:8px}
+.shot.mac.wide{text-align:left}
+.shot.mac.wide i{justify-content:flex-end}
+.shot.mac.wide em{flex:0 1 auto}
 .term{margin:24px 0;padding:20px 22px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);overflow-x:auto;line-height:1.8}
 .lost{min-height:70svh;display:grid;align-content:center;justify-items:start;gap:18px}
 
@@ -224,7 +251,7 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
   .head li a{padding:0 11px;font-size:14.5px}
   .head .git{display:none}
   .actions .btn{flex:1 1 100%}
-  .talk>div,.rows>div,.more,.two,.get{grid-template-columns:minmax(0,1fr)}
+  .talk>div,.rows>div,.more,.two,.press{grid-template-columns:minmax(0,1fr)}
   .line .hint{display:none}
   .desk{height:460px}
   .sheet{top:28px}.sheet li{padding-inline:18px}

@@ -1681,11 +1681,12 @@ form.onsubmit = async e => {
     if (current === cid) { lastMessages = ''; renderChat(reply); window.readNewReply?.(reply); }
     await refresh();
   } catch (error) {
-    if (current === cid || (!cid && !current)) { if (!message.value) setDraft(text); if (!window.jarvisFiles.length && !window.pendingUploads.length) { window.jarvisFiles = held.files; window.pendingUploads = held.uploads; renderAttachments(); } }
+    // Not sent: the words go back in the box, before anything typed since (cid is not known yet when the fast way was refused).
+    if ((cid || slot) === (current || 'new')) { if (!message.value.includes(text)) setDraft([text, message.value].filter(Boolean).join('\n')); if (!window.jarvisFiles.length && !window.pendingUploads.length) { window.jarvisFiles = held.files; window.pendingUploads = held.uploads; renderAttachments(); } }
     toast(error.message);
   } finally {
     sending.delete(slot); sending.delete(cid); busy = sending.has(current || 'new'); $('send').disabled = busy;
-    if (current === cid) { lastMessages = ''; renderChat(chat); message.focus(); }
+    if (current === (cid || slot)) { lastMessages = ''; renderChat(chat); message.focus(); }
     coreMood();
   }
 };

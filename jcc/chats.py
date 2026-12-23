@@ -17,6 +17,30 @@ CHAT_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4,12}$")
 _SEEN: dict[str, tuple] = {}   # chat note -> (its signature, the linked note and its signature, what was read, when)
 
 
+_TEXTS: dict[str, tuple] = {}  # the chats read last: path -> (the file's signature, its text)
+
+
+def _chat_text(vault: Vault, rel: str) -> str | None:
+    """A chat's note. One request reads it several times over, and opening a file just written takes some milliseconds
+    each time (it is checked for viruses first), so its text is kept until the file is another one or has changed."""
+    path = vault.path(rel)
+    try:
+        status = path.stat()
+    except OSError:
+        return vault.read(rel)
+    key, signature = str(path), (status.st_mtime_ns, status.st_size, status.st_ino)
+    kept = _TEXTS.get(key)
+    if kept and kept[0] == signature:
+        return kept[1]
+    text = vault.read(rel)
+    if text is not None:                       # (signed with what the file was before it was read: a newer one is read again)
+        _TEXTS.pop(key, None)
+        while len(_TEXTS) >= 8:
+            _TEXTS.pop(next(iter(_TEXTS), None), None)
+        _TEXTS[key] = (signature, text)
+    return text
+
+
 class _Folders:
     """When each note in a folder last changed, learned from one listing of the folder instead of one question per note."""
 
@@ -70,7 +94,7 @@ class Chats:
     def get(self, cid: str) -> dict:
         if not CHAT_ID.fullmatch(cid):
             raise ValueError("Invalid chat.")
-        text = self.vault.read(f"Conversations/{cid}.md")
+        text = _chat_text(self.vault, f"Conversations/{cid}.md")
         if text is None:
             raise ValueError("Chat not found.")
         fm, _ = parse_frontmatter(text)

@@ -56,9 +56,10 @@ TITLE = "JARVIS · Workspace"
 
 
 def icon_bytes(size: int = 32) -> bytes:
-    """A small round icon in JARVIS colours, built in memory (no image files needed). See jcc/icon.py."""
+    """JARVIS's logo as a Windows icon file with every size in it, drawn in memory. See jcc/icon.py. (size: what an
+    installer made before 1.3 asks for; the file holds that one too.)"""
     from jcc import icon
-    return icon.ico(size)
+    return icon.icons()
 
 
 def own_name(icon_path) -> bool:
@@ -722,7 +723,8 @@ def main() -> int:
         icon_path = cfg.state_dir / "jarvis.ico"
         try:
             icon_path.write_bytes(icon_bytes())
-            icon = user32.LoadImageW(None, str(icon_path), 1, 32, 32, 0x0010)
+            small = user32.GetSystemMetrics(49) or 16                  # (what the tray shows on this screen: 16, 20, 24...)
+            icon = user32.LoadImageW(None, str(icon_path), 1, small, small, 0x0010)
         except OSError:
             icon = None
         own_name(icon_path)

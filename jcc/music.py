@@ -88,8 +88,8 @@ def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, 
         return "Another window came to the front while typing, so Enter was not pressed. Nothing is playing yet."
     desktop.perform({"action": "key", "keys": "enter"})
     title = before
-    for _ in range(12):
-        pause(0.4)
+    for _ in range(32):
+        pause(0.15)
         title = showing()
         if _playing(title) and title != before:
             return f'Now playing in Spotify: "{title[:90]}".'
@@ -100,8 +100,8 @@ def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, 
         except Exception:  # noqa: BLE001 - whatever the window does, report what is known
             pressed = False
         if pressed:
-            for _ in range(10):
-                pause(0.4)
+            for _ in range(27):
+                pause(0.15)
                 title = showing()
                 if _playing(title):
                     return f'Now playing in Spotify: "{title[:90]}".'

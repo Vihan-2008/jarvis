@@ -75,13 +75,18 @@ const key = (name, label, tip, shortcut) => el('button', { class: 'plain', type:
 const talkB = key('mic', 'Talk', 'Start speaking to JARVIS', 'Space'), muteB = key('mic', 'Mute', 'Stop JARVIS hearing you for a moment'), holdB = key('stop', 'Stop', 'Stop JARVIS talking or working', 'Esc');
 const typeB = key('keys', 'Type', 'Type a message instead of speaking'), leaveB = key('x', 'End', 'Leave voice chat and go back to typing');
 keys.append(talkB, muteB, holdB, typeB, leaveB);
+// The button always says what a press does now, wherever the microphone was muted or unmuted from.
+function setMuted(on) {
+  muted = on; muteB.classList.toggle('on', on); muteB.querySelector('span').textContent = on ? 'Unmute' : 'Mute';
+  muteB.dataset.tip = on ? 'Let JARVIS hear you again' : 'Stop JARVIS hearing you for a moment';
+}
 const hint = text => { capHint.textContent = text || ''; };
 const TRY = ['Try: “Open Notepad”', 'Try: “Set a timer for ten minutes”', 'Try: “What is on my screen?”', 'Try: “Search YouTube for lo-fi music”', 'Try: “Remind me to stretch in an hour”', 'Try: “Make a website for my bakery”'];
 function setPhase(next, label) {
   phase = next;
   body.classList.toggle('nv-listening', next === 'listening'); body.classList.toggle('nv-thinking', next === 'thinking'); body.classList.remove('nv-nomic');
   captions.dataset.phase = next;
-  capState.textContent = label || { idle: muted ? 'Microphone muted' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
+  capState.textContent = label || { idle: muted ? 'Microphone muted' : MINI ? 'Ready' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
   // The hologram reads its state from the window's marks (nova.js coreMood), so nothing is set on it here.
   tellPresence();
   animate();
@@ -212,7 +217,7 @@ function addsNothing(turn, sentence) {
   const lead = new Set(words(turn.lead));
   return said.filter(word => lead.has(word)).length / said.length >= 0.5;
 }
-function speakProgress(turn, final) {
+function speakProgress(turn, final) {   // final: nothing more follows what is written so far
   if (!shouldSpeak(turn)) return;
   if (judging && turn.id === focus && turn.text.slice(turn.said).trim()) { endJudging(false); speaker.hush(); hint(''); }
   const rest = turn.text.slice(turn.said);
@@ -358,14 +363,24 @@ function dual(o) {
   const pick = () => (E && E.ready() ? (ears || (ears = E.detector(o))) : old);
   const feed = (frame, loud, real) => pick()(frame, loud, real);
   for (const name of ['talking', 'reset', 'finish', 'prime', 'sofar', 'room', 'near']) feed[name] = (...args) => pick()[name](...args);
+  feed.ears = () => !!pick().ears; feed.again = () => !!pick().again?.();
   return feed;
 }
 function earsSync() {
   E?.sync(speech.ears, { wanted: voiceMode || dictating || !!speech.settings.wake, wake: !!speech.settings.wake && DIRECT, local: !speech.whisper });
 }
 window.addEventListener('nova-ears-ready', () => { micSync(); });
+// Written down before it is known that you have finished: a few times a minute at most, to stay inside the service's limits.
+let earlyTimes = [];
+function mayStartEarly() { const now = Date.now(); earlyTimes = earlyTimes.filter(t => now - t < 60000); if (earlyTimes.length >= 8) return false; earlyTimes.push(now); return true; }
+// Written down, it stops at a comma or at "and": the rest is still to come.
+const UNFINISHED = /(?:[,;:\u2013\u2014-]|\b(?:and|or|but)[.\u2026]*)["')\]]?$/i;
 function localCapture(mode, settings = {}) {   // Whisper: record what is said here, then have it transcribed
-  let early = null, stamp = 0, tried = false;
+  let early = null, stamp = 0, tried = false, more = false;
+  // The room itself (a film on another device, people talking) and no end found to it, or other people talking and
+  // nobody has said JARVIS's name: not a sound of it is sent anywhere. Its name, said over it, is heard by the helper
+  // that listens for the name, and what follows is taken from there (nameHeard below).
+  const roomOnly = when => mode === 'command' && helperHears() && !startedByYou && (when.forced || (Date.now() < nameOnlyUntil && !(askedSomething && Date.now() - quietSince < 30000)));
   const transcribe = (sound, noisy) => post(sttPath(mode, noisy), sound.buffer).then(d => d.text || '').catch(() => null);
   // A finished sentence ends the turn after about half a second of quiet; an unfinished one ("set a timer for…") is given longer.
   const feed = dual({ kind: mode,
@@ -373,10 +388,12 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
     // Over other sound, without the untouched listener (see nova-audio.js): you are expected to speak (you pressed the
     // button, or JARVIS asked), or nothing else is listening for its name. Otherwise its name begins what you say.
     guess: () => mode === 'dictate' || mode === 'confirm' || startedByYou || !helperHears(), faintBelow: mode === 'command' ? 4 : 0, ...settings,
-    onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
+    onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode === 'command') brainAsked = { at: Date.now(), read: refreshBrain() }; if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
     // Start transcribing during the first pause, so the answer is ready sooner. Once per sentence, to stay well inside the service's limits.
     onPause: (sofar, when) => {
-      if (tried) return; tried = true;
+      if (tried || roomOnly(when)) return;
+      if (feed.ears() && !mayStartEarly()) return;
+      tried = true;
       const mine = ++stamp, sound = sofar();
       // First ask whether this is the PC's own sound; only a person's words are sent to be transcribed.
       const text = judge(mode, when).then(verdict => {
@@ -390,22 +407,20 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
         feed.reset(); early = null; tried = false; capture = null; capYou.textContent = said.trim(); doUi('rest', '', true);
       });
       // (Not after its name alone: "Hey JARVIS…" is the start of a sentence, so wait for the rest.)
-      if (mode !== 'dictate') text.then(said => { if (stamp === mine && early?.mine === mine && said && /[.!?…]["')\]]?$/.test(said.trim()) && (mode !== 'command' || withoutName(said.trim()))) feed.finish(); });
+      // (The listening on this PC judges by itself whether you have finished: "set a timer for..." ends in a full stop too.)
+      if (mode !== 'dictate' && !feed.ears()) text.then(said => { if (stamp === mine && early?.mine === mine && said && /[.!?…]["')\]]?$/.test(said.trim()) && (mode !== 'command' || withoutName(said.trim()))) feed.finish(); });
     },
-    onResume: () => { stamp++; early = null; },
+    onResume: () => { stamp++; early = null; if (feed.ears()) tried = false; },   // (what you go on to say is written down at your next pause)
     onDrop: () => {
-      tried = false; early = null;
+      tried = false; early = null; more = false;
       // (A noise, not words. Its voice may have finished meanwhile, while this was listening: then nothing else moves
       // on, so listening starts again here. Left out, a cough over JARVIS's last sentence left the session deaf.)
       if (mode === 'barge') { capture = null; noteFalseStart(); speaker.hold(false); if (overWork) { overWork = false; carryOn(true); } else if (!speaker.active()) { wasSpeaking = false; afterSpeech(); } }
       else if (mode !== 'wake' && capture) capYou.textContent = '';
     },
     onEnd: async (sound, said, when) => {
-      const ready = early && early.mine === stamp ? early.text : null; early = null; tried = false;
-      // The room itself (a film on another device, people talking) and no end found to it, or other people talking and
-      // nobody has said JARVIS's name: not a sound of it is sent anywhere. Its name, said over it, is heard by the helper
-      // that listens for the name, and what follows is taken from there (nameHeard below).
-      if (mode === 'command' && helperHears() && !startedByYou && (when.forced || (Date.now() < nameOnlyUntil && !(askedSomething && Date.now() - quietSince < 30000)))) {
+      const ready = early && early.mine === stamp ? early.text : null, carried = more; early = null; tried = false; more = false;
+      if (roomOnly(when)) {
         if (capture?.feed === feed) { capYou.textContent = ''; addressed('', mode, true); }
         return;
       }
@@ -419,6 +434,11 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
       else if (mode !== 'wake') { capture = null; if (mode !== 'dictate' && mode !== 'forme') setPhase('thinking'); }
       try {
         let text = ready ? await ready : null; if (text === null) text = await hear(sound, mode, when.noisy);
+        // "Find the notes from yesterday," and a breath: the rest is waited for, so that a request with several steps
+        // is taken whole and not begun after its first one.
+        if (mode === 'command' && !carried && !capture && voiceMode && UNFINISHED.test((text || '').trim()) && feed.again()) {
+          more = true; capture = { mode, feed }; setPhase('listening'); capYou.textContent = text.trim() + ' …'; return;
+        }
         if (when.named && mode === 'wake' && !wakeWord().test(text || '')) text = (options.assistant?.name || 'JARVIS') + ', ' + (text || '');
         // While something plays on the PC and the microphone can hear it, only what is said to JARVIS by name counts. Where the
         // browser takes the PC's sound out of the microphone, "cannot tell" means it is not heard there.
@@ -480,6 +500,7 @@ function browserCapture(mode) {
   return mine;
 }
 async function listen(mode = 'command', again = false) {   // again: carrying on after a noise, quietly and without extra time
+  if (muted && mode !== 'dictate') { stopCapture(); if (voiceMode) setPhase(working() ? 'thinking' : 'idle'); return; }   // muted: nothing is heard, so it does not say it is listening
   if (capture && capture.mode === mode) return;
   stopCapture();
   const how = engine();
@@ -834,7 +855,7 @@ function browserWake() {   // without Whisper, the browser listens for the wake 
 }
 let routed = null, meterTimer = 0;
 async function micSync() {
-  const need = voiceMode || dictating || meterTimer || (wakeWanted() && wakeHere());   // (meterTimer: the microphone test in the settings)
+  const need = voiceMode || dictating || meterTimer || document.body.classList.contains('nv-setup-hears') || (wakeWanted() && wakeHere());   // (meterTimer: the microphone test in the settings; nv-setup-hears: setup is listening)
   if (need && engine() !== 'browser') { try { await A.micStart(); if (!routed) routed = A.hear(route); } catch (error) { if (voiceMode && MIC_TROUBLE.test(error.message)) micRefused(error.message); else if (voiceMode || dictating) notify(error.message); } }
   else if (need && A.micOn && !routed) routed = A.hear(route);
   else if (!need && A.micOn) { routed = null; A.micStop(); }
@@ -849,7 +870,7 @@ async function setVoice(on, quiet) {
   N.leaveNotice?.(); voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.(); dropHeld(); tellPresence();
   voiceB.classList.toggle('on', on); voiceB.dataset.tip = on ? 'Leave voice chat' : 'Talk with JARVIS out loud';
   if (on) {
-    A.unlock(); muted = false; muteB.classList.remove('on'); capYou.textContent = capMe.textContent = '';
+    A.unlock(); setMuted(false); capYou.textContent = capMe.textContent = '';
     if (!quiet) startedByYou = true;   // you opened the voice chat: the first thing said is said to JARVIS
     if (!MINI) hint(TRY[Math.floor(Math.random() * TRY.length)]);
     api('/api/speech', { action: 'warm' }).catch(() => {});
@@ -868,7 +889,7 @@ function toggleTalk() { startedByYou = true; if (!voiceMode) return setVoice(tru
 async function startDictation() {
   if (dictating) return endDictation();
   if (voiceMode) return toggleTalk();
-  await loadSpeech(); dictating = true; dictateB.classList.add('on'); dictateB.dataset.tip = 'Listening. Click again to finish.'; A.unlock(); chime('listen');
+  await loadSpeech(); setMuted(false); dictating = true; dictateB.classList.add('on'); dictateB.dataset.tip = 'Listening. Click again to finish.'; A.unlock(); chime('listen');
   await listen('dictate'); animate();
 }
 function endDictation() { dictating = false; dictateB.classList.remove('on'); dictateB.dataset.tip = 'Speak your message instead of typing it'; stopCapture(); micSync(); }
@@ -917,7 +938,9 @@ function rest() {   // "stop", "never mind", the Stop button: be quiet and wait 
   if (voiceMode) { setPhase('idle'); hint(speech.settings.wake ? 'Say “Hey ' + (options.assistant?.name || 'JARVIS') + '” or press Space to talk again.' : 'Press Space or tap Talk when you need me.'); }
 }
 async function send(text, spoken, extra = {}) {
-  await Promise.race([refreshBrain(), new Promise(resolve => setTimeout(resolve, 400))]).catch(() => {});
+  // (Spoken: asked as you began to speak, so there is nothing left to wait for.)
+  const asked = spoken && brainAsked && Date.now() - brainAsked.at < 30000 ? brainAsked.read : refreshBrain(); brainAsked = null;
+  await Promise.race([asked, new Promise(resolve => setTimeout(resolve, 400))]).catch(() => {});
   const model = brainPick === 'auto' ? undefined : brainPick;      // the model bar's pick, typed and spoken alike (Automatic: the default decides)
   expecting = true;
   try {
@@ -945,7 +968,9 @@ N.assistantStop = async () => {
 const answered = (open, approve) => open?.own ? (approve ? open.own.yes : open.own.no) + '…' : approve ? 'Doing it…' : 'Okay, I will not.';
 function answerConfirm(approve) {
   const open = confirmOpen; if (!open) return; confirmOpen = null; stopCapture();
-  api('/api/voice', { action: 'confirm', id: open.dataset.id, approve }).then(() => N.permissionsChanged?.()).catch(() => {});
+  api('/api/voice', { action: 'confirm', id: open.dataset.id, approve }).then(() => N.permissionsChanged?.()).catch(error => {
+    if (MINI && open.event && !confirmOpen && error instanceof TypeError) { askConfirm(open.event); N.capsule?.trouble('That did not get through. Try again.'); }   // (never sent: the question is still open)
+  });
   open.close(); hint(answered(open, approve)); if (voiceMode) setPhase('thinking');
 }
 // Answered on its card in the chat (nova-permissions.js): the spoken question is over too.
@@ -962,7 +987,7 @@ function askConfirm(event) {
   const own = event.yes && event.no ? event : null, spoken = (own && own.say) || event.question;
   if (!MINI) {
     // As in Claude: the question is a card at the end of its chat, with its answers on it. Nothing else stops, and the
-    // reply carries on as soon as it is answered (by the card, or out loud). The small listening window keeps its box.
+    // reply carries on as soon as it is answered (by the card, or out loud). The small window has a card of its own.
     confirmOpen = { dataset: { id: event.id }, own, close() {} };
     N.permissionsChanged?.();
     if (event.chat && event.chat !== current) notify('JARVIS asks you something in another chat: ' + event.question, 'Open', () => openChat(event.chat).catch(error => toast(error.message)));
@@ -975,14 +1000,19 @@ function askConfirm(event) {
     } else if (voiceMode) listen('confirm');
     return;
   }
+  if (N.capsule) confirmOpen = { dataset: { id: event.id }, own, event, close: () => N.capsule.unask(event.id) };
+  else {
   const why = event.kind === 'careful' ? '<p class="nv-careful-note">' + SHIELD + '<span>JARVIS is being extra careful: this chat has read a web page, a file or your screen, which can contain text written to trick an AI.</span></p>' : '';
-  const open = confirmOpen = dialog('<h2>' + esc(event.question) + '</h2>' + (event.detail ? '<pre class="easy-technical">' + esc(event.detail) + '</pre>' : '') + why +
+  confirmOpen = dialog('<h2>' + esc(event.question) + '</h2>' + (event.detail ? '<pre class="easy-technical">' + esc(event.detail) + '</pre>' : '') + why +
     (own ? (own.why ? '<p>' + esc(own.why) + '</p>' : '') + '<div class="actions"><button class="plain" data-no>' + esc(own.no) + '</button><button class="primary" data-yes>' + esc(own.yes) + '</button></div>'
       : '<p>JARVIS will only do this if you say yes.</p><div class="actions"><button class="plain" data-no>No</button><button class="primary" data-yes>Yes, do it</button></div>'), 'nv-ask');
   confirmOpen.dataset.id = event.id; confirmOpen.own = own;
   confirmOpen.querySelector('[data-yes]').onclick = () => answerConfirm(true);
   confirmOpen.querySelector('[data-no]').onclick = () => answerConfirm(false);
   confirmOpen.addEventListener('cancel', () => answerConfirm(false));
+  }
+  const open = confirmOpen;
+  N.capsule?.ask(event, own, answerConfirm);
   chime('notice');
   const turn = [...turns.values()].find(t => t.chat === event.chat);
   if (shouldSpeak(turn)) {
@@ -1149,6 +1179,7 @@ function keepBrain(value) {
   value = String(value || 'auto'); brainPick = PICK_SHAPE.test(value) ? value : 'auto';
   store.keep('jcc-brain', brainPick); N.modelLabel?.(); brainLabelModels();
 }
+let brainAsked = null;
 async function refreshBrain() {
   const read = ++brainRead;
   // (A pick just made here is saved first: read before it lands, the old pick would come back and undo it.)
@@ -1275,6 +1306,7 @@ N.brainMenu = p => {
 /* ---------- events from the assistant ---------- */
 function handle(event) {
   const k = event.k, turn = turns.get(event.id);
+  N.capsule?.hear(event);                     // (the small window's own view of what JARVIS is doing: nova-capsule.js)
   // Another window is holding a spoken conversation and this one began a second: it steps back, saying nothing.
   if (k === 'yield') { if (event.w === WINDOW && voiceMode) { dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; leave(); } return; }
   if (k === 'phase') { if (MINI && !voiceMode && event.w !== WINDOW && event.kind !== 'mini') mirror(event.phase); return; }
@@ -1286,6 +1318,8 @@ function handle(event) {
   } else if (k === 'text' && turn) {
     turn.text += event.t; N.liveUpdate?.(turn.id, turn.text);
     if (focus === turn.id) { capMe.textContent = speakable(turn.text).slice(-260); speakProgress(turn, false); }
+  } else if (k === 'said' && turn) {   // these words are complete (a reply of one sentence is spoken now, not when the turn has been filed away)
+    if (focus === turn.id) speakProgress(turn, true);
   } else if (k === 'lead' && turn) {
     // First a word that the request was heard ("On it."), the moment the AI is taking more than a second. What it then
     // starts on ("Opening Netflix.") is shown, and said only when that word was not said just before it: one thing at a
@@ -1375,14 +1409,16 @@ if (MINI) {
   const bar = el('div', { class: 'nv-mini-bar' });
   const openB = el('button', { class: 'nv-icon', type: 'button', 'aria-label': 'Open JARVIS', data: { tip: 'Open JARVIS' } }, icon('full'));
   const endB = el('button', { class: 'nv-icon', type: 'button', 'aria-label': 'End', data: { tip: 'End this conversation' } }, icon('x'));
-  openB.onclick = () => fetch('/api/window', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-JCC-Token': TOKEN }, body: JSON.stringify({ show: 'main' }) }).catch(() => {});
+  openB.onclick = () => N.capsule?.open();
   // (A conversation shown here may be held by the app window: then that window is told to end it.)
   endB.onclick = () => { if (voiceMode) endSession(false); else api('/api/voice', { action: 'control', what: 'end' }).catch(() => {}); };
   bar.append(openB, endB); body.append(bar);
+  const heldHere = () => voiceMode || ['listening', 'thinking', 'speaking'].includes(captions.dataset.phase);
+  N.miniParts = { bar, openB, endB, captions, api, icon, el, body, heldHere };
   // It can be put anywhere: taken hold of (not by a button) and moved a little, it follows the pointer until it is let go.
   // The app moves the window itself (see jcc/mini.py), so nothing has to be sent while it moves.
   let grip = null;
-  addEventListener('pointerdown', e => { grip = e.button === 0 && !e.target.closest('button') ? [e.clientX, e.clientY] : null; });
+  addEventListener('pointerdown', e => { grip = e.button === 0 && !e.target.closest('button,.nv-cap-ask .words') ? [e.clientX, e.clientY] : null; });
   addEventListener('pointermove', e => { if (grip && Math.hypot(e.clientX - grip[0], e.clientY - grip[1]) > 4) { grip = null; api('/api/window', { mini: 'drag' }).catch(() => {}); } });
   addEventListener('pointerup', () => { grip = null; });
 }
@@ -1416,7 +1452,7 @@ async function pump() {
       if (data.own_window && LEFT_OVER && !$('message').value.trim()) window.close();
       options = data.settings; showBrain(data.brain); N.modelLabel?.();
       if (N.lightHint !== options.light_now) { N.lightHint = options.light_now; N.applyLight?.(options.light_now); }
-      if (since < 0) { since = data.next; if (data.busy) body.classList.add('nv-working'); if (data.confirm) askConfirm(data.confirm); if (data.waiting) pickUp(false); continue; }
+      if (since < 0) { since = data.next; N.capsule?.begin(data.running); if (data.busy) body.classList.add('nv-working'); if (data.confirm) askConfirm(data.confirm); if (data.waiting) pickUp(false); continue; }
       since = data.next; data.events.forEach(handle); if (data.waiting) pickUp(false);
     } catch { await new Promise(resolve => setTimeout(resolve, 2500)); }
   }
@@ -1429,7 +1465,7 @@ N.micButton?.replaceWith(dictateB); dictateB.after(voiceB);
 dictateB.onclick = () => startDictation().catch(error => { endDictation(); notify(error.message); });
 voiceB.onclick = () => setVoice(!voiceMode);
 talkB.onclick = () => { if (muted) muteB.click(); else toggleTalk(); };
-muteB.onclick = () => { muted = !muted; muteB.classList.toggle('on', muted); muteB.querySelector('span').textContent = muted ? 'Unmute' : 'Mute'; if (muted) { stopCapture(); setPhase('idle'); } else listen('command'); };
+muteB.onclick = () => { setMuted(!muted); if (muted) { stopCapture(); setPhase('idle'); } else listen('command'); };
 holdB.onclick = () => { N.assistantStop().catch(() => {}); rest(); };
 typeB.onclick = () => { rest(); hint(''); $('message').focus(); };
 leaveB.onclick = () => setVoice(false);
@@ -1462,7 +1498,7 @@ const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & a
   [['skills', 'Skills', 'box'], ['mods', 'Customize', 'sliders'], ['updates', 'Updates', 'retry']],
   [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['advanced', 'Advanced', 'code']]];
 const FINDS = { everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'chats import export backup restore memory browser connection history',
-  advanced: 'uninstall remove delete getting started expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
+  advanced: 'uninstall remove delete getting started setup set up first expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
   usage: 'allowance tokens cost spend limits left', assistant: 'mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
   voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
   skills: 'skills packs scan install', mods: 'commands hooks panels status line slash mods', updates: 'version update install restart signed' };

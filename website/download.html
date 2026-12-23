@@ -39,31 +39,41 @@
 </header>
 
 <main id="main">
-  <div class="wrap top">
-    <h1>Download JARVIS</h1>
-    <p class="lede">Free, with no account to make. The installers are not code-signed yet, so your computer will warn you once. The steps below say what to press.</p>
-  </div>
-  <div class="wrap get">
-    <section id="windows" aria-labelledby="windows-title">
+  <div class="wrap getting">
+    <div class="get-head">
+      <h1 id="get-title">Get JARVIS</h1>
+      <p class="lede">Free. It installs itself, then helps you set up.</p>
+      <p class="elsewhere" hidden>JARVIS installs on a Windows PC or a Mac. Open this page there to download it.</p>
+      <div class="pick" role="group" aria-label="Your computer" hidden>
+        <button type="button" data-os="windows" aria-pressed="false">Windows</button><button type="button" data-os="mac" aria-pressed="false">Mac</button>
+      </div>
+    </div>
+    <section class="sys-get" id="windows" aria-labelledby="windows-title">
       <h2 id="windows-title">Windows</h2>
-      <p>Windows 10 or 11.</p>
-      <div class="actions"><a class="btn primary" href="https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS-Setup.exe"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>Download for Windows</a></div>
-      <p class="size"><!-- size:JARVIS-Setup.exe --><!-- /size --></p>
-      <ol class="steps">
-        <li>Open <b>JARVIS-Setup.exe</b>.</li>
-        <li>If Windows says it protected your PC, press <b>More info</b>, then <b>Run anyway</b>.</li>
-        <li>JARVIS opens by itself. Type <b>open calculator</b> as a first try. It works without an AI.</li>
+      <div class="actions"><a class="btn primary" href="https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS-Setup.exe"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
+        <p class="size"><!-- size:JARVIS-Setup.exe --><!-- /size --></p></div>
+      <p class="needs">For Windows 10 or 11. JARVIS is not signed with a paid certificate, so Windows will ask you to confirm. This is what to press.</p>
+      <ol class="press">
+        <li><p><b>Open the file.</b> It is called JARVIS-Setup.exe and is in your Downloads.</p>
+          <div class="shot file" aria-hidden="true"><img src="assets/logo.svg" alt="" width="52" height="52"><span>JARVIS-Setup.exe</span></div></li>
+        <li><p>If Windows protects your PC, press <b>More info</b>.</p>
+          <div class="shot smart" aria-hidden="true"><b>Windows protected your PC</b><span>Microsoft Defender SmartScreen prevented an unrecognized app from starting.</span><u class="here">More info</u><i><em>Don’t run</em></i></div></li>
+        <li><p>Then press <b>Run anyway</b>. JARVIS installs and opens by itself.</p>
+          <div class="shot smart" aria-hidden="true"><b>Windows protected your PC</b><span>App: JARVIS-Setup.exe<br>Publisher: Unknown publisher</span><i><em class="here">Run anyway</em><em>Don’t run</em></i></div></li>
       </ol>
     </section>
-    <section id="mac" aria-labelledby="mac-title">
+    <section class="sys-get" id="mac" aria-labelledby="mac-title">
       <h2 id="mac-title">Mac</h2>
-      <p>macOS 13 or later. On macOS 12 it opens in your browser.</p>
-      <div class="actions"><a class="btn primary" href="https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS.dmg"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>Download for Mac</a></div>
-      <p class="size"><!-- size:JARVIS.dmg --><!-- /size --></p>
-      <ol class="steps">
-        <li>Open <b>JARVIS.dmg</b>, double-click <b>Install JARVIS</b>, then press <b>Install</b>.</li>
-        <li>If macOS says it cannot be opened, press <b>Done</b>, go to System Settings, <b>Privacy &amp; Security</b>, press <b>Open Anyway</b>, and open it again.</li>
-        <li>JARVIS opens by itself. Type <b>open calculator</b> as a first try. macOS asks once before JARVIS may listen, see the screen or press buttons.</li>
+      <div class="actions"><a class="btn primary" href="https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS.dmg"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>Download for Mac</a>
+        <p class="size"><!-- size:JARVIS.dmg --><!-- /size --></p></div>
+      <p class="needs">For macOS 12 or later. (On macOS 12 it opens in your browser, not in a window of its own.) JARVIS is not signed with Apple, so macOS will stop it once. This is what to press.</p>
+      <ol class="press">
+        <li><p>Open <b>JARVIS.dmg</b> and double-click <b>Install JARVIS</b>. When macOS says it was not opened, press <b>Done</b>.</p>
+          <div class="shot mac" aria-hidden="true"><b>“Install JARVIS” Not Opened</b><span>Apple could not verify “Install JARVIS” is free of malware.</span><i><em>Move to Trash</em><em class="here">Done</em></i></div></li>
+        <li><p>Open <b>System Settings</b>, choose <b>Privacy &amp; Security</b>, scroll down and press <b>Open Anyway</b>.</p>
+          <div class="shot mac wide" aria-hidden="true"><b>Privacy &amp; Security</b><span>“Install JARVIS” was blocked to protect your Mac.</span><i><em class="here">Open Anyway</em></i></div></li>
+        <li><p>Press <b>Open Anyway</b> once more and confirm with your password or Touch ID. JARVIS installs and opens by itself.</p>
+          <div class="shot mac" aria-hidden="true"><b>Open “Install JARVIS”?</b><span>Apple could not verify “Install JARVIS” is free of malware.</span><i><em>Done</em><em class="here">Open Anyway</em></i></div></li>
       </ol>
     </section>
   </div>
@@ -72,15 +82,15 @@
     <div class="wrap">
       <div class="over">
         <h2 id="start-title">Your first few minutes</h2>
-        <p>JARVIS shows one step at a time, and you can skip any of them. Type <kbd>/setup</kbd> to see them again.</p>
+        <p>JARVIS asks one thing at a time, and you can skip any of it. Type <kbd>/setup</kbd> to see it again.</p>
       </div>
       <dl class="rows">
-    <div><dt>Connect an AI</dt><dd>Sign in with ChatGPT, where a free account works, or with Claude, which needs a paid plan such as Pro or Max. Or add a free Gemini key.</dd></div>
-    <div><dt>Try it</dt><dd>Press an example or type your own.</dd></div>
-    <div><dt>Talk to it</dt><dd>Test your microphone, then say “Hey JARVIS” and what you need. Say “Sleep JARVIS” when you are done.</dd></div>
-    <div><dt>Allow it on a Mac</dt><dd>On a Mac, one more step shows what macOS has to allow.</dd></div>
+    <div><dt>Choose an AI</dt><dd>Sign in with ChatGPT, where a free account works, or with Claude, which needs a paid plan such as Pro or Max. Or paste a free Gemini key. The sign-in page opens in your browser, and JARVIS carries on by itself when you are done.</dd></div>
+    <div><dt>Turn on the microphone</dt><dd>Then say “Hey JARVIS” to check that it hears you. Say “Go to sleep” when you are done talking.</dd></div>
+    <div><dt>On a Mac, let it press buttons</dt><dd>JARVIS opens the right page of System Settings and notices when you have switched it on.</dd></div>
+    <div><dt>Try it</dt><dd>Press an example, such as <b>Open the calculator</b>. It works without an AI.</dd></div>
       </dl>
-      <img class="window" src="assets/getting-started.webp" width="1728" height="1080" loading="lazy" alt="The Getting started card in JARVIS: choose ChatGPT, Claude or Gemini as the AI that answers you, or skip for now.">
+      <img class="window" src="assets/getting-started.webp" width="1728" height="1080" loading="lazy" alt="The first setup screen in JARVIS asks who should answer you: ChatGPT, Claude or Gemini, or skip for now.">
     </div>
   </section>
 

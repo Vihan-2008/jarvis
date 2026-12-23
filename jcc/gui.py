@@ -47,7 +47,7 @@ from jcc import project_policy, planning, evaluations, handoffs, operations, gov
 STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
-           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js",
+           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js",
            "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
@@ -246,6 +246,10 @@ class GuiState:
             tool = str(body.get("tool", ""))
             args = body.get("args") if isinstance(body.get("args"), dict) else {}
             answer = self.assistant.gate(sid, tool, args, str(body.get("window", "")), str(body.get("control", "")))
+            if answer.get("ok"):
+                from jcc.voice_tools import DOING
+                if tool in DOING:
+                    self.assistant.glance.acted()          # the capsule gets out of the way of what is pressed (jcc/glance.py)
             if answer.get("ok") and tool in APP_TOOLS:
                 permit, now = _rand.token_urlsafe(18), time.time()
                 with self.lock:
@@ -1447,8 +1451,14 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     if body.get('mini') == 'drag':           # the small listening window was taken hold of: it follows the pointer until let go
                         popup = state.assistant.popup
                         self._json(HTTPStatus.OK, {'ok': True, 'moving': bool(popup and popup.drag())});return
-                    if body.get('show') == 'main':           # asked from the small listening window: bring the app window forward, or open it
-                        self._json(HTTPStatus.OK, {'ok': True, 'opened': state.show_main()});return
+                    if body.get('mini') == 'dismiss':        # put away by its owner while JARVIS works on
+                        state.assistant.glance.dismiss()
+                        if state.assistant.popup: state.assistant.popup.hide()
+                        self._json(HTTPStatus.OK, {'ok': True});return
+                    if body.get('show') == 'main':           # asked from the small window: bring the app window forward, or open it (at a chat)
+                        chat, opened = str(body.get('chat') or ''), state.show_main()
+                        if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", chat): state.assistant.emit("open_chat", chat=chat)
+                        self._json(HTTPStatus.OK, {'ok': True, 'opened': opened});return
                     if 'problem' in body:                    # a script error in the window: kept in a short log, for looking into it
                         placement.note_problem(state.cfg, body.get('problem'))
                         self._json(HTTPStatus.OK, {'ok': True});return

@@ -59,3 +59,24 @@ test('the website, the guide and the app say the same about how often it looks f
   assert.match(read('jcc/updates.py'), /PEEK = 600\.0/);
   for (const page of ['website/index.html', 'website/download.html', 'website/features.html', 'docs/INSTALL.md', 'jcc/static/nova-voice.js']) assert.match(read(page), /every ten minutes/, page);
 });
+
+test('the microphone stays open while setup listens, even before "Hey JARVIS" is ready on this computer', async () => {
+  const voice = fs.readFileSync(path.join(__dirname, '../jcc/static/nova-voice.js'), 'utf8').replace(/\r\n/g, '\n'), from = voice.indexOf('async function micSync()'), code = voice.slice(from, voice.indexOf('\n}\n', from) + 3);
+  for (const [setup, on] of [[true, true], [false, false]]) {
+    const A = { micOn: true, micStart: async () => { A.micOn = true; }, micStop: () => { A.micOn = false; }, hear: () => () => {} };
+    const context = { A, document: { body: { classList: { contains: name => setup && name === 'nv-setup-hears' } } }, voiceMode: false, dictating: false, meterTimer: 0, routed: null, wakeLoop: null,
+      wakeWanted: () => true, wakeHere: () => false, engine: () => 'whisper', route() {}, browserWake() {}, tellWaiting() {}, notify() {} };
+    vm.createContext(context); await vm.runInContext(code + ';micSync()', context);
+    assert.equal(A.micOn, on);
+  }
+});
+
+test('the second press of a double-click does not answer the next question', () => {
+  const press = source.slice(source.indexOf("layer.addEventListener('click'"), source.indexOf("layer.addEventListener('submit'"));
+  let listener; const done = [], context = { layer: { addEventListener: (_, f) => { listener = f; } }, finish: say => done.push(say), back() {}, pick() {}, DO: {} };
+  vm.createContext(context); vm.runInContext(press, context);
+  const b = { type: 'button', matches: () => false, dataset: { try: 'What can you do?' } }, target = { closest: () => b };
+  listener({ target, detail: 2 }); assert.equal(done.length, 0);
+  listener({ target, detail: 1 }); listener({ target, detail: 0 });      // (0: pressed with the keyboard)
+  assert.deepEqual(done, ['What can you do?', 'What can you do?']);
+});

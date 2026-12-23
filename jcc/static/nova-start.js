@@ -13,7 +13,7 @@ const STEPS = ['ai', 'talk', ...(MAC ? ['control'] : []), 'ready'];
 const PART = { sign: 'ai', key: 'ai', hear: 'talk' };      // screens that belong to a question
 const AIS = [['codex', 'ChatGPT', 'A free account works'], ['claude', 'Claude', 'Needs a paid plan, such as Pro'], ['gemini', 'Gemini', 'A free key from Google']];
 let layer = null, ask = null, screen = '', round = 0, asleep = [], before = null;
-let accounts = null, gemini = null, loaded = null, only = false, stopHearing = null;
+let accounts = null, gemini = null, loaded = null, only = false, stopHearing = null, joined = '';
 
 const mark = id => { if (!store.get('nv-start-' + id, '')) store.set('nv-start-' + id, '1'); };
 const isDone = id => !!store.get('nv-start-' + id, '');
@@ -58,7 +58,7 @@ function show(id, title, text, inside = '', quiet = false) {
   const at = STEPS.indexOf(PART[id] || id);
   const dots = layer.querySelector('.nv-setup-dots'); dots.innerHTML = STEPS.map((_, i) => '<li' + (i <= at ? ' class="on"' : '') + '></li>').join('');
   dots.setAttribute('aria-label', 'Step ' + (at + 1) + ' of ' + STEPS.length); dots.hidden = only;
-  layer.querySelector('[data-skip]').hidden = id === 'ready';
+  layer.querySelector('[data-skip]').hidden = id === 'ready'; layer.querySelector('[data-back]').hidden = only || !['talk', 'hear', 'control', 'ready'].includes(id);
   layer.querySelector('.nv-setup-main').scrollTop = 0;
   if (!quiet) ask.querySelector('h2').focus({ preventScroll: true });
   return () => !!layer && round === mine;
@@ -89,9 +89,9 @@ function aiRows() {
   };
   return [...AIS].sort((a, b) => ready(b[0]) - ready(a[0])).map(line).join('');
 }
-const aiEnd = () => acts(hasAI() ? act('ai-on', 'Continue', 'go') : act('ai-skip', 'Skip for now', 'txt'));
+const aiEnd = () => acts(hasAI() ? act('ai-on', 'Continue', 'go') : act('ai-skip', 'Go on without an AI', 'txt'));
 function chooseAI() {
-  const here = show('ai', 'Who should answer you?', unanswered() ? 'What you asked needs an AI. Choose one, and I can answer it.' : 'JARVIS thinks with an AI you choose. You can add more later.',
+  const here = show('ai', 'Who should answer you?', unanswered() ? 'What you asked needs an AI. Choose one, and I can answer it.' : 'I think with an AI you choose. You can add more later.',
     '<ul class="nv-setup-list">' + aiRows() + '</ul><div data-end>' + aiEnd() + '</div>');
   const was = ask.querySelector('ul').innerHTML;
   loaded = readAIs(); loaded.then(() => {
@@ -120,7 +120,7 @@ async function signIn(id, install, going) {
     const quiet = !first && state !== 'waiting';
     if (state === 'installing') here = show('sign', 'Getting ' + name + ' ready', 'I am fetching what it needs from its maker. This happens once and can take a few minutes.', WAIT + acts(choose), quiet);
     else if (state === 'opening') here = show('sign', 'Opening the sign-in page', 'It opens in your browser in a moment.', WAIT + acts(choose), quiet);
-    else here = show('sign', 'Finish in your browser', 'The sign-in page is open. Come back when you are done and I will carry on by myself.',
+    else here = show('sign', 'Sign in to ' + name + ' in your browser', 'The page is open. Come back when you are done and I will carry on by myself.',
       WAIT + acts(now.page ? act('page', 'Open the page again') : '', choose, now.code ? act('code', 'The page shows a code', 'txt') : ''));
   };
   draw({ state: install ? 'installing' : 'opening' });
@@ -137,10 +137,10 @@ async function signIn(id, install, going) {
   N.loadServices?.();
   const a = accounts.find(x => x.id === id);
   if (a?.note) return failed(id, a.note, true);
-  next('ai');
+  joined = name; next('ai');
 }
 function failed(id, why, plan) {
-  show('sign', plan ? 'That plan does not work here' : 'That sign-in didn’t finish', esc(why), acts(plan ? '' : act('again', 'Try again', 'go'), act('other', 'Choose another AI', plan ? 'go' : ''), act('ai-skip', 'Skip for now', 'txt')));
+  show('sign', plan ? 'That plan does not work here' : 'That sign-in didn’t finish', esc(why), acts(plan ? '' : act('again', 'Try again', 'go'), act('other', 'Choose another AI', plan ? 'go' : ''), act('ai-skip', 'Go on without an AI', 'txt')));
   ask.dataset.id = id; ask.dataset.run = '';
 }
 function askCode() {
@@ -164,13 +164,15 @@ async function sent(form) {
     if (form.matches('[data-code]')) { await api('/api/accounts', { action: 'code', id: ask.dataset.id, code: input.value }); return; }
     await api('/api/providers', { action: 'connect', id: 'gemini', key: input.value.trim(), address: '', name: '' }); await readAIs();
     if (!gemini?.connected) throw new Error('The key could not be saved. Try again.');
-    N.loadServices?.(); if (here()) next('ai');
-  } catch (error) { if (here()) { button.disabled = false; button.textContent = words; said.textContent = error.message; input.focus(); input.select(); } }
+    N.loadServices?.(); if (here()) { joined = 'Gemini'; next('ai'); }
+  } catch (error) { if (here()) { button.disabled = false; button.textContent = words; said.textContent = error.message.replace('the service\u2019s website', 'Google AI Studio').replace("the service's website", 'Google AI Studio'); input.focus(); input.select(); } }
 }
 
 /* ---------- talking ---------- */
+// Said once, on the screen after it: the AI that was just connected.
+function connected() { const name = joined; joined = ''; return name ? '<span class="nv-setup-ok">' + icon('check') + name + ' is connected.</span>' : ''; }
 function talk() {
-  show('talk', 'Want to talk to me?', 'Then I need your microphone. Until you say “Hey JARVIS”, that name is all I listen for.', acts(act('mic', 'Turn on the microphone', 'go'), act('talk-skip', 'Not now', 'txt')));
+  show('talk', 'Want to talk to me?', connected() + 'For that I need your microphone. Until you say “Hey JARVIS”, that name is all I listen for.', acts(act('mic', 'Turn on the microphone', 'go'), act('talk-skip', 'Not now', 'txt')));
 }
 function quietEars() { if (!stopHearing) return; const stop = stopHearing; stopHearing = null; stop(); body.classList.remove('nv-setup-hears'); N.micSync?.(); }
 async function hear(button) {
@@ -205,7 +207,7 @@ async function deaf(why) {
 /* ---------- a Mac: pressing buttons in other apps ---------- */
 const allowed = async () => { try { return ((await api('/api/connections')).items || []).find(i => i.id === 'mac-accessibility')?.state === 'ok'; } catch { return false; } };
 async function control() {
-  const here = show('control', 'Let me press buttons for you', 'To use apps for you, JARVIS needs Accessibility on this Mac. Switch JARVIS on in the window that opens.', acts(act('mac-settings', 'Open System Settings', 'go'), act('control-skip', 'Not now', 'txt')));
+  const here = show('control', 'Let me press buttons for you', 'To use apps for you, I need Accessibility on this Mac. Switch JARVIS on in the window that opens.', acts(act('mac-settings', 'Open System Settings', 'go'), act('control-skip', 'Not now', 'txt')));
   while (here()) { if (await allowed()) { if (here()) { mark('control'); next('control'); } return; } await rest(2000); }
 }
 
@@ -213,8 +215,8 @@ async function control() {
 function readyScreen() {
   const open = hasAI() && unanswered(), able = hasAI(), short = open.length > 70 ? open.slice(0, 70) + '…' : open;
   const tries = [...(open ? [[open, 'Ask again: ' + short, 'It can be answered now']] : []), ['open the calculator', 'Open the calculator', 'Happens right away'],
-    able ? ['What can you do?', 'What can you do?', 'A short answer with examples'] : ['what is 18% of 240', 'What is 18% of 240?', 'Works without an AI'], ['set a timer for 10 minutes', 'Set a timer for 10 minutes', 'Works without an AI']].slice(0, 3);
-  show('ready', 'I’m ready', able ? 'Try one of these, or ask for anything.' : 'Try one of these. For questions and writing, connect an AI later with /setup.',
+    able ? ['What can you do?', 'What can you do?', 'I tell you what I can help with'] : ['what is 18% of 240', 'What is 18% of 240?', 'Works without an AI'], ['set a timer for 10 minutes', 'Set a timer for 10 minutes', 'Works without an AI']].slice(0, 3);
+  show('ready', 'I’m ready', connected() + (able ? 'Try one of these. After that, ask for anything.' : 'Try one of these. For questions and writing, connect an AI later with /setup.'),
     '<ul class="nv-setup-list">' + tries.map(([say, name, about]) => row('data-try="' + esc(say) + '"', name, about)).join('') + '</ul>' + acts(act('start', 'Start using JARVIS', 'go')));
   void readAIs();
 }
@@ -231,13 +233,15 @@ const DO = {
   'ai-skip': () => next('ai'), 'ai-on': () => next('ai'), other: () => { leaveSignIn(); chooseAI(); },
   again: () => pickAgain(), page: () => api('/api/accounts', { action: 'open_page', id: ask.dataset.id }).catch(error => notify(error.message)), code: askCode,
   'key-page': () => api('/api/window', { open: gemini?.get || 'https://aistudio.google.com/apikey' }).catch(error => notify(error.message)),
-  mic: button => hear(button), 'mic-settings': () => api('/api/connections', { action: 'mic_settings' }).catch(error => notify(error.message)), 'talk-skip': () => next('talk'), 'talk-on': () => next('talk'),
+  mic: button => hear(button), 'mic-settings': () => api('/api/connections', { action: 'mic_settings' }).catch(error => notify(error.message)), 'talk-skip': () => { mark('talk'); next('talk'); }, 'talk-on': () => next('talk'),
   'mac-settings': () => api('/api/connections', { action: 'mac_settings', which: 'accessibility' }).catch(error => notify(error.message)), 'control-skip': () => next('control'),
   start: () => finish(),
 };
 async function pickAgain() { const id = ask.dataset.id; await readAIs(); if (layer && screen === 'sign') { if (ready(id)) return next('ai'); const a = accounts.find(x => x.id === id); a && !a.installed && !a.can_install ? failed(id, a.install) : signIn(id, !!a && !a.installed); } }
 // Leaving a sign-in ends it, so no program is left waiting for a page nobody will finish.
 function leaveSignIn() { if (screen === 'sign' && ask.dataset.run) api('/api/accounts', { action: 'stop', id: ask.dataset.id }).catch(() => {}); if (ask) ask.dataset.run = ''; }
+// One question back. (On the last screen: to the microphone, which is before it on every computer.)
+function back() { if (screen === 'talk') chooseAI(); else talk(); }
 function finish(say) {
   if (!layer) return;
   leaveSignIn(); quietEars(); round++; screen = '';
@@ -253,10 +257,12 @@ async function guide(at) {
   if (layer) return;
   only = at === 'ai'; before = document.activeElement;
   layer = document.createElement('section'); layer.className = 'nv-setup-layer'; layer.setAttribute('role', 'dialog'); layer.setAttribute('aria-modal', 'true'); layer.setAttribute('aria-labelledby', 'nv-setup-title');
-  layer.innerHTML = '<div class="nv-setup-bar"></div><div class="nv-setup-main"><div class="nv-setup-ask"></div></div><div class="nv-setup-foot"><ol class="nv-setup-dots" role="img"></ol><button type="button" class="txt" data-skip>' + (only ? 'Close' : 'Skip setup') + '</button></div>';
+  layer.innerHTML = '<div class="nv-setup-bar"></div><div class="nv-setup-main"><div class="nv-setup-ask"></div></div><div class="nv-setup-foot"><button type="button" class="txt" data-back hidden>Back</button><ol class="nv-setup-dots" role="img"></ol><button type="button" class="txt" data-skip>' + (only ? 'Close' : 'Skip setup') + '</button></div>';
   ask = layer.querySelector('.nv-setup-ask');
   layer.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.type === 'submit') return;
+    if (e.detail > 1) return;                            // the second press of a double-click belongs to the screen before
+    if (b.matches('[data-back]')) return back();
     if (b.matches('[data-skip]')) return finish();
     if (b.dataset.ai) return void pick(b.dataset.ai, b);
     if (b.dataset.try) return finish(b.dataset.try);
@@ -268,7 +274,7 @@ async function guide(at) {
   body.append(layer); body.classList.add('nv-setup'); place(); addEventListener('resize', place);
   store.set('nv-start-open', '1');
   // Opened again after a reload in the middle of it: a sign-in that is still going is picked up where it was.
-  if (at === 'resume' && isDone('ai')) { void readAIs(); return isDone('talk') && MAC ? control() : isDone('talk') ? readyScreen() : talk(); }
+  if (at === 'resume' && isDone('ai')) { loaded = readAIs(); if (isDone('talk')) { await loaded; if (!layer) return; } return isDone('talk') && MAC ? control() : isDone('talk') ? readyScreen() : talk(); }
   chooseAI();
   if (at === 'resume') for (const [id] of AIS.slice(0, 2)) {
     const now = await api('/api/accounts', { action: 'progress', id }).catch(() => null);

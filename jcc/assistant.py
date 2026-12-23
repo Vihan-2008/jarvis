@@ -784,6 +784,7 @@ class Turn:
 
 
 NOT_FOR_ME = "[not for me]"
+LIMIT_SAID = re.compile(r"\b(?:hit|reached) your\b.{0,40}\blimit\b|\busage limit reached\b", re.I)   # (a used-up allowance, told as if it were a reply)
 # Overheard and judged to be for JARVIS: still never bought, paid for or deleted without asking (see ACTS for sending).
 RISKY = re.compile(r"\b(?:buy\w*|bought|purchas\w*|order\w*|pay\w*|paid|delet\w*|remov\w*|eras\w*|uninstall\w*|wip(?:e|es|ed|ing)|send\w*|sent|forward\w*|transfer\w*|post(?:s|ed|ing)?)\b", re.I)
 # The owner telling JARVIS that it got the question "was that for me?" wrong. Deterministic: never weighed by a model.
@@ -810,6 +811,8 @@ class Assistant:
         self.sessions: dict[str, Session] = {}        # chat id -> its session
         self.session_chat: dict[str, str] = {}        # session id -> chat id
         self.spare: Session | None = None
+        self.spare_up: Session | None = None      # the stronger model, ready as well (see _roomy): a bigger request does not start from cold
+        self.want_up = False
         self.events: list[dict] = []
         self.base = 0
         self.turns: dict[str, Turn] = {}              # chat id -> the turn running there
@@ -829,6 +832,8 @@ class Assistant:
         # The small "listening" window (jcc/mini.py), where there is one: which kind each open window is, and the thread
         # that puts the small one on screen while a conversation is going on and the app window is not the one in use.
         self.popup, self.kinds, self.popup_thread, self.popup_until = None, {}, None, 0.0
+        from jcc.glance import Glance
+        self.glance = Glance(self)                 # what is seen of JARVIS's work while its window is out of sight
         self.own_window = 0.0           # when JARVIS's own app window last asked for news (jcc/window)
         self.shell = None                          # JARVIS's own app window program (jcc/shell.py), set up by jcc/gui.py
         self.chatbar = None                        # the Chat bar (jcc/mini.py), set up by jcc/gui.py
@@ -899,6 +904,8 @@ class Assistant:
                 self.events, self.base = self.events[drop:], self.base + drop
             self.changed.notify_all()
         notch.chat_event(self.cfg, what, fields, self.turns)   # (the NotchPixel island, where the owner has switched it on)
+        if what in ("start", "confirm", "confirmed", "done"):
+            self._popup_kick()
 
     def _seen(self, window: str) -> None:
         now = time.time()
@@ -932,7 +939,7 @@ class Assistant:
             self.kinds[str(window)[:40]] = kind if kind in ("mini", "bar") else "main"
             if kind == "own":                           # JARVIS's own program, not a browser: an app window left over in one closes itself
                 self.own_window = time.time()
-        if self.started and not self.spare and not self.warming:
+        if self.started and not self.warming and (not self.spare or self.want_up and not self.spare_up):
             self._prewarm_soon(0.2)
         deadline = time.monotonic() + max(0.0, min(wait, 25.0))
         with self.changed:
@@ -948,7 +955,7 @@ class Assistant:
             self._seen(window)
         with self.lock:
             waiting = min(self.pending.values(), key=lambda p: p["asked"]) if self.pending else None
-            running = [{"id": t.id, "chat": t.chat} for t in self.turns.values()]
+            running = [{"id": t.id, "chat": t.chat, "step": t.doing, "seconds": round(time.time() - t.started, 1), "compact": t.compact} for t in self.turns.values()]
         helper = active_assistant(self.cfg)
         return {"events": events, "next": upto, "own_window": time.time() - self.own_window < 45, "busy": bool(running), "running": running, "waiting": self._waiting(), "brain": self.brain_now(),
                 "confirm": {k: waiting.get(k, "") for k in ("id", "question", "detail", "kind", "chat", "yes", "no", "why", "say")} if waiting else None,
@@ -1032,15 +1039,40 @@ class Assistant:
         except Exception:  # noqa: BLE001 - if that cannot be told, the app window is taken to be in use
             return True
 
+    def main_in_sight(self) -> bool:
+        """Can JARVIS's app window be seen right now, in use or beside another program? Not when it is closed, minimised,
+        on another desktop, or (all but) covered by other windows."""
+        if self.main_in_front():
+            return True
+        if not (self.shell and self.shell.alive()):
+            return False                           # (a browser window cannot say: only the one in use counts, as before)
+        if not self.shell.main_shown():
+            return False
+        try:
+            from jcc import winctl
+            return winctl.in_view(policy.MAIN_WINDOW)
+        except Exception:  # noqa: BLE001 - if that cannot be told, it is taken to be in sight
+            return True
+
+    def marks_on(self) -> bool:
+        return settings(self.cfg).get("marks", True) is not False
+
+    def voice_showing(self) -> bool:
+        """Is the small window up for a spoken conversation?"""
+        try:
+            return self._popup_wanted()
+        except Exception:  # noqa: BLE001
+            return False
+
     def _popup_wanted(self) -> bool:
-        """The small window is on screen while a conversation is going on and the app window is not the one in use."""
+        """The small window is on screen while a conversation is going on and the app window cannot be seen."""
         now = time.time()
         with self.lock:
             lively = {self.kinds.get(key, "main") for key, (phase, at) in self.voices.items() if phase != "idle" and now - at < 12 and now - self.windows.get(key, 0) < 45}
             waiting = self.pending_voice
         if "mini" in lively or (waiting and now - waiting[1] < 15 and waiting[5] == "mini"):
             return True
-        return "main" in lively and not self.main_in_front()
+        return "main" in lively and not self.main_in_sight()
 
     def _popup_kick(self) -> None:
         if not self.popup:
@@ -1056,9 +1088,18 @@ class Assistant:
         quiet = 0.0
         while self.started and time.time() < self.popup_until:
             try:
-                if self._popup_wanted():
+                works = self.glance.able()
+                if works:
+                    doing = self.glance.state()
+                    self.shell.work(doing)              # its taskbar button says so too
+                    if doing:
+                        self.popup_until = time.time() + 15     # (the app window may be minimised at any moment)
+                    self.popup.through(self.glance.loose())
+                if self._popup_wanted() or self.glance.wanted():
                     quiet, self.popup_until = 0.0, time.time() + 15
                     self.popup.show()
+                elif works and self.main_in_sight():
+                    self.popup.hide()                   # never beside the window that shows the same
                 else:
                     quiet = quiet or time.time()
                     if time.time() - quiet > 1.2:
@@ -1156,9 +1197,9 @@ class Assistant:
         taken = threading.Event()
         self.last_poll = time.time()              # its name was just said: someone is about to ask for something
         self._prewarm_soon(0.0)                   # ... so a session is made ready while they are still speaking
-        # Who answers: the app window when it is the one in use; otherwise the small "listening" window, which appears in
+        # Who answers: the app window when it can be seen; otherwise the small "listening" window, which appears in
         # a corner without taking the keyboard from the program in front.
-        target = "main" if not self.popup or self.main_in_front() else "mini"
+        target = "main" if not self.popup or self.main_in_sight() else "mini"
         # One conversation at a time: while a window is holding one, what is heard belongs to it. (0.1.53 and before: with
         # the app window behind another program, "Hey JARVIS" during a long answer could go to the small window, which
         # then began a second conversation: two chats, and two voices answering every sentence.)
@@ -1346,7 +1387,10 @@ class Assistant:
         env = scrub_env(dict(os.environ))
         from jcc import connectors
         env.update(connectors.secret_env(self.cfg))           # (filled into connectors.json's ${JCC_CONNECTOR_...} placeholders)
-        session = Session(argv, work, env, self.popen, ident, config)
+        try:
+            session = Session(argv, work, env, self.popen, ident, config)
+        except OSError:                                    # (there, but it cannot be started: another AI may still answer)
+            raise ValueError("Claude Code could not be started on this computer.") from None
         session.signature, session.spec, session.key = self._signature(spec, options, helper), spec, spec_key(spec)
         return session
 
@@ -1373,12 +1417,10 @@ class Assistant:
             session = None
         if session:
             return session, False
-        spare, self.spare = (self.spare, None) if spec[0] == "claude" else (None, self.spare)
-        if spare and spare.alive() and spare.signature == signature:
+        spare = self._take_spare(signature, options, helper) if spec[0] == "claude" else None
+        if spare:
             session = spare      # ready and waiting: this is what makes a new chat answer quickly
         else:
-            if spare:
-                spare.close()
             most = limits(self.cfg)[0]
             while len(self.sessions) + len(self.alt) >= most:
                 idle = [s for (chat, _), s in self.alt.items() if chat not in self.turns] or [s for chat, s in self.sessions.items() if chat not in self.turns]
@@ -1390,6 +1432,26 @@ class Assistant:
         if spec[0] == "claude":
             self._prewarm_soon(1.5)
         return session, True
+
+    def _take_spare(self, signature: tuple, options: dict, helper: dict):
+        """The spare session made for exactly this, or None. (Called with the lock held.) One made for the other model stays
+        ready; one that has stopped, or was made before the settings changed, is closed."""
+        found = None
+        for place in ("spare", "spare_up"):
+            held = getattr(self, place)
+            if not held:
+                continue
+            if held.alive() and held.signature == signature and not found:
+                found = held
+                setattr(self, place, None)
+            elif not held.alive() or held.signature != self._signature(held.spec, options, helper):
+                setattr(self, place, None)
+                held.close()
+        return found
+
+    def _roomy(self) -> bool:
+        """Enough memory for a second session in waiting (each is a program of a few hundred MB)."""
+        return ram_gb() >= 14.0
 
     def _end(self, session) -> None:
         """Close one session, wherever it is kept."""
@@ -1418,21 +1480,30 @@ class Assistant:
             time.sleep(delay)
             try:
                 options, helper = settings(self.cfg), active_assistant(self.cfg)
-                spec = self._first(helper["model"] or options["model"], "")
+                choice = helper["model"] or options["model"]
+                spec = self._first(choice, "")
+                self.want_up = False
                 if spec[0] != "claude" or self._blocked(spec) or self._accounts(wait=False)["claude"] in ("free", "off"):
                     return                                 # a stand-in needs no warming up, and a Claude that is out would only fail
-                with self.lock:
-                    if self.spare and self.spare.alive() and self.spare.signature == self._signature(spec, options, helper):
-                        return
-                    old, self.spare = self.spare, None
-                if old:
-                    old.close()
-                fresh = self._spawn(spec, options, helper)
-                with self.lock:
-                    if self.spare is None and self.started:
-                        self.spare, fresh = fresh, None
-                if fresh:
-                    fresh.close()
+                wanted = [("spare", spec)]
+                if choice not in MODELS and spec == ("claude", "haiku") and self._roomy() and not self._blocked(("claude", "sonnet")):
+                    self.want_up = True                    # left to JARVIS: tasks of several steps go to the stronger one
+                    wanted.append(("spare_up", ("claude", "sonnet")))
+                for place, spec in wanted:
+                    with self.lock:
+                        held = getattr(self, place)
+                        if held and held.alive() and held.signature == self._signature(spec, options, helper):
+                            continue
+                        setattr(self, place, None)
+                    if held:
+                        held.close()
+                    fresh = self._spawn(spec, options, helper)
+                    with self.lock:
+                        if getattr(self, place) is None and self.started:
+                            setattr(self, place, fresh)
+                            fresh = None
+                    if fresh:
+                        fresh.close()
             except (ValueError, OSError):
                 pass
             finally:
@@ -1653,8 +1724,10 @@ class Assistant:
             if outcome["limit"] == "limit":
                 self.limited[scope] = until
             self._end(session)
-            spare, self.spare = (self.spare, None) if spec[0] == "claude" else (None, self.spare)
-        if spare:
+            spares = [held for held in (self.spare, self.spare_up) if held] if spec[0] == "claude" else []
+            if spares:
+                self.spare = self.spare_up = None
+        for spare in spares:
             spare.close()
         try:
             from jcc.usage import Usage
@@ -2500,7 +2573,12 @@ class Assistant:
                             self.emit("text", id=rid, t=piece)
                         elif delta.get("type") == "input_json_delta" and index in tools:
                             tools[index]["json"] += delta.get("partial_json", "")
-                    elif what == "content_block_stop" and index in tools:
+                    elif what == "content_block_stop" and index not in tools:
+                        # The words are complete: the window says the last sentence now, not after the turn has ended.
+                        # (Unless it may still be the mark, or a used-up allowance told as a reply: those are never said.)
+                        if state["text"][base:].strip() and state["shown"] == len(state["text"]) and not LIMIT_SAID.search(state["text"][base:]):
+                            self.emit("said", id=rid)
+                    elif what == "content_block_stop":
                         tool = tools.pop(index)
                         try:
                             args = json.loads(tool["json"] or "{}")
@@ -2545,7 +2623,7 @@ class Assistant:
         except (OSError, ValueError) as problem:
             error = "" if turn.stopping else "The assistant could not answer: " + redact(str(problem))[:200]
         said = state["text"][base:].strip()
-        if not error and not steps[len(turn.carry.get("steps") or []):] and len(said) < 200 and re.search(r"\b(?:hit|reached) your\b.{0,40}\blimit\b|\busage limit reached\b", said, re.I):
+        if not error and not steps[len(turn.carry.get("steps") or []):] and len(said) < 200 and LIMIT_SAID.search(said):
             # Some versions say this as an ordinary reply. It is the limit all the same, and not an answer to show.
             error, limit, until = said, "limit", limit_until(said)
             state["text"] = state["text"][:base]
@@ -2641,8 +2719,9 @@ class Assistant:
                 pass
         try:                                                   # (the Windows notification, when the owner is not looking: jcc/notices.py)
             from jcc import notices
-            notices.finished(self.cfg, rid, status, chat=chat_id, seconds=time.time() - turn.started, background=bool(turn.carry),
-                             spoken=bool(turn.spoken) and self.voice_busy())
+            if not self.glance.finished(turn, status):         # (or the capsule says it: never both)
+                notices.finished(self.cfg, rid, status, chat=chat_id, seconds=time.time() - turn.started, background=bool(turn.carry),
+                                 spoken=bool(turn.spoken) and self.voice_busy())
         except Exception:  # noqa: BLE001 - a notification must never break an answer
             pass
         self.emit("done", id=rid, chat=chat_id, status=status, text=content, seconds=round(time.time() - turn.started, 1),
@@ -2735,9 +2814,8 @@ class Assistant:
         with self.lock:
             sessions, self.sessions, self.session_chat = [*self.sessions.values(), *self.alt.values()], {}, {}
             self.alt = {}
-            if self.spare:
-                sessions.append(self.spare)
-                self.spare = None
+            sessions += [held for held in (self.spare, self.spare_up) if held]
+            self.spare = self.spare_up = None
         for session in sessions:
             session.close()
 
@@ -2747,13 +2825,12 @@ class Assistant:
             for session in [s for chat, s in [*self.sessions.items(), *((chat, s) for (chat, _), s in self.alt.items())]
                             if chat not in self.turns and (time.time() - s.used > idle or not s.alive())]:
                 self._end(session)
-            spare = self.spare
-            if spare and (not spare.alive() or time.time() - self.last_poll > 600 or light_mode(self.cfg)):
-                self.spare = None
-            else:
-                spare = None
+            unused = [(place, held) for place, held in (("spare", self.spare), ("spare_up", self.spare_up))
+                      if held and (not held.alive() or time.time() - self.last_poll > 600 or light_mode(self.cfg))]
+            for place, _ in unused:
+                setattr(self, place, None)
             self.cool = {scope: until for scope, until in self.cool.items() if until > time.time()}
-        if spare:
+        for _, spare in unused:
             spare.close()
         self.resume_check()
 

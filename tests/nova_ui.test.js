@@ -29,7 +29,7 @@ test('model pick refresh validates, updates cached prefs and listens across prof
   assert.equal(bar.pick(), 'haiku'); assert.equal(bar.kept['jcc-brain'], 'haiku');
   value = 'sonnet'; bar.events.visibilitychange(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(bar.pick(), 'sonnet');
-  assert.match(voice, /await Promise\.race\(\[refreshBrain\(\), new Promise\(resolve => setTimeout\(resolve, 400\)\)\]\)\.catch\(\(\) => \{\}\);\s+const model = brainPick/);
+  assert.match(voice, /const asked = [^;]*refreshBrain\(\);[^\n]*\s+await Promise\.race\(\[asked, new Promise\(resolve => setTimeout\(resolve, 400\)\)\]\)\.catch\(\(\) => \{\}\);\s+const model = brainPick/);
 });
 
 test('a pick just made is saved before the saved pick is read back', async () => {
