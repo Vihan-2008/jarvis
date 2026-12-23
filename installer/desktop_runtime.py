@@ -67,6 +67,7 @@ else {
 }
 """
 USES = {
+    "NSCameraUsageDescription": "JARVIS shows your camera in a panel when you ask for it.",
     "NSMicrophoneUsageDescription": "JARVIS listens when you talk to it, dictate or say its name.",
     "NSAppleEventsUsageDescription": "JARVIS opens and works in other apps when you ask it to.",
     "NSDocumentsFolderUsageDescription": "JARVIS keeps its memory as notes in a folder you chose, and reads and writes them there.",

@@ -610,8 +610,16 @@ def main() -> int:
     def media_keys():
         if not trusted:
             raise Skip("Accessibility is not allowed for this process")
+        music = lambda: subprocess.run(["pgrep", "-x", "Music"], capture_output=True).returncode == 0
+        before = music()
         for name in ("next", "previous", "play_pause", "play_pause"):
             m.media_key(name)
+        for _ in range(0 if before else 16):                  # (with nothing playing, macOS answers the play key by opening Music: closed again)
+            time.sleep(0.5)
+            if music():
+                time.sleep(2)
+                subprocess.run(["pkill", "-x", "Music"])
+                break
         return "next, previous and play/pause were made and sent (nothing was playing, so what an app does with them is not seen)"
     run("the media keys", media_keys)
 

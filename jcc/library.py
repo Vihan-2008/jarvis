@@ -18,8 +18,8 @@ def query(cfg,filters=None):
     if not isinstance(filters,dict) or set(filters)-{'q','project','tag','folder','pinned','archived','source'}:raise ValueError('Invalid conversation filters.')
     text=str(filters.get('q','')).strip().lower()
     if len(text)>180:raise ValueError('Search is limited to 180 characters.')
-    prefs=preferences(cfg);rows=[];chats=Chats(cfg)
-    for row in chats.list()[:1500]:
+    prefs=preferences(cfg);rows=[];chats=Chats(cfg);ready,whole=chats.list_soon()
+    for row in ready[:1500]:      # (while thousands are read for the first time: those that are ready)
         meta=prefs['chats'].get(row['id'],{});row={**row,**meta}
         if any(filters.get(k) and row.get(k)!=filters[k] for k in ('project','folder','source')):continue
         if filters.get('tag') and filters['tag'] not in row.get('tags',[]):continue
@@ -31,7 +31,7 @@ def query(cfg,filters=None):
             at=max(0,match.lower().find(text)-80);row['snippet']=match[at:at+280]
         rows.append(row)
     rows.sort(key=lambda r:(bool(r.get('pinned')),r.get('updated') or 0),reverse=True)
-    return {'chats':rows[:150],'total':len(rows),'views':prefs['views'],'scope':'Local saved conversations; archived and private source exclusions apply. Full account history still depends on exports or supported capture.'}
+    return {'chats':rows[:150],'total':len(rows),'reading':not whole,'views':prefs['views'],'scope':'Local saved conversations; archived and private source exclusions apply. Full account history still depends on exports or supported capture.'}
 
 
 def organize(cfg,cid,value):

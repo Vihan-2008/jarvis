@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from jcc import agents, projects, receipts, efficiency, sessions, job_control, learning, activity, resilience, budgets
-from jcc import live, system, permissions
+from jcc import live, system, permissions, toolbox
 
 NO_LIMIT = 7 * 24 * 3600
 RETRY_PAUSE_S = 5                 # before an agent that stopped with an error tries once more
@@ -208,6 +208,8 @@ def run_job(cfg: Config, spec: dict[str, Any], workdir: Path,
         said = job_control.take_answer(workdir)        # its owner's answer to what it asked before it stopped (read once)
         heard = job_control.take_next(workdir)         # what its owner said after stopping it, or what JARVIS found to do (read once)
         carrying_on = bool(previous_attempts) or (workdir / "HANDOFF.md").exists() or bool(heard.get("text"))
+        if kind != "chat":
+            toolbox.for_project(proj.path if proj else workdir, task, lambda words: activity.emit(cfg, rid, "context", words + "."))
         env = scrub_env(dict(os.environ))
         env["JCC_CONTROL_FILE"] = str(workdir / "control.json")
         if proj:
@@ -930,6 +932,7 @@ def main(workdir_arg: str) -> int:
     atomic_write(workdir/'worker.json',json.dumps({'pid':os.getpid(),'started_at':time.time(),'prior_seconds':runtime.get('active_seconds',0),'prior_attempts':len(attempts)}))
     t0 = time.monotonic()
     try:
+        toolbox.use()
         res = run_job(cfg, spec, workdir)
     except Exception as e:  # noqa: BLE001 - always leave a record
         res = JobResult(status="failed", log=f"{type(e).__name__}: {e}")

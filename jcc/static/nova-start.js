@@ -10,10 +10,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const MAC = /Mac/i.test(navigator.platform || '') || /Mac OS X/.test(navigator.userAgent || '');
 const EVERY = 1000;      // the pause between two looks at a sign-in
 const STEPS = ['ai', 'talk', ...(MAC ? ['control'] : []), 'ready'];
-const PART = { sign: 'ai', key: 'ai', hear: 'talk' };      // screens that belong to a question
-const AIS = [['codex', 'ChatGPT', 'A free account works'], ['claude', 'Claude', 'Needs a paid plan, such as Pro'], ['gemini', 'Gemini', 'A free key from Google']];
+const PART = { sign: 'ai', key: 'ai', own: 'ai', hear: 'talk' };      // screens that belong to a question
+const AIS = [['codex', 'ChatGPT', 'A free account works'], ['claude', 'Claude', 'Needs a paid plan, such as Pro'], ['gemini', 'Gemini', 'A free key from Google'], ['own', 'On this computer', 'Free and private']];
 let layer = null, ask = null, screen = '', round = 0, asleep = [], before = null;
-let accounts = null, gemini = null, loaded = null, only = false, stopHearing = null, joined = '', shownAt = 0;
+let accounts = null, gemini = null, own = null, loaded = null, only = false, stopHearing = null, joined = '', shownAt = 0;
 
 const mark = id => { if (!store.get('nv-start-' + id, '')) store.set('nv-start-' + id, '1'); };
 const isDone = id => !!store.get('nv-start-' + id, '');
@@ -29,7 +29,7 @@ const unanswered = () => {
   return open;
 };
 const hasAI = () => !!(accounts?.some(works) || gemini?.any);
-const ready = id => id === 'gemini' ? !!gemini?.connected : !!accounts?.some(a => a.id === id && works(a));
+const ready = id => id === 'gemini' ? !!gemini?.connected : id === 'own' ? !!own?.on : !!accounts?.some(a => a.id === id && works(a));
 const nameOf = id => AIS.find(a => a[0] === id)[1];
 const rest = ms => new Promise(done => setTimeout(done, ms));
 
@@ -46,6 +46,24 @@ N.watchSignIn = async (id, alive, each) => {
     } catch {}
   }
   return null;
+};
+
+/* The AI that runs on this computer (jcc/ownai.py), while it is on its way: every listener hears how far it is, and the
+   owner is told once when it is here, wherever they are by then. Setup and Settings both use it. */
+const watchers = new Set(); let watching = false;
+N.ownFar = now => (now.done / 1e9).toFixed(1) + ' of ' + (now.size / 1e9).toFixed(1) + ' GB';
+N.watchOwnAI = async each => {
+  if (each) watchers.add(each);
+  if (watching) return; watching = true;
+  try {
+    for (;;) {
+      await rest(EVERY); let now;
+      try { now = await api('/api/providers', { action: 'own', do: 'status' }); } catch { continue; }
+      if (!now.fetching) { if (now.ready) { await N.loadServices?.(); if (!layer || screen !== 'own') notify('The AI on this computer is ready.'); } else if (now.error && (!layer || screen !== 'own')) notify(now.error); }
+      for (const one of [...watchers]) one(now);
+      if (!now.fetching) return;
+    }
+  } finally { watching = false; watchers.clear(); }
 };
 
 /* ---------- one screen ---------- */
@@ -78,26 +96,28 @@ function next(after) {
 async function readAIs() {
   const [a, s] = await Promise.allSettled([api('/api/accounts', { action: 'status' }), api('/api/providers', { action: 'list' })]);
   accounts = a.status === 'fulfilled' ? a.value.accounts : accounts || [];
-  if (s.status === 'fulfilled') { const items = s.value.items || []; gemini = { ...items.find(x => x.id === 'gemini'), any: items.some(x => x.connected && x.tools !== false) }; }
+  if (s.status === 'fulfilled') { const items = s.value.items || []; gemini = { ...items.find(x => x.id === 'gemini'), any: items.some(x => x.connected && x.tools !== false) }; own = { ...s.value.own, on: !!items.find(x => x.id === 'own')?.connected }; if (own.fetching) void N.watchOwnAI(); }
   if (hasAI()) mark('ai');
 }
 function aiRows() {
   const line = ([id, name, about]) => {
     const a = accounts?.find(x => x.id === id), good = ready(id);
-    const text = good ? 'Ready to use' : a?.signed_in ? 'Signed in, but its free plan does not work here' : a && !a.installed && !a.can_install ? a.install : about;
+    const text = good ? 'Ready to use' : id === 'own' ? (own?.fetching || own?.done ? N.ownFar(own) + ' downloaded' : about + (own?.size_said ? '. ' + own.size_said + ' to download' : '')) : a?.signed_in ? 'Signed in, but its free plan does not work here' : a && !a.installed && !a.can_install ? a.install : about;
     return row('data-ai="' + id + '"', name, text, good);
   };
-  return [...AIS].sort((a, b) => ready(b[0]) - ready(a[0])).map(line).join('');
+  // (Where it cannot run it is not offered, and the line under the choices says why.)
+  return AIS.filter(([id]) => id !== 'own' || own?.can).sort((a, b) => ready(b[0]) - ready(a[0])).map(line).join('');
 }
+const aiNote = () => own?.why_not ? '<p class="nv-setup-note">' + esc(own.why_not) + '</p>' : '';
 const aiEnd = () => acts(hasAI() ? act('ai-on', 'Continue', 'go') : act('ai-skip', 'Go on without an AI', 'txt'));
 function chooseAI() {
   const here = show('ai', 'Who should answer you?', unanswered() ? 'What you asked needs an AI. Choose one, and I can answer it.' : 'I think with an AI you choose. You can add more later.',
-    '<ul class="nv-setup-list">' + aiRows() + '</ul><div data-end>' + aiEnd() + '</div>');
+    '<ul class="nv-setup-list">' + aiRows() + '</ul><div data-end>' + aiNote() + aiEnd() + '</div>');
   const was = ask.querySelector('ul').innerHTML;
   loaded = readAIs(); loaded.then(() => {
-    if (!here() || aiRows() === was) return;
+    if (!here() || aiRows() === was && !own?.why_not) return;
     const on = document.activeElement?.dataset?.ai;      // (drawn again under the keyboard: it stays where it was)
-    ask.querySelector('ul').innerHTML = aiRows(); ask.querySelector('[data-end]').innerHTML = aiEnd();
+    ask.querySelector('ul').innerHTML = aiRows(); ask.querySelector('[data-end]').innerHTML = aiNote() + aiEnd();
     if (on) ask.querySelector('[data-ai="' + on + '"]')?.focus();
   });
 }
@@ -105,12 +125,42 @@ async function pick(id, button) {
   if (!accounts || !gemini) { button.disabled = true; await loaded; if (!button.isConnected) button = ask?.querySelector('[data-ai="' + id + '"]'); if (!button || screen !== 'ai') return; button.disabled = false; }
   if (ready(id)) return next('ai');
   if (id === 'gemini') return askKey();
+  if (id === 'own') return ownAI();
   const a = accounts.find(x => x.id === id);
   if (!a) return failed(id, 'JARVIS could not look at your accounts just now.');
   if (a.note) return failed(id, a.note, true);
   if (!a.installed && !a.can_install) return failed(id, a.install);
   signIn(id, !a.installed);
 }
+// The AI that runs on this computer: what it is, how large, and what it cannot do, before anything is fetched.
+function ownAI() {
+  if (own.fetching) return ownComing();
+  show('own', 'An AI on this computer', 'It is free and needs no account. What you ask it stays on this computer.',
+    '<p>' + esc(own.cannot) + '</p><p class="nv-setup-bad" role="alert">' + esc(own.error || '') + '</p>' +
+    acts(act('own-get', own.done ? 'Continue the download' : 'Download ' + esc(own.size_said), 'go'), act('other', 'Choose another', 'txt')) + (own.done ? '<p class="nv-setup-note">' + N.ownFar(own) + ' is already here.</p>' : ''));
+}
+async function ownGet(button) {
+  button.disabled = true; const was = round;
+  try { own = { ...own, ...(await api('/api/providers', { action: 'own', do: 'fetch' })) }; } catch (error) { if (layer && round === was) { button.disabled = false; ask.querySelector('.nv-setup-bad').textContent = error.message; } return; }
+  if (layer && round === was) ownComing();
+}
+function ownComing() {
+  const here = show('own', 'It is downloading', 'You do not have to wait. I will use it as soon as it is here.',
+    '<div class="nv-setup-far" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100"><i></i></div><p class="nv-setup-note" data-far></p>' + acts(act('ai-on', 'Continue', 'go'), act('own-stop', 'Stop the download', 'txt')));
+  const draw = now => {
+    if (!here()) return false;
+    own = { ...own, ...now }; const part = Math.min(100, Math.round(100 * own.done / own.size)), bar = ask.querySelector('.nv-setup-far');
+    bar.setAttribute('aria-valuenow', part); bar.firstChild.style.transform = 'scaleX(' + part / 100 + ')'; ask.querySelector('[data-far]').textContent = own.done >= own.size ? 'Checking it…' : N.ownFar(own);
+    return true;
+  };
+  draw(own);
+  void N.watchOwnAI(async now => {
+    if (!draw(now) || now.fetching) return;
+    if (!now.ready) return void ownAI();
+    await readAIs(); if (here()) { joined = 'The AI on this computer'; next('ai'); }
+  });
+}
+async function ownStop(button) { button.disabled = true; try { own = { ...own, ...(await api('/api/providers', { action: 'own', do: 'pause' })) }; } catch (error) { notify(error.message); } if (screen === 'own') ownAI(); }
 async function signIn(id, install, going) {
   const name = nameOf(id), choose = act('other', 'Choose another', 'txt');
   let here = null, drawn = '';
@@ -170,7 +220,7 @@ async function sent(form) {
 
 /* ---------- talking ---------- */
 // Said once, on the screen after it: the AI that was just connected.
-function connected() { const name = joined; joined = ''; return name ? '<span class="nv-setup-ok">' + icon('check') + name + ' is connected.</span>' : ''; }
+function connected() { const name = joined; joined = ''; return name ? '<span class="nv-setup-ok">' + icon('check') + name + (name === 'The AI on this computer' ? ' is ready.' : ' is connected.') + '</span>' : ''; }
 function talk() {
   show('talk', 'Want to talk to me?', connected() + 'For that I need your microphone. Until you say “Hey JARVIS”, that name is all I listen for.', acts(act('mic', 'Turn on the microphone', 'go'), act('talk-skip', 'Not now', 'txt')));
 }
@@ -216,7 +266,7 @@ function readyScreen() {
   const open = hasAI() && unanswered(), able = hasAI(), short = open.length > 70 ? open.slice(0, 70) + '…' : open;
   const tries = [...(open ? [[open, 'Ask again: ' + short, 'It can be answered now']] : []), ['open the calculator', 'Open the calculator', 'Happens right away'],
     able ? ['What can you do?', 'What can you do?', 'I tell you what I can help with'] : ['what is 18% of 240', 'What is 18% of 240?', 'Works without an AI'], ['set a timer for 10 minutes', 'Set a timer for 10 minutes', 'Works without an AI']].slice(0, 3);
-  show('ready', 'I’m ready', connected() + (able ? 'Try one of these. After that, ask for anything.' : 'Try one of these. For questions and writing, connect an AI later with /setup.'),
+  show('ready', 'I’m ready', connected() + (able ? 'Try one of these. After that, ask for anything.' : own?.fetching ? 'Try one of these while the AI is downloading. I will tell you when it is here.' : 'Try one of these. For questions and writing, connect an AI later with /setup.'),
     '<ul class="nv-setup-list">' + tries.map(([say, name, about]) => row('data-try="' + esc(say) + '"', name, about)).join('') + '</ul>' + acts(act('start', 'Start using JARVIS', 'go')));
   void readAIs();
 }
@@ -230,7 +280,7 @@ function place() {
   root.style.setProperty('--su-x', Math.round(narrow ? W / 2 : W * 0.235) + 'px'); root.style.setProperty('--su-y', Math.round(narrow ? top / 2 + 8 : H * 0.51) + 'px'); root.style.setProperty('--su-k', Math.min(1.2, fig / size).toFixed(3));
 }
 const DO = {
-  'ai-skip': () => next('ai'), 'ai-on': () => next('ai'), other: () => { leaveSignIn(); chooseAI(); },
+  'own-get': button => void ownGet(button), 'own-stop': button => void ownStop(button), 'ai-skip': () => next('ai'), 'ai-on': () => next('ai'), other: () => { leaveSignIn(); chooseAI(); },
   again: () => pickAgain(), page: () => api('/api/accounts', { action: 'open_page', id: ask.dataset.id }).catch(error => notify(error.message)), code: askCode,
   'key-page': () => api('/api/window', { open: gemini?.get || 'https://aistudio.google.com/apikey' }).catch(error => notify(error.message)),
   mic: button => hear(button), 'mic-settings': () => api('/api/connections', { action: 'mic_settings' }).catch(error => notify(error.message)), 'talk-skip': () => { mark('talk'); next('talk'); }, 'talk-on': () => next('talk'),
@@ -250,7 +300,7 @@ function finish(say) {
   for (const node of asleep) node.inert = false; asleep = [];
   N.refreshMode?.();
   if (say) { N.setDraft(say); document.getElementById('send')?.click(); return; }
-  if (!hasAI()) notify('Type /setup whenever you want to connect an AI.');
+  if (!hasAI() && !own?.fetching) notify('Type /setup whenever you want to connect an AI.');
   (before?.isConnected && before !== body ? before : document.getElementById('message'))?.focus();
 }
 async function guide(at) {

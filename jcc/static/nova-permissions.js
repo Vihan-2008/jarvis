@@ -157,6 +157,14 @@ function planCard() {
   return { kind: 'plan', id: last.receipt, chat: c.id, question: 'Go ahead with this plan?', detail: '', why: 'Yes switches to Auto and JARVIS starts. Or keep planning: say what to change.' };
 }
 
+// While you talk the chat is out of sight, so what a reply is held up by is asked just above the message box instead.
+const inTalk = () => !!document.body?.classList.contains('nv-voice') && !document.body.classList.contains('nv-mini');
+function talkHost() {
+  const wrap = document.querySelector('.composer-wrap'); if (!wrap) return null;
+  let spot = wrap.querySelector(':scope > .nv-asks');
+  if (!spot) { spot = el('div', { class: 'nv-asks', role: 'region', 'aria-live': 'polite', 'aria-label': 'Waiting for your answer' }); wrap.prepend(spot); }
+  return spot;
+}
 function host() {
   const box = document.getElementById ? document.getElementById('messages') : null;
   if (!box || !box.querySelector('.nv-thread')) return null;
@@ -170,8 +178,11 @@ function drawCards(force) {
   const here = openChatId(), kids = new Set((() => { try { return (state?.chats || []).filter(c => c.parent === here).map(c => c.id); } catch { return []; } })());
   const mine = info.pending.filter(r => r.chat && (r.chat === here || kids.has(r.chat))), plan = planCard();
   if (plan) mine.push(plan);
-  const spot = host(); if (!spot) { drawnCards = ''; return; }
-  const sig = here + JSON.stringify(mine.map(r => [r.kind, r.id, r.mark || '', r.question, r.detail]));
+  const talk = inTalk(), other = document.querySelector((talk ? '#messages' : '.composer-wrap') + ' > .nv-asks');
+  if (other) other.innerHTML = '';                              // (a question stands in one place at a time)
+  if (talk) mine.splice(0, mine.length, ...mine.filter(r => r.kind === 'assistant'));
+  const spot = talk ? talkHost() : host(); if (!spot) { drawnCards = ''; return; }
+  const sig = talk + here + JSON.stringify(mine.map(r => [r.kind, r.id, r.mark || '', r.question, r.detail]));
   if (!force && sig === drawnCards && spot.childElementCount === mine.length) return;
   const typed = {};
   for (const old of spot.querySelectorAll('.nv-next')) { const field = old.querySelector('input'); if (field && field.value) typed[old.dataset.id] = field.value; }
@@ -181,7 +192,7 @@ function drawCards(force) {
     if (card.dataset.kind === 'review') fillChanges(card);
   }
   const fresh = sig !== drawnCards && mine.length; drawnCards = sig;
-  if (fresh) { const box = document.getElementById('messages'); box.scrollTo?.({ top: box.scrollHeight, behavior: 'smooth' }); }
+  if (fresh && !talk) { const box = document.getElementById('messages'); box.scrollTo?.({ top: box.scrollHeight, behavior: 'smooth' }); }
 }
 // Cards shown somewhere other than the end of their chat (/work lists everything that waits, in the chat on screen).
 function showHere(rows) { return rows.map(cardHtml).join(''); }

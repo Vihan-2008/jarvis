@@ -49,7 +49,8 @@ TOOL_QUIET = 900                  # ...and this long while one of JARVIS's tools
 LONGEST = 3600                    # one request, at most: a request of many steps is not cut off half-way
 LOOK = 2.0                        # how often the watch looks
 STARTING = 30.0                   # how long the Codex that is kept open may take to be ready, before the old way is used instead
-REMEMBERED = 12                   # exchanges of this talk handed back with each request (a spoken talk is many short ones)
+RECORD = 9000                      # characters of this talk handed back with each request when no Codex is kept open
+REMEMBERED = 40                   # exchanges of this talk handed back with each request (a spoken talk is many short ones)
 # Codex's own abilities that a talker does not need. (A name an older or newer Codex does not know is only ignored.)
 OFF = ("shell_tool", "unified_exec", "apps", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "plugins", "memories",
        "image_generation", "multi_agent", "multi_agent_v2", "hooks", "goals", "skill_search", "tool_suggest", "remote_plugin")
@@ -158,6 +159,9 @@ class CodexSession:
         self.env = {**scrub_env(dict(os.environ)), "PYTHONPATH": str(ROOT), "JCC_VOICE_PORT": str(port), "JCC_VOICE_KEY": key, "JCC_VOICE_SESSION": ident,
                     "JCC_VOICE_STATE": str(cfg.state_dir), "JCC_VOICE_PC": "1" if pc_control else "0", "PYTHONIOENCODING": "utf-8"}
         self.talk: list[tuple] = []     # (asked, answered, the tools used for it)
+        # The request in its owner's own words, without what is sent around it; and what was said in the chat before this
+        # session took it up, for a Codex that has to be started again (set by the assistant).
+        self.words, self.earlier = "", ""
         self.proc = None
         self.closed, self.lock = False, threading.Lock()
         self.turns, self.used, self.signature, self.key = 0, time.time(), None, KEY + ":" + self.model
@@ -176,12 +180,19 @@ class CodexSession:
         exchanges the Codex that is asked already knows."""
         if not self.talk[since:]:
             return prompt
-        lines = []
-        for asked, answered, *did in self.talk[since:][-REMEMBERED:]:
-            lines.append("User: " + " ".join(asked.split())[:600])
+        from jcc.chats import clip
+        lines, room = [], RECORD
+        for asked, answered, *did in reversed(self.talk[since:]):
+            row = ["User: " + clip(" ".join(asked.split()), 1500)]
             if did and did[0]:
-                lines.append("(Tools you used: " + did[0][:400] + ")")
-            lines.append("You: " + " ".join(answered.split())[:600])
+                row.append("(Tools you used: " + did[0][:400] + ")")
+            row.append("You: " + clip(" ".join(answered.split()), 1500))
+            room -= sum(len(line) for line in row)
+            if room < 0 and lines:
+                break
+            lines = row + lines
+        if not since and self.earlier:
+            lines.insert(0, clip(self.earlier, 5000))
         return "Earlier in this conversation (for context; already answered):\n" + "\n".join(lines) + "\n\nNow:\n" + prompt
 
     def events(self, prompt: str) -> Iterator[dict]:
@@ -297,7 +308,7 @@ class CodexSession:
             problem = ("ChatGPT (through Codex) worked on this for an hour without finishing, so it was stopped." if stalled[0] else
                        "ChatGPT (through Codex) stopped responding, so it was stopped.") + " Ask again to carry on."
         if status == "completed" and (said or not problem):
-            self.talk.append((prompt[-1200:], said, "; ".join(used[-4:])))
+            self.talk.append((self.words or prompt[-1200:], said, "; ".join(used[-4:])))
             del self.talk[:-REMEMBERED]
             kept.knows = len(self.talk)
             yield {"type": "result", "is_error": False, "result": said, "usage": usage}
@@ -396,7 +407,7 @@ class CodexSession:
                        "ChatGPT (through Codex) stopped responding, so it was stopped.") + " Ask again to carry on."
         if done and (said or not problem):                 # (a passing complaint along the way does not undo an answer)
             # (what it did goes with what it said, so "open it" and "the second one" next time know what was meant)
-            self.talk.append((prompt[-1200:], said, "; ".join(used[-4:])))
+            self.talk.append((self.words or prompt[-1200:], said, "; ".join(used[-4:])))
             del self.talk[:-REMEMBERED]
             yield {"type": "result", "is_error": False, "result": said, "usage": usage}
             return

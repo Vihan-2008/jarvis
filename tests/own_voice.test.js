@@ -24,7 +24,7 @@ function room({ own = { available: true, ready: true, fetching: null, size: 227e
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: id => { if (id) timers[id - 1] = null; }, Date,
   };
   vm.createContext(context);
-  vm.runInContext(between('const putThere', '// (The small window may be showing') + '\nthis.speaker = speaker; this.ownSync = ownSync; this.ownWanted = ownWanted;', context);
+  vm.runInContext(between('const putThere', '// (The small window may be showing') + '\nthis.speaker = speaker; this.ownSync = ownSync; this.ownWanted = ownWanted; this.ownWarm = ownWarm;', context);
   context.quiet = () => { context.A.playing = false; context.speaker.next(); };
   return Object.assign(context, { log, timers, lines, kept });
 }
@@ -33,6 +33,12 @@ const said = r => r.log.filter(l => !l.startsWith('asked'));
 test('a new user who uses JARVIS in English hears its own voice', async () => {
   const r = room(); r.speaker.say('Good morning.'); await settle();
   assert.deepEqual(said(r), ['own: Good morning.']);
+});
+
+test('it is started as you begin to speak, and only where it is the voice that answers', () => {
+  const r = room(); r.ownWarm(); assert.deepEqual(r.log, ['asked: warm undefined']);
+  for (const other of [{ kept: { 'nv-voice-name': 'x' } }, { own: { available: true, ready: false } }]) { const o = room(other); o.ownWarm(); assert.deepEqual(o.log, []); }
+  assert.match(voice, /onStart: [^\n]*mode === 'command'\) \{[^}]*refreshBrain\(\) \}; ownWarm\(\);/);
 });
 
 test('a voice that somebody chose stays: from the list, by its speed, or with an ElevenLabs key', async () => {

@@ -143,7 +143,19 @@ agents instead, as before.
 - **Pictures**: made with the free Pollinations service; the description is sent to it.
 - **Your own connectors**: put MCP servers in `%LOCALAPPDATA%\JarvisCommand\connectors.json`
   (`{"mcpServers": {...}}`). Their tools go through the same approval rules.
-- **Phone app** (`/phone`, `jcc/phone.py`): chat with JARVIS from your phone, from anywhere, on
+- **Phone app** (`/phone`, `jcc/phone_link.py`; the app itself is in `mobile/`): JARVIS for iPhone and Android. Type `/phone`,
+  press **Add a phone**, scan the code with the phone, check that both show the same number, and choose here what that phone
+  may do: only chat, or also use this computer. No account or server is needed. The two talk through an encrypted link
+  ([iroh](https://www.iroh.computer)), directly when they can and otherwise through a public relay that cannot read what
+  passes. The first phone you add makes JARVIS download that link, about 6 MB, and Windows may ask about its firewall; it
+  works with either answer. The phone shows this computer's chats, live answers and what waits for your yes, and a yes there
+  needs your face, finger or phone code. Money, deleting, installing and permissions are approved only at the computer.
+  **With the computer off** the app still works: it answers by itself with a free Gemini or Groq key (or another service's
+  key), typed in on the phone or handed over by this computer when you tick it, and messages for the computer wait until it is
+  on. Claude and ChatGPT plans work only through the computer. Remove a phone under `/phone` and it can do nothing more here;
+  it also erases its copies of this computer's chats and keys the next time it connects. Macs with an Intel processor cannot
+  pair a phone.
+- **Phone page** (the older way, `jcc/phone.py`; for those who already set it up): chat with JARVIS from your phone, from anywhere, on
   mobile data too. It runs in two free accounts of your own, never the JARVIS project's: a relay in
   your own Supabase project, where messages stay for up to 7 days, and the phone page on your own
   Cloudflare account. Type `/phone`, paste a Supabase access token and a Cloudflare API token made
@@ -237,6 +249,43 @@ and goes back to the middle when the last one is put away.
 - Four fit at once. A fifth takes the place of the oldest, but never of a coding job that is still
   running or, while there is another, of a panel you moved. In a narrow window they are in one column.
 - They are put away when you leave Talk. Outside Talk the same things open in the side panel or the chat.
+
+### The camera
+
+Say "open the camera" in Talk and the live picture opens in JARVIS's window, nearly as large as the
+window, with the figure in the corner. Then ask: "what's this?", "highlight the mug", "highlight everything
+on my desk", "take the boxes off except the mug", "close the camera". A box follows its thing while it moves.
+When the thing is gone or moves too fast, its box goes too, and the panel says so; ask again to have it
+found again. The panel can be made smaller, dragged and closed like the others, and other panels open on top
+of it. With more than one camera, choose which in the panel's header; Mirror turns the picture round.
+
+- **When a picture leaves this computer**: only when you ask something about what the camera sees. Then one
+  still goes to the AI you use, as a picture of the screen does. Following the boxes happens on this
+  computer. JARVIS keeps no stills, but the AI provider's own rules apply to what it was sent.
+- **When it is on**: only after you asked. A red dot and "On" are in its header the whole time. It goes off when you
+  close the panel or leave Talk, when JARVIS's window is minimised or closed to the tray, and when the computer
+  is locked or goes to sleep. It does not come back on by itself.
+- If a web page, an email or a file may be behind the request, JARVIS asks you before turning it on.
+- It does not say who a person is: a person is only "a person".
+- It needs JARVIS's own window, and an AI that can look at pictures. It cannot be opened from the phone.
+
+### Answers and emails on a card
+
+Ask about what is on your screen from any app ("how could I checkmate this guy in one move?", "what does
+this mean?") and the answer comes on a card: your question, the short answer, then the working. It is in the
+chat or in Talk when JARVIS is in front, and otherwise in the capsule over the app you are in. "This" is the
+app you were in, never JARVIS itself. **Open answer** shows the whole answer in JARVIS's window.
+
+- **Question sheets**: "do my homework for me" reads every question in the window, also those scrolled out
+  of view where the app lets its text be read, and answers them by number with short working. It says which ones it could
+  not read or is unsure of. It fills in and submits nothing unless you ask.
+- **Emails**: "write an email to my boss saying I'm sick" makes a draft. Change the address, subject and
+  message on the card, copy any of them, or say what to change ("make it shorter"). Nothing is sent until you
+  press **Send** or say "send it", and what goes is exactly what the card shows. When JARVIS does not know
+  the address it leaves it empty; with several accounts you choose which one sends. **Discard** deletes the draft.
+- Type in the card, or hold the Talk shortcut, to go on in the same conversation. The card takes the keyboard only when
+  you click it. ✕ puts it away (Esc too, once you have clicked it); a draft stays in JARVIS until it is sent or discarded.
+  An answer leaves the screen by itself after ten minutes.
 
 ### Get everything ready
 

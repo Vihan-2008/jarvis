@@ -14,6 +14,7 @@ import time
 SETTLE = 1.0          # a request answered quicker than this never brings the capsule up
 ACTING = 6.0          # how long after a press in another program JARVIS still counts as working there
 RESULT = {"done": 7.0, "failed": 12.0}      # how long an ending stays
+CARD = 600.0          # an answer stays on its card this long if nobody puts it away; an email that was not sent, until they do
 PRESENT = 30.0        # the mouse or keyboard was used this recently: its owner is there to see the capsule
 
 
@@ -28,6 +29,9 @@ class Glance:
         self.put_away: set[str] = set()      # ...and those its owner put it away for
         self.ended: tuple[str, float] | None = None     # (request, until when its ending is shown)
         self.acted_at = 0.0
+        self.card = 0.0                      # the card (jcc/cards.py) that was put away or seen in the app itself: when it had come up
+
+        self.under = 0                       # the program that had the keyboard before a box on the card was pressed
 
     def able(self) -> bool:
         """Only JARVIS's own window program can say whether the app window is in sight."""
@@ -39,7 +43,15 @@ class Glance:
 
     def loose(self) -> bool:
         """Do presses go through the capsule? While JARVIS presses in other programs; never while it waits for an answer."""
-        return self.acting() and not self._asked()
+        return self.acting() and not self._asked() and self._carded() != "new"
+
+    def _carded(self) -> str:
+        """Is there a card to show: "new" (it came up after the last press in another program), "old", or ""."""
+        cards = getattr(self.agent, "cards", None)
+        card, at = (cards.card, cards.shown_at) if cards else (None, 0.0)
+        if not card or at <= self.card or (self.clock() - at > CARD and card.get("state") != "writing"):
+            return ""
+        return "new" if at >= self.acted_at else "old"
 
     def _running(self) -> list:
         with self.agent.lock:
@@ -60,13 +72,15 @@ class Glance:
         now = self.clock()
         ended = self.ended and now < self.ended[1]
         running = [t for t in self._running() if now - t.started > SETTLE and t.id not in self.put_away]
-        asked = self._asked()
-        if not (ended or running or asked):
+        asked, carded = self._asked(), self._carded()
+        if not (ended or running or asked or carded):
             return False
-        if self.acting() and self.agent.marks_on() and not asked:
+        if self.acting() and self.agent.marks_on() and not asked and carded != "new":
             return False
         if self.agent.main_in_sight():
             self.ended = None                # seen in the app itself
+            if carded:
+                self.card = self.agent.cards.shown_at
             return False
         self.seen.update(t.id for t in running)
         return True
@@ -90,6 +104,19 @@ class Glance:
         """Put away by its owner: the work carries on, and only a question brings the capsule back for it."""
         self.put_away.update(t.id for t in self._running())
         self.ended = None
+        if getattr(self.agent, "cards", None):
+            self.card = self.agent.cards.shown_at
+
+    def typing(self, on: bool) -> None:
+        """Its owner pressed a box on the card, or has finished in it. The program that had the keyboard gets it back, unless
+        they have gone to another one themselves."""
+        from jcc import policy, winctl
+        front = winctl.foreground()
+        own = bool(front) and bool(policy.OWN_WINDOW.search(winctl.title_of(front) or ""))
+        if on:
+            self.under = self.under if own else front
+        elif self.under and (own or not front) and winctl.exists(self.under):
+            winctl.focus(self.under)
 
     def acted(self) -> None:
         """JARVIS is about to press or type in another program."""

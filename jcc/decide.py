@@ -516,7 +516,7 @@ FAST = {"groq": [r"llama-3\.1-8b-instant", r"gpt-oss-20b", r"llama.*8b", r"insta
         "moonshot": [r"kimi.*mini", r"turbo"],
         "cohere": [r"command-r7b", r"command-a"]}
 API_ORDER = ("groq", "cerebras", "gemini", "openai", "xai", "openrouter", "mistral", "deepseek", "together", "fireworks", "moonshot", "cohere",
-             "custom", "ollama", "lmstudio")
+             "custom", "ollama", "lmstudio")          # (never "own": gigabytes of memory are not taken just to sort a request)
 
 
 class ApiBackend:

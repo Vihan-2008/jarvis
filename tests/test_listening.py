@@ -396,6 +396,9 @@ class TestInterruptingWhileItWorks(AssistantCase):
             agent.ack_after = 0.05
             agent._gate = lambda *a, p=p: ("answer", {"id": "d1", "p": p, "who": "test"})
             info = agent.say("close all the other tabs", spoken=True, heard=True)
+            until = time.monotonic() + 5              # (a busy computer takes longer than a moment to get to it)
+            while wanted and not self.leads(agent) and time.monotonic() < until:
+                time.sleep(0.02)
             time.sleep(0.3)
             self.assertEqual(len(self.leads(agent)), wanted, p)
             agent.stop(info["chat"])

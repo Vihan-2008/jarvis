@@ -7,6 +7,8 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from jcc import config, skills
 from tests.helpers import EngineTestCase
@@ -315,12 +317,21 @@ class TestScanningInParts(SkillsCase):
         with self.assertRaises(skills.SkillError):
             skills.rescan(self.cfg, "nope", scanner=Recorder())
 
+    def test_a_clean_scan_by_the_command_line_counts_as_safe(self):
+        clean = {"risk_assessment": {"score": 0, "recommendation": "SAFE"}, "execution_successful": True, "analysis_completeness": {"is_complete": True}, "issues": []}
+        scan = lambda data, deep=False: skills.scan(self.pack, deep, run=lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps(data)), exe="skillspector")["safe"]
+        self.assertTrue(scan(clean))
+        for worse in ({"execution_successful": False}, {"analysis_completeness": {"is_complete": False}}, {"risk_assessment": {"score": 47, "recommendation": "CAUTION"}},
+                      {"issues": [{"severity": "HIGH"}]}, {"safe_to_install": False}):
+            self.assertFalse(scan({**clean, **worse}), worse)
+        self.assertFalse(scan(clean, deep=True))
+
     def test_without_the_scanner_installed_nothing_is_fetched_or_added(self):
         fetched = []
         real = shutil.which
         shutil.which = lambda name: None
         try:
-            with self.assertRaises(skills.ScannerMissing) as refused:
+            with mock.patch("jcc.toolbox.scanner_can", return_value=False), self.assertRaises(skills.ScannerMissing) as refused:
                 skills.add_pack(self.cfg, str(self.pack), "Demo", fetcher=lambda source, work: fetched.append(source) or Path(source))
         finally:
             shutil.which = real

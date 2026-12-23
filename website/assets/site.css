@@ -265,3 +265,5 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
   .head li a{padding:0 8px;font-size:14px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+/* phone/: the button a pairing code brings */
+#join{margin-top:28px}

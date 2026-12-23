@@ -33,7 +33,7 @@ BUILTIN = (("work", "What is running, waiting for you and finished, here in the 
            ("status", "The mode, the AI and what is left of each allowance"),
            ("advisor", "A stronger model Claude Code jobs consult at hard moments: Opus, Fable, Sonnet or none"),
            ("sites", "Your websites (WordPress, WordPress.com, Shopify, Wix, Squarespace): connect one, and changes waiting to be published"),
-           ("phone", "Use JARVIS from your phone, anywhere: set it up in your own free accounts, add phones, laptop-off answers"),
+           ("phone", "Get the JARVIS app for iPhone and Android, add a phone, and choose what it may do"),
            ("ready", "Choose what “Get everything ready” opens, and where each thing goes"),
            ("connectors", "Extra tools for the assistant (a calendar, a database...): paste a link or command, or bring in Claude's"),
            ("hologram", "Choose what JARVIS looks like: a black hole, liquid metal, a dragon, a clockwork and more"),

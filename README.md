@@ -72,8 +72,8 @@ Your notes are kept unless you choose to delete them.
   computer (a preview at `127.0.0.1`, beside what is on the site now) and goes online only when you press Publish.
   JARVIS reaches only the sites you connected. What each platform's API allows: WordPress posts and pages, Shopify
   products and pages, new Wix blog posts, and Squarespace products.
-- **Your phone.** `/phone` lets you chat with JARVIS from your phone. It runs in your own free Supabase and Cloudflare
-  accounts: type `/phone`, paste two tokens, and JARVIS sets both up. Then pair a phone with a code.
+- **Your phone.** An app for iPhone and Android: type `/phone`, scan the code, and carry on your chats from anywhere over an
+  encrypted link. With a free AI key it also answers with the computer off.
 - **Security check.** Finds the usual holes in a project, has the ones you tick fixed in a copy, shows you the
   change, applies it, and can undo it.
 - **Routines.** Things done again and again at the times you choose, each run sent as if you had typed it.

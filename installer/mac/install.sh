@@ -53,7 +53,7 @@ say() { printf '%s\n' "$*"; }
 # For the window of "Install JARVIS" (install_window.swift): "@@at 40", "@@now Copying JARVIS", "@@changing" (from here
 # on it cannot be stopped), "@@problem ...", "@@space MB".
 tell() { if [ "$PROGRESS" = 1 ]; then printf '@@%s\n' "$*"; fi; }
-fail() { tell "problem ${*% (see the message above).}"; printf 'JARVIS setup stopped: %s\n' "$*" >&2; exit 1; }
+fail() { tell "problem ${*/ (see the message above)/}"; printf 'JARVIS setup stopped: %s\n' "$*" >&2; exit 1; }
 
 work="$(mktemp -d)"
 installed=0 changed=0 upgrade=0 fresh_app="" old_app="" old_python="" bundle="" made_bundle=0
@@ -456,6 +456,7 @@ plain_app() {   # without that program: an app that only starts JARVIS, whose pa
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleVersion</key><string>${version}</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSCameraUsageDescription</key><string>JARVIS shows your camera in a panel when you ask for it.</string>
   <key>NSMicrophoneUsageDescription</key><string>JARVIS listens when you talk to it, and for "Hey JARVIS" when you have switched that on.</string>
   <key>NSAppleEventsUsageDescription</key><string>JARVIS opens and works in other apps when you ask it to.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>JARVIS keeps its memory as notes in a folder you chose, and reads and writes them there.</string>

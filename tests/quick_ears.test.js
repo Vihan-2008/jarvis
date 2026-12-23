@@ -76,8 +76,8 @@ test('the fast transform gives what the plain one gives', () => {
 /* ---------- the voice screen ---------- */
 const voice = read('nova-voice.js'), between = (from, to) => voice.slice(voice.indexOf(from), voice.indexOf(to, voice.indexOf(from)));
 function screen({ judged = {}, texts = [], ...over } = {}) {
-  const log = [], c = { log, A: {}, E: null, options: { assistant: { name: 'JARVIS' }, hands_free: true }, voiceMode: true, capture: null, restTimer: 0, startedByYou: false, askedSomething: false, quietSince: 0, nameOnlyUntil: 0,
-    overWork: false, capYou: { textContent: '' }, STOP_NOW: /^stop/i, clearTimeout() {}, hint() {}, helperHears: () => false, engineDown: {}, brainAsked: null, refreshBrain: () => { log.push('pick read'); return Promise.resolve(); },
+  const log = [], c = { log, speech: { whisper: 'a service' }, localWrites: () => false, A: {}, E: null, options: { assistant: { name: 'JARVIS' }, hands_free: true }, voiceMode: true, capture: null, restTimer: 0, startedByYou: false, askedSomething: false, quietSince: 0, nameOnlyUntil: 0,
+    overWork: false, capYou: { textContent: '' }, STOP_NOW: /^stop/i, clearTimeout() {}, hint() {}, helperHears: () => false, engineDown: {}, brainAsked: null, ownWarm() {}, refreshBrain: () => { log.push('pick read'); return Promise.resolve(); },
     judge: async () => { log.push('is it the PC'); return judged; }, sttPath: () => 'stt', post: async () => { log.push('written down'); return { text: texts.shift() }; },
     hear: async () => { log.push('written down late'); return texts.shift(); }, addressed: t => t, wakeWord: () => /^jarvis\b(.*)/i, withoutName: t => t, setPhase: p => log.push(p), heard: t => log.push('heard: ' + t), notify: t => log.push('notify ' + t), engine: () => '', Date, ...over };
   c.dual = o => { c.on = o; c.feed = { ears: () => true, again: () => { log.push('again'); return true; }, finish: () => log.push('finish'), reset: () => log.push('reset') }; return c.feed; };
@@ -94,6 +94,34 @@ test('what you said is written down while it is still being judged whether you h
   assert.deepEqual(s.log, ['pick read', 'is it the PC', 'written down'], 'and a full stop alone does not end it');
   await s.end();
   assert.deepEqual(s.log.slice(3), ['is it the PC', 'thinking', 'heard: Open Notepad.'], 'not sent a second time');
+});
+
+test('with no key it is written down early too, on this computer, and nothing is sent', async () => {
+  const s = screen({ speech: { whisper: '' }, localWrites: () => true });
+  s.E = { write: async (sound, early) => { s.log.push('here, early: ' + early); return 'Open Notepad.'; } };
+  s.pause(); await s.settle(); await s.end();
+  assert.ok(s.log.includes('here, early: true')); assert.ok(!s.log.includes('written down') && !s.log.includes('written down late'));
+  assert.equal(s.log.at(-1), 'heard: Open Notepad.');
+  const failed = screen({ speech: { whisper: '' }, localWrites: () => true, texts: ['Open Notepad.'] });
+  failed.E = { write: async () => { throw new Error('Left for newer words.'); } };
+  failed.pause(); await failed.settle(); await failed.end();
+  assert.ok(failed.log.includes('written down late'), 'where that did not work it is written down at the end');
+});
+
+test('what was begun at a pause is left when newer words come, and nothing else is', async () => {
+  const posted = [], c = { self: {}, performance, MessageChannel, TextEncoder, TextDecoder, Math, Float32Array, Int16Array, Uint8Array, BigInt64Array, BigInt, Array, Map, Promise, Error, console };
+  c.self.postMessage = m => posted.push(m); vm.createContext(c);
+  let steps = 0;
+  c.fake = { enc: { outputNames: ['h'], run: async () => ({ h: 1 }) }, dec: { inputNames: [], outputNames: [], run: async o => { steps++; const l = new Float32Array(4); l[Number(o.input_ids.data[0]) === 1 && !c.long ? 3 : c.long ? 3 : 2] = 1; return { logits: { data: l } }; } } };
+  c.Tensor = function (type, data) { this.data = data; };
+  vm.runInContext(read('nova-ears-worker.js') + ';rt = { Tensor }; writeLoad = async () => {}; moonEnc = fake.enc; moonDec = fake.dec; moonVocab = ["", "", "", "word"];', c);
+  const sound = () => Int16Array.from({ length: 16000 }, (_, i) => 8000 * Math.sin(i / 5));
+  const ask = (id, early) => c.self.onmessage({ data: { type: 'write', id, early, sound: sound() } });
+  ask(1, true); ask(2, true); ask(3, false); ask(4, false);
+  while (posted.length < 4) await new Promise(done => setTimeout(done, 5));
+  assert.deepEqual(posted.map(m => [m.id, m.error ? 'left' : m.text]), [[1, 'left'], [2, 'left'], [3, 'word'], [4, 'word']]);
+  ask(5, true); while (posted.length < 5) await new Promise(done => setTimeout(done, 5));
+  assert.equal(posted[4].text, 'word');
 });
 
 test('the PC\'s own sound is never sent to be written down', async () => {

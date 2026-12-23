@@ -83,9 +83,10 @@ function rich(text) {
     if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
       flush(); const stack = []; let html = '';
       while (i < lines.length && (m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/))) {
-        const indent = m[1].length, tag = /\d/.test(m[2]) ? 'ol' : 'ul';
+        const indent = m[1].length, tag = /\d/.test(m[2]) ? 'ol' : 'ul', number = Math.min(parseInt(m[2], 10) || 0, 99999);      // (a list keeps its own numbers, also when it was interrupted)
         while (stack.length && indent < stack[stack.length - 1].indent) html += '</li></' + stack.pop().tag + '>';
-        if (!stack.length || indent > stack[stack.length - 1].indent) { stack.push({ indent, tag }); html += '<' + tag + '><li>'; } else html += '</li><li>';
+        if (!stack.length || indent > stack[stack.length - 1].indent) { stack.push({ indent, tag, at: number || 1 }); html += '<' + tag + (number > 1 ? ' start="' + number + '"' : '') + '><li>'; }
+        else { const list = stack[stack.length - 1], skipped = list.tag === 'ol' && number > list.at + 1; list.at = skipped ? number : list.at + 1; html += '</li><li' + (skipped ? ' value="' + number + '"' : '') + '>'; }
         html += inline(m[3]); i++;
         while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) && !/^\s*```/.test(lines[i])) html += '<br>' + inline(lines[i++].trim());
       }

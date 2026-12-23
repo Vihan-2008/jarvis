@@ -90,6 +90,9 @@ def restore_check(cfg, remote=None):
     status_path=cfg.state_dir/'restore-check-status.json'
     atomic_write(status_path,json.dumps({'at':time.time(),'status':'checking'}))
     env={**os.environ,'GIT_TERMINAL_PROMPT':'0','GCM_INTERACTIVE':'never'}
+    from jcc import toolbox
+    toolbox.need('git')
+    env={**env,**{k:v for k,v in os.environ.items() if k=='PATH' or k.startswith('GIT_') and k not in env}}
     flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
     def git(root,*args):
         p=subprocess.run(['git','-C',str(root),*args],capture_output=True,env=env,timeout=GIT_WAIT,creationflags=flags)
@@ -132,8 +135,8 @@ def restore_check(cfg, remote=None):
 
 
 def main():
-    from jcc.config import load
-    cfg=load();lock=InstanceLock(cfg.state_dir/'maintenance.lock')
+    from jcc.config import keep_apart, load
+    cfg=keep_apart(load());lock=InstanceLock(cfg.state_dir/'maintenance.lock')
     if not lock.acquire(): return
     try:
         while True:

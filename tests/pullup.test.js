@@ -92,6 +92,15 @@ test('asking for one that is behind an enlarged one brings it into sight', () =>
   p.P.made(made(1)); assert.deepEqual(labels(), ['Make bigger', 'Make bigger']);
 });
 
+test('beside the camera: other panels leave its buttons free, none can be dragged off, and its dark plates go with it', () => {
+  const p = page(); p.P.kinds.camera = { title: () => 'Camera', under: true, draw() {} }; const below = p.body.children.find(n => n !== p.layer && n.attrs?.id === 'nv-under') || p.body.children[1];
+  p.P.open('camera'); assert.ok(p.body.classList.contains('nv-cam-big')); assert.ok(parseFloat(p.layer.style.top) >= parseFloat(below.style.top) + 44, 'the others start under its buttons');
+  p.P.made(made(1)); const panel = p.layer.children.at(-1), head = panel.children[0]; head.setPointerCapture = () => {};
+  panel.offsetLeft = panel.offsetTop = 0; head.on.pointerdown({ button: 0, clientX: 0, clientY: 0, pointerId: 1, target: { closest: () => null } }); head.onpointermove({ clientX: 5000, clientY: 60 }); head.onpointerup();
+  assert.ok(parseFloat(panel.style.left) + parseFloat(panel.style.width) <= parseFloat(p.layer.style.width) + 1, 'its buttons stay in the window');
+  p.P.clear(); assert.ok(!p.body.classList.contains('nv-cam-big') && !p.body.classList.contains('nv-cam-up'));
+});
+
 test('every shape is whole: its faces use points it has, and it fits the picture', () => {
   const context = { console }; context.window = context.globalThis = context; vm.createContext(context); vm.runInContext(read('nova-shapes.js'), context);
   const S = context.NovaShapes, names = Object.keys(S.SHAPES); assert.ok(names.length >= 11);

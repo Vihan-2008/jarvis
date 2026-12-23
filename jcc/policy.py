@@ -39,7 +39,7 @@ ALLOW, CONFIRM, DENY = "allow", "confirm", "deny"
 # Tools that do not touch the computer itself; they stay available when PC control is switched off.
 WITHOUT_PC = frozenset({"set_timer", "set_reminder", "list_reminders", "cancel_reminder", "weather", "where_to_watch", "remember", "forget", "add_note",
                         "read_web_page", "make_image", "list_projects", "create_project", "build_with_coding_agents", "connector", "use_accounts",
-                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "pull_up"})
+                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "chat_history", "pull_up", "draft_email", "show_answer"})
 
 def _on_mac() -> bool:
     from jcc import system
@@ -62,7 +62,7 @@ LEVELS = ("sending", "edits", "plan", "all", "bypass", "risky")
 QUIET_TOOLS = frozenset({"see_screen", "list_controls", "list_windows", "find_files", "read_file", "read_web_page", "weather", "list_reminders",
                          "list_projects", "wait", "find_videos", "read_clipboard", "scroll", "set_timer", "set_reminder", "cancel_reminder",
                          "set_volume", "set_brightness", "media", "focus_window", "move_window", "where_to_watch", "list_sites", "site_read",
-                         "site_change", "app_help", "point_at", "clear_marks", "read_window", "pull_up"})       # (site_change only makes a preview on this computer: nothing reaches the site)
+                         "site_change", "app_help", "point_at", "clear_marks", "read_window", "pull_up", "draft_email", "show_answer"})       # (site_change only makes a preview on this computer: nothing reaches the site)
 # What may still be done in Plan mode besides those: looking things up, which changes nothing.
 PLAN_LOOKS = frozenset({"WebSearch", "WebFetch", "list_projects", "see_screen", "find_files", "read_file", "point_at", "clear_marks", "read_window"})
 # Windows where Enter sends what was typed (chat apps and public posts). In a mail window only ctrl+enter sends.
@@ -300,6 +300,15 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         if careful and ctx.private and args.get("what") == "weather" and args.get("name") and args.get("do") in (None, "", "open"):
             return _ask("careful", "Shall I send this to an outside service?", str(args.get("name")))
         return _allow()
+    if tool == "camera":
+        # In JARVIS's own window, with a sign while it is on. Putting it on is asked about when something other than its owner
+        # may be behind the request, at every level; looking needs it to be on already.
+        if careful and args.get("do") in (None, "", "open"):
+            return _ask("careful", "Shall I turn your camera on?", "A picture is sent to the AI only when you ask about what it sees.", core=True)
+        return _allow()
+    if tool in ("draft_email", "show_answer"):
+        # A card in JARVIS's own window (jcc/cards.py). Writing on it sends nothing; sending the draft has its own question.
+        return _allow()
     if tool == "get_ready":
         # Its owner's own list of apps. Running or showing it is what they set it up for; what is on it stays, and is opened
         # another day with no question, so a change is asked about when something else may be behind the request.
@@ -351,6 +360,9 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         # the owner switched on. Sending goes through send_email, which is always asked about.
         what = " ".join(str(args.get(key) or "") for key in ("action", "folder", "query", "from_person") if args.get(key))
         return _ask("careful", "Shall I look this up in your Outlook?", what[:300]) if careful else _allow()
+
+    if tool == "chat_history":
+        return _allow()            # (this chat's own earlier messages: what this same AI is told of anyway)
 
     if tool == "recall_memory":
         # The owner's Hindsight memory (jcc/hindsight.py): read only. In a chat that read outside content, what it holds could be
@@ -524,6 +536,9 @@ def marks(tool: str, args: dict) -> tuple[bool, bool]:
         return True, False
     if short in ("read_file", "see_screen", "list_controls", "read_clipboard", "list_windows", "read_window", "do_steps"):
         return True, True
+    if short == "camera":
+        look = (args or {}).get("do") == "look"
+        return look, look          # (what is in front of it is its owner's own, and may hold other people's writing)
     if short == "find_files":
         return False, True
     if short == "site_read":

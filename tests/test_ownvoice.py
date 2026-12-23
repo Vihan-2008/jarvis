@@ -131,6 +131,22 @@ class Speaking(OwnVoiceCase):
         with self.assertRaises(ownvoice.CannotSay):
             self.voice.say("Hello.")
 
+    def test_an_engine_that_stops_halfway_is_started_again_and_the_sentence_is_finished(self):
+        self.put()
+        engine, made, times = self.stand_in(), self.voice._made, []
+
+        def stops(text):
+            times.append(text)
+            if len(times) == 1:
+                yield SOUND[:1000]
+                raise ownvoice.CannotSay("the engine stopped")
+            engine.killed = 1 if self.voice.proc is None else 0
+            yield from made(text)
+        with mock.patch.object(self.voice, "_made", stops):
+            self.assertEqual(b"".join(self.voice.say("Good morning.")), SOUND, "nothing is missing and nothing is said twice")
+        self.assertEqual(len(engine.started), 1)
+        self.assertEqual((engine.killed, len(times)), (1, 2), "with a fresh engine")
+
     def test_a_sentence_cut_off_leaves_the_way_free_for_the_next(self):
         self.put()
         self.stand_in()
@@ -149,6 +165,15 @@ class Speaking(OwnVoiceCase):
         self.voice.used -= ownvoice.QUIET + 1
         self.voice.idle_check()
         self.assertTrue(engine.ended)
+
+    def test_somebody_beginning_to_speak_keeps_it_from_being_closed(self):
+        self.put()
+        engine = self.stand_in()
+        list(self.voice.say("Hello."))
+        self.voice.used -= ownvoice.QUIET + 1
+        self.voice.warm()
+        self.voice.idle_check()
+        self.assertFalse(engine.ended)
 
     def test_faster_and_slower_change_the_length_and_not_the_pitch(self):
         def crossings(sound):

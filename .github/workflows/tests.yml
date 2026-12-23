@@ -8,6 +8,7 @@ name: tests
 
 on:
   push:
+    branches-ignore: ["test/**"]      # (those have quick-tests.yml)
   pull_request:
 
 permissions:
@@ -131,6 +132,9 @@ jobs:
       - name: Signing in to Claude and ChatGPT starts without a window and brings up their pages
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: python scripts/sign_in_check.py
+      - name: A computer with nothing on it (Git, Node.js, the skill scanner and the AI on this computer come by themselves and work)
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        run: python scripts/bare_computer_check.py
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         with:
@@ -273,6 +277,9 @@ jobs:
       - name: Signing in to Claude and ChatGPT starts without a window and brings up their pages
         if: ${{ !cancelled() }}
         run: python scripts/sign_in_check.py
+      - name: A Mac with nothing on it (Git, Node.js, the skill scanner and the AI on this computer come by themselves and work)
+        if: ${{ !cancelled() }}
+        run: python scripts/bare_computer_check.py
       - name: Opened from its icon with the notes in Documents (a folder macOS guards)
         if: ${{ !cancelled() }}
         run: |

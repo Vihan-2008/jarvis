@@ -3,7 +3,7 @@
 'use strict';
 
 const USUAL = [1280, 860], SMALLEST = [480, 400], ROOM = 24;
-const PANEL = { wide: 400, high: 88, tallest: 420, gap: 12 }, BAR = { wide: 640, line: 60, tallest: 460 };
+const PANEL = { wide: 400, high: 88, tallest: 560, gap: 12 }, BAR = { wide: 640, line: 60, tallest: 460 };
 const number = (value, low, high) => (typeof value === 'number' && value >= low && value <= high ? Math.round(value) : null);
 const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high));
 

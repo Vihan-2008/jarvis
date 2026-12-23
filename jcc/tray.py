@@ -27,7 +27,7 @@ import threading
 from ctypes import wintypes
 from pathlib import Path
 
-from jcc.config import ROOT, load
+from jcc.config import ROOT, keep_apart, load
 from jcc.lock import InstanceLock
 
 WM_DESTROY, WM_HOTKEY, WM_APP_TRAY = 0x0002, 0x0312, 0x8001
@@ -480,8 +480,8 @@ def listen_only(cfg, once: bool = False, pause: float = 4.0, make_ears=None, mak
 def main() -> int:
     if os.name != "nt":
         from jcc import system
-        return listen_only(load(), once="--check" in sys.argv) if system.kind() == "mac" else 0
-    cfg = load()
+        return listen_only(keep_apart(load()), once="--check" in sys.argv) if system.kind() == "mac" else 0
+    cfg = keep_apart(load())
     options = hotkeys(cfg)
     if not options["tray"] and not options["hotkey"]:
         return 0

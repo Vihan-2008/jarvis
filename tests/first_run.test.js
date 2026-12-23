@@ -82,3 +82,28 @@ test('the second press of a double-click does not answer the next question', () 
   context.shownAt -= 600; listener({ target, detail: 2 });
   assert.equal(done.length, 3, 'quick presses on a screen that has been there a while all count');
 });
+
+// The AI that runs on this computer: its download, seen from the window.
+const farther = (answers, screen = '') => {
+  const told = [], heard = []; let loads = 0;
+  const context = { rest: async () => {}, N: { loadServices: async () => { loads++; } }, layer: screen ? {} : null, screen, notify: words => told.push(words), setTimeout: done => done(), api: async () => { const now = answers.shift(); if (!now) throw new Error('away for a moment'); return now; } };
+  vm.createContext(context); vm.runInContext(between('const EVERY', '\n') + '\n' + between('const watchers', '\n/* ----------'), context);
+  return { N: context.N, told, heard, loads: () => loads };
+};
+test('the owner is told once when the AI on this computer is here, wherever they are', async () => {
+  const w = farther([{ fetching: true, done: 1 }, null, { fetching: false, ready: true }]);
+  const first = w.N.watchOwnAI(now => w.heard.push(now)); await w.N.watchOwnAI(now => w.heard.push(now)); await first;
+  assert.deepEqual(w.told, ['The AI on this computer is ready.']); assert.equal(w.loads(), 1); assert.equal(w.heard.length, 4, 'both screens hear every step, through one failed look');
+});
+test('a download that failed says why, and one that was stopped says nothing', async () => {
+  const failed = farther([{ fetching: false, error: 'The download stopped.' }]); await failed.N.watchOwnAI(); assert.deepEqual(failed.told, ['The download stopped.']);
+  const stopped = farther([{ fetching: false, error: '' }]); await stopped.N.watchOwnAI(); assert.deepEqual(stopped.told, []);
+  const seen = farther([{ fetching: false, error: 'The download stopped.' }], 'own'); await seen.N.watchOwnAI(); assert.deepEqual(seen.told, [], 'the screen says it itself');
+});
+test('setup offers it only where it can run, and says why where it cannot', () => {
+  const rows = own => { const context = { own, N: { ownFar: () => '1.0 of 2.9 GB' }, accounts: [], gemini: null, esc: s => s, row: (data, name, about) => name + ': ' + about + '|', ready: () => false };
+    vm.createContext(context); vm.runInContext(between('const AIS', ';') + ';' + between('function aiRows', '\nfunction ').replace(/\r/g, '') + ';out = [aiRows(), aiNote()]', context); return [...context.out]; };
+  const [can, none] = rows({ can: true, size_said: '2.9 GB' }); assert.match(can, /On this computer: Free and private\. 2\.9 GB to download/); assert.equal(none, '');
+  assert.match(rows({ can: true, fetching: true })[0], /1\.0 of 2\.9 GB downloaded/);
+  const [cannot, why] = rows({ can: false, why_not: 'This Mac has an Intel processor.' }); assert.doesNotMatch(cannot, /On this computer/); assert.match(why, /Intel/);
+});

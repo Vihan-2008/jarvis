@@ -258,10 +258,20 @@ def _choose_with_outlook(said: str, outlook: list[str], connected: bool, preferr
     return found[0][0] if len(found) == 1 else "ask"
 
 
-def gmail_link(to: str, subject: str, body: str) -> str:
+def _copies(cc: str, bcc: str) -> str:
+    """The copies of a message, as the end of a link that opens a draft."""
+    return "".join(f"&{name}=" + quote(", ".join(recipients(value))) for name, value in (("cc", cc), ("bcc", bcc)) if value)
+
+
+def mailto(to: str, subject: str, body: str, cc: str = "", bcc: str = "") -> str:
+    """A link that opens this message as a draft in the owner's own mail app."""
+    return "mailto:" + quote(", ".join(recipients(to))) + "?subject=" + quote(str(subject)[:300]) + "&body=" + quote(str(body)[:6000]) + _copies(cc, bcc)
+
+
+def gmail_link(to: str, subject: str, body: str, cc: str = "", bcc: str = "") -> str:
     """Gmail's own address for a new message with everything filled in."""
     return ("https://mail.google.com/mail/?view=cm&fs=1&to=" + quote(", ".join(recipients(to))) + "&su=" + quote(str(subject)[:300]) +
-            "&body=" + quote(str(body)[:6000]))
+            "&body=" + quote(str(body)[:6000]) + _copies(cc, bcc))
 
 
 @dataclass
@@ -280,18 +290,19 @@ class Draft:
 _SIGNED_OUT = re.compile(r"sign in|google accounts|choose an account", re.I)
 
 
-def open_draft(kind: str, desktop, to: str, subject: str, body: str, opener=None, wait: float = 12.0, pause=time.sleep, label: str = "") -> Draft:
+def open_draft(kind: str, desktop, to: str, subject: str, body: str, opener=None, wait: float = 12.0, pause=time.sleep, label: str = "",
+               cc: str = "", bcc: str = "") -> Draft:
     """Show the message as a draft the owner can see: in Gmail in their browser, or in the PC's mail app. Nothing is sent."""
     where = Draft(kind, label=label).where
     before = desktop.window_title()
     if kind == "gmail":
-        link = gmail_link(to, subject, body)
+        link = gmail_link(to, subject, body, cc, bcc)
         if opener is None:
             import webbrowser
             opener = webbrowser.open
         looks = re.compile(r"gmail|compose|new message|mail\.google", re.I)
     else:
-        link = "mailto:" + quote(", ".join(recipients(to))) + "?subject=" + quote(str(subject)[:300]) + "&body=" + quote(str(body)[:6000])
+        link = mailto(to, subject, body, cc, bcc)
         if opener is None:
             from jcc import system
             opener = system.open_url      # a mailto link, opened by the owner's own mail app
@@ -471,7 +482,7 @@ def disconnect(cfg) -> dict:
     return status(cfg)
 
 
-def send(cfg, to: str, subject: str, body: str, factory=None) -> str:
+def send(cfg, to: str, subject: str, body: str, factory=None, cc: str = "", bcc: str = "") -> str:
     """Send through the connected account. Raises ValueError with a plain reason when it fails."""
     saved, password = settings(cfg), secrets.get("mail")
     if not saved.get("address") or not password:
@@ -480,6 +491,8 @@ def send(cfg, to: str, subject: str, body: str, factory=None) -> str:
     message = EmailMessage()
     message["From"] = f'{saved["name"]} <{saved["address"]}>' if saved.get("name") else saved["address"]
     message["To"] = ", ".join(targets)
+    if cc:
+        message["Cc"] = ", ".join(recipients(cc))
     message["Subject"] = " ".join(str(subject).split())[:300] or "(no subject)"
     message["Date"] = formatdate(localtime=True)
     message["Message-ID"] = make_msgid(domain=saved["address"].rsplit("@", 1)[1])
@@ -488,7 +501,8 @@ def send(cfg, to: str, subject: str, body: str, factory=None) -> str:
         server = _open(saved["host"], int(saved.get("port") or 587), factory)
         try:
             server.login(saved["address"], password)
-            refused = server.send_message(message)
+            refused = server.send_message(message, to_addrs=[*targets, *(recipients(cc) if cc else []), *(recipients(bcc) if bcc else [])]) if cc or bcc else \
+                server.send_message(message)      # (who gets a hidden copy is told to the mail server and never written in the message)
         finally:
             try:
                 server.quit()

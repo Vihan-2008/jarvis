@@ -5,6 +5,7 @@ import socket
 import time
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 
 from jcc import config, mailer, memory, policy, quick, reminders, secrets, webread, winctl, system
 from jcc.uia import _Session
@@ -716,6 +717,125 @@ class TestGuideNoteStaysCurrent(EngineTestCase):
 
 
 class TestChatListIsQuick(EngineTestCase):
+    def restart(self):
+        from jcc import chats as chat_store
+        chat_store._SEEN.clear()
+        chat_store._LISTS.clear()
+
+    def counted(self, wait=None):
+        """The names of the chats opened from now on; wait: an event each of them waits for."""
+        from jcc import privacy
+        calls, original = [], privacy.chat_metadata
+
+        def read(path, root):
+            calls.append(path.stem)
+            if wait:
+                wait.wait(10)
+            return original(path, root)
+        privacy.chat_metadata = read
+        self.addCleanup(setattr, privacy, "chat_metadata", original)
+        return calls
+
+    def test_the_list_is_kept_between_starts(self):
+        from jcc import chats as chat_store
+        cfg = config.load()
+        store = chat_store.Chats(cfg)
+        made = [store.create(f"Chat {index}")["id"] for index in range(4)]
+        before = store.list()
+        self.restart()
+        calls = self.counted()
+        self.assertEqual(store.list(), before)
+        self.assertEqual(calls, [], "a new start opens none of them")
+        self.restart()
+        store.update(made[0], title="Renamed")
+        self.vault_path = cfg.vault / "Conversations" / (made[1] + ".md")
+        self.vault_path.write_text(self.vault_path.read_text("utf-8").replace("---", "---\nprivate: true", 1), "utf-8")
+        titles = [c["title"] for c in store.list()]
+        self.assertEqual(sorted(titles), ["Chat 2", "Chat 3", "Renamed"], "a chat made private is gone at once")
+        self.assertEqual(sorted(set(calls)), sorted(made[:2]), "only those that changed are opened")
+        self.assertNotIn("Chat 1", (cfg.state_dir / "conversation-index.json").read_text("utf-8"), "and its title is not kept")
+        index = cfg.state_dir / "conversation-index.json"
+        for damaged in ("{", "[]", '{"%s": 1}' % made[2]):
+            index.write_text(damaged, "utf-8")
+            self.restart()
+            self.assertEqual(len(store.list()), 3)
+
+    def test_a_linked_note_that_turned_private_while_jarvis_was_closed(self):
+        from jcc import chats as chat_store
+        from jcc.history import mirror_chat
+        cfg = config.load()
+        self.note("Conversations/Local/z.md", chr(10).join(["---", "source: Claude Code local", "---", "# Imported", ""]))
+        mirror_chat(cfg, "Claude Code local", "work", "Refactor the parser", [{"role": "user", "content": "hi"}], "Conversations/Local/z.md")
+        store = chat_store.Chats(cfg)
+        self.assertEqual(len(store.list()), 1)
+        self.restart()
+        time.sleep(0.05)
+        self.note("Conversations/Local/z.md", chr(10).join(["---", "source: Claude Code local", "private: true", "---", "# Imported", ""]))
+        self.assertEqual(store.list(), [])
+
+    def test_a_note_that_points_on_to_another_is_looked_at_on_every_start(self):
+        from jcc import chats as chat_store
+        from jcc.history import mirror_chat
+        cfg = config.load()
+        last = ["---", "source: Claude Code local", "---", "# Last", ""]
+        self.note("Conversations/Local/last.md", chr(10).join(last))
+        self.note("Conversations/Local/z.md", chr(10).join(["---", 'imported_note: "Conversations/Local/last.md"', "---", "# Imported", ""]))
+        mirror_chat(cfg, "Claude Code local", "work", "Refactor the parser", [{"role": "user", "content": "hi"}], "Conversations/Local/z.md")
+        store = chat_store.Chats(cfg)
+        self.assertEqual(len(store.list()), 1)
+        self.restart()
+        self.note("Conversations/Local/last.md", chr(10).join(last[:1] + ["private: true"] + last[1:]))
+        self.assertEqual(store.list(), [])
+
+    def test_what_was_read_is_kept_when_jarvis_is_closed_halfway(self):
+        from jcc import chats as chat_store, privacy
+        store = chat_store.Chats(config.load())
+        for index in range(5):
+            store.create(f"Chat {index}")
+        self.restart()
+        original, now, opened = privacy.chat_metadata, [100.0], []
+
+        def read(path, root):
+            opened.append(path.stem)
+            now[0] += 11
+            if len(opened) == 4:
+                raise KeyboardInterrupt            # (closed)
+            return original(path, root)
+        with patch.object(privacy, "chat_metadata", read), patch.object(chat_store.time, "monotonic", lambda: now[0]), self.assertRaises(KeyboardInterrupt):
+            store.list()
+        self.restart()
+        calls = self.counted()
+        self.assertEqual(len(store.list()), 5)
+        self.assertEqual(len(calls), 2, "the first three were kept")
+
+    def test_the_window_does_not_wait_for_the_chats(self):
+        import threading
+        from jcc import chats as chat_store
+        cfg = config.load()
+        store = chat_store.Chats(cfg)
+        for index in range(3):
+            store.create(f"Chat {index}")
+        self.restart()
+        go = threading.Event()
+        self.addCleanup(go.set)
+        calls = self.counted(go)
+        began = time.monotonic()
+        self.assertEqual(store.list_soon(0.1), ([], False))
+        self.assertEqual(store.list_soon(0.1), ([], False))
+        self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual(len(calls), 1, "asked twice, read once")
+        go.set()
+        rows, everything = store.list_soon(20)
+        self.assertEqual((len(rows), everything), (3, True))
+        new = store.create("Just made")["id"]
+        self.assertIn(new, [c["id"] for c in store.list_soon(20)[0]])
+        go.clear()
+        store.update(new, title="Renamed")
+        self.assertEqual([len(store.list_soon(0.1)[0]), store.list_soon(0.1)[1]], [4, False], "the chats shown before stay while one is read again")
+        go.set()
+        with patch.object(chat_store.Chats, "list", side_effect=ValueError("damaged")), self.assertRaises(ValueError):
+            store.list_soon(20)
+
     def test_unchanged_chats_are_not_read_again(self):
         from jcc import chats as chat_store, privacy
         cfg = config.load()
@@ -724,7 +844,7 @@ class TestChatListIsQuick(EngineTestCase):
         calls, original = [], privacy.chat_metadata
         privacy.chat_metadata = lambda path, root: calls.append(path.name) or original(path, root)
         try:
-            chat_store._SEEN.clear()
+            self.restart()
             self.assertEqual(len(store.list()), 5)
             self.assertEqual(len(calls), 5)
             self.assertEqual(len(store.list()), 5)

@@ -743,6 +743,12 @@ _refreshing: set[str] = set()
 _refreshing_lock = threading.Lock()
 
 
+def reading(name: str) -> bool:
+    """Whether this is being fetched right now."""
+    with _refreshing_lock:
+        return name in _refreshing
+
+
 def _refresh_soon(name: str, make) -> None:
     """Fetch a cached figure again in the background (one fetch at a time for each)."""
     with _refreshing_lock:

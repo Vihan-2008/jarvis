@@ -7,6 +7,7 @@
 const N = window.Nova, parts = N?.miniParts; if (!parts) return;
 const { bar, openB, endB, captions, api, icon, el, body, heldHere } = parts;
 const work = new Map();                       // the requests being worked on: id -> { id, chat, step, at }
+let held = null;                               // the card that is up (nova-cards.js): an answer, or an email draft
 let asked = null, ended = null, clock = 0, shown = '', halting = '', wrong = '', wrongTimer = 0;
 
 const glass = el('div', { class: 'nv-cap-glass', 'aria-hidden': 'true' });
@@ -41,6 +42,7 @@ function put(line, text) {
 }
 function view() {
   if (asked) return 'ask';
+  if (held) return 'card';
   if (heldHere()) return 'voice';
   if (work.size) return 'work';
   return ended ? 'end' : 'voice';
@@ -59,14 +61,15 @@ function draw() {
     put(what, ended.status === 'failed' ? 'That did not work' : 'Done');
     more.textContent = ended.status === 'failed' ? 'Click to see why.' : (ended.seconds >= 1 ? 'Took ' + time(ended.seconds) + '. ' : '') + 'Click to see it.';
   }
+  if (held) held.doing(work.size ? (latest().step || 'Thinking') + '…' : { listening: 'Listening…', speaking: 'Speaking…' }[captions.dataset.phase] || '');
   clearInterval(clock); clock = now === 'work' ? setInterval(draw, 1000) : 0;
   fit();
 }
 /* As tall as what it says, with the hologram's head at its own size in the round place on the left. */
 const stage = document.getElementById('nv-stage');
 function fit() {
-  if (stage?.offsetWidth) stage.style.setProperty('--cap-s', (50 / stage.offsetWidth).toFixed(4));
-  const now = body.dataset.cap, part = now === 'ask' ? card : now === 'voice' ? captions : say;
+  if (stage?.offsetWidth) stage.style.setProperty('--cap-s', ((body.dataset.cap === 'card' ? 26 : 50) / stage.offsetWidth).toFixed(4));
+  const now = body.dataset.cap, part = now === 'ask' ? card : now === 'card' ? held.box : now === 'voice' ? captions : say;
   window.jarvisShell?.high?.(part.offsetHeight + 48);
 }
 /* Nobody says yes to what they cannot see: words that go on below the edge are pointed out, until they were scrolled to. */
@@ -83,6 +86,7 @@ card.addEventListener('scroll', longer, true); addEventListener('resize', longer
 new ResizeObserver(fit).observe(say); new ResizeObserver(fit).observe(captions); if (stage) new ResizeObserver(fit).observe(stage); new ResizeObserver(fit).observe(card);
 new MutationObserver(draw).observe(captions, { attributes: true, attributeFilter: ['data-phase'] });
 
+const seen = new ResizeObserver(fit);
 const chatNow = () => asked?.chat || latest()?.chat || ended?.chat || '';
 function open() {
   const chat = chatNow();
@@ -91,7 +95,7 @@ function open() {
 }
 /* A press on it opens JARVIS where this is happening. (Taken hold of and moved, it is only moved: nova-voice.js.) */
 let from = null;
-addEventListener('pointerdown', e => { from = e.button === 0 && !e.target.closest('button,.nv-cap-ask') ? [e.clientX, e.clientY] : null; });
+addEventListener('pointerdown', e => { from = e.button === 0 && !e.target.closest('button,.nv-cap-ask,.nv-cap-card') ? [e.clientX, e.clientY] : null; });
 addEventListener('pointerup', e => { if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) <= 4) open(); from = null; });
 /* Gone again: an ending has been seen. */
 addEventListener('nv-cap-out', () => setTimeout(() => { if (!document.documentElement.classList.contains('nv-cap-in')) { ended = null; draw(); } }, 260));
@@ -121,6 +125,11 @@ N.capsule = {
     if (own?.why || event.kind === 'careful') words.append(line('p', 'why', own?.why || 'This chat has read something from outside, which can hide instructions. So JARVIS asks first.'));
     card.replaceChildren(words, keys); delete card.dataset.read; wrong = '';
     draw(); longer();
+  },
+  card(next) {
+    if (held) { seen.disconnect(); held.box.remove(); }
+    held = next; if (held) { body.append(held.box); seen.observe(held.box); }
+    draw();
   },
   unask(id) { if (asked?.id === id) { asked = null; shown = ''; draw(); } },
 };

@@ -97,6 +97,11 @@ test('headings, lists, tables, quotes and inline styles', () => {
   assert.match(html, /<hr>/);
 });
 
+test('a numbered list keeps its own numbers, also when words stand between', () => {
+  const html = rich('3. **x = 7**\nso 3x = 21\n\n4. y\n\n1. a\n1. b\n2. c\n7. d');
+  assert.match(html, /<ol start="3"><li><strong>x = 7<\/strong><\/li><\/ol>/); assert.match(html, /<ol start="4"><li>y/); assert.match(html, /<ol><li>a<\/li><li>b<\/li><li>c<\/li><li value="7">d<\/li><\/ol>/);
+});
+
 test('links open safely and note links point at Obsidian', () => {
   const html = rich('See [the docs](https://example.com/a?b=1&c=2) and [[Projects/demo/Memory|project memory]].');
   assert.match(html, /<a href="https:\/\/example.com\/a\?b=1&amp;c=2" target="_blank" rel="noreferrer">the docs<\/a>/);

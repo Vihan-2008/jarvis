@@ -331,7 +331,7 @@ async function pump() {
 
 // ---------------------------------------------------------------- Moonshine: writing down what was said
 // An encoder reads the whole turn once; a decoder then writes it a word-piece at a time (greedy, with its cache).
-let moonEnc = null, moonDec = null, moonVocab = null;
+let moonEnc = null, moonDec = null, moonVocab = null, writing = Promise.resolve(), newestWrite = 0;
 const MOON_LAYERS = 8, MOON_HEADS = 8, MOON_DIM = 52, MOON_EOS = 2, MOON_START = 1;
 async function writeLoad() {
   runtime();
@@ -370,7 +370,10 @@ function tighten(audio) {
   out.forEach((piece, i) => joined.set(piece, i * F));
   return joined;
 }
-async function write(sound) {                       // sound: Int16Array at 16 kHz. Returns the text.
+const breath = () => new Promise(done => { const line = new MessageChannel(); line.port1.onmessage = () => { line.port1.close(); done(); }; line.port2.postMessage(0); });      // (what was asked meanwhile is seen)
+async function write(sound, left) {                 // sound: Int16Array at 16 kHz. Returns the text. left(): nobody waits for it any more.
+  const given = async () => { if (left) { await breath(); if (left()) throw new Error('Left for newer words.'); } };
+  await given();
   const audio = tighten(Float32Array.from(sound, s => s / 32768));
   if (audio.length < RATE * 0.3) return '';
   const enc = await moonEnc.run({ input_values: new rt.Tensor('float32', audio, [1, audio.length]) });
@@ -379,6 +382,7 @@ async function write(sound) {                       // sound: Int16Array at 16 k
   for (const name of moonDec.inputNames) if (name.startsWith('past_key_values')) past[name] = new rt.Tensor('float32', empty, [1, MOON_HEADS, 0, MOON_DIM]);
   const ids = [MOON_START], limit = Math.ceil(audio.length / RATE * 6.5) + 10;
   for (let step = 0; step < limit; step++) {
+    await given();
     const out = await moonDec.run({ input_ids: new rt.Tensor('int64', new BigInt64Array([BigInt(ids[ids.length - 1])]), [1, 1]),
       encoder_hidden_states: hidden, use_cache_branch: new rt.Tensor('bool', new Uint8Array([step > 0 ? 1 : 0]), [1]), ...past });
     const logits = out.logits.data, size = logits.length;
@@ -431,9 +435,12 @@ self.onmessage = async e => {
     return;
   }
   if (m.type === 'write') {
-    const t0 = performance.now();
-    try { await writeLoad(); post({ type: 'written', id: m.id, text: await write(m.sound), ms: performance.now() - t0 }); }
-    catch (error) { post({ type: 'written', id: m.id, error: String(error && error.message || error) }); }
+    // One at a time, in order. What was begun early (at a pause) is left where it is when you have said more since.
+    const t0 = performance.now(); newestWrite = m.id;
+    writing = writing.then(async () => {
+      try { await writeLoad(); post({ type: 'written', id: m.id, text: await write(m.sound, m.early ? () => newestWrite !== m.id : null), ms: performance.now() - t0 }); }
+      catch (error) { post({ type: 'written', id: m.id, error: String(error && error.message || error) }); }
+    });
     return;
   }
   if (m.type === 'clock') { post({ type: 'clock', total, prob, id: m.id }); return; }

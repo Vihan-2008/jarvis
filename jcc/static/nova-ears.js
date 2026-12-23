@@ -145,11 +145,11 @@ function scribeStart() {
   scribe.onerror = () => { for (const [, [, no]] of waiting) no(new Error('Writing down stopped.')); waiting.clear(); try { scribe.terminate(); } catch {} scribe = null; };
   scribe.postMessage({ type: 'write-load' });
 }
-function write(sound) {
+function write(sound, early) {   // early: begun at a pause; left unfinished if newer words come first
   scribeStart();
   if (!scribe) return Promise.reject(new Error('Writing down on this PC is not ready yet.'));
   const id = ++writes, copy = sound.slice();
-  return new Promise((ok, no) => { waiting.set(id, [ok, no]); scribe.postMessage({ type: 'write', id, sound: copy }, [copy.buffer]); });
+  return new Promise((ok, no) => { waiting.set(id, [ok, no]); scribe.postMessage({ type: 'write', id, sound: copy, early: !!early }, [copy.buffer]); });
 }
 
 // Only one JARVIS window listens for the name at a time (the app window and the small one may both be open): the first

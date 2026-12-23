@@ -17,7 +17,9 @@ const ask = (what, more = {}) => api('/api/pull', { what, ...more });
 const node = (tag, name, text) => { const made = el(tag, name ? { class: name } : {}); if (text !== undefined) made.textContent = text; return made; };
 const button = (label, press, name = 'nv-pull-do') => { const b = el('button', { type: 'button', class: name }); b.textContent = label; b.onclick = () => press(b); return b; };
 
-const layer = el('div', { id: 'nv-pullups' }); body.append(layer);
+// The camera (nova-camera.js) lies under everything else, so the other panels can open on top of it.
+const layer = el('div', { id: 'nv-pullups' }), below = el('div', { id: 'nv-under' }); body.append(layer, below);
+const over = () => panels.filter(p => !p.def.under), wide = p => p.def.under && (p.big || narrow);
 const stage = document.getElementById('nv-stage'), main = document.querySelector('main.center'), wrap = document.querySelector('.composer-wrap'), root = document.documentElement;
 let panels = [], gone = [], top = 1, home = [0, 0], area = [0, 0], narrow = false;
 
@@ -29,33 +31,38 @@ const SLOTS = { 1: [[.13, .05, .64, .9, 4]], 2: [[.03, .16, .46, .78, 5], [.52, 
 const row = count => Array.from({ length: count }, (_, i) => [.012 + i * .988 / count, .02, .976 / count - .012, .96, i % 2 ? -3 : 3]);
 const px = value => Math.round(value) + 'px';
 function place() {
-  const count = panels.length;
+  const count = panels.length, cam = panels.find(p => p.def.under); body.classList.toggle('nv-cam-up', !!cam); if (!cam) body.classList.remove('nv-cam-big');
   if (body.classList.contains('nv-pulled') !== !!count) body.classList.toggle('nv-pulled', !!count);
   if (!count || !main || !wrap) return;
   const m = main.getBoundingClientRect(), bar = parseFloat(getComputedStyle(root).getPropertyValue('--top-h')) || 52, floor = wrap.getBoundingClientRect().top - 12;
-  narrow = m.width < 720;
+  narrow = m.width < 720; body.classList.toggle('nv-cam-big', !!cam && wide(cam));
   // The words keep the height they need, just above the buttons (nova-pullup.css has the same two heights); the panels have the rest.
-  const words = innerHeight < 660 ? 126 : innerHeight < 820 ? 152 : 188, y = m.top + bar + 4, h = Math.max(150, floor - words - 8 - y), x = m.left + 12, w = m.width - 24;
+  const words = innerHeight < 660 ? 126 : innerHeight < 820 ? 152 : 188, at = m.top + bar + 4; let y = at, h = Math.max(150, floor - words - 8 - y); const x = m.left + 12, w = m.width - 24;
   root.style.setProperty('--pull-words', px(floor - words - m.top - bar));
+  Object.assign(below.style, { left: px(x), top: px(y), width: px(w), height: px(h) });
+  if (cam && wide(cam)) { y += 50; h = Math.max(150, h - 50); }          // (the camera's own buttons stay in reach under other panels)
   Object.assign(layer.style, { left: px(x), top: px(y), width: px(w), height: px(h) }); area = [w, h];
   layer.classList.toggle('narrow', narrow);
   // The figure: about 250 pixels in the bottom right corner where there is room beside the message box, else beside the words.
   const box = wrap.querySelector('.composer')?.getBoundingClientRect(), free = box?.width ? m.right - box.right - 20 : 0, corner = !narrow && free >= 170;
   const size = narrow ? (words < 188 ? 52 : 76) : corner ? Math.min(250, free, innerHeight * .34) : Math.min(words, 170), fx = m.right - size / 2 - (narrow ? 8 : 12), fy = corner ? innerHeight - size / 2 - 12 : narrow ? floor - words + (words < 188 ? 16 : 26) : floor - size / 2;
   for (const [name, value] of [['--pull-x', px(fx)], ['--pull-y', px(fy)], ['--pull-s', (size / (stage?.offsetWidth || 420)).toFixed(4)], ['--pull-side', px(corner || narrow ? 0 : size + 20)], ['--pull-word', px(narrow ? size * .8 : 0)]]) root.style.setProperty(name, value);
-  home = [fx - x, fy - y]; const flat = count > 2 && w / count >= 230 && h < (count === 3 && w / count >= 380 ? 620 : 460), slots = flat ? row(count) : SLOTS[count]; layer.classList.toggle('one-big', !narrow && panels.some(p => p.big));
-  panels.forEach((p, i) => {
+  home = [fx - x, fy - y]; const shown = panels.filter(p => !wide(p)), some = shown.length, flat = some > 2 && w / some >= 230 && h < (some === 3 && w / some >= 380 ? 620 : 460), slots = flat ? row(some) : SLOTS[some]; layer.classList.toggle('one-big', !narrow && over().some(p => p.big));
+  if (cam && wide(cam)) Object.assign(cam.el.style, { left: 0, top: 0, width: px(w), height: px(innerHeight - at - 12) });
+  shown.forEach((p, i) => {
     const [a, b, c, d, tilt] = slots[i], s = p.el.style;
     s.setProperty('--ry', (p.big ? 0 : tilt) + 'deg');
     if (narrow) for (const side of ['left', 'top', 'width', 'height']) s[side] = '';
     else if (p.big) Object.assign(s, { left: px(w * .04), top: px(h * .01), width: px(w * .92), height: px(h * .98) });
     else {
       // No taller than what is in it: a short list in a tall empty box reads as something missing.
-      const tall = Math.min(h * d, p.def.fits ? Math.max(200, p.tall || 0) : h * d), high = count > 2 && !flat ? h * b : h * b + (h * d - tall) / 2;
-      Object.assign(s, { width: px(w * c), height: px(tall), left: px(p.moved ? Math.min(w - 90, Math.max(-60, p.moved[0])) : w * a), top: px(p.moved ? Math.min(h - 50, Math.max(0, p.moved[1])) : high) });
+      const tall = Math.min(h * d, p.def.fits ? Math.max(200, p.tall || 0) : h * d), high = some > 2 && !flat ? h * b : h * b + (h * d - tall) / 2;
+      Object.assign(s, { width: px(w * c), height: px(tall), left: px(p.moved ? Math.min(w - w * c, Math.max(-60, p.moved[0])) : w * a), top: px(p.moved ? Math.min(h - 50, Math.max(0, p.moved[1])) : high) });
     }
     aim(p);
   });
+  // (made small and dragged under the words, the camera needs them on a ground of their own as well)
+  if (cam && !wide(cam)) body.classList.toggle('nv-cam-big', parseFloat(cam.el.style.top) + parseFloat(cam.el.style.height) > h);
 }
 // A panel grows out of the figure and goes back into it, from wherever it is.
 function aim(p) {
@@ -74,10 +81,10 @@ function pull(kind, args = {}) {
   const def = KINDS[kind]; if (!def) return null;
   const id = kind + ':' + (def.key ? def.key(args) : '');
   let p = panels.find(q => q.id === id);
-  const large = panels.find(q => q.big && q !== p); if (large) size(large, false);         // (else the one asked for would stay behind it)
+  const large = def.under ? null : over().find(q => q.big && q !== p); if (large) size(large, false);         // (else the one asked for would stay behind it)
   if (p) { p.args = args; lift(p); fill(p); return p; }
-  if (panels.length >= MOST) {
-    const go = panels.find(q => !q.moved && !q.def.busy?.(q)) || panels.find(q => !q.def.busy?.(q));
+  if (over().length >= MOST && !def.under) {
+    const go = over().find(q => !q.moved && !q.def.busy?.(q)) || over().find(q => !q.def.busy?.(q));
     if (!go) { notify('Four jobs are on screen already. Put one away to see another.'); return null; }
     away(go);
   }
@@ -85,8 +92,8 @@ function pull(kind, args = {}) {
   const card = el('section', { class: 'nv-pull ' + (def.skin || ''), 'aria-label': title }), head = node('header', 'nv-pull-head'), inside = el('div', { class: 'nv-pull-body', role: 'group', 'aria-label': 'What it shows' });
   const bigB = el('button', { type: 'button', 'aria-label': 'Make bigger', 'aria-pressed': 'false', data: { tip: 'Make bigger' } }, icon('full')), shutB = el('button', { type: 'button', 'aria-label': 'Put away', data: { tip: 'Put away' } }, icon('x'));
   head.append(name, note, bigB, shutB); card.append(head, inside);
-  p = { id, kind, def, args, title, el: card, body: inside, name, note, bigB, big: false, moved: null, live: true, off: null, z: 0 };
-  gone = gone.filter(q => q.id !== id); panels.push(p); layer.append(card); lift(p); place();
+  p = { id, kind, def, args, title, el: card, body: inside, name, note, bigB, shutB, big: false, moved: null, live: true, off: null, z: 0 };
+  gone = gone.filter(q => q.id !== id); panels.push(p); (def.under ? below : layer).append(card); lift(p); if (def.under) size(p, true); else place();
   bigB.onclick = () => size(p, !p.big); shutB.onclick = () => { const held = card.contains(document.activeElement); away(p); if (held) (panels.at(-1)?.el.querySelector('header button:last-child') || document.querySelector('.nv-voice-keys button'))?.focus(); };
   card.addEventListener('pointerdown', () => lift(p), true); drag(p, head);
   if (def.fits) { const seen = new MutationObserver(() => measure(p)); seen.observe(inside, { childList: true, subtree: true, characterData: true }); }
@@ -104,7 +111,7 @@ function away(p, quiet) {
 }
 const clear = quiet => { for (const p of [...panels]) away(p, quiet); };
 function size(p, big) {
-  for (const q of panels) { q.big = q === p && big; q.el.classList.toggle('big', q.big); const says = q.big ? 'Make smaller' : 'Make bigger'; q.bigB.setAttribute('aria-pressed', String(q.big)); q.bigB.setAttribute('aria-label', says); q.bigB.dataset.tip = says; q.bigB.innerHTML = icon(q.big ? 'less' : 'full'); }
+  for (const q of p.def.under ? [p] : over()) { q.big = q === p && big; q.el.classList.toggle('big', q.big); const says = q.big ? 'Make smaller' : 'Make bigger'; q.bigB.setAttribute('aria-pressed', String(q.big)); q.bigB.setAttribute('aria-label', says); q.bigB.dataset.tip = says; q.bigB.innerHTML = icon(q.big ? 'less' : 'full'); }
   if (big) lift(p); place();
 }
 function drag(p, head) {
@@ -238,7 +245,8 @@ const VERBS = {
   away: words => away(meant(inFront(), words)), clear: () => clear(), back: words => { const was = meant(gone, words); if (was) pull(was.kind, was.args); },
 };
 N.pullup = {
-  kinds: KINDS, ask, button, node, trouble, wait, talking, clear,
+  kinds: KINDS, ask, button, node, trouble, wait, talking, clear, rename,
+  retitle(kind, title) { for (const p of panels) if (p.kind === kind) rename(p, title); },
   open: (kind, args) => pull(kind, args),
   refresh(kind) { for (const p of panels) if (p.kind === kind) fill(p); },
   has: kind => panels.some(p => p.kind === kind),
@@ -254,12 +262,12 @@ N.pullup = {
   // Esc: what JARVIS is saying or doing stops first, as its Stop button says. Then the panels, then Talk itself.
   escape(working) {
     if (!panels.length) return false;
-    const held = panels.find(p => p.el.contains(document.activeElement)), big = panels.find(p => p.big);
+    const held = panels.find(p => p.el.contains(document.activeElement)), big = over().find(p => p.big);
     if (working && !held) return false;
-    if (big) size(big, false); else if (held) held.el.querySelector('header button:last-child').click(); else clear();
+    if (big) size(big, false); else if (held) held.el.querySelector('header button:last-child').click(); else if (over().length) for (const p of over()) away(p); else clear();
     return true;
   },
-  owns: target => !!target && layer.contains(target),
+  owns: target => !!target && (layer.contains(target) || below.contains(target)),
 };
 new MutationObserver(() => { if (panels.length && !talking()) clear(true); }).observe(body, { attributes: true, attributeFilter: ['class'] });
 addEventListener('resize', place);

@@ -217,7 +217,7 @@ def keep_address(cfg, text: str) -> str:
     return value
 
 
-def send_request(to: str, subject: str, body: str, account: str = "", known: str = "") -> str:
+def send_request(to: str, subject: str, body: str, account: str = "", known: str = "", cc: str = "", bcc: str = "") -> str:
     """What the helper is asked, to send one email from the connected account: the exact message, and a last line that says
     for certain whether it went and from which address."""
     named = " ".join(str(account or "").split())[:120]
@@ -228,7 +228,7 @@ def send_request(to: str, subject: str, body: str, account: str = "", known: str
     else:
         sender = "the connected email account"
     # (The request reaches the helper on one line, so the body goes as a JSON string: its line breaks are kept as \n.)
-    return (f"Send exactly one email from {sender}, once.\nTo: {to}\nSubject: {subject}\n"
+    return (f"Send exactly one email from {sender}, once.\nTo: {to}\n" + (f"Cc: {cc}\n" if cc else "") + (f"Bcc: {bcc}\n" if bcc else "") + f"Subject: {subject}\n"
             f"Body, as a JSON string (send its text word for word, with its line breaks; do not change it, add to it or sign it): "
             f"{json.dumps(str(body), ensure_ascii=False)}\n"
             "If that account is not connected or cannot send it, send nothing. Do not send it from any other account.\n"

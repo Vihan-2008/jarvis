@@ -1,0 +1,73 @@
+/* The card (nova-cards.js): an answer about the screen, or an email draft. In a panel and over other programs it has the
+   panels' neutral surface (their names are given in nova-pullup.css); in the chat it has the chat's own. */
+.nv-card{--field:color-mix(in srgb,var(--ink) 7%,transparent);display:block;font-size:15px;line-height:1.5;overflow-wrap:anywhere;user-select:text;cursor:auto}
+.nv-card p{margin:0 0 .6em}.nv-card :last-child{margin-bottom:0}
+.nv-card-q{margin:0 0 8px!important;font-size:13.5px;line-height:1.4;color:var(--ink-2)}
+.nv-card-short{font-size:18px;line-height:1.4;font-weight:500;color:var(--ink);text-wrap:pretty}
+.nv-card-more{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);color:var(--ink)}
+.nv-card-more ol,.nv-card-more ul{margin:0;padding-left:1.7em}.nv-card-more li{margin:0 0 .55em;padding-left:.15em}.nv-card-more li::marker{color:var(--ink-3);font-variant-numeric:tabular-nums}
+.nv-card-more ol+p{margin:-.3em 0 .75em;padding-left:1.8em}
+.nv-card-more table{font-size:14px}
+.nv-pull .nv-card{animation:none}
+
+.nv-card-mail{display:grid;gap:0}
+.nv-card-row{display:grid;grid-template-columns:62px minmax(0,1fr) auto auto;align-items:center;min-height:44px;border-bottom:1px solid var(--line)}
+.nv-card-row[hidden]{display:none}
+.nv-card-row label{font-size:14px;color:var(--ink-2);margin:0}
+.nv-card :is(.nv-card-row :is(input,select),.nv-card-body textarea):is(input,select,textarea){width:100%;box-sizing:border-box;min-width:0;margin:0;padding:8px 6px!important;border:0!important;border-radius:8px;background-color:transparent!important;box-shadow:none!important;color:var(--ink);font:inherit;font-size:15px}
+.nv-card .nv-card-row select{appearance:none;height:40px;padding-right:22px!important;text-overflow:ellipsis;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23858179' stroke-width='1.6'%3E%3Cpath d='M3 4.5 6 7.5l3-3'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 4px center;background-size:12px}
+.nv-card-row select option{color:#22211f;background:#fff}
+.nv-card-row select:disabled{opacity:1;background-image:none;cursor:default}
+.nv-card-row input:focus,.nv-card-row select:focus,.nv-card-body textarea:focus{background-color:var(--field)!important;outline:2px solid var(--ink-3)!important;outline-offset:-2px}
+.nv-card-cc{min-height:32px;padding:0 8px;border:0;border-radius:8px;background:none;font-size:13px;color:var(--ink-2)}.nv-card-cc:hover{background:var(--field);color:var(--ink)}
+.nv-card-cc[hidden]{display:none}
+.nv-card-body{position:relative;padding-top:6px}
+.nv-card-body textarea{display:block;resize:none;field-sizing:content;min-height:104px;max-height:none;padding-right:44px!important;line-height:1.5}
+.nv-card-body .nv-card-round{position:absolute;top:6px;right:0}
+.nv-card-round{flex:none;display:grid;place-items:center;width:36px;height:36px;min-height:0;padding:0;border:0;border-radius:50%;background:none;color:var(--ink-2);transition:background .1s,color .1s,transform .1s}
+.nv-card-round:hover{background:var(--field,color-mix(in srgb,var(--ink) 8%,transparent));color:var(--ink)}.nv-card-round:active{transform:scale(.92)}
+.nv-card-round svg.i{width:16px;height:16px}
+.nv-card-end{display:flex;align-items:center;gap:8px;margin-top:12px}
+.nv-card .nv-card-note{flex:1;min-width:0;margin:0;font-size:13.5px;line-height:1.35;color:var(--ink-2)}
+.nv-card-end [hidden]{display:none}
+.nv-card [data-state=sent] .nv-card-note{color:var(--ink)}
+/* In the chat the panels' buttons take the chat's own colours. */
+.nv-card-chat{--fill:var(--bg-2);--soft:var(--accent-soft)}
+/* Send and what is missing stay in sight; the message scrolls under them. */
+.nv-pull .nv-card-end{position:sticky;bottom:-18px;z-index:1;margin:4px 0 -18px!important;padding:8px 0 18px;background:var(--fill)}
+.nv-pull .nv-card-end{border-top:1px solid var(--line)}
+.narrow .nv-pull.big:has(.nv-card-mail){max-height:100%}
+/* Beside the conversation there is less room: closer rows, and Cc next to Bcc, so that the message is seen before it is sent. */
+.nv-pull .nv-card-mail{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:18px}
+.nv-pull .nv-card-mail>*{grid-column:1/-1}.nv-pull .nv-card-mail>[data-row=cc]{grid-column:1}.nv-pull .nv-card-mail>[data-row=bcc]{grid-column:2}
+.nv-pull .nv-card-row{min-height:36px}.nv-pull .nv-card-mail .nv-card-row :is(input,select){height:32px!important;min-height:0;padding-block:3px!important}
+.nv-pull .nv-card-mail [data-row=bcc]{grid-template-columns:36px minmax(0,1fr) auto}
+@container (min-width:820px){.nv-pull .nv-card-mail>[data-row=from]{grid-column:1}.nv-pull .nv-card-mail>[data-row=to]{grid-column:2}.nv-pull .nv-card-mail [data-row=to]{grid-template-columns:36px minmax(0,1fr) auto auto}}
+.nv-pull-body:has(>.nv-card-mail){padding-top:0}.nv-pull .nv-card-row .nv-card-round{height:32px}
+
+/* ---------- over other programs ---------- */
+body.nv-mini .nv-cap-card{display:none}
+body.nv-mini[data-cap=card] .nv-cap-card{position:fixed;left:12px;right:12px;top:50%;transform:translateY(-50%);z-index:3;display:flex;flex-direction:column;max-height:512px;box-sizing:border-box;padding:12px 14px 12px 18px;cursor:default;animation:nv-card-in .32s cubic-bezier(.2,.9,.25,1)}
+@keyframes nv-card-in{from{opacity:0;translate:0 -8px}}
+body.nv-mini[data-cap=card] :is(.nv-mini-bar,.nv-cap-say){display:none!important}
+body.nv-mini[data-cap=card] .nv-cap-glass{background:#262625}
+:root[data-theme=light] body.nv-mini[data-cap=card] .nv-cap-glass{background:#fff}
+body.nv-mini[data-cap=card] .nv-cap-glass::after{background:rgba(255,255,255,.12)}
+:root[data-theme=light] body.nv-mini[data-cap=card] .nv-cap-glass::after{background:rgba(20,20,20,.14)}
+body.nv-mini[data-cap=card] #nv-stage{left:43px;top:54px;z-index:4;pointer-events:none}
+.nv-card-head{flex:none;display:flex;align-items:center;gap:2px;min-height:36px;padding-left:38px;cursor:grab}
+.nv-card-head .nv-card-q{flex:1;margin:0!important;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.nv-card-words{flex:1;min-height:0;overflow:auto;margin:8px -8px 0 0;padding-right:8px;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.nv-cap-card .nv-card-short{font-size:17px}.nv-cap-card .nv-card{font-size:14.5px}
+.nv-card-open{flex:none;align-self:flex-start;margin-top:12px}
+.nv-cap-card .nv-card-end{position:sticky;bottom:0;padding:8px 0 2px;margin-top:4px;background:var(--fill)}
+.nv-card-foot{flex:none;display:flex;align-items:center;gap:4px;margin:12px 0 0;border-top:1px solid var(--line);padding-top:8px}
+.nv-card-foot input{flex:1;min-width:0;height:38px;margin:0;padding:0 8px;border:0!important;border-radius:10px;background:none!important;box-shadow:none!important;color:var(--ink);font:inherit;font-size:14.5px}
+.nv-card-foot input:focus{background:color-mix(in srgb,var(--ink) 7%,transparent)!important;outline:2px solid var(--ink-3)!important;outline-offset:-2px}
+.nv-card-foot input::placeholder{color:var(--ink-3);opacity:1}
+.nv-card-busy{flex:1;margin:0;padding:0 8px;font-size:14.5px;line-height:38px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:none}
+.nv-cap-card.busy .nv-card-busy{display:block}.nv-cap-card.busy .nv-card-foot input,.nv-cap-card.busy .nv-card-foot [aria-label=Ask],.nv-cap-card:not(.busy) .nv-card-foot [aria-label=Stop]{display:none}
+.nv-card-foot [aria-label=Stop]{background:color-mix(in srgb,var(--ink) 11%,transparent)}.nv-card-foot [aria-label=Stop] svg{fill:currentColor;stroke:none}
+.nv-cap-card :focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+body:is(.nv-lite,.quiet) .nv-cap-card{animation:none!important}
+@media(prefers-reduced-motion:reduce){body.nv-mini[data-cap=card] .nv-cap-card{animation:none}}

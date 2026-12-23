@@ -107,6 +107,34 @@ def read_json(path, default):
     return value if default is None or isinstance(value, type(default)) else default
 
 
+def scan(root, folder: str = "", suffix: str = ".md") -> dict[str, tuple[int, int]]:
+    """Every note under `root` (or one folder in it) with when it changed and its size, from the folder listings alone:
+    thousands of notes take well under a tenth of a second, where asking for each file by itself takes seconds. Private
+    notes are in it (the caller leaves them out: jcc/privacy.py); hidden folders and links to elsewhere are not."""
+    root = str(root)
+    found, left = {}, [(os.path.join(root, *folder.split("/")) if folder else root, folder + "/" if folder else "")]
+    while left:
+        place, before = left.pop()
+        try:
+            with os.scandir(place) as rows:
+                for row in rows:
+                    if row.name.startswith("."):
+                        continue
+                    try:
+                        if row.is_symlink() or getattr(row, "is_junction", bool)():
+                            continue
+                        if row.is_dir(follow_symlinks=False):
+                            left.append((row.path, before + row.name + "/"))
+                        elif row.name.lower().endswith(suffix):
+                            status = row.stat(follow_symlinks=False)
+                            found[before + row.name] = (status.st_mtime_ns, status.st_size)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return found
+
+
 def atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".md")

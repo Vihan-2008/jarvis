@@ -446,7 +446,10 @@ class OwnVoice:
 
     def warm(self) -> None:
         """Started ahead of the first sentence, and one word made for nobody, so that the first one comes as fast as the rest."""
-        if self.running() or not self.open():
+        if self.running():
+            self.used = time.monotonic()         # (it is about to be needed: not closed for being quiet just now)
+            return
+        if not self.open():
             return
         try:
             for _ in self._made("Hello."):
@@ -478,12 +481,31 @@ class OwnVoice:
                         yield piece
                         waited += time.monotonic() - before       # (time the listener took is not the engine's)
                 except (OSError, http.client.HTTPException):
-                    if self.proc and self.proc.poll() is not None:
+                    if self.proc and self.proc.poll() is not None and not made:
                         self.failed_at = time.monotonic()
                     raise CannotSay("the engine stopped") from None
             finally:
                 connection.close()
             self._judge(made / 2 / RATE, time.monotonic() - started - waited)
+
+    def _whole(self, text: str):
+        """The sentence to its end. Where the engine stops halfway through, it is made once more and goes on from there:
+        a small jump in the sound is better than half a sentence."""
+        sent = 0
+        try:
+            for piece in self._made(text):
+                sent += len(piece)
+                yield piece
+            return
+        except CannotSay:
+            if not sent:
+                raise
+        self.close()                             # (a fresh engine, also where the old one is still on its way out)
+        for piece in self._made(text):
+            skip = min(sent, len(piece))
+            sent -= skip
+            if skip < len(piece):
+                yield piece[skip:]
 
     def _judge(self, seconds: float, took: float) -> None:
         """The larger engine must make speech clearly faster than it is spoken. Where it does not, the smaller one takes over."""
@@ -499,7 +521,7 @@ class OwnVoice:
 
     def say(self, text: str, speed: float = 1.0):
         """The sentence as raw 16-bit 24 kHz mono sound, piece by piece. Raises CannotSay before the first piece, not after."""
-        pieces = paced(self._made(sayable(text)), speed)
+        pieces = paced(self._whole(sayable(text)), speed)
         first = next(pieces, None)
         if first is None:
             raise CannotSay("no sound")

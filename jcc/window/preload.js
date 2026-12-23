@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('jarvisShell', {
   look: (background, ink) => ipcRenderer.send('look', String(background), String(ink)),   // the window's own buttons take the page's colours
   press: what => ipcRenderer.send('press', String(what)),       // full, window, minimize, close
   high: value => ipcRenderer.send('high', Number(value)),       // the capsule: as tall as what it says
+  typing: on => ipcRenderer.send('typing', !!on),               // the capsule: its owner writes on the card in it, or has finished
   retry: () => ipcRenderer.send('retry'),
 });
 // (The page's first style must already know which kind of window it is in, or it would jump once.)

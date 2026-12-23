@@ -439,6 +439,8 @@ class Quick:
         self.cased = ""
         self.panels: dict | None = None   # the panels up in Talk, as the window said with this request: {"open": [...], "gone": [...]}; None outside Talk
         self.ready = None                 # "Get everything ready" (jcc/ready.py), given by the assistant
+        self.camera = None                # the camera panel (jcc/camera.py), given by the assistant
+        self.cards, self.chat = None, ""  # the card on screen (jcc/cards.py), given by the assistant; the chat these words were said in
         self._turn = threading.RLock()   # one request at a time: probe() swaps in stand-ins while it looks
         self._probing = False
         self._saying = None               # what to call with words to be said at once, before something that takes seconds
@@ -476,7 +478,17 @@ class Quick:
             found = self.apps.find("spotify")
             return music.play(value[0], value[1], voice_tools._Windows(), real_desktop(), (lambda: bool(found and (launch(found[1]) or True))), None, bool(found))
         windows, seen = system.kind() == "windows", system.kind() != "linux"      # (seen: other apps' windows can be worked with)
-        if kind == "app":
+        if kind == "camera":
+            {"open": self.camera.begin, "close": self.camera.close}[value]() if isinstance(value, str) else self.camera.unmark(*value)
+        elif kind == "card":
+            card = self.cards.writing(self.chat)
+            if card and value == "show":
+                self.cards.open(card["id"])
+            elif card and value == "send":
+                self.cards.send(card["id"], v=card["v"])
+            elif card:
+                self.cards.close(card["id"])
+        elif kind == "app":
             launch(value)
         elif kind == "run":
             argv = built_in_here(value)
@@ -588,7 +600,7 @@ class Quick:
     # ------------------------------------------------------------------ recognising
     def _steps(self, allow_pc: bool) -> tuple:
         acting = (self._get_ready, self._sound, self._levels, self._window, self._page, self._open, self._search) if allow_pc else ()
-        return (self._time, self._timers, self._panels, *acting, self._weather, self._sums, self._notes, self._ui)
+        return (self._card, self._time, self._timers, *((self._camera,) if allow_pc else ()), self._panels, *acting, self._weather, self._sums, self._notes, self._ui)
 
     def handle(self, text: str, allow_pc: bool = True, asked: bool = False, saying=None) -> Result | None:
         """asked: JARVIS's last answer in this chat was a question, so "nothing" or "never mind" answer it.
@@ -831,6 +843,57 @@ class Quick:
             return Result(f"{name.title() if name else 'That window'} would not go {arrange.GOES[place]}.")
         return Result({"left": "On the left.", "right": "On the right.", "full": "Full screen.", "behind": "It’s behind the others."}[place],
                       ["Put " + str(title)[:60] + " " + arrange.GOES[place]])
+
+    # ------------------------------------------------------------------ the email on the card (jcc/cards.py)
+    def _card(self, said: str) -> Result | None:
+        """"Send it", "discard it" and "show me the draft", only while a draft made in this chat is on its card. What goes out is the card's own
+        text. Anything else said about it is for the assistant, which can change the draft."""
+        order = self.cards.order(said) if self.cards and self.chat and self.cards.writing(self.chat) else ""
+        if not order:
+            return None
+        self.act("card", order)
+        if order == "show":
+            return Result("Here is the draft.", ["Showed the draft again"])
+        return Result("Sending it.", ["Sent the email on the card on its way"]) if order == "send" else Result("Okay, I threw that draft away.", ["Discarded the draft"])
+
+    # ------------------------------------------------------------------ the camera panel (jcc/camera.py)
+    def _camera(self, said: str) -> Result | None:
+        """The camera on and off, and boxes taken off the picture. What is in front of it is for the assistant to look at."""
+        if not self.camera:
+            return None
+        if re.fullmatch(r"(?:please )?(?:(?:open|start|show|pull up|bring up|turn on|switch on) (?:the |my |up the )?(?:camera|webcam)|(?:turn|switch) (?:the |my )?(?:camera|webcam) on|camera on)(?: please)?", said):
+            self.act("camera", "open")
+            return Result("Opening the camera.", ["Opened the camera panel"])
+        if not self.camera.on:
+            return None
+        if re.fullmatch(r"(?:please )?(?:(?:close|stop|hide|put away|turn off|switch off) (?:the |my )?(?:camera|webcam)|(?:turn|switch|put) (?:the |my )?(?:camera|webcam) (?:off|away)|camera off)(?: please)?", said):
+            self.act("camera", "close")
+            return Result("The camera is off.", ["Turned the camera off"])
+        names = self.camera.names
+        things = r"(?:all )?(?:of )?(?:the |those |these )?(?:boxes|box|labels|highlights|highlighting)"
+        match = re.fullmatch(rf"(?:take|clear|remove|get rid of|hide|turn off) (?:off )?{things}(?: off| away)?(?:,? (?:except|but|apart from|except for|but not)(?: for)? (.+))?", said)
+        if match and names:
+            keep = match.group(1) or ""
+            if keep:
+                keep = re.sub(r"^(?:for )?(?:the )?(?:box )?(?:on |around )?", "", keep)
+        else:
+            match = re.fullmatch(r"(?:only keep|keep only|just keep|leave only|only highlight|just highlight) (?:the )?(?:box (?:on|around) )?(.+)", said)
+            keep = match.group(1) if match and names else None
+        if keep is None:
+            match = re.fullmatch(r"(?:take|remove|clear) the (?:box|label|highlight) (?:off|from|on|around) (.+?)(?: off| away)?|unhighlight (.+)", said)
+            if not match or not names:
+                return None
+            from jcc.camera import picks
+            if not picks(names, match.group(1) or match.group(2)):
+                return None
+            self.act("camera", ("", match.group(1) or match.group(2)))
+            return Result("", ["Took a box off the camera picture"])
+        if keep:
+            from jcc.camera import picks
+            if not picks(names, keep):
+                return None                       # (not one of them: the assistant can look)
+        self.act("camera", (keep, ""))
+        return Result("", ["Took boxes off the camera picture"])
 
     # ------------------------------------------------------------------ the panels JARVIS pulls up in Talk (jcc/static/nova-pullup.js)
     def _panels(self, said: str) -> Result | None:
