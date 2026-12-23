@@ -1,0 +1,143 @@
+/* Panels pulled up in Talk (nova-pullup.js) and the "Get everything ready" list (nova-ready.js).
+   Quiet, neutral surfaces: what colour a panel has comes from what is in it. The names used all over the window
+   (--surface, --ink...) are given their neutral values inside a panel, so everything the app draws there follows. */
+#nv-pullups{position:fixed;z-index:4;pointer-events:none;perspective:1500px;display:none}
+body.nv-pulled #nv-pullups{display:block}
+#nv-pullups.moving iframe{pointer-events:none}      /* (a page under the pointer would swallow the drag) */
+.nv-pull{
+  --pull:cubic-bezier(.2,.9,.25,1);--fill:#262625;--edge:rgba(255,255,255,.07);--soft:rgba(255,255,255,.08);--spin:#a5a29d;
+  --ink:#f3f2f0;--ink-2:#b9b7b3;--ink-3:#9d9b96;--bg:#1d1d1c;--bg-2:#212120;--surface:#2e2e2c;--surface-2:#363634;--surface-3:#42413f;--line:rgba(255,255,255,.1);--line-2:rgba(255,255,255,.2);
+  --accent:#f3f2f0;--accent-2:#d9d6d0;--accent-ink:#1f1f1e;--accent-soft:rgba(255,255,255,.1);--holo:#c9c6c0;color:var(--ink)}
+:root[data-theme=light] .nv-pull{--fill:#fff;--edge:rgba(20,20,20,.09);--soft:rgba(20,20,20,.06);--spin:#77746e;--ink:#22211f;--ink-2:#55524c;--ink-3:#6a675f;
+  --bg:#fff;--bg-2:#f7f6f3;--surface:#f4f3ef;--surface-2:#eceae5;--surface-3:#dfdcd5;--line:rgba(20,20,20,.12);--line-2:rgba(20,20,20,.24);--accent:#22211f;--accent-2:#45423d;--accent-ink:#fff;--accent-soft:rgba(20,20,20,.07);--holo:#6a675f}
+.nv-pull.sky,:root[data-theme=light] .nv-pull.sky{--fill:#3d6685;--edge:rgba(255,255,255,.1);--soft:rgba(255,255,255,.18);--spin:#dbe7ef;--ink:#fff;--ink-2:#e2ecf3;--ink-3:#dbe7ef;--accent:#fff;--accent-ink:#24475f}
+.nv-pull.paper,:root[data-theme=light] .nv-pull.paper{--fill:#efece5;--edge:rgba(20,20,20,.05);--soft:rgba(0,0,0,.09);--spin:#77746e;--ink:#22211f;--ink-2:#5d5a54;--ink-3:#625f58;
+  --bg:#efece5;--bg-2:#f9f7f3;--surface:#e6e2d9;--surface-2:#dedacf;--surface-3:#d3cec1;--line:rgba(0,0,0,.12);--line-2:rgba(0,0,0,.34);--accent:#22211f;--accent-ink:#fff}
+.nv-pull.space{--fill:#1d1d1f}
+:root[data-theme=light] .nv-pull.space{--fill:#f3f2ef}
+
+.nv-pull{position:absolute;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;border-radius:22px;background:var(--fill);box-shadow:inset 0 0 0 1px var(--edge),0 24px 60px -12px rgba(0,0,0,.55);
+  outline:1px solid transparent;pointer-events:auto;backface-visibility:hidden;will-change:transform,opacity;opacity:0;transform:translate(var(--fx,0),var(--fy,0)) scale(.12);
+  transition:opacity .35s ease,transform .75s var(--pull),left .7s var(--pull),top .7s var(--pull),width .7s var(--pull),height .7s var(--pull)}
+:root[data-theme=light] .nv-pull{box-shadow:inset 0 0 0 1px var(--edge),0 22px 50px -14px rgba(30,30,40,.32)}
+.nv-pull.in{opacity:1;transform:rotateY(var(--ry,0deg)) rotateX(1.5deg)}
+.nv-pull.in:hover,.nv-pull.in:focus-within,.nv-pull.in.big{transform:none}
+.nv-pull.held{transition:opacity .3s,transform .35s var(--pull)}
+.nv-pull.held .nv-pull-head{cursor:grabbing}
+.nv-pull.out{opacity:0;pointer-events:none;transform:translate(var(--fx,0),var(--fy,0)) scale(.12)!important;transition:opacity .3s ease .08s,transform .45s cubic-bezier(.5,0,.8,.4)}
+.nv-pull-head,.nv-pull-body{opacity:0;transition:opacity .4s ease .2s}.nv-pull.in>*{opacity:1}
+.nv-pull-head{flex:none;display:flex;align-items:center;gap:8px;padding:8px 8px 0 20px;touch-action:none;cursor:grab;user-select:none}
+.one-big .nv-pull:not(.big){opacity:0;visibility:hidden;transition-duration:.2s}
+.nv-pull.big .nv-pull-head{cursor:default}
+.nv-pull-head b{flex:1 0 auto;max-width:calc(100% - 96px);font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nv-pull-note{flex:0 99 auto;min-width:0;font-size:13px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nv-pull-head button{flex:none;width:40px;height:40px;min-height:0;padding:0;border:0;background:none;display:grid;place-items:center;color:var(--ink-2);border-radius:50%;transition:background .1s,color .1s}
+.nv-pull-head button:hover{background:var(--soft);color:var(--ink)}
+.nv-pull-head svg.i{width:16px;height:16px}
+.nv-pull :focus-visible,.nv-ready-box :focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.nv-pull-body{flex:1;min-height:0;overflow:auto;padding:10px 20px 18px;font-size:15px;line-height:1.45;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.nv-pull-body.full{padding:0;display:flex;overflow:hidden}
+.nv-pull-body.full>*{flex:1;min-width:0;min-height:0}
+.nv-pull-body.full.edge{padding-top:8px}
+.nv-pull iframe{width:100%;height:100%;border:0;background:#fff}
+.nv-pull img{width:100%;height:100%;object-fit:contain}
+.nv-pull canvas{width:100%;height:100%;touch-action:none;cursor:grab}.nv-pull canvas:active{cursor:grabbing}
+/* A chart is seen whole, and its first colour is the panels' clay rather than the violet it has beside the chat. */
+.nv-pull .nv-chart{overflow:hidden;padding:8px 14px 12px;grid-template:minmax(0,1fr)/minmax(0,1fr)}.nv-pull .nv-chart svg{width:100%;height:100%;max-width:none}
+.nv-pull .nv-chart [fill="#7c6cf0"]{fill:#c9694b}.nv-pull .nv-chart [stroke="#7c6cf0"]{stroke:#c9694b}
+.nv-pull .nv-in-pull{display:flex;border-top:1px solid var(--line)}
+
+.nv-pull-do,.nv-pull-main{min-height:40px;padding:7px 16px;border:0;border-radius:20px;font-size:14px;background:var(--soft);color:var(--ink);transition:background .1s}
+.nv-pull-do:hover{background:var(--line-2)}
+.nv-pull-main{min-height:44px;padding:8px 20px;border-radius:22px;font-size:15px;font-weight:600;background:var(--ink);color:var(--fill)}
+.nv-pull-main:hover{background:color-mix(in srgb,var(--ink) 86%,var(--fill))}
+.nv-pull-do:disabled,.nv-pull-main:disabled{opacity:.45;cursor:default}
+.nv-pull-wait{display:flex;align-items:center;gap:10px;margin:6px 0;color:var(--ink-2)}
+.nv-pull-spin,.nv-pull .log i,.nv-ready-box .log i{flex:none;box-sizing:border-box;width:16px;height:16px;border-radius:50%;border:2px solid var(--spin);border-top-color:transparent;animation:nv-pull-spin .9s linear infinite}
+@keyframes nv-pull-spin{to{transform:rotate(1turn)}}
+@keyframes nv-pull-rise{from{opacity:0;transform:translateY(8px)}}
+.nv-pull-sorry{margin:6px 0 14px}
+.nv-pull-hint{margin:12px 0 10px;font-size:14px;color:var(--ink-2)}
+
+:is(.nv-pull,.nv-ready-box) .log{list-style:none;margin:0;padding:0;display:grid;gap:9px;line-height:1.4}
+:is(.nv-pull,.nv-ready-box) .log li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:start;animation:nv-pull-rise .5s cubic-bezier(.2,.9,.25,1)}
+:is(.nv-pull,.nv-ready-box) .log span{overflow-wrap:anywhere}
+:is(.nv-pull,.nv-ready-box) .log time,:is(.nv-pull,.nv-ready-box) .log small{color:var(--ink-3);font-size:13px;line-height:21px;font-variant-numeric:tabular-nums}
+:is(.nv-pull,.nv-ready-box) .log i{margin-top:2.5px}
+.nv-pull .log .ok i,.nv-ready-box .log .ok i{border:0;animation:none;background:var(--ink)}
+:is(.nv-pull,.nv-ready-box) .log .ok i::after{content:"";display:block;width:4px;height:7px;margin:3px auto 0;border:solid var(--fill);border-width:0 1.8px 1.8px 0;transform:rotate(42deg)}
+.nv-pull .log .no i,.nv-ready-box .log .no i{border:0;animation:none;background:none;box-shadow:inset 0 0 0 2px var(--ink-3)}
+:is(.nv-pull,.nv-ready-box) .log .no i::after{content:"";display:block;width:8px;height:2px;margin:7px auto 0;background:var(--ink-3)}
+.nv-pull .log .next i,.nv-ready-box .log .next i{animation:none;border:2px solid var(--line-2)}
+:is(.nv-pull,.nv-ready-box) .log .next span{color:var(--ink-2)}
+.nv-pull-foot{margin-top:14px}
+.nv-pull-told{margin-bottom:12px}.nv-pull-told>:first-child{margin-top:0}.nv-pull-told>:last-child{margin-bottom:0}
+.nv-pull-changes{margin-bottom:12px;font-size:14px}
+
+.nv-pull .now{display:flex;align-items:center;gap:16px}.nv-pull .now strong{font-size:52px;font-weight:300;line-height:1.05}.nv-pull .now p{margin:0;color:var(--ink-2);font-size:14px}
+.nv-pull .hours{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin-top:14px;align-items:end;height:112px;text-align:center;font-size:13px}
+.nv-pull .hours div{display:flex;flex-direction:column;justify-content:flex-end;gap:3px;height:100%}.nv-pull .hours i{background:rgba(255,255,255,.34);border-radius:8px;display:block;animation:nv-pull-grow .7s cubic-bezier(.2,.9,.25,1) .25s backwards;transform-origin:bottom}
+@keyframes nv-pull-grow{from{transform:scaleY(.1)}}
+.nv-pull .hours span{color:var(--ink-3)}
+.nv-pull .days{list-style:none;margin:14px 0 0;padding:0;font-size:14px}
+.nv-pull .days li{display:grid;grid-template-columns:7em minmax(0,1fr) auto;gap:10px;padding:7px 0;border-top:1px solid var(--soft)}.nv-pull .days b{font-weight:600}.nv-pull .days span{color:var(--ink-2)}
+.nv-pull .days span:last-child{font-variant-numeric:tabular-nums}
+.nv-pull .day{list-style:none;margin:0;padding:0}.nv-pull .day li{display:grid;grid-template-columns:4.6em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--soft)}.nv-pull .day li:last-child{border:0}
+.nv-pull .day time{color:#a83a2a;font-weight:600;font-variant-numeric:tabular-nums}.nv-pull .day small{display:block;font-size:13px;color:var(--ink-3)}
+
+/* The figure steps aside, and the words move down to make room. */
+body.nv-voice.nv-home.nv-pulled:not(.nv-mini) #nv-stage{z-index:6;translate:none;transform:translate3d(calc(var(--pull-x) - 50%),calc(var(--pull-y) - 50%),0) scale(var(--pull-s));transition:transform .95s cubic-bezier(.2,.9,.25,1)}
+body.nv-voice.nv-home.nv-pulled #nv-captions{margin-top:var(--pull-words);width:min(92vw,720px,calc(100% - 2*var(--pull-side,0px)))}
+body.nv-pulled #nv-captions .me{font-size:18px;max-height:2.9em}
+body.nv-pulled #nv-captions .state{margin-bottom:6px}
+body.nv-home.nv-pulled:not(.nv-mini)::after{opacity:0}
+body.nv-home.nv-voice.nv-pulled{--floor:112%}
+@media(max-height:819px){body.nv-pulled #nv-captions .nv-hint,body.nv-pulled #nv-captions .you{display:none}body.nv-pulled #nv-captions .state{min-height:28px;font-size:21px;margin-bottom:14px}body.nv-pulled #nv-captions .me{font-size:17px;margin:0}}
+@media(max-height:659px){body.nv-pulled #nv-captions .me{max-height:1.45em}}
+
+/* A narrow window: one under the other, in a column that scrolls. */
+body.nv-pulled #nv-pullups.narrow{display:flex;flex-direction:column;gap:12px;overflow-y:auto;perspective:none;border-radius:22px;box-sizing:border-box;pointer-events:auto;scrollbar-width:none}
+.narrow .nv-pull{position:relative;flex:none;width:100%}
+.narrow .nv-pull.in{transform:none}
+.narrow .nv-pull-head{touch-action:auto;cursor:default}
+.narrow .nv-pull-body{max-height:350px}.narrow .nv-pull-body.full{height:260px;max-height:none}
+.narrow .nv-pull.big .nv-pull-body{max-height:none}.narrow .nv-pull.big .nv-pull-body.full{height:62vh}
+
+/* The list of what to open. */
+.nv-ready-box{padding:4px 0 0}
+dialog.nv-ready-dialog{width:min(94vw,560px);border-radius:22px;--fill:var(--bg-2);--soft:var(--accent-soft);--spin:var(--ink-3)}
+dialog.nv-ready-dialog:focus-visible{outline:none}
+dialog.nv-ready-dialog .nv-pick select{width:auto;height:44px;padding:0 20px 0 6px;font-size:14px;color:var(--ink);background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23858179' stroke-width='1.6'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E") right 4px center/12px no-repeat!important;border:0;border-radius:8px;box-shadow:none}
+dialog.nv-ready-dialog .nv-ready-find{height:44px;margin:0 0 10px;padding:0 14px;color:var(--ink);border:1px solid var(--line-2)!important;border-radius:12px;box-shadow:none}
+.nv-ready-dialog .nv-ready-top{display:flex;align-items:center;gap:8px}.nv-ready-dialog h2{flex:1;margin:0;font-size:18px}.nv-ready-dialog .nv-ready-top button{width:40px;height:40px;padding:0;border:0;background:none;color:var(--ink-2);display:grid;place-items:center;border-radius:50%}
+.nv-ready-dialog .nv-ready-top button:hover{background:var(--soft);color:var(--ink)}
+.nv-pick{list-style:none;margin:0;padding:0}
+.nv-pick li{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;column-gap:2px;border-bottom:1px solid var(--soft)}
+.nv-pick b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nv-pick b small{display:block;font-weight:400;font-size:13px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis}
+.nv-pick .where{display:flex}
+.nv-pick select{appearance:none;font:inherit;font-size:14px;color:inherit;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23858179' stroke-width='1.6'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E") right 4px center/12px no-repeat;border:0;border-radius:8px;height:44px;padding:0 20px 0 6px;cursor:pointer}.nv-pull .nv-pick select{color-scheme:light}
+.nv-pick button{width:40px;height:44px;min-height:0;padding:0;border:0;background:none;color:var(--ink-2);display:grid;place-items:center;border-radius:10px}.nv-pick button:hover{background:var(--soft);color:var(--ink)}
+.nv-pick button:disabled{opacity:.3}.nv-pick svg.i{width:15px;height:15px}
+.nv-ready-find{width:100%;box-sizing:border-box;height:44px;margin:0 0 10px;padding:0 14px;font:inherit;font-size:15px;color:var(--ink);background:rgba(255,255,255,.6);border:1px solid var(--line-2);border-radius:12px}dialog .nv-ready-find{background:var(--surface)}
+.nv-ready-find::placeholder{color:var(--ink-3);opacity:1}
+.nv-chips{display:flex;flex-wrap:wrap;gap:6px}
+.nv-ready-end{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+@media(max-width:480px){.nv-pick li{grid-template-columns:minmax(0,1fr) auto auto}.nv-pick .where{grid-column:1;grid-row:2;margin-left:-2px}.nv-pick li>b{padding-top:9px}.nv-pick li>b{grid-column:1}.nv-pick li>button{grid-row:1/3}}
+.nv-pull-body{container-type:inline-size}
+@container (max-width:250px){.nv-pull .hours div:nth-child(even){display:none}.nv-pull .hours{grid-template-columns:repeat(3,minmax(0,1fr))}.nv-pull .days li{grid-template-columns:minmax(0,1fr) auto}.nv-pull .days span:nth-child(2){display:none}}
+@container(max-width:480px){.nv-pick li{grid-template-columns:minmax(0,1fr) auto auto}.nv-pick .where{grid-column:1;grid-row:2;margin-left:-2px}.nv-pick li>b{padding-top:9px}.nv-pick li>b{grid-column:1}.nv-pick li>button{grid-row:1/3}}
+
+/* Modest PCs, JARVIS's quiet setting and people who asked for less movement: panels appear in place. */
+body.nv-lite .nv-pull{transition-duration:.25s,.35s,.3s,.3s,.3s,.3s;box-shadow:inset 0 0 0 1px var(--edge),0 4px 14px rgba(0,0,0,.35)}
+body.nv-lite .nv-pull.in{transform:none}
+body.nv-lite .nv-pull:not(.in){transform:translate(var(--fx,0),var(--fy,0)) scale(.6)}
+body.nv-lite.nv-voice.nv-home.nv-pulled:not(.nv-mini) #nv-stage{transition-duration:.45s}
+body.nv-lite .log li,body.nv-lite .nv-pull .hours i{animation:none}
+body.quiet .nv-pull,body.quiet .nv-pull.in{transform:none}
+@media(prefers-reduced-motion:reduce){
+  .nv-pull,.nv-pull.in,.nv-pull.out{transform:none!important;transition:opacity .15s!important}
+  .nv-pull-head,.nv-pull-body{transition:none}
+  .log li,.nv-pull .hours i{animation:none}
+  .nv-pull-spin,.nv-pull .log i,.nv-ready-box .log i{animation-duration:2.4s}
+  body.nv-voice.nv-home.nv-pulled:not(.nv-mini) #nv-stage{transition:none}
+}

@@ -35,9 +35,10 @@ const KIND_ICONS = { page: 'globe', picture: 'cam', diagram: 'work', app: 'code'
 // so even one line of them is the thing itself.
 const SHORTEST = { document: 10, sheet: 3, data: 1, slides: 1 };
 const WORDS = '((?:[^&\\n]|&amp;|&#39;|&quot;){2,80}?)';
+const whole = (lang, code) => !!KINDS[lang] && code.split('\n').length >= (SHORTEST[KINDS[lang]] || 6);
 function artifact(lang, info, code, given) {
   const kind = KINDS[lang], count = code.split('\n').length;
-  if (!kind || count < (SHORTEST[kind] || 6)) return null;
+  if (!whole(lang, code)) return null;
   info = info.trim();
   const said = (info.match(/(?:title|name)=(?:&quot;|&#39;)(.{1,80}?)(?:&quot;|&#39;)/i) || [])[1] || (/^[\w .()-]{2,60}\.\w{1,5}$/.test(info) ? info : '') || given;
   const found = kind === 'document' || kind === 'slides' ? (code.match(/^#{1,3}\s+(.{2,80})$/m) || [])[1]
@@ -95,5 +96,5 @@ function rich(text) {
   }
   flush(); return out.join('');
 }
-root.NovaRich = { rich, inline, esc, KINDS, KIND_NAMES, KIND_ICONS };
+root.NovaRich = { whole, rich, inline, esc, KINDS, KIND_NAMES, KIND_ICONS };
 })(typeof window !== 'undefined' ? window : globalThis);

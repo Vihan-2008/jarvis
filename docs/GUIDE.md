@@ -215,6 +215,37 @@ doing in other apps" and "Speed in other apps" (Easy to follow, Balanced, Fastes
 The idea comes from ChatGPT's Skydive; JARVIS still looks at the screen one picture at a time,
 so it is not as fast.
 
+### Panels while you talk
+
+In Talk, things come up as panels beside JARVIS's figure and the conversation carries on: it still
+listens, speaks and shows its words. The figure moves to the bottom right corner while a panel is up
+and goes back to the middle when the last one is put away.
+
+- **What comes up**: the weather ("pull up the weather in Pune"; it remembers the town), your day
+  ("pull up my calendar": reminders and timers on this computer, and today's events from an account you
+  connected), a coding job as it works ("build me a ..."), anything JARVIS made (a page, a document, a
+  chart, slides), pictures it makes, and a 3D shape ("show me a 3D knot").
+- **Changing them**: "make that bigger", "smaller", "put that away", "put it all away", "bring back the
+  weather". "That" is the panel you used last. Drag a panel by its header, double-click the header to
+  make it bigger, and press Esc to put panels away (Esc stops JARVIS first while it speaks or works).
+- Four fit at once. A fifth takes the place of the oldest, but never of a coding job that is still
+  running or, while there is another, of a panel you moved. In a narrow window they are in one column.
+- They are put away when you leave Talk. Outside Talk the same things open in the side panel or the chat.
+
+### Get everything ready
+
+Say "get everything ready" and JARVIS opens your apps one after another, puts each in its place and says
+how it went. It opens only what you chose: the first time, it asks. Pick from the apps on this computer, or add
+a website, a Spotify playlist's link or one of your JARVIS projects (its folder), up to twelve, and
+choose the order, the place (left half, right half, full screen, behind the others, or where it opens)
+and the screen. An app that is already open is moved, not opened twice. One that is missing or does not open
+is said, and the rest carry on. "Stop" opens no more.
+
+Change the list by voice ("add Discord to my ready list", "take Discord off the list"), with `/ready`, or
+under Settings, This computer. It is kept on this computer only. One window can be placed too: "put
+Spotify on the left half", "make this full screen", "put that behind the others". Windows and macOS only;
+some windows have a fixed size, or run as administrator, and will not go; JARVIS says so.
+
 ### Side panel
 
 - **Files**: browse a project as a tree, create a file, edit and save it (Ctrl+S), preview a web

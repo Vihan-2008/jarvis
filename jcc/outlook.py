@@ -506,6 +506,15 @@ def _show(cfg, key: str, run=None) -> str:
     return f"{what} is open in a message window of its own (Outlook had no main window open)."
 
 
+def _events(cfg, account: str, start: datetime, end: datetime, run=None) -> dict:
+    return _checked(_ask({"op": "calendar", "account": account, "allowed": ticked(cfg), "from": start.isoformat(), "to": end.isoformat()}, run, READ_WAIT, cfg))
+
+
+def events(cfg, account: str, start: datetime, end: datetime, run=None) -> list[dict]:
+    """What is in one ticked account's calendar between two moments, as the bridge gives it."""
+    return [row for row in _events(cfg, account_for(cfg, account), start, end, run).get("events") or [] if isinstance(row, dict)]
+
+
 def _calendar(cfg, account: str, since: str, until: str, run=None) -> str:
     who = account_for(cfg, account)
     start = _day(since, "since") or datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -513,8 +522,7 @@ def _calendar(cfg, account: str, since: str, until: str, run=None) -> str:
     if end <= start:
         end = start + timedelta(days=1)
     end = min(end, start + timedelta(days=CALENDAR_DAYS))
-    got = _checked(_ask({"op": "calendar", "account": who, "allowed": ticked(cfg), "from": start.isoformat(), "to": end.isoformat()},
-                        run, READ_WAIT, cfg))
+    got = _events(cfg, who, start, end, run)
     rows, cold = got.get("events") or [], JUST_STARTED.replace("newest mail", "latest changes") if got.get("started") is True else ""
     lines = []
     for row in rows[:50]:

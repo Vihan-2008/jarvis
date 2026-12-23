@@ -47,12 +47,12 @@ from jcc import project_policy, planning, evaluations, handoffs, operations, gov
 STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
-           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js",
+           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js", "/nova-shapes.js", "/nova-pullup.js", "/nova-pullup.css", "/nova-ready.js",
            "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
-                       "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory"})
+                       "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "pull_up", "get_ready"})
 # A page JARVIS shows (something a reply made, a file of a project, a pinned panel) runs in a sealed frame at an address of
 # its own: it cannot reach JARVIS, the conversation or the files on this PC. Sealed, it cannot reach the internet either: no
 # pictures or data from anywhere, code and styles only from the well-known libraries, no form sent off, no window opened.
@@ -526,14 +526,27 @@ class GuiState:
         threading.Thread(target=work, daemon=True, name="skills-add").start()
         return self.skill_job()
 
+    still_after = 6.0          # seconds a look-up in the owner's accounts may take before JARVIS says that it is still at it
+
     def perform(self, tool: str, args: dict, turn) -> dict:
         """Carry out one approved assistant action inside the app."""
         from jcc import mailer, memory, quick, reminders as clock
         cfg, helper = self.cfg, self.assistant
         if tool == "use_accounts":     # the owner's email, calendar and other online accounts, through a helper of their own (jcc/online.py)
             from jcc import online
+            if isinstance(args.get("mail"), dict) and args.get("change") is not True:
+                try:                              # which emails there are, or the newest that fits: Gmail says so itself, in a second or two
+                    return {"text": online.find_mail(cfg, args["mail"], full=args.get("full") is True)}
+                except online.OnlineError:
+                    pass                          # (another kind of key or account, or no answer: the helper looks it up, as before)
             whole = {"full": True} if args.get("full") is True and args.get("change") is not True else {}      # the whole of a message, when its owner asked to read it
-            text = str(self._accounts(str(args.get("request", "")), args.get("change") is True, **whole).get("text") or "")
+            waiting = threading.Timer(self.still_after, self.assistant.still_working, (turn,))      # (the helper takes 10 to 20 seconds: not in silence)
+            waiting.daemon = True
+            waiting.start()
+            try:
+                text = str(self._accounts(str(args.get("request", "")), args.get("change") is True, **whole).get("text") or "")
+            finally:
+                waiting.cancel()
             online.keep_address(cfg, text)        # (so the account can be named when JARVIS sends from it or asks which to use)
             return {"text": text}
         if tool == "send_email" and args.get("via") == "online":
@@ -598,6 +611,21 @@ class GuiState:
         if tool == "app_help":         # the guides and the data map (jcc/app_help.py): read only
             from jcc import app_help
             return {"text": app_help.answer(cfg, str(args.get("question", "")))}
+        if tool == "pull_up":          # a panel in Talk (jcc/static/nova-pullup.js): only the window knows what is in it
+            return {"message": helper.pull_up(str(args.get("what") or ""), str(args.get("name") or ""), str(args.get("do") or "open"), str(getattr(turn, "chat", "") or ""))}
+        if tool == "get_ready":        # the owner's own set of apps (jcc/ready.py)
+            from jcc import arrange, ready
+            did, name = str(args.get("action") or "run"), str(args.get("name") or "")
+            try:
+                got = helper.ready.do(did, name, str(args.get("place") or ""), str(getattr(turn, "chat", "") or ""))
+            except ready.ReadyError as problem:
+                return {"message": str(problem)}
+            if did == "run":
+                return {"message": "Opening them now, one by one: " + ready.joined([row["name"] for row in got]) + ". The user is told how each one goes; do not open them yourself."
+                        if got else "Nothing has been chosen yet. The user is being shown where to choose what opens."}
+            if did == "show":
+                return {"message": "The list is on screen for the user to change."}
+            return {"message": f"Added {got['name']}{', ' + arrange.GOES[got['place']] if got['place'] in arrange.GOES else ''}." if did == "add" else f"Took {got['name']} out."}
         if tool == "open_app":
             name = " ".join(str(args.get("name", "")).lower().split())
             if name in quick.BUILT_IN:
@@ -630,6 +658,7 @@ class GuiState:
                 target = ""
             target = target or Chats(cfg).create(task[:70], project)["id"]
             last = self.send_chat(target, task, mode="code", effort="ultra" if args.get("ultra") is True else "auto", as_job=True, project=project)["messages"][-1]
+            helper.emit("panel", chat=target, kind="job", args={"id": last.get("receipt", ""), "title": task.split("\n")[0][:70]})
             return {"message": f"The coding agents are working on it in the project {cfg.projects[project].name} "
                                f"({last.get('status')}). Its progress shows in this chat, and its changes go into the project by themselves once its checks pass.",
                     "chat": target}
@@ -637,6 +666,7 @@ class GuiState:
             from jcc import pictures
             ident = pictures.create(cfg, str(args.get("description", "")))
             turn.images.append(ident)
+            helper.emit("panel", chat=getattr(turn, "chat", ""), kind="picture", args={"id": ident, "title": str(args.get("description", ""))[:70]})
             return {"message": "The picture was made and is shown in the chat.", "id": ident}
         if tool == "set_timer":
             seconds = clock.parse_duration(str(args.get("duration", "")))
@@ -677,6 +707,35 @@ class GuiState:
                 return {"sent": True, "message": mailer.send(cfg, str(args.get("to", "")), str(args.get("subject", "")), str(args.get("body", "")))}
             except (ValueError, OSError) as problem:
                 return {"sent": False, "problem": str(problem)[:300]}
+        raise ValueError("Unknown request.")
+
+    def pull(self, body: dict) -> dict:
+        """What is in a panel the window pulls up (jcc/pull.py), and the owner's "Get everything ready" list (jcc/ready.py)."""
+        from jcc import online, pull
+        from jcc.assistant import settings as assistant_settings
+        what, helper = str(body.get("what") or ""), self.assistant
+        if what == "weather":
+            return pull.forecast(self.cfg, str(body.get("place") or "")[:80])
+        if what == "day":
+            return pull.day(self.cfg, helper.reminders)
+        if what == "calendar":
+            try:
+                return pull.calendar(self.cfg, lambda request: str(self._accounts(request, False).get("text") or ""))
+            except online.OnlineError as problem:
+                raise ValueError(str(problem)) from None
+        if what == "made":
+            return pull.made(self.cfg, str(body.get("id") or "")[:80], str(body.get("name") or ""))
+        if what == "ready":
+            return helper.ready.view()
+        if what == "ready-save":
+            from jcc import ready
+            return {"items": ready.save(self.cfg, body.get("items"))}
+        if what == "ready-run":
+            if not assistant_settings(self.cfg)["pc_control"]:
+                raise ValueError("JARVIS may not control this computer now. Switch that on in Settings, Assistant.")
+            return {"items": helper.ready.run(str(body.get("chat") or "")[:80])}
+        if what == "ready-stop":
+            return {"stopped": helper.ready.stop()}
         raise ValueError("Unknown request.")
 
     def _accounts(self, request: str, change: bool, **more) -> dict:
@@ -1369,7 +1428,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/review','/api/permissions','/api/routines'):
+            if self.path not in ("/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/pull','/api/security','/api/review','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1525,7 +1584,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         extra=state.bench.attachment_context(body.get('files') or [],bool(body.get('use_browser')),[u for u in (body.get('uploads') or []) if isinstance(u,dict) and not u.get('image_id') and not u.get('doc_id')])
                         result=state.assistant.say(text,str(body.get('chat') or '') or None,body.get('spoken') is True,body.get('model'),extra,str(body.get('project') or '') or None,body.get('research') is True,body.get('heard') is True,how=str(body.get('research_model') or '')[:60],
                                                    noisy=body.get('noisy') is True,near=body.get('near') is True,interrupts=body.get('interrupts') if isinstance(body.get('interrupts'),list) else None,
-                                                   decided=str(body.get('decided') or '')[:40])
+                                                   decided=str(body.get('decided') or '')[:40],panels=body.get('panels') if isinstance(body.get('panels'),dict) else None)
                     elif action=='weigh':result=state.assistant.weigh(str(body.get('text',''))[:2000],str(body.get('chat') or '') or None,str(body.get('doing') or ''),body.get('noisy') is True,body.get('near') is True)   # said over JARVIS: was it for it?
                     elif action=='weighed':result=state.assistant.weighed_outcome(str(body.get('id','')),str(body.get('outcome','')))   # ...and how that turned out
                     elif action=='stop':result=state.assistant.stop(str(body.get('chat') or '') or None)
@@ -1611,6 +1670,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     except court.CourtError as problem:
                         raise ValueError(str(problem)) from None
                     self._json(HTTPStatus.OK, result);return
+                if self.path == '/api/pull':                  # what is in a panel that JARVIS pulls up in Talk
+                    self._json(HTTPStatus.OK, state.pull(body));return
                 if self.path == '/api/artifacts':             # everything that has been made, with its versions (jcc/artifacts.py)
                     from jcc import artifacts
                     action, ident = body.get('action'), str(body.get('id', ''))

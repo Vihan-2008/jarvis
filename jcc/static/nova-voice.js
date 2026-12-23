@@ -126,9 +126,11 @@ setInterval(tellEars, 15000);
 addEventListener('nova-ears-ready', () => setTimeout(tellEars, 1500));
 
 /* ---------- speaking ---------- */
+// Code is not read out. Something whole comes up as a panel in Talk (nova-pullup.js), where it needs no announcing.
+const putThere = (_, lang, code) => N.pullup?.talking() && window.NovaRich.whole(lang.toLowerCase(), code.replace(/\n$/, '')) ? ' ' : ' I have put the code in the chat. ';
 function speakable(text) {
   // (A list of sources under an answer is for reading, not for saying. Nor is the name written above something it made.)
-  return text.replace(/^[ \t]*(?:\*\*)?File(?:\*\*)?:[^\n]*$/gim, '').replace(/\n\s*(?:\*\*|#{1,4}\s*)?Sources:?(?:\*\*)?\s*\n[\s\S]*$/i, '').replace(/```[\s\S]*?(```|$)/g, ' I have put the code in the chat. ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  return text.replace(/^[ \t]*(?:\*\*)?File(?:\*\*)?:[^\n]*$/gim, '').replace(/\n\s*(?:\*\*|#{1,4}\s*)?Sources:?(?:\*\*)?\s*\n[\s\S]*$/i, '').replace(/```([^\s`]*)[^\n]*\n?([\s\S]*?)(```|$)/g, putThere).replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/\[\[([^\]|]+)(\|([^\]]+))?\]\]/g, (_, a, b, c) => c || a).replace(/https?:\/\/\S+/g, ' a link ').replace(/[*_#>`|]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 function pickVoice() {
@@ -897,8 +899,9 @@ function endDictation() { dictating = false; dictateB.classList.remove('on'); di
 /* ---------- sending a message to the fast assistant ---------- */
 function doUi(what, say, spoken) {
   const [kind, value] = what.split(':');
+  if (kind === 'pull') { N.pullup?.tell(what.slice(5)); return talkOn(say, spoken); }      // a panel in Talk: bigger, away, back (nova-pullup.js)
   if (MINI && !['rest', 'sleep', 'end'].includes(kind)) return;   // panels, themes and the like belong to the app window
-  if (kind === 'pane') { if (voiceMode) setVoice(false); N.openPane(value); }
+  if (kind === 'pane') { if (!N.pullup?.pane(value)) { if (voiceMode) setVoice(false); N.openPane(value); } }      // (in Talk it is pulled up, and the conversation goes on)
   else if (kind === 'new-chat') N.newChat?.();
   else if (kind === 'theme') N.setTheme?.(value);
   else if (kind === 'fullscreen') N.setFull?.(true);
@@ -908,9 +911,10 @@ function doUi(what, say, spoken) {
   }
   else if (kind === 'sleep') { stopNow(); rest(); return; }   // "go to sleep": wait to be called by name
   else if (kind === 'end') { endSession(spoken); return; }    // "end session": leave voice chat
-  if (say && spoken && options.speak) speaker.say(say); else if (voiceMode && options.hands_free) listen('command'); else if (voiceMode) setPhase('idle');
+  talkOn(say, spoken);
 }
-function stopNow() { N.assistantStop?.().catch(() => {}); dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; if (confirmOpen) answerConfirm(false); }
+function talkOn(say, spoken) { if (say && spoken && options.speak) speaker.say(say); else if (voiceMode && options.hands_free) listen('command'); else if (voiceMode) setPhase('idle'); }
+function stopNow() { N.assistantStop?.().catch(() => {}); N.readyStop?.(); dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; if (confirmOpen) answerConfirm(false); }
 // Leaving voice chat. A window that "Hey JARVIS" opened by itself, and that nobody has touched, closes again; saying
 // "Hey JARVIS" brings it straight back.
 let leaving = false, leaveTimer = 0, touched = false;
@@ -944,7 +948,7 @@ async function send(text, spoken, extra = {}) {
   const model = brainPick === 'auto' ? undefined : brainPick;      // the model bar's pick, typed and spoken alike (Automatic: the default decides)
   expecting = true;
   try {
-    const started = await api('/api/voice', { action: 'say', text, chat: current || null, spoken: !!spoken, model, project: current ? undefined : (selectedProject || undefined), ...extra });
+    const started = await api('/api/voice', { action: 'say', text, chat: current || null, panels: N.pullup?.said() || undefined, spoken: !!spoken, model, project: current ? undefined : (selectedProject || undefined), ...extra });
     if (started.ignored) { leftAlone(started.hint); return started; }   // overheard and judged not for JARVIS: nothing said, nothing kept
     if (started.ui) { doUi(started.ui, started.say, spoken); return started; }
     if (started.chat !== current) { current = started.chat; localStorage.setItem('jcc-chat', current); }
@@ -1309,6 +1313,7 @@ N.brainMenu = p => {
 function handle(event) {
   const k = event.k, turn = turns.get(event.id);
   N.capsule?.hear(event);                     // (the small window's own view of what JARVIS is doing: nova-capsule.js)
+  N.pullup?.hear(event);                      // (the panels it pulls up in Talk: nova-pullup.js)
   // Another window is holding a spoken conversation and this one began a second: it steps back, saying nothing.
   if (k === 'yield') { if (event.w === WINDOW && voiceMode) { dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; leave(); } return; }
   if (k === 'phase') { if (MINI && !voiceMode && event.w !== WINDOW && event.kind !== 'mini') mirror(event.phase); return; }
@@ -1474,8 +1479,8 @@ leaveB.onclick = () => setVoice(false);
 document.addEventListener('keydown', e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable;
   if ((e.ctrlKey || e.metaKey) && e.code === 'Space') { e.preventDefault(); setVoice(!voiceMode); }
-  else if (e.code === 'Space' && voiceMode && !typing && !document.querySelector('dialog[open]')) { e.preventDefault(); toggleTalk(); }
-  else if (e.key === 'Escape' && voiceMode && !document.querySelector('dialog[open]')) { if (speaker.active() || turns.size || capture) holdB.click(); else setVoice(false); }
+  else if (e.code === 'Space' && voiceMode && !typing && !document.querySelector('dialog[open]') && !N.pullup?.owns(document.activeElement)) { e.preventDefault(); toggleTalk(); }
+  else if (e.key === 'Escape' && voiceMode && !document.querySelector('dialog[open]') && !N.pullup?.escape(speaker.active() || !!turns.size)) { if (speaker.active() || turns.size || capture) holdB.click(); else setVoice(false); }
 }, true);
 
 /* ---------- settings ---------- */
@@ -1501,7 +1506,7 @@ const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & a
   [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['advanced', 'Advanced', 'code']]];
 const FINDS = { everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'chats import export backup restore memory browser connection history',
   advanced: 'uninstall remove delete getting started setup set up first expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
-  usage: 'allowance tokens cost spend limits left', assistant: 'mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
+  usage: 'allowance tokens cost spend limits left', assistant: 'get everything ready open apps mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
   voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
   skills: 'skills packs scan install', mods: 'commands hooks panels status line slash mods', updates: 'version update install restart signed' };
 async function openSettings(tab = 'assistant') {
@@ -1759,8 +1764,9 @@ async function openSettings(tab = 'assistant') {
       '<p class="small nv-never">' + SHIELD + '<span>Never done, whatever you choose: typing passwords or card numbers, reading saved passwords, and acting on banking, payment or password-manager windows. In every mode but Bypass permissions, JARVIS asks before paying, sending a message or email, deleting, and commands that install or download something. With Bypass permissions it asks nothing.</span></p>' +
       '<h3>About you</h3><label>Anything JARVIS should always keep in mind<textarea id="as-persona" rows="3" maxlength="1200" placeholder="For example: Call me Sam. Keep answers short. I am learning Python."></textarea></label>' +
       '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> in your vault, where you can read and edit them.</p>' +
-      '<h3>This computer</h3>' + row('Use less memory', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
+      '<h3>This computer</h3>' + row('Get everything ready', '<button class="plain" data-ready>Choose what opens</button>', 'Say “get everything ready” and JARVIS opens the apps you picked, one by one, each in its place') + row('Use less memory', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
     bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-marks', options.marks, 'marks', setAssistant); bind('as-pace', options.pace, 'pace', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
+    pane.querySelector('[data-ready]').onclick = () => { d.close(); N.readyShow?.('set'); };
     bind('as-persona', options.persona, 'persona', setAssistant); bind('as-light', options.light, 'light', setAssistant);
   }
   async function peopleTab() {
@@ -2361,6 +2367,8 @@ N.micSync = () => micSync();
 N.hearName = async () => { speech = { ...speech, ...(await api('/api/speech', { action: 'settings', settings: { wake: true } })) }; await micSync(); };      // (setup: listen for "Hey JARVIS")
 N.voiceSettings = openSettings; N.setVoice = setVoice;
 N.voiceState = () => ({ phase, voiceMode, engine: engine(), listening: capture?.mode || '', turns: turns.size, focus: !!focus, speaking: speaker.active(), natural: speaker.natural(), muted, dictating, asking: !!confirmOpen }); N.speakText = text => { A.unlock(); speaker.hush(); speaker.say(text); };
+N.sayNext = text => { if (voiceMode && !turns.size) capMe.textContent = text; if (options.speak && !muted) speaker.say(text); };      // (after what is being said, not instead of it)
+N.hydratePictures = root => hydrate(root);
 
 /* ---------- recordings attached to a chat are written out as text ---------- */
 N.transcribe = async file => {

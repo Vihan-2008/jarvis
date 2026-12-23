@@ -34,6 +34,7 @@ BUILTIN = (("work", "What is running, waiting for you and finished, here in the 
            ("advisor", "A stronger model Claude Code jobs consult at hard moments: Opus, Fable, Sonnet or none"),
            ("sites", "Your websites (WordPress, WordPress.com, Shopify, Wix, Squarespace): connect one, and changes waiting to be published"),
            ("phone", "Use JARVIS from your phone, anywhere: set it up in your own free accounts, add phones, laptop-off answers"),
+           ("ready", "Choose what “Get everything ready” opens, and where each thing goes"),
            ("connectors", "Extra tools for the assistant (a calendar, a database...): paste a link or command, or bring in Claude's"),
            ("usage", "Show what has been used"),
            ("compact", "Shorten this conversation to a summary and carry on from it"),

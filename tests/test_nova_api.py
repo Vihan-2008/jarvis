@@ -20,13 +20,14 @@ class TestNovaApi(GuiTestCase):
     def test_page_and_scripts_are_served(self):
         status, _, page = self.raw("/")
         self.assertEqual(status, 200)
-        for needed in ('href="/nova.css"', 'src="/nova-core.js"', 'src="/nova-rich.js"', 'src="/nova.js"', 'src="/nova-panels.js"', 'src="/nova-work.js"', 'src="/nova-security.js"', 'src="/nova-reviewer.js"', 'src="/nova-permissions.js"', 'src="/nova-routines.js"', 'src="/nova-kinds.js"', 'src="/nova-gallery.js"'):
+        for needed in ('href="/nova.css"', 'src="/nova-core.js"', 'src="/nova-rich.js"', 'src="/nova.js"', 'src="/nova-panels.js"', 'src="/nova-work.js"', 'src="/nova-security.js"', 'src="/nova-reviewer.js"', 'src="/nova-permissions.js"', 'src="/nova-routines.js"', 'src="/nova-kinds.js"', 'src="/nova-gallery.js"', 'href="/nova-pullup.css"', 'src="/nova-shapes.js"', 'src="/nova-pullup.js"', 'src="/nova-ready.js"'):
             self.assertIn(needed, page)
         for path, kind, marker in (("/nova.css", "text/css", "--accent"), ("/nova.js", "text/javascript", "window.Nova"),
                                    ("/nova-core.js", "text/javascript", "NovaCore"), ("/nova-rich.js", "text/javascript", "NovaRich"),
                                    ("/nova-panels.js", "text/javascript", "registerPane"), ("/nova-work.js", "text/javascript", "registerPane({ id: 'agents'"), ("/nova-security.js", "text/javascript", "registerPane({ id: 'security'"), ("/nova-permissions.js", "text/javascript", "'/api/permissions'"),
                                    ("/nova-routines.js", "text/javascript", "registerPane({ id: 'routines'"),
                                    ("/nova-kinds.js", "text/javascript", "root.NovaKinds ="), ("/nova-gallery.js", "text/javascript", "N.openGallery = openGallery"),
+                                   ("/nova-pullup.css", "text/css", ".nv-pull"), ("/nova-shapes.js", "text/javascript", "root.NovaShapes ="), ("/nova-pullup.js", "text/javascript", "N.pullup ="), ("/nova-ready.js", "text/javascript", "N.readyHear ="),
                                    ("/vendor/xterm.js", "text/javascript", "Terminal"),
                                    ("/vendor/xterm.css", "text/css", ".xterm"), ("/vendor/addon-fit.js", "text/javascript", "FitAddon")):
             status, ctype, body = self.raw(path)

@@ -39,7 +39,7 @@ ALLOW, CONFIRM, DENY = "allow", "confirm", "deny"
 # Tools that do not touch the computer itself; they stay available when PC control is switched off.
 WITHOUT_PC = frozenset({"set_timer", "set_reminder", "list_reminders", "cancel_reminder", "weather", "where_to_watch", "remember", "forget", "add_note",
                         "read_web_page", "make_image", "list_projects", "create_project", "build_with_coding_agents", "connector", "use_accounts",
-                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory"})
+                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "pull_up"})
 
 def _on_mac() -> bool:
     from jcc import system
@@ -62,7 +62,7 @@ LEVELS = ("sending", "edits", "plan", "all", "bypass", "risky")
 QUIET_TOOLS = frozenset({"see_screen", "list_controls", "list_windows", "find_files", "read_file", "read_web_page", "weather", "list_reminders",
                          "list_projects", "wait", "find_videos", "read_clipboard", "scroll", "set_timer", "set_reminder", "cancel_reminder",
                          "set_volume", "set_brightness", "media", "focus_window", "move_window", "where_to_watch", "list_sites", "site_read",
-                         "site_change", "app_help", "point_at", "clear_marks", "read_window"})       # (site_change only makes a preview on this computer: nothing reaches the site)
+                         "site_change", "app_help", "point_at", "clear_marks", "read_window", "pull_up"})       # (site_change only makes a preview on this computer: nothing reaches the site)
 # What may still be done in Plan mode besides those: looking things up, which changes nothing.
 PLAN_LOOKS = frozenset({"WebSearch", "WebFetch", "list_projects", "see_screen", "find_files", "read_file", "point_at", "clear_marks", "read_window"})
 # Windows where Enter sends what was typed (chat apps and public posts). In a mail window only ctrl+enter sends.
@@ -271,7 +271,7 @@ def decide(tool: str, args: dict, ctx: Context) -> Decision:
                 "click": "click there", "click_control": "press “" + (ctx.control or str(given.get("name", "")))[:40] + "”",
                 "type_text": "type that", "type_into": "type that", "press_keys": "press " + str(given.get("keys", "that key"))[:30],
                 "run_command": "run that command", "write_file": "write that file", "play_music": "play that", "play_show": "put that on",
-                "write_email": "write that email", "use_outlook": "look this up in your Outlook"}.get(tool, "use " + tool.replace("_", " "))
+                "write_email": "write that email", "get_ready": "open your apps" if given.get("action") == "run" else "change what “Get everything ready” opens", "use_outlook": "look this up in your Outlook"}.get(tool, "use " + tool.replace("_", " "))
         return _ask("all", f"Shall I {what}?", redact(str(given))[:300])
     return decision
 
@@ -293,6 +293,19 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
 
     if tool in ("list_sites", "site_read", "site_change"):
         # The owner's connected websites (jcc/sites.py): reading them, and making a change into a preview on this computer.
+        return _allow()
+    if tool == "pull_up":
+        # A panel in JARVIS's own window: the assistant learns that it is shown, never what is in it. The town in a forecast
+        # is the one thing that leaves this computer, so it has the same rule as the weather itself.
+        if careful and ctx.private and args.get("what") == "weather" and args.get("name") and args.get("do") in (None, "", "open"):
+            return _ask("careful", "Shall I send this to an outside service?", str(args.get("name")))
+        return _allow()
+    if tool == "get_ready":
+        # Its owner's own list of apps. Running or showing it is what they set it up for; what is on it stays, and is opened
+        # another day with no question, so a change is asked about when something else may be behind the request.
+        if careful and args.get("action") in ("add", "remove"):
+            change = "add this to" if args.get("action") == "add" else "take this out of"
+            return _ask("careful", f"Shall I {change} what “Get everything ready” opens?", str(args.get("name", "")), core=True)
         return _allow()
     if tool == "app_help":
         # JARVIS's own guides and data map (jcc/app_help.py): read on this computer, nothing sent anywhere.
@@ -317,6 +330,16 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         request = str(args.get("request", ""))
         if args.get("change"):
             return _ask("send", "Shall I do this in your online accounts?", request, core=True)
+        if isinstance(args.get("mail"), dict):
+            # Gmail is asked with these words, not with the request: so they are what the owner is shown (jcc/online.py, find_mail).
+            find = args["mail"]
+            exact = [f"{label} “{' '.join(str(find[name]).split())[:120]}”" for name, label in (("from", "from"), ("words", "about")) if find.get(name)]
+            exact += ["unread"] if find.get("unread") is True else []
+            exact += [f"from the last {str(find['days'])[:10]} days"] if find.get("days") else []
+            exact = ", ".join(exact) or "the newest in the inbox"
+            whole = args.get("full") is True
+            return _ask("careful", "Shall I read this email in your Gmail?" if whole else "Shall I look for these emails in your Gmail?",
+                        ("The whole text of the newest email: " if whole else "Who, when and the subject of emails: ") + exact) if careful else _allow()
         return _ask("careful", "Shall I look this up in your online accounts?", request) if careful else _allow()
 
     if tool == "use_outlook":

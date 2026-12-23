@@ -26,7 +26,7 @@ const P = {
   clip: '<path d="M20 11.5 12 19.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>',
   cam: '<rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/>',
-  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', less: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
   keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   minus: '<path d="M5 12h14"/>', circle: '<circle cx="12" cy="12" r="8"/>', square: '<rect x="5" y="5" width="14" height="14" rx="2"/>', type: '<path d="M5 6h14M12 6v13M9 19h6"/>',
   note: '<path d="M5 4h14v10l-5 6H5z"/><path d="M14 20v-6h5"/>', slash: '<path d="M5 19 19 5"/>', arrow: '<path d="M5 19 19 5M10 5h9v9"/>', eraser: '<path d="m8 20-4-4L14 6l6 6-8 8H8z"/><path d="m10 10 6 6"/>', filter: '<path d="M4 5h16l-6.5 7.5V18l-3 1.5v-7L4 5z"/>', rows: '<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -1032,10 +1032,21 @@ renderChat = function (c) {
   const made = box.querySelectorAll('.nv-artifact').length;
   if (!c) madeIn = { chat: '', count: 0 };
   else if (madeIn.chat !== c.id) madeIn = { chat: c.id, count: made };
-  else if (!working) { if (made > madeIn.count && innerWidth >= 1000 && !smallWindow) window.Nova.artifactLatest?.(); madeIn.count = made; }
+  // (In Talk only the reply itself is waited for: a coding job may still be at work in the same chat.)
+  else if (window.Nova.pullup?.talking() ? !c.messages.some(m => LIVE.has(m.status) && window.Nova.assistantLive?.(m.receipt)) : !working) { if (made > madeIn.count && (innerWidth >= 1000 || window.Nova.pullup?.talking()) && !smallWindow) window.Nova.artifactLatest?.(); madeIn.count = made; }
   projectChip();
   updateMode(); coreMood(); if (working) fastPoll();
+  window.Nova.pullup?.jobs?.();
 };
+// A coding job of the open chat, as its panel in Talk shows it (nova-pullup.js): what was asked, its steps in plain words,
+// and what it said at the end. No id: the newest one. It reads what the chat has already asked for, and asks for nothing twice.
+function jobLook(id) {
+  const all = chat?.messages || [], m = [...all].reverse().find(x => x.role === 'assistant' && x.receipt && !x.fast && (!id || x.receipt === id)); if (!m) return null;
+  const rid = m.receipt, live = LIVE.has(m.status), events = eventsCache.get(rid), asked = all.slice(0, all.indexOf(m)).reverse().find(x => x.role === 'user');
+  if (!events) { eventsCache.set(rid, []); refreshSteps(rid).then(() => window.Nova.pullup?.jobs?.()); }
+  const steps = (events || []).map(ev => ({ text: ev.stage === 'tool' ? plainStep(ev.message) : stageWord(ev), at: ev.at > 1e9 ? ev.at : 0 })).filter((s, i, list) => s.text && s.text !== list[i - 1]?.text);
+  return { id: rid, live, word: wordFor(m), steps: steps.slice(-60), text: live ? '' : String(m.content || ''), title: String(asked?.content || '').split('\n')[0].slice(0, 70).replace(/^\s*\p{L}/u, first => first.toUpperCase()), changes: live || !changeCounts.has(rid) ? '' : changedLabel(rid) };
+}
 async function refreshSteps(rid) {
   if (window.Nova.assistantLive?.(rid)) return;
   const [timeline, live] = await Promise.all([api('/api/timeline?id=' + encodeURIComponent(rid)).catch(() => null), api('/api/live?id=' + encodeURIComponent(rid)).catch(() => null)]);
@@ -1054,6 +1065,7 @@ async function refreshSteps(rid) {
     if (LIVE.has(message.status)) { const latest = events[events.length - 1]; block.querySelector('summary b').textContent = latest.stage === 'tool' ? plainStep(latest.message) : stageWord(latest) || 'Working'; }
     follow();
   }
+  if (mark(events) !== before) window.Nova.pullup?.jobs?.();
   if (live?.text && message && LIVE.has(message.status) && live.text !== liveText.get(rid)) {
     liveText.set(rid, live.text);
     const article = block?.closest('.nv-msg'); if (!article) return;
@@ -1397,7 +1409,7 @@ function drawSlash() {
   list.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
 }
 const AT_ONCE = new Set(['activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'chat', 'code', 'ultracode', 'new', 'usage', 'mods', 'help', 'compact', 'work', 'mode', 'status', 'projects', 'undo', 'stop', 'settings', 'files', 'terminal', 'browser',
-  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'phone']);      // nothing follows these: chosen, they are done
+  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'ready']);      // nothing follows these: chosen, they are done
 function takeSlash(c) {
   slash.classList.add('hidden');
   if (c.own && AT_ONCE.has(c.name)) { message.value = '/' + c.name; grow(); form.requestSubmit(); return; }
@@ -1510,6 +1522,7 @@ async function runCommand(name, words) {
     if (name === 'sites') return void window.Nova.sitesCommand?.();
     if (name === 'connectors') return void window.Nova.connectorsCommand?.();
     if (name === 'phone') return void window.Nova.phoneCommand?.();
+    if (name === 'ready') return void window.Nova.readyShow?.('set');
     if (name === 'folder') { const key = chat?.project || selectedProject; return void (key ? revealProject(key) : localReply('Open file location', '<p>Choose a project first: /projects.</p>')); }
     if (name === 'settings') return void window.Nova.voiceSettings?.(words || undefined);
     if (['voice', 'connections', 'models', 'updates'].includes(name)) return void window.Nova.voiceSettings?.(name === 'connections' ? 'connections' : name);
@@ -1543,7 +1556,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.useProject) { setWorkMode('code', true); selectProject(b.dataset.useProject); projectChip(); b.closest('.nv-local')?.remove(); message.focus(); }
 });
 // JARVIS's own commands are done by the window. True: it was one of them, and it is done.
-const IN_CHAT = new Set(['setup', 'advisor', 'sites', 'connectors', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
+const IN_CHAT = new Set(['ready', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
 function runBuiltin(name, words = '') {
   if (IN_CHAT.has(name)) { runCommand(name, words); return true; }
   if (name === 'chat' || name === 'code') setWorkMode(name, true);
@@ -1899,7 +1912,7 @@ setWorkMode(workMode, false);
 const showTop = node => { pinned = false; node.scrollIntoView({ block: 'start' }); };
 // (more than once: what was just put in takes a moment to get its full height, as when a chat is opened)
 const showEnd = () => { for (const ms of [20, 120, 300, 800]) setTimeout(() => { pinned = true; stick(); }, ms); };
-window.Nova = { dueToast: text => finishToast({ text, status: 'due' }), showTop, showEnd, command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
+window.Nova = { dueToast: text => finishToast({ text, status: 'due' }), showTop, showEnd, command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, jobLook, stopJob: stopReply, chatNow: () => chat?.id || '', paneDef: id => PANES.find(p => p.id === id), micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
   setTheme: name => { store.set('nv-theme', name); applyTheme(); }, get pane() { return currentPane; } };
 applyTheme(); drawTabs(); drawTopButtons();
 body.classList.add('nova', 'nv-home'); body.classList.remove('workspace-open');

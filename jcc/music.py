@@ -56,15 +56,18 @@ def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, 
     if not query:
         return "Nothing was named to play."
     handle = handle or spotify_window(windows)
+    started = False
     if not handle and launch:
         launch()
-        waited = 0.0
+        handle, waited = spotify_window(windows), 0.0
         while not handle and waited < patience:
-            pause(0.5)
-            waited += 0.5
+            pause(0.15)
+            waited += 0.15
             handle = spotify_window(windows)
         if handle:
+            started = True
             pause(2.0)          # let it finish starting before its search is used
+            handle = spotify_window(windows) or handle          # (the first window may have been the one it shows while starting)
     if not handle:
         return f"Spotify is not open on this {system.computer()} and could not be started. Say so, or play it on YouTube instead (where: youtube)."
 
@@ -72,20 +75,36 @@ def play_in_spotify(query: str, windows, desktop, handle: int = 0, launch=None, 
         """What Spotify says is playing: asked of Spotify itself on a Mac, otherwise read from its window's title."""
         said = now() if now else None
         return re.sub(r"\s-\sSpotify$", "", windows.title(handle)) if said is None else said or "Spotify"
+    def search() -> str:
+        """Type the words into Spotify's quick search; "" when that went well, otherwise what went wrong."""
+        for wait in (0.25, 0.4, 0.6):
+            if windows.foreground() == handle:
+                break
+            windows.focus(handle)
+            pause(wait)
+        if windows.foreground() != handle:
+            return "Spotify could not be brought to the front, so nothing was typed. Try focus_window with Spotify, then play_music again."
+        desktop.perform({"action": "key", "keys": system.shortcut("ctrl+k")})
+        pause(0.6)
+        desktop.perform({"action": "type", "text": query})
+        pause(1.8)              # the results appear while typing
+        front = windows.foreground()
+        if front == handle:
+            return ""
+        try:
+            app = str(windows.app(front) or "")[:40]
+        except (AttributeError, OSError, ValueError):
+            app = ""
+        return f"Another window{f' ({app})' if app else ''} came to the front while typing, so Enter was not pressed. Nothing is playing yet."
     before = showing()
-    for wait in (0.25, 0.4, 0.6):
-        if windows.foreground() == handle:
-            break
-        windows.focus(handle)
-        pause(wait)
-    if windows.foreground() != handle:
-        return "Spotify could not be brought to the front, so nothing was typed. Try focus_window with Spotify, then play_music again."
-    desktop.perform({"action": "key", "keys": system.shortcut("ctrl+k")})
-    pause(0.6)
-    desktop.perform({"action": "type", "text": query})
-    pause(1.8)                  # the results appear while typing
-    if windows.foreground() != handle:
-        return "Another window came to the front while typing, so Enter was not pressed. Nothing is playing yet."
+    problem = search()
+    if problem and started and spotify_window(windows) not in (0, handle):
+        # Spotify had only just been opened, and put its real window in place of the first one: the words go into that one.
+        handle = spotify_window(windows)
+        before = showing()
+        problem = search()
+    if problem:
+        return problem
     desktop.perform({"action": "key", "keys": "enter"})
     title = before
     for _ in range(32):

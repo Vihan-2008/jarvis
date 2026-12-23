@@ -201,6 +201,40 @@ class TestPlayingMusicForReal(unittest.TestCase):
         self.assertIn("could not be brought to the front", said)
         self.assertEqual(keys.done, [])
 
+    def test_the_window_spotify_shows_while_starting_is_not_the_one_that_is_typed_into(self):
+        windows = Windows({3: ("Notepad", "notepad")}, 3)
+        typed = []
+
+        class Starting(Keys):
+            def perform(self, step):
+                if step["action"] == "type":
+                    typed.append(windows.foreground())
+                    if windows.foreground() == 7:                     # its real window takes the first one's place meanwhile
+                        windows.rows.pop(7)
+                        windows.rows[8] = ("Spotify Premium", "Spotify")
+                        windows.focus(8)
+                if step.get("keys") == "enter":
+                    windows.rows[8] = ("Drake - Hotline Bling", "Spotify")
+                super().perform(step)
+        said = music.play("Hotline Bling", "spotify", windows, Starting(), pause=lambda seconds: None,
+                          launch=lambda: windows.rows.__setitem__(7, ("Spotify", "Spotify")))
+        self.assertEqual(typed, [7, 8])
+        self.assertEqual(said, 'Now playing in Spotify: "Drake - Hotline Bling".')
+
+    def test_enter_is_never_pressed_in_another_window_and_the_answer_says_whose_it_was(self):
+        windows = Windows({3: ("Private title", "notepad"), 7: ("Spotify Premium", "Spotify")}, 7)
+
+        class Elsewhere(Keys):
+            def perform(self, step):
+                super().perform(step)
+                if step["action"] == "type":
+                    windows.focus(3)
+        keys = Elsewhere()
+        said = music.play("Drake", "spotify", windows, keys, pause=lambda seconds: None)
+        self.assertIn("Another window (notepad) came to the front", said)
+        self.assertNotIn("Private title", said)
+        self.assertNotIn({"action": "key", "keys": "enter"}, keys.done)
+
     def test_where_music_plays_when_no_place_is_named(self):
         found = [{"title": "Lo-fi beats", "url": "https://www.youtube.com/watch?v=abcdefghijk"}]
         opened = []

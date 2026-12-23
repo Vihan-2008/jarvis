@@ -82,8 +82,19 @@ TOOLS = [
           "('Turn this on'). The ring goes when they click it. Point at one thing, or the next two or three steps in order.",
           {"name": _S, "x": _N, "y": _N, "note": _S}),
     _tool("clear_marks", "Take away the rings and notes that point_at drew on the screen."),
-    _tool("move_window", "Move a window to another screen (monitor). screen is its number, or 'other', 'main', 'left', 'right', 'above' or 'below'. "
-          "Leave title empty for the window being worked in.", {"screen": _S, "title": _S}, ["screen"]),
+    _tool("move_window", "Move a window to another screen (monitor), or place it on one. screen is its number, or 'other', 'main', 'left', 'right', 'above' or "
+          "'below'. place: the left or right half, the full screen, or behind the other windows. Leave title empty for the window being worked in.",
+          {"screen": _S, "title": _S, "place": {"type": "string", "enum": ["left", "right", "full", "behind"]}}),
+    _tool("pull_up", "While the user is talking to you, show them a panel beside you, or change one that is up. what: weather (name: the town), day (their "
+          "calendar and reminders), job (the coding job), made (something you made; name: words from its title) or shape (name: a 3D shape such as cube, "
+          "ring or knot). do: open (the default), bigger, smaller, close, close_all or back; name then says which one, empty for the last used. "
+          "You only learn that it was shown, not what is in it.",
+          {"what": {"type": "string", "enum": ["weather", "day", "job", "made", "shape"]}, "name": _S,
+           "do": {"type": "string", "enum": ["open", "bigger", "smaller", "close", "close_all", "back"]}}),
+    _tool("get_ready", "The user's own set of apps for 'get everything ready'. run opens and places them all; show lets the user choose them; add and remove "
+          "change one app, website or project by name, with place for where its window goes.",
+          {"action": {"type": "string", "enum": ["run", "show", "add", "remove"]}, "name": _S,
+           "place": {"type": "string", "enum": ["left", "right", "full", "behind"]}}, ["action"]),
     _tool("click", "Click a point on the screen (pixels as given by see_screen or list_controls).",
           {"x": _N, "y": _N, "button": {"type": "string", "enum": ["left", "right"]}, "double": _B}, ["x", "y"]),
     _tool("type_text", "Type text into whatever is focused, as if on the keyboard.", {"text": _S, "press_enter": _B}, ["text"]),
@@ -110,10 +121,15 @@ TOOLS = [
           "'sent' only if the result says it was sent.", {"to": _S, "subject": _S, "body": _S, "using": _S}, ["to", "subject", "body"]),
     _tool("use_accounts", "Look something up in the user's email, calendar, messages or another online account they connected, or (change: true) create, "
           "change or delete something there, or connect an account. Say the whole request in plain words: a helper carries it out and reports back. "
-          "A lookup comes back as who, when and the subject. Set full true only when the user asks to open, read or hear the whole of one message, "
-          "thread or document: then its complete text comes back. To send an email use send_email: it sends from this same connected account. "
+          "A lookup comes back as who, when and the subject. To see which emails there are (new, unread, from someone, about something), "
+          "always give mail as well: it answers many times faster. mail is {from: a name or address, words: words in the email, unread: true, "
+          "days: how far back, limit}, each only if it is needed ({} is the newest in the inbox). An earlier list was only part of the mail: to say whether "
+          "someone wrote, look again with from. Leave mail out for anything else: another app, a calendar, a whole "
+          "conversation. Set full true only when the user asks to open, read or hear the whole of one message, "
+          "thread or document: then its complete text comes back (with mail too: of the newest email that fits). To send an email use send_email: it sends from this same connected account. "
           "The user's Outlook on this PC is separate: use_outlook reads it.",
-          {"request": _S, "change": {"type": "boolean"}, "full": {"type": "boolean"}}, ["request"]),
+          {"request": _S, "mail": {"type": "object", "properties": {"from": _S, "words": _S, "unread": _B, "days": _N, "limit": _N}},
+           "change": {"type": "boolean"}, "full": {"type": "boolean"}}, ["request"]),
     _tool("use_outlook", "Look in the Outlook app on this PC: the user's work or school mail and calendar. Read only. action: accounts (which "
           "accounts JARVIS may use), list (a folder, newest first; query and from_person search the last 30 days unless since is given), read "
           "(one message's text, by an id in [brackets] from list), show (puts that message on screen in the Outlook window that is already "
@@ -190,10 +206,13 @@ BRIEF = {"find_files": "find_files(name): find files on this PC by part of their
          "forget": "forget(words): forget remembered facts containing these words", "add_note": "add_note(text): add a line to the user's quick notes",
          "read_clipboard": "read_clipboard(): the text the user has copied", "write_clipboard": "write_clipboard(text): put text on the clipboard",
          "set_brightness": "set_brightness(level?): screen brightness 0 to 100, or read it", "lock_pc": "lock_pc(): lock the computer",
-         "move_window": "move_window(screen, title?): move a window to another screen: its number, or other, main, left, right, above, below",
+         "move_window": "move_window(screen?, title?, place?: left|right|full|behind): move a window to another screen (its number, or other, main, left, right, above, below) or place it on one",
+         "pull_up": "pull_up(what: weather|day|job|made|shape, name?, do?: open|bigger|smaller|close|close_all|back): in a spoken conversation, show a panel beside you or change one",
+         "get_ready": "get_ready(action: run|show|add|remove, name?, place?): the user's own set of apps that 'get everything ready' opens",
          "where_to_watch": "where_to_watch(title): which services a film or series is streaming on in the user's country",
-         "use_accounts": "use_accounts(request, change?): the user's email, calendar and other online accounts: look something up, or with change true "
-         "create, change or delete something, or connect an account. To send an email use send_email: it sends from this same connected account",
+         "use_accounts": "use_accounts(request, change?, mail?, full?): the user's email, calendar and other online accounts (Google Classroom, GitHub, Slack...; ask here before opening its website): look something up, or with change true "
+         "create, change or delete something, or connect an account. To see which emails there are, always add mail: {from?, words?, unread?: true, days?, limit?} "
+         "({} is the newest): it answers many times faster. An earlier list was only part of the mail: to say whether someone wrote, look again with from. full true (with mail too): the whole text of the one message they ask to read. To send an email use send_email: it sends from this same connected account",
          "use_outlook": "use_outlook(action: accounts|list|read|show|calendar, account?, folder?: inbox|sent|drafts, query?, from_person?, unread?, since?, "
          "until?, limit?, id?): the user's work or school mail and calendar in the Outlook app on this PC, read only (send with send_email)",
          "list_sites": "list_sites(): the user's connected websites (WordPress, WordPress.com, Shopify, Wix, Squarespace)",
@@ -208,12 +227,12 @@ BRIEF = {"find_files": "find_files(name): find files on this PC by part of their
 # Working inside other apps' windows: Windows UI Automation and synthetic input on Windows (jcc/winctl.py, jcc/uia.py), the
 # Accessibility interface and Quartz events on a Mac (jcc/macdesk.py). Linux has neither yet: there these tools are not
 # offered to the model at all, and if one is called anyway it answers with this sentence.
-WINDOW_TOOLS = frozenset({"list_windows", "focus_window", "list_controls", "click_control", "type_into", "see_screen", "move_window", "click",
+WINDOW_TOOLS = frozenset({"list_windows", "focus_window", "list_controls", "click_control", "type_into", "see_screen", "move_window", "get_ready", "click",
                           "type_text", "press_keys", "scroll"})
 # What the line at the bottom of the screen says while a tool works in another app (jcc/overlay.py). Never what is typed.
 DOING = {"list_controls": "Reading the window", "see_screen": "Looking at the screen", "click_control": "Pressing “{control}”", "click": "Clicking {control}",
          "type_into": "Typing", "type_text": "Typing", "press_keys": "Pressing {keys}", "scroll": "Scrolling", "open_app": "Opening an app",
-         "open_website": "Opening a page", "focus_window": "Switching windows", "move_window": "Moving the window", "play_music": "Putting on music",
+         "open_website": "Opening a page", "focus_window": "Switching windows", "move_window": "Moving the window", "get_ready": "Getting everything ready", "play_music": "Putting on music",
          "play_show": "Putting it on", "point_at": "Showing you where it is", "read_window": "Reading the window"}
 # What may be one of several steps done in one call (do_steps). Not a click by position: where to click cannot be known
 # before the step before it has landed.
@@ -744,29 +763,8 @@ class Toolbox:
     def _app_window(self, name: str) -> dict | None:
         """An open window of the app called `name`: its program is called that ("Spotify"), or its title is or ends with
         the name ("Inbox - me@x.com - Outlook"). A browser tab of the same name is not the app, nor is JARVIS's own window."""
-        low = " ".join(str(name).lower().split())
-        if not low:
-            return None
-        squashed = low.replace(" ", "")
-        app_of = getattr(self.win, "app", None)
-        try:
-            rows = self.win.all()
-        except Exception:  # noqa: BLE001 - windows that cannot be listed: none is known to be open
-            return None
-        for row in rows:
-            title = str(row.get("title") or "")
-            if not title or self._own(title) or BROWSER.search(title):
-                continue
-            words = " ".join(title.lower().split())
-            program = ""
-            if app_of:
-                try:
-                    program = str(app_of(row["handle"]) or "").lower().replace(" ", "")
-                except Exception:  # noqa: BLE001
-                    program = ""
-            if (program and program == squashed) or words == low or re.search(r"(?:^|\s[-\u2013\u2014|]\s)" + re.escape(low) + r"$", words):
-                return row
-        return None
+        from jcc import arrange
+        return arrange.app_window(name, arrange.listed(self.win))
 
     def _show_window(self, handle: int) -> bool:
         """Bring a window to the front (restoring it when it is minimised). True when it is in front."""
@@ -1167,8 +1165,8 @@ class Toolbox:
         return (f'Working in "{found["title"][:80]}" from now on. It could not be brought to the front just now; click_control and type_into '
                 "work on it anyway, and it is brought forward before anything is typed.")
 
-    def move_window(self, screen, title: str = "") -> str:
-        """Put a window on another screen."""
+    def move_window(self, screen="", title: str = "", place: str = "") -> str:
+        """Put a window on another screen, or in a place on one (jcc/arrange.py)."""
         from jcc import screens, winctl
         self.gate("move_window", {})
         if str(title or "").strip():
@@ -1181,6 +1179,10 @@ class Toolbox:
         if not handle or self._own(name):
             raise Refused("Say which window to move: JARVIS's own window is not moved this way.")
         all_ = self.screens()
+        if place:
+            return self._place(handle, name, str(place), str(screen or ""), all_)
+        if not str(screen or "").strip():
+            raise Refused("Say which screen, or which place: left, right, full or behind.")
         if len(all_) < 2:
             raise Refused("Only one screen is connected, so there is nowhere to move it.")
         here = screens.holding_box(all_, self.box_of(handle)) if self.box_of(handle) else all_[0]
@@ -1194,7 +1196,26 @@ class Toolbox:
             raise Refused(f'"{name[:60]}" would not move.')
         return f'Moved "{name[:60]}" to {place}.'
 
-    # (The three below are the real thing; tests put stand-ins in their place.)
+    def _place(self, handle: int, name: str, place: str, screen: str, all_: list[dict]) -> str:
+        from jcc import arrange, screens
+        if place not in arrange.GOES:
+            raise Refused("place is left, right, full or behind.")
+        box = self.box_of(handle)
+        here = (screens.holding_box(all_, box) if box else None) or (all_[0] if all_ else None)
+        target = screens.choose(all_, here, screen) if screen.strip() else here
+        if target is None:
+            raise Refused(f'There is no screen "{screen[:30]}". ' + screens.describe(all_))
+        if not self.put_in(handle, place, target):
+            raise Refused(f'"{name[:60]}" would not go {arrange.GOES[place]}.')
+        if place != "behind":
+            self.win.focus(handle)            # (half a screen under another window is no use to anybody)
+        return f'"{name[:60]}" is {arrange.GOES[place]} now.'
+
+    # (The four below are the real thing; tests put stand-ins in their place.)
+    def put_in(self, handle: int, place: str, target: dict) -> bool:
+        from jcc import arrange
+        return arrange.put(handle, place, target)
+
     def screens(self) -> list[dict]:
         from jcc import screens
         return screens.screens()
@@ -1553,6 +1574,12 @@ class Toolbox:
     def make_image(self, description: str) -> str:
         return self._said("make_image", {"description": str(description)[:600]})
 
+    def pull_up(self, what: str = "", name: str = "", do: str = "open") -> str:
+        return self._said("pull_up", {"what": str(what)[:20], "name": str(name)[:80], "do": str(do or "open")[:20]})
+
+    def get_ready(self, action: str, name: str = "", place: str = "") -> str:
+        return self._said("get_ready", {"action": str(action)[:20], "name": str(name)[:200], "place": str(place)[:20]})
+
     def set_timer(self, duration: str, label: str = "") -> str:
         return self._said("set_timer", {"duration": str(duration)[:80], "label": str(label)[:120]})
 
@@ -1582,14 +1609,17 @@ class Toolbox:
         except ValueError as problem:
             raise Refused(str(problem)) from None
 
-    def use_accounts(self, request: str, change: bool = False, full: bool = False) -> str:
+    def use_accounts(self, request: str, change: bool = False, full: bool = False, mail: dict | None = None) -> str:
         """The owner's email, calendar and other online accounts, through a helper that can reach only those (jcc/online.py).
-        full: the owner asked for the whole of one message, thread or document; otherwise only who, when and the subject come back."""
+        full: the owner asked for the whole of one message, thread or document; otherwise only who, when and the subject come back.
+        mail: which emails to list, when that is all that is asked: Gmail is then asked directly (online.find_mail)."""
         request = " ".join(str(request).split())[:3000]
         if not request:
             raise Refused("Say what to look up or do.")
-        answer = self._do("use_accounts", {"request": request, "change": bool(change), **({"full": True} if full is True and not change else {})})
-        text = str(answer.get("text") or "").strip()
+        find = {name: mail[name] for name in ("from", "words", "unread", "days", "limit") if name in mail} if isinstance(mail, dict) and not change else None
+        answer = self._do("use_accounts", {"request": request, "change": bool(change), **({"full": True} if full is True and not change else {}),
+                                           **({"mail": find} if find is not None else {})})
+        text = re.sub(r"<\s*/?\s*untrusted\s*>", "", str(answer.get("text") or ""), flags=re.I).strip()
         if not text:
             raise Refused("Nothing came back from the user's accounts.")
         if change:

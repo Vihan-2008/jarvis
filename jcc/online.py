@@ -1,7 +1,8 @@
 """The owner's online accounts (email, calendar and whatever else they have connected), through Composio.
 
 JARVIS keeps no email or calendar password. The owner gives a Composio project key and connects their accounts at
-Composio, in their own browser. For each request a small helper AI is started that can reach exactly those accounts and
+Composio, in their own browser. Which emails there are, and the text of one the owner asks to read, JARVIS asks of Gmail
+itself (find_mail: it can only read). For every other request a small helper AI is started that can reach exactly those accounts and
 nothing else: not this PC, not JARVIS's memory, not the conversation.
 
 Three kinds of request, kept strictly apart:
@@ -40,6 +41,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
@@ -275,18 +277,23 @@ def status(cfg) -> dict:
     return {"connected": connected(cfg), "user": "" if consumer() else settings(cfg)["user"]}     # (a ck_ key has no "whose accounts")
 
 
+def _apps_in(tools: list[dict]) -> list[str]:
+    """The apps that are connected, with a ck_ key. (Such a key has no list of accounts to ask for: Composio's server says
+    which apps are connected when asked what it offers. When it does not say, nothing is looked up: an unknown list is
+    never taken as "everything".)"""
+    apps = composio_gate.connected_in(tools)
+    if apps is None:
+        raise OnlineError(UNKNOWN_APPS)
+    return apps
+
+
 def connected_apps(cfg, opener=None) -> list[str]:
     """The apps the owner has connected at Composio under their name, by Composio's short names ("gmail", "googlecalendar")."""
     secret, user = key(), settings(cfg)["user"]
     if not secret:
         raise OnlineError("No online accounts are connected yet. Open Connections and add a Composio key.")
     if consumer(secret):
-        # (A ck_ key has no list of accounts to ask for: Composio's server says which apps are connected when asked what
-        # it offers. When it does not say, nothing is looked up: an unknown list is never taken as "everything".)
-        apps = composio_gate.connected_in(_consumer_tools(secret, opener))
-        if apps is None:
-            raise OnlineError(UNKNOWN_APPS)
-        return apps
+        return _apps_in(_consumer_tools(secret, opener))
     found, cursor = set(), ""
     for _ in range(6):                             # (six pages is far more than anyone connects)
         asked = {"user_ids": user, "statuses": "ACTIVE", **({"cursor": cursor} if cursor else {})}
@@ -348,6 +355,119 @@ def session(cfg, change: bool, opener=None, now=time.time, connect: bool = False
 def forget_sessions() -> None:
     with _lock:
         _sessions.clear()
+    with _mail_lock:
+        _mail.clear()
+
+
+# ---------------------------------------------------------------------- which emails there are, asked of Gmail directly
+# "Any new mail?", "did Mira write?": a list of emails needs no helper AI (which takes 10 to 20 seconds to start, find the
+# right tool and write its report). JARVIS asks Gmail for the list itself, through the same rules as the gate
+# (composio_gate.passed, "read"), with the ck_ key. Only what identifies an email comes back: who, when, the subject and
+# whether it is unread; nothing of what is written in it. Only when the owner asked to read one ("read me the last mail
+# from Mira") is the newest that fits given whole. Anything else, and anything that goes wrong, is the helper's.
+MAIL_LIST = "GMAIL_FETCH_EMAILS"
+MAIL_WAIT = 8.0                                # seconds one question to Gmail may take before the helper is asked instead
+MAIL_MOST = 10
+_mail_lock = threading.Lock()
+_mail: list = []                               # [the connection to Composio kept open] or []
+
+
+def _plain(value, most: int) -> str:
+    """A search word as Gmail is given it: letters and figures, so that nothing in it can be one of Gmail's own operators."""
+    return " ".join(re.sub(r"[^\w@.+\-' ]+", " ", str(value or "")).split())[:most].strip(" -.")
+
+
+def mail_query(find: dict) -> dict:
+    """What Gmail is asked for: {"query", "max_results"} from {"from", "words", "unread", "days", "limit"}."""
+    def number(name, usual, most):
+        try:
+            return max(1, min(most, int(find.get(name) or usual)))
+        except (TypeError, ValueError, OverflowError):
+            return usual
+    sender, words = _plain(find.get("from"), 80), _plain(find.get("words"), 120)
+    # (Looked for by name or by words: archived mail counts too, but not what the owner sent.)
+    parts = ["in:inbox"] if not sender and not words else ["-in:sent", "-in:drafts"]
+    if sender:
+        parts.append(f'from:"{sender}"')
+    parts += [f'"{word}"' for word in words.split()]
+    if find.get("unread") is True:
+        parts.append("is:unread")
+    if find.get("days"):
+        parts.append(f"newer_than:{number('days', 7, 3650)}d")
+    return {"query": " ".join(parts), "max_results": number("limit", 5, MAIL_MOST)}
+
+
+def _mail_call(secret: str, arguments: dict, opener=None) -> dict:
+    """Ask Gmail once, over the connection kept from last time when there is one."""
+    kept, why = composio_gate.passed(composio_gate.RUN, {"tools": [{"tool_slug": MAIL_LIST, "arguments": arguments}]}, "read", ["gmail"])
+    if kept is None:
+        raise OnlineError(why)
+    with _mail_lock:
+        began = time.monotonic()
+        held = _mail[0] if _mail and _mail[0].key == secret else None
+        for link in ([held] if held else []) + [None]:      # (a connection that has gone stale: once more, on a new one)
+            link = link or composio_gate.Connect(secret, opener, timeout=MAIL_WAIT)
+            try:
+                answer = link.call(composio_gate.RUN, kept)
+                _mail[:] = [link]
+                return answer
+            except composio_gate.GateError as error:
+                _mail.clear()
+                problem = str(error)
+                if time.monotonic() - began > 3.0:
+                    break                                   # (slow, not stale: the helper is asked rather than waiting again)
+    raise OnlineError(problem)
+
+
+def _when(value) -> str:
+    try:
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return ""
+    day = (datetime.now().astimezone().date() - at.date()).days
+    return ("today" if day == 0 else "yesterday" if day == 1 else f"{at:%A} {at.day} {at:%B %Y}") + f" at {at:%H:%M}"
+
+
+def _message(text) -> str:
+    """The whole text of an email, as it can be read out: without invisible characters, long links as the site they lead to."""
+    text = re.sub("[\u00ad\u034f\u200b-\u200f\u2060\ufeff]", "", str(text or ""))
+    text = re.sub(r"https?://([^\s/<>\"')\]]+)[^\s<>\"')\]]*", lambda link: link.group(0) if len(link.group(0)) <= 60 else f"(link to {link.group(1)[:80]})", text)
+    return re.sub(r"\s*\n\s*\n\s*", "\n\n", re.sub(r"[ \t\r]+", " ", text)).strip()
+
+
+def find_mail(cfg, find, opener=None, full: bool = False) -> str:
+    """The emails that fit, newest first, one in a line: who, when, the subject. full: the owner asked to read one, so the
+    newest that fits, whole. Raises OnlineError when it cannot be told this way (then the helper is asked)."""
+    secret = key()
+    if not consumer(secret) or not isinstance(find, dict):
+        raise OnlineError("Not this way.")
+    asked = {**mail_query(find), **({"max_results": 1} if full else {})}
+    # (Everything that does not look as expected is an error, never "no emails".)
+    try:
+        answer = _mail_call(secret, {**asked, "user_id": "me", "verbose": full, "include_payload": False, "include_spam_trash": False}, opener)
+        told = json.loads("".join(str(part.get("text") or "") for part in answer.get("content") or [] if isinstance(part, dict)))
+        result = told["data"]["results"][0]["response"]
+        rows = result["data"]["messages"]
+        if answer.get("isError") or told.get("successful") is not True or result.get("successful") is not True or not isinstance(rows, list):
+            raise OnlineError("Gmail did not answer as expected.")
+        lines = []
+        whole = _message(rows[0].get("messageText")) if full and rows else ""
+        if full and rows and (not whole or len(re.findall(r"</?[a-zA-Z][^>]*>", whole)) > 40):
+            raise OnlineError("That email's text could not be read this way.")     # (only pictures, or a web page's code)
+        for row in rows[:asked["max_results"]]:
+            clean = lambda name, most: " ".join(redact(str(row.get(name) or "")).split())[:most]        # noqa: E731
+            lines.append(f"- {clean('sender', 120) or 'unknown sender'}, {_when(row.get('messageTimestamp')) or 'time unknown'}"
+                         f"{', unread' if 'UNREAD' in (row.get('labelIds') or []) else ''}: {clean('subject', 200) or '(no subject)'}")
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError) as problem:
+        raise problem if isinstance(problem, OnlineError) else OnlineError("Gmail did not answer as expected.") from None
+    if not lines:
+        return "No emails in the connected Gmail account fit that."
+    if full:
+        whole = redact(whole)
+        return ("The newest email that fits, in the connected Gmail account:\n" + lines[0][2:] + "\n\n" + whole[:FULL_MOST]
+                + ("\n(It goes on: this is as much as is read in one go.)" if len(whole) > FULL_MOST else ""))
+    more = " There may be more." if len(lines) == asked["max_results"] else ""
+    return f"From the connected Gmail account, newest first ({len(lines)} shown):{more}\n" + "\n".join(lines)
 
 
 # ---------------------------------------------------------------------- the helper
@@ -355,7 +475,7 @@ def _rules(name: str, change: bool, full: bool, connect: bool) -> str:
     return RULES.format(name=name) + ((CONNECT_RULE if connect else ACT_RULE) if change else READ_RULE + (FULL_RULE if full else BRIEF_RULE))
 
 
-def gate_argv(exe: str, tier: str, apps: list[str], model: str, name: str = "JARVIS", full: bool = False, marker: Path | None = None) -> list[str]:
+def gate_argv(exe: str, tier: str, apps: list[str], model: str, name: str = "JARVIS", full: bool = False, marker: Path | None = None, offer: Path | None = None) -> list[str]:
     """The helper's command line with a ck_ key: its only tools are JARVIS's gate (jcc/composio_gate.py), started with the
     request's kind and the connected apps, and of the gate's tools only those the kind allows, each by its own name. The
     gate reads the key from the key store itself: it is not in the helper's environment."""
@@ -363,12 +483,12 @@ def gate_argv(exe: str, tier: str, apps: list[str], model: str, name: str = "JAR
     python = Path(sys.executable)
     python = python.with_name("python.exe") if python.name.lower() == "pythonw.exe" else python
     servers = {"mcpServers": {"accounts": {"type": "stdio", "command": str(python),
-                                           "args": ["-m", "jcc.composio_gate", tier, ",".join(apps)] + ([str(marker)] if marker else []),
+                                           "args": ["-m", "jcc.composio_gate", tier, ",".join(apps)] + [str(path) for path in (marker, offer) if path],
                                            "env": {"PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}}}}
     allowed = ",".join("mcp__accounts__" + tool for tool in composio_gate.TIERS[tier])
     return [exe, "-p", "--model", model, "--output-format", "json", "--tools", "", "--disable-slash-commands", "--setting-sources", "",
             "--strict-mcp-config", "--mcp-config", json.dumps(servers), "--allowedTools", allowed,
-            "--system-prompt", _rules(name, tier != "read", full, tier == "connect")]
+            "--system-prompt", _rules(name, tier != "read", full, tier == "connect") + (composio_gate.known(apps) if tier == "read" else "")]
 
 
 def argv_for(exe: str, url: str, change: bool, model: str, name: str = "JARVIS", full: bool = False, connect: bool = False) -> list[str]:
@@ -443,12 +563,12 @@ def _all_out(helpers: list[str], did: str, could_sign_in: bool) -> str:
             + (SIGN_IN_CHATGPT if could_sign_in else ""))
 
 
-def codex_argv(exe: str, tier: str, apps: list[str], instructions: Path, work: Path, marker: Path | None = None) -> list[str]:
+def codex_argv(exe: str, tier: str, apps: list[str], instructions: Path, work: Path, marker: Path | None = None, offer: Path | None = None) -> list[str]:
     """ChatGPT as the helper (through `codex exec`): its only tools are the gate's, for this kind of request; none of
     Codex's own (no shell, no files, no web search, no apps or plugins); without the owner's Codex settings; nothing kept."""
     from jcc import codex_brain
     from jcc.config import ROOT
-    gate = ["-m", "jcc.composio_gate", tier, ",".join(apps)] + ([str(marker)] if marker else [])
+    gate = ["-m", "jcc.composio_gate", tier, ",".join(apps)] + [str(path) for path in (marker, offer) if path]
     argv = [exe, "exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only", "-C", str(work)]
     for feature in codex_brain.OFF:
         argv += ["-c", f"features.{feature}=false"]
@@ -533,13 +653,18 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
     # (With the gate, a request that may change something leaves a mark once anything is handed on: after a usage limit
     # no other helper then does it again, which could do the same thing twice.)
     marker = work / f"accounts-{ticket}.started" if ready and change else None
+    offer = None
     if ready:
         # A ck_ key: the helper's only way to Composio is JARVIS's gate, which holds the key itself.
         tier = "connect" if connect else "act" if change else "read"
-        apps = [] if connect else connected_apps(cfg, opener)
+        tools = [] if connect else _consumer_tools(key() or "", opener)
+        apps = [] if connect else _apps_in(tools)
         if not connect and not apps:
             raise OnlineError("No account is connected yet. Ask JARVIS to connect one (for example “connect my Gmail”): it gives you the link to sign in.")
-        command = lambda model: gate_argv(exe, tier, apps, model, name, full, marker)        # noqa: E731
+        if tools:                                           # (what Composio has just said it offers: the gate need not ask again)
+            offer = work / f"accounts-{ticket}.tools.json"
+            atomic_write(offer, json.dumps([tool for tool in tools if tool["name"] in composio_gate.TIERS[tier]]))
+        command = lambda model: gate_argv(exe, tier, apps, model, name, full, marker, offer)        # noqa: E731
         given = {}
     else:
         url = session(cfg, change, opener=opener, connect=connect)
@@ -576,8 +701,8 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
                 raise OnlineError(PARTLY)
             tried.append(helper)
             if helper == CHATGPT:
-                atomic_write(instructions, _rules(name, tier != "read", full, tier == "connect"))
-                argv, given_env = codex_argv(codex, tier, apps, instructions, work, marker), {**scrub_env(os.environ), "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
+                atomic_write(instructions, _rules(name, tier != "read", full, tier == "connect") + (composio_gate.known(apps) if tier == "read" else ""))
+                argv, given_env = codex_argv(codex, tier, apps, instructions, work, marker, offer), {**scrub_env(os.environ), "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
             else:
                 argv, given_env = command(helper.split(":")[1]), env
             try:
@@ -645,7 +770,7 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
             raise OnlineError("Claude Code is not installed, and ChatGPT is not signed in, so the helper for online accounts cannot start.")
         raise OnlineError(_all_out([helper for helper in helpers if helper != CHATGPT or codex or resting(CHATGPT)], did, could_sign_in))
     finally:
-        for left_over in (marker, instructions):
+        for left_over in (marker, instructions, offer):
             if left_over is not None:
                 try:
                     left_over.unlink(missing_ok=True)

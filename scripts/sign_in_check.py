@@ -27,7 +27,8 @@ def main() -> int:
     if not os.environ.get("CI"):
         print("This installs Claude Code and Codex and opens their sign-in pages: only for a test computer (CI is not set).")
         return 2
-    cfg, bad = types.SimpleNamespace(agents={}), 0
+    # The two tools as the app's own settings name them. (Without them nothing installed would ever be found.)
+    cfg, bad = types.SimpleNamespace(agents={i: types.SimpleNamespace(enabled=True, command=[i]) for i in accounts.ACCOUNTS}), 0
     for ident in accounts.ACCOUNTS:
         began, state = time.time(), ""
         (accounts.sign_in if accounts._program(cfg, ident) else accounts.install)(cfg, ident)
@@ -41,18 +42,18 @@ def main() -> int:
             time.sleep(0.5)
         going = accounts._SIGNING[ident]
         if state != "waiting":
-            print(f"{ident}: the sign-in page never came. {accounts.progress(ident)['why']} | last words: {accounts._last_words(going.said)}")
+            print(f"::error::{ident}: the sign-in page never came. {accounts.progress(ident)['why']} | last words: {accounts._last_words(going.said)}")
             bad = 1
         else:
-            print(f"{ident}: its page is on {accounts.urlsplit(going.page).hostname}; a code can be pasted: {accounts.progress(ident)['code']}")
+            print(f"::notice::{ident}: its page is on {accounts.urlsplit(going.page).hostname}; a code can be pasted: {accounts.progress(ident)['code']}")
         pid = going.process.pid if going.process else 0
         accounts.stop(ident)
         time.sleep(3)
         if pid and alive(pid):
-            print(f"{ident}: its sign-in is still running after it was stopped.")
+            print(f"::error::{ident}: its sign-in is still running after it was stopped.")
             bad = 1
         if accounts.progress(ident)["state"] == "waiting":
-            print(f"{ident}: still said to be waiting after it was stopped.")
+            print(f"::error::{ident}: still said to be waiting after it was stopped.")
             bad = 1
     return bad
 

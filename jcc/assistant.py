@@ -27,6 +27,7 @@ from jcc import system
 from jcc import failover, live, memory, notch, pcsound, policy, quick, receipts
 from jcc.chats import Chats
 from jcc.config import ROOT
+from jcc.ready import Ready
 from jcc.redact import redact
 from jcc.reminders import Reminders
 from jcc.vault import atomic_write
@@ -112,6 +113,7 @@ STEP_WORDS = {"open_app": "Opening {name}", "open_website": "Opening {address_or
               "point_at": "Showing you where", "clear_marks": "Clearing the marks", "read_window": "Reading the window", "do_steps": "Doing the steps",
               "type_into": "Filling in a box", "click": "Clicking", "type_text": "Typing", "press_keys": "Pressing {keys}", "scroll": "Scrolling",
               "wait": "Waiting a moment", "list_windows": "Checking open windows", "focus_window": "Switching to {title}", "move_window": "Moving the window",
+              "pull_up": "Showing you", "get_ready": "Getting your apps ready",
               "run_command": "Running a command", "write_file": "Writing a file", "read_file": "Reading a file",
               "create_project": "Creating the project {name}", "build_with_coding_agents": "Handing the build to the coding agents",
               "list_projects": "Checking your projects", "send_email": "Writing an email to {to}", "make_image": "Making a picture",
@@ -121,7 +123,7 @@ STEP_WORDS = {"open_app": "Opening {name}", "open_website": "Opening {address_or
               "write_clipboard": "Copying it for you", "media": "Controlling playback", "set_volume": "Changing the volume",
               "set_brightness": "Changing the brightness", "lock_pc": "Locking the PC", "read_web_page": "Reading a web page",
               "find_videos": "Looking for {query} on YouTube", "play_music": "Playing {query}", "play_show": "Putting on {title}",
-              "where_to_watch": "Finding where {title} is streaming", "use_outlook": "Looking in Outlook",
+              "where_to_watch": "Finding where {title} is streaming", "use_outlook": "Looking in Outlook", "use_accounts": "Checking your accounts",
               "WebSearch": "Searching the web"}
 
 
@@ -609,7 +611,7 @@ def for_this_system(text: str) -> str:
     text = re.sub(r" Every call to a tool costs the user seconds.*?the part scrolled out of view too\.", "", text)   # (do_steps and read_window: Windows only)
     return (text.replace("their Windows PC", "their " + computer) +
             f"\n\nThis computer is a {computer}. The tools that work inside other apps' windows (list_controls, click_control, type_into, see_screen, "
-            "click, type_text, press_keys, scroll, focus_window, list_windows, move_window) and play_show are not available on Linux, so you do not "
+            "click, type_text, press_keys, scroll, focus_window, list_windows, move_window, get_ready) and play_show are not available on Linux, so you do not "
             "have them here: open apps, files and web pages, run commands and use the other tools instead, and tell the user plainly when something "
             "needs them.")
 
@@ -850,6 +852,7 @@ class Assistant:
         self.reminders = Reminders(cfg, self._announce)
         self.apps = quick.Apps(cfg)
         self.quick = quick.Quick(cfg, self.apps, self.reminders, act)
+        self.ready = self.quick.ready = Ready(cfg, self.apps, self.emit)     # "get everything ready": its owner's own list of apps
         # Was an overheard line said to JARVIS, and was a quick action what was meant (jcc/decide.py). Made when first
         # needed; tests put a stand-in here. JCC_NO_DECIDER (the tests): there is none, as with the setting "Off".
         self.decider = None
@@ -1996,11 +1999,13 @@ class Assistant:
     # ------------------------------------------------------------------ a turn
     def say(self, text: str, chat_id: str | None = None, spoken: bool = False, model: str | None = None, attached: str = "",
             project: str | None = None, research: bool = False, heard: bool = False, how: str = "", noisy: bool = False, interrupts=None,
-            near: bool = False, decided: str = "") -> dict:
+            near: bool = False, decided: str = "", panels: dict | None = None) -> dict:
         """noisy: this was heard while other voices or a film were sounding, so more than the request may be in it.
         near: ...and it was plainly said by someone nearer the microphone than that other sound.
         interrupts: it was said while the last request was still being worked on (a list of what had been done by then).
-        decided: it was said over JARVIS and weighed first (see weigh): that decision's id."""
+        decided: it was said over JARVIS and weighed first (see weigh): that decision's id.
+        panels: the panels up in Talk and those put away, as the window has them ({"open": [...], "gone": [...]}); None outside Talk."""
+        self.quick.panels = {key: [str(one)[:200] for one in (panels.get(key) or [])[:8]] for key in ("open", "gone")} if panels else None
         text = redact(str(text).strip())
         if not text or len(text) > 400_000:
             raise ValueError("Say or type something first (up to 4,000 characters).")
@@ -2370,6 +2375,14 @@ class Assistant:
         self._last_ack = word
         self.emit("lead", id=turn.id, t=word, ack=True)
 
+    def still_working(self, turn: Turn | None) -> None:
+        """Something slow is still being done for a spoken request: say so once, rather than leave the owner in silence."""
+        with self.lock:
+            if turn is None or not turn.spoken or turn.stopping or self.turns.get(turn.chat) is not turn or getattr(turn, "waited", False):
+                return
+            turn.waited = True
+        self.emit("lead", id=turn.id, t="Still on it. A few more seconds.", ack=True)
+
     def _compose(self, turn: Turn, session, fresh: bool, steps=(), said: str = "") -> str:
         """What a brain is sent for this turn: the request, the moment, the screen, and whatever it needs to know that it
         did not see for itself (earlier talk, what JARVIS did directly, what another brain answered or had begun)."""
@@ -2461,6 +2474,8 @@ class Assistant:
     def _instant(self, text: str, done: quick.Result, chat_id: str | None, spoken: bool, project: str | None) -> dict:
         """A request JARVIS carried out itself, with no AI involved."""
         if done.ui:   # an instruction for the window itself: nothing to keep in a chat
+            if done.ui in ("rest", "sleep", "end"):
+                self.ready.stop()
             self.emit("ui", do=done.ui, say=done.say, spoken=spoken)
             return {"id": None, "chat": chat_id, "model": "instant", "instant": True, "ui": done.ui, "say": done.say}
         chats = Chats(self.cfg)
@@ -2481,6 +2496,8 @@ class Assistant:
             self.emit("step", id=rid, t=step)
         self.emit("text", id=rid, t=reply)
         self.emit("done", id=rid, chat=chat_id, status="done", text=reply, seconds=0.0, instant=True)
+        if done.panel:
+            self.emit("panel", chat=chat_id, kind=done.panel[0], args=done.panel[1])
         return {"id": rid, "chat": chat_id, "model": "instant", "instant": True}
 
     def _run(self, turn: Turn, prompt: str | None) -> None:
@@ -2781,8 +2798,33 @@ class Assistant:
         self.emit("text", id=rid, t=content)
         self.emit("done", id=rid, chat=chat_id, status="done" if good else "failed", text=content, seconds=round(time.time() - turn.started, 1), compact=True)
 
+    def pull_up(self, what: str, name: str, do: str, chat: str) -> str:
+        """Show a panel beside the figure while its owner talks to JARVIS, or change one that is up. The window does it; what
+        is in the panel is for its owner's eyes and does not come back here."""
+        from jcc import pull
+        with self.lock:
+            talking = bool(self.held)
+        if not talking:
+            return "Panels are only for a spoken conversation, and there is none now. Answer in the chat instead."
+        verbs = {"bigger": "bigger", "smaller": "smaller", "close": "away", "close_all": "clear", "back": "back"}
+        if do in verbs:
+            words = " ".join(re.sub(r"[^\w\s-]", " ", name or what).lower().split())
+            self.emit("ui", do=f"pull:{verbs[do]} {words}".strip(), say="", spoken=False)
+            return "Done."
+        kinds = {"weather": {"place": name}, "day": {}, "job": {}, "made": {"name": name}, "shape": {"name": pull.shape(name)}}
+        if what not in kinds:
+            return "what is weather, day, job, made or shape."
+        if what == "shape" and not kinds["shape"]["name"]:
+            return "The shapes there are: " + ", ".join(pull.SHAPES) + "."
+        if what == "weather" and not name and not pull.last_place(self.cfg):
+            return "Ask the user which town."
+        self.emit("panel", chat=chat, kind=what, args=kinds[what])
+        return "It is on their screen now, beside you. Do not read it out."
+
     def stop(self, chat_id: str | None = None) -> dict:
-        """Stop the answer in one chat, or everything when no chat is named (the emergency stop)."""
+        """Stop the answer in one chat, or everything when no chat is named (the emergency stop). Nothing more of "get
+        everything ready" is opened either way."""
+        opening = self.ready.stop()
         with self.lock:
             targets = [self.turns[chat_id]] if chat_id and chat_id in self.turns else ([] if chat_id else list(self.turns.values()))
             for turn in targets:
@@ -2802,10 +2844,11 @@ class Assistant:
             atomic_write(self.cfg.state_dir / "computer-stop", "stop")
         for session in closing:
             session.close()
-        return {"stopped": bool(targets)}
+        return {"stopped": bool(targets) or opening}
 
     def close(self) -> None:
         self.started = False
+        self.ready.stop()
         self.reminders.close()
         if self.popup:
             self.popup.close()
@@ -2870,6 +2913,8 @@ class Assistant:
         if (policy.needs_owner(decision, ctx) or rule or careful) and not self.ask_owner(turn, decision.question, decision.detail, decision.kind, phone_ok=phone_ok):
             return {"ok": False, "reason": "The user said no (or did not answer). Do not do it, and do not try another way."}
         self.mark(chat_id, *policy.marks(str(tool), args if isinstance(args, dict) else {}))
+        if tool == "weather":                     # (in Talk the forecast comes up as a panel too, with nothing more asked of the AI)
+            self.emit("panel", chat=chat_id, kind="weather", args={"place": str((args if isinstance(args, dict) else {}).get("place") or "")[:80]})
         return {"ok": True}
 
     def turn_for(self, session_id: str) -> Turn | None:
