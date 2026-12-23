@@ -793,8 +793,12 @@ const wakeWanted = () => speech.settings.wake && DIRECT && !muted && !dictating 
 // Listening for the name in the window: only on this PC (openWakeWord). The room's sound is never sent to be written down
 // just to find out whether the name was in it.
 const wakeHere = () => !!E?.wakes();
+// While setup is open (nova-start.js) its name is only being tried out: setup says that it was heard, and nothing starts.
+const inSetup = () => document.body.classList.contains('nv-setup');
+const heardInSetup = () => { window.dispatchEvent(new CustomEvent('nova-named')); };
 function wakeHeard(text) {
   const match = text.match(wakeWord()); if (!match) return;
+  if (inSetup()) return heardInSetup();
   const rest = match[1].trim();
   if (!voiceMode) setVoice(true, true);
   if (rest.length > 2) { capYou.textContent = rest; setPhase('thinking'); send(rest, true).catch(() => setPhase('idle')); } else listen('command');
@@ -1386,6 +1390,7 @@ function pickUp(listenAnyway) {
   picking = picking.then(async () => {
     if (MINI && current && Date.now() - lastTurnAt > 20 * 60000) current = '';   // a new conversation, not yesterday's
     const waiting = await api('/api/voice', { action: 'pending', kind: KIND }).catch(() => ({}));
+    if (inSetup()) return heardInSetup();
     if (waiting.text) { pickedUp = true; clearTimeout(attendTimer); A.unlock(); takeSpoken(waiting.text); }
     else if (waiting.attend) {
       // Its name was said and nothing else yet. The tray helper is already recording what comes next (so no word is lost
@@ -1931,22 +1936,27 @@ async function openSettings(tab = 'assistant') {
     for (const line of spot.querySelectorAll('[data-account]')) {
       const id = line.dataset.account, name = rows.find(a => a.id === id)?.name || id;
       const inB = line.querySelector('[data-sign-in]'), outB = line.querySelector('[data-sign-out]'), again = line.querySelector('[data-recheck]'), getB = line.querySelector('[data-install]');
-      // Shown here once the sign-in is done, however long it took (N.watchAccount, nova-start.js).
-      const arrived = async () => { if (await N.watchAccount?.(id, () => spot.isConnected)) { drawAccounts(spot, false); loadServices(false); } };
+      // Shown here once the sign-in has ended, however long it took (N.watchSignIn, nova-start.js).
+      const arrived = async button => {
+        const end = await N.watchSignIn?.(id, () => spot.isConnected && button.isConnected); if (!end) return;
+        if (end.state === 'done') { drawAccounts(spot, false); loadServices(false); return; }
+        if (end.why) toast(end.why);
+        button.textContent = 'Try again';
+      };
       if (getB) getB.onclick = async () => {
         getB.disabled = true;
         try {
           await api('/api/accounts', { action: 'install', id });
-          notify('Installing ' + (id === 'claude' ? 'Claude Code' : 'Codex') + ' in the window that opened, from its maker’s own site. Then sign in to ' + name + ' on the page it opens in your browser.');
-          arrived(); getB.disabled = false; getB.textContent = 'Start again';
+          notify('Installing ' + (id === 'claude' ? 'Claude Code' : 'Codex') + ' from its maker’s own site. Then sign in to ' + name + ' on the page that opens in your browser.');
+          arrived(getB); getB.disabled = false; getB.textContent = 'Start again';
         } catch (error) { toast(error.message); getB.disabled = false; }
       };
       if (inB) inB.onclick = async () => {
         inB.disabled = true;
         try {
           await api('/api/accounts', { action: 'sign_in', id });
-          notify('Sign in to ' + name + ' on the page that opened in your browser. This shows it once it is done.');
-          arrived(); inB.disabled = false; inB.textContent = 'Start again';
+          notify('Sign in to ' + name + ' on the page that opens in your browser. This shows it once it is done.');
+          arrived(inB); inB.disabled = false; inB.textContent = 'Start again';
         } catch (error) { toast(error.message); inB.disabled = false; }
       };
       if (outB) outB.onclick = async () => {
@@ -2309,6 +2319,8 @@ async function openSettings(tab = 'assistant') {
   show(tabs[tab] ? tab : tab === 'usage' ? 'usage' : 'assistant');
   const here = d.querySelector('.nv-set-tabs .on'); here?.focus({ preventScroll: true });   // (the keyboard starts at the section on screen, not at Close)
 }
+N.micSync = () => micSync();
+N.hearName = async () => { speech = { ...speech, ...(await api('/api/speech', { action: 'settings', settings: { wake: true } })) }; await micSync(); };      // (setup: listen for "Hey JARVIS")
 N.voiceSettings = openSettings; N.setVoice = setVoice;
 N.voiceState = () => ({ phase, voiceMode, engine: engine(), listening: capture?.mode || '', turns: turns.size, focus: !!focus, speaking: speaker.active(), natural: speaker.natural(), muted, dictating, asking: !!confirmOpen }); N.speakText = text => { A.unlock(); speaker.hush(); speaker.say(text); };
 

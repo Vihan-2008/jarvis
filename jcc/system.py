@@ -230,3 +230,14 @@ def kill_tree(pid: int, run=None) -> None:
             os.kill(pid, signal.SIGKILL)
     except OSError:
         pass
+
+
+def open_microphone_settings() -> bool:
+    """Open the page of the system's own settings where apps are allowed to use the microphone."""
+    if kind() == "mac":
+        from jcc import macdesk
+        return macdesk.open_settings("microphone")
+    if kind() != "windows":
+        return False
+    os.startfile("ms-settings:privacy-microphone")  # noqa: S606 - a fixed page of Windows Settings
+    return True

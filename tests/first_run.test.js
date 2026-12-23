@@ -6,30 +6,33 @@ const between = (from, to) => source.slice(source.indexOf(from), source.indexOf(
 // The clock is a stand-in: each wait passes at once and moves it on.
 function watcher(answer) {
   const asked = [], clock = { now: 0 };
-  const context = { N: {}, Date: { now: () => clock.now }, setTimeout: (done, ms) => { clock.now += ms; done(); }, api: async (where, body) => { asked.push(body); return answer(asked.length); } };
-  vm.createContext(context); vm.runInContext(between('const PATIENCE', '\n') + '\n' + between('N.watchAccount', '\n/* ----------'), context);
-  return { watch: context.N.watchAccount, asked, clock };
+  const context = { N: {}, setTimeout: (done, ms) => { clock.now += ms; done(); }, api: async (where, body) => { asked.push(body); return answer(asked.length); } };
+  vm.createContext(context); vm.runInContext(between('const EVERY', '\n') + '\n' + between('N.watchSignIn', '\n/* ----------'), context);
+  return { watch: context.N.watchSignIn, asked, clock };
 }
 
 test('a sign-in that takes ten minutes is still noticed', async () => {
-  const w = watcher(n => ({ accounts: [{ id: 'codex', signed_in: n === 150 }] }));
-  assert.equal((await w.watch('codex', () => true)).signed_in, true);
+  const w = watcher(n => ({ id: 'codex', state: n === 1 ? 'installing' : n === 600 ? 'done' : 'waiting' })), seen = new Set();
+  assert.equal((await w.watch('codex', () => true, now => seen.add(now.state))).state, 'done');
   assert.equal(w.clock.now, 600000);
-  assert.equal(JSON.stringify(w.asked[0]), JSON.stringify({ action: 'status', id: 'codex', fresh: true }), 'only that account is asked');
+  assert.deepEqual([...seen], ['installing', 'waiting', 'done']);
+  assert.equal(JSON.stringify(w.asked[0]), JSON.stringify({ action: 'progress', id: 'codex' }), 'only that sign-in is asked about');
 });
 
-test('one failed look does not end the wait, and closing the card does', async () => {
-  const w = watcher(n => { if (n === 1) throw new Error('away for a moment'); return { accounts: [{ id: 'claude', signed_in: n === 3 }] }; });
-  assert.equal((await w.watch('claude', () => true)).id, 'claude');
-  const closed = watcher(() => ({ accounts: [{ signed_in: true }] }));
+test('one failed look does not end the wait, and leaving the screen does', async () => {
+  const w = watcher(n => { if (n === 1) throw new Error('away for a moment'); return { state: n === 3 ? 'done' : 'opening' }; });
+  assert.equal((await w.watch('claude', () => true)).state, 'done');
+  const closed = watcher(() => ({ state: 'done' }));
   assert.equal(await closed.watch('claude', () => false), null);
   assert.equal(closed.asked.length, 0);
 });
 
-test('it gives up in the end, so the card can say so', async () => {
-  const w = watcher(() => ({ accounts: [{ signed_in: false }] }));
-  assert.equal(await w.watch('codex', () => true), null);
-  assert.ok(w.asked.length < 300);
+test('a sign-in that failed, was stopped or is no longer known ends the wait at once', async () => {
+  for (const state of ['failed', 'stopped', '']) {
+    const w = watcher(() => ({ state, why: 'why' }));
+    assert.equal((await w.watch('codex', () => true)).state, state);
+    assert.equal(w.asked.length, 1);
+  }
 });
 
 test('a question left without an answer is offered again until it has been answered', () => {

@@ -50,10 +50,19 @@ jobs:
           $setup = Join-Path $env:RUNNER_TEMP 'pkg\JARVIS-Setup.exe'
           "JARVIS-Setup.exe: {0:N1} MB" -f ((Get-Item $setup).Length / 1MB)
           $clock = [Diagnostics.Stopwatch]::StartNew()
+          # Opened as a double-click opens it: its window asks nothing and goes away when JARVIS's own is there.
           # (Not Start-Process -Wait: that waits for every process Setup starts, and Setup leaves JARVIS open.)
-          $proc = Start-Process -FilePath $setup -ArgumentList '/Q' -PassThru
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          $proc = Start-Process -FilePath $setup -PassThru
           $null = $proc.Handle
-          if (-not $proc.WaitForExit(600000)) {
+          for ($i = 1; $i -le 40 -and -not $proc.WaitForExit(2000); $i++) {
+            $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $picture = New-Object Drawing.Bitmap $area.Width, $area.Height
+            [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+            $picture.Save(("$env:RUNNER_TEMP\shots\windows-setup-{0:00}.png" -f $i))
+          }
+          if (-not $proc.WaitForExit(520000)) {
             Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
             $root = [Windows.Automation.AutomationElement]::RootElement
             foreach ($w in $root.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
@@ -66,6 +75,7 @@ jobs:
             if (Test-Path $report) { 'the install report:'; Get-Content $report -Tail 80 } else { '(no install report: install.ps1 never started)' }
             throw 'Setup did not finish within 10 minutes.'
           }
+          if ($proc.ExitCode -ne 0) { Get-Content (Join-Path $env:TEMP 'jarvis-setup.log') -Tail 80; throw "Setup failed (exit code $($proc.ExitCode))." }
           "Setup finished after {0:N0} s (exit code {1})" -f $clock.Elapsed.TotalSeconds, $proc.ExitCode
           $app = Join-Path $env:LOCALAPPDATA 'Programs\JARVIS'
           if (-not (Test-Path (Join-Path $app 'jcc\__init__.py'))) { throw 'JARVIS is not in its usual folder after Setup.' }
@@ -118,6 +128,9 @@ jobs:
       - name: The JARVIS people have today updates itself to this one, and comes back when an update fails
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: python scripts/update_from_release_check.py --package "$RUNNER_TEMP/pkg/JARVIS-windows.zip" --shots "$RUNNER_TEMP/shots"
+      - name: Signing in to Claude and ChatGPT starts without a window and brings up their pages
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: python scripts/sign_in_check.py
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         with:
@@ -171,18 +184,32 @@ jobs:
           plutil -lint "$shown/Install JARVIS.app/Contents/Info.plist"
           codesign --verify --deep --strict --verbose=1 "$shown/Install JARVIS.app" && echo "the download shows the Install JARVIS app, signed on this Mac with what it installs inside it"
           ls -l "$shown/Install JARVIS.app/Contents/Resources/jarvis-app/runtime"
-          # Install JARVIS's own script, run as the app runs it; its dialogs need a person, so here they are taken as answered.
+          # Its window as a person sees it, a picture every second and a half; it asks nothing and closes when JARVIS is open.
+          mkdir -p "$RUNNER_TEMP/shots"
+          pictures() { local n=0; while kill -0 "$1" 2>/dev/null; do n=$((n + 1)); screencapture -x "$(printf '%s/mac-%s-%02d.png' "$RUNNER_TEMP/shots" "$2" "$n")" || true; [ "$n" -lt 40 ] || break; sleep 1.5; done; }
+          window="$shown/Install JARVIS.app/Contents/MacOS/Install JARVIS"
+          # First an install that cannot work (the notes' folder is a file): it says so, and leaves nothing behind.
+          echo x > "$RUNNER_TEMP/afile"
+          JARVIS_INSTALL_STAY=1 JARVIS_INSTALL_ARGS="--install-dir '$RUNNER_TEMP/JARVIS0' --bundle-dir '$RUNNER_TEMP/Apps0' --vault '$RUNNER_TEMP/afile/x'" "$window" & one=$!
+          ( sleep 45; kill "$one" ) & pictures "$one" install-failed; wait "$one" || true
+          test ! -e "$RUNNER_TEMP/JARVIS0" && test ! -e "$RUNNER_TEMP/Apps0/JARVIS.app" && echo "an install that failed left nothing behind"
           clock=$SECONDS
-          JARVIS_INSTALL_ANSWERED=yes \
-          JARVIS_INSTALL_ARGS="--install-dir '$RUNNER_TEMP/JARVIS2' --bundle-dir '$RUNNER_TEMP/Apps2' --vault '$RUNNER_TEMP/Vault2'" \
-            osascript "$shown/Install JARVIS.app/Contents/Resources/Scripts/main.scpt" || { cat /tmp/jarvis-install-*.log; exit 1; }
-          echo "installed in $((SECONDS - clock)) s; what the installer said:"; tail -n 12 /tmp/jarvis-install-*.log
+          JARVIS_INSTALL_ARGS="--install-dir '$RUNNER_TEMP/JARVIS2' --bundle-dir '$RUNNER_TEMP/Apps2' --vault '$RUNNER_TEMP/Vault2'" "$window" & one=$!
+          pictures "$one" install & wait "$one" || { cat "$TMPDIR/jarvis-install.log"; exit 1; }
+          echo "installed in $((SECONDS - clock)) s; what the installer said:"; tail -n 12 "$TMPDIR/jarvis-install.log"
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+          echo "JARVIS answers $((SECONDS - clock)) s after the installer was opened"
+          sleep 8; screencapture -x "$RUNNER_TEMP/shots/mac-setup-after-install.png" || true
+          # "Hey JARVIS" is fetched once JARVIS is open; its model comes last.
+          models="$HOME/Library/Application Support/JarvisCommand/wake-models"
+          for i in $(seq 1 180); do ls "$models"/*hey_jarvis* >/dev/null 2>&1 && "$RUNNER_TEMP/JARVIS2/.venv/bin/python" -c "import numpy, onnxruntime" 2>/dev/null && break; sleep 1; done
+          tail -n 5 "$HOME/Library/Logs/JARVIS/hey-jarvis.log" || true
+          "$RUNNER_TEMP/JARVIS2/.venv/bin/python" -c "import numpy, onnxruntime" && ls -l "$models" && echo '"Hey JARVIS" was fetched after JARVIS opened'
+          osascript -e 'tell application id "local.jarvis.desktop" to quit' || true; sleep 2
           py="$(head -n 1 "$RUNNER_TEMP/JARVIS2/.python")"
           base="$("$py" -c 'import sys; print(sys.base_prefix)')"
           case "$base" in "$RUNNER_TEMP/JARVIS2/runtime/python"*) echo "JARVIS runs on the Python it carries: $py (from $base)" ;; *) echo "not the carried Python: $py ($base)"; exit 1 ;; esac
           "$py" -c "import platform, ssl, sqlite3, tkinter; print('carried Python', platform.python_version(), platform.machine())"
-          "$py" -c "import numpy, onnxruntime" && echo '"Hey JARVIS" was set up by Install JARVIS; its model:'
-          ls -l "$HOME/Library/Application Support/JarvisCommand/wake-models" || true
           app="$RUNNER_TEMP/Apps2/JARVIS.app"
           agent="$HOME/Library/LaunchAgents/local.jarvis.background.plist"
           plutil -lint "$app/Contents/Info.plist"
@@ -234,6 +261,18 @@ jobs:
           test ! -e "$RUNNER_TEMP/JARVIS2" && test ! -e "$app" && test ! -e "$agent"
           test ! -e "$RUNNER_TEMP/Vault2" && ls "$HOME/.Trash" | grep -q '^Vault2 '
           echo "uninstalled: app, app bundle and login item gone; the notes went to the Trash, as asked"
+      - name: The disk image, opened as a person opens it
+        if: ${{ !cancelled() }}
+        run: |
+          bash installer/mac/build_dmg.sh
+          echo "JARVIS.dmg: $(du -m dist/JARVIS.dmg | cut -f1) MB"
+          open dist/JARVIS.dmg; sleep 8
+          screencapture -x "$RUNNER_TEMP/shots/mac-disk-image.png" || true
+          ls -A "/Volumes/JARVIS"; test -d "/Volumes/JARVIS/Install JARVIS.app"
+          hdiutil detach -force "/Volumes/JARVIS" || true
+      - name: Signing in to Claude and ChatGPT starts without a window and brings up their pages
+        if: ${{ !cancelled() }}
+        run: python scripts/sign_in_check.py
       - name: Opened from its icon with the notes in Documents (a folder macOS guards)
         if: ${{ !cancelled() }}
         run: |

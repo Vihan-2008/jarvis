@@ -241,7 +241,7 @@ button.onclick = () => { openPop(button, fill, { up: true }); if (isOpen()) rere
 // while the Getting started card is open: there it goes back to the card, as on any page.
 document.addEventListener('keydown', event => {
   if (isOpen() && /^[1-5]$/.test(event.key || '')) { event.preventDefault(); setMode(ORDER[Number(event.key) - 1]).catch(error => toast(error.message)); return; }
-  if (event.key === 'Tab' && event.shiftKey && event.target?.id === 'message' && !document.querySelector('.nv-slash:not(.hidden), .nv-start-card')) { event.preventDefault(); cycle(); }
+  if (event.key === 'Tab' && event.shiftKey && event.target?.id === 'message' && !document.querySelector('.nv-slash:not(.hidden)')) { event.preventDefault(); cycle(); }
 });
 // When another chat is opened, its cards are drawn at once.
 if (typeof renderChat === 'function') {

@@ -38,7 +38,7 @@ from jcc.engine import Engine
 from jcc.lock import watcher_lock
 from jcc.redact import redact
 from jcc.usage import Usage
-from jcc.vault import header, parse_frontmatter
+from jcc.vault import header, parse_frontmatter, read_json
 from jcc.vault import atomic_write
 from jcc import history, quota, models, routing, prompt_master, cloud_memory, efficiency, job_control, diagnostics, learning, activity, review, onboarding, maintenance, context_inspector, memory_conflicts, insights, delivery, task_queue, work_history, routing_guard
 from jcc.workbench import Workbench
@@ -938,8 +938,17 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             direct = self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin")
             from jcc import placement
             kept = placement.prefs(state.cfg)
-            if "nv-welcomed" not in kept and any((state.cfg.state_dir / name).exists() for name in ("assistant.json", "speech.json", "conversation-index.json")):
+            if "nv-welcomed" not in kept and (any((state.cfg.state_dir / name).exists() for name in ("assistant.json", "speech.json")) or read_json(state.cfg.state_dir / "conversation-index.json", {})):
                 kept["nv-welcomed"] = "1"           # someone who has used JARVIS before is not shown the first-run guide again
+            elif not bar and not {"nv-welcomed", "nv-started", "nv-start-open"} & set(kept):
+                # Somebody new: setup is open until they finish or leave it, and nothing listens for "Hey JARVIS" until
+                # setup has asked for the microphone (nova-start.js).
+                kept["nv-start-open"] = "1"
+                try:
+                    placement.set_pref(state.cfg, "nv-start-open", "1")
+                    speech.configure(state.cfg, {"wake": False})
+                except (OSError, ValueError):
+                    pass
             page = system.words((STATIC.with_name("bar.html") if bar else STATIC).read_text("utf-8"))
             if bar:
                 from jcc import mini
@@ -1464,6 +1473,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         except outlook.OutlookError as problem:
                             result = {**outlook.public(state.cfg), 'problem': str(problem)}
                         self._json(HTTPStatus.OK, {**result, 'card': outlook.card(state.cfg)});return
+                    if body.get('action') == 'mic_settings':       # where this computer lets apps use the microphone
+                        self._json(HTTPStatus.OK, {'opened': system.open_microphone_settings()});return
                     if body.get('action') == 'mac_settings':       # the page of System Settings where a permission is switched on
                         from jcc import macdesk
                         if system.kind() != 'mac': raise ValueError('That is on a Mac only.')
@@ -1666,6 +1677,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                             if row['signed_in']: state.assistant.signed_in(row['id'])
                     elif action == 'sign_in': result = accounts.sign_in(state.cfg, ident)
                     elif action == 'install': result = accounts.install(state.cfg, ident)
+                    elif action == 'progress': result = accounts.progress(ident)
+                    elif action == 'stop': result = accounts.stop(ident)
+                    elif action == 'open_page': result = accounts.open_page(ident)
+                    elif action == 'code': result = accounts.give_code(ident, str(body.get('code') or ''))
                     elif action == 'sign_out': result = accounts.sign_out(state.cfg, ident)
                     else: raise ValueError('Unknown request.')
                     self._json(HTTPStatus.OK, result);return

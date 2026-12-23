@@ -2,9 +2,10 @@
 ChatGPT subscription), through the tools that hold those sign-ins: Claude Code (`claude auth`) and Codex (`codex login`).
 API keys for other services stay where they were (Settings, AI models; jcc/providers.py).
 
-Nothing about the sign-in passes through JARVIS: each tool runs its own sign-in (its own page in the browser, its own
-window), keeps its own tokens where it always does, and JARVIS only asks it whether it is signed in. No token, no key
-and no address is read, shown or stored here.
+Nothing secret about the sign-in passes through JARVIS: each tool runs its own sign-in (its own page in the browser),
+keeps its own tokens where it always does, and JARVIS only asks it whether it is signed in. The tool runs without a
+window. The one thing JARVIS reads from it is the address of its sign-in page, kept in memory while the sign-in lasts
+so that "Open the page again" can. No token and no key is read, shown or stored here.
 
 Which plans work: ChatGPT's free plan includes Codex, so a free ChatGPT account answers as JARVIS's brain
 (jcc/codex_brain.py) and builds software, with no key. Claude's free plan does not include Claude Code, and Anthropic
@@ -12,15 +13,18 @@ offers no other way for an app to use a free Claude account, so JARVIS says so p
 free key instead.
 
 When a tool is not installed, Install and sign in runs its maker's own installer (from chatgpt.com or claude.ai, the
-commands their install pages give) in a window the owner can see, and then its sign-in.
+commands their install pages give), also without a window, and then its sign-in. How far it is: progress().
 """
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import re
 import subprocess
-import sys
+import threading
 import time
+from urllib.parse import urlsplit
 
 from jcc import system
 
@@ -38,13 +42,14 @@ FRESH = 20.0
 SETTLED = 300.0                   # how old a reading may be when only deciding which brain answers
 FREE_CLAUDE = ("Claude's free plan does not include Claude Code, which is how JARVIS uses a Claude account. JARVIS answers with "
                "ChatGPT (a free ChatGPT account works) or a free key instead. Claude Pro or Max would make Claude JARVIS's brain.")
-# Each maker's own installer, as its install page gives it, followed by the sign-in. (Windows: PowerShell; Mac: Terminal.)
+# Each maker's own installer, as its install page gives it. (Windows: PowerShell; Mac and Linux: a shell.)
 INSTALLERS = {
-    "claude": {"windows": "irm https://claude.ai/install.ps1 | iex; & \"$env:USERPROFILE\\.local\\bin\\claude.exe\" auth login --claudeai",
-               "mac": "curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude auth login --claudeai"},
-    "codex": {"windows": "irm https://chatgpt.com/codex/install.ps1 | iex; & \"$env:LOCALAPPDATA\\Programs\\OpenAI\\Codex\\bin\\codex.exe\" login",
-              "mac": "curl -fsSL https://chatgpt.com/codex/install.sh | sh && ~/.local/bin/codex login"},
+    "claude": {"windows": "irm https://claude.ai/install.ps1 | iex", "mac": "curl -fsSL https://claude.ai/install.sh | bash"},
+    "codex": {"windows": "irm https://chatgpt.com/codex/install.ps1 | iex", "mac": "curl -fsSL https://chatgpt.com/codex/install.sh | sh"},
 }
+INSTALL_TIME, SIGN_IN_TIME = 900, 900            # seconds each may take before it is given up
+# The only places a sign-in page may be on, for "Open the page again".
+PAGES = ("claude.ai", "claude.com", "anthropic.com", "openai.com", "chatgpt.com")
 
 
 def _program(cfg, ident: str) -> str:
@@ -131,7 +136,6 @@ def known(cfg, ident: str, wait: bool = True) -> dict:
                     _one(cfg, ident, most=0)
                 finally:
                     _READING.discard(ident)
-            import threading
             threading.Thread(target=again, daemon=True, name="account-" + ident).start()
         return {"installed": True, **held[1]} if held else {}
     return _one(cfg, ident, most=SETTLED)
@@ -143,50 +147,220 @@ def chatgpt_ready(cfg, wait: bool = True) -> bool:
     return bool(row.get("installed") and row.get("signed_in"))
 
 
-def install(cfg, ident: str) -> dict:
-    """Install the tool with its maker's own installer, then start its sign-in, in a window the owner can see."""
-    spec, kind = ACCOUNTS.get(ident), system.kind()
-    if not spec:
-        raise ValueError("That is not an account JARVIS can set up.")
-    script = INSTALLERS[ident].get(kind)
-    if not script:
-        raise ValueError(spec["install"])
-    _CACHE.pop(ident, None)
-    if os.name == "nt":
-        whole = ("Write-Host 'Installing " + spec["name"] + "''s app from its maker, then signing in...'; " + script +
-                 "; Write-Host ''; Read-Host 'Finished. Press Enter to close this window'")
-        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", whole], creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
-    else:
-        subprocess.Popen(["osascript", "-e", 'tell application "Terminal" to do script "' + script.replace("\\", "\\\\").replace('"', '\\"') + '"',
-                          "-e", 'tell application "Terminal" to activate'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+class _SignIn:
+    """One sign-in on its way: the tool's installer if it needs one, then its own sign-in, both without a window."""
+
+    def __init__(self, cfg, ident: str, install: bool):
+        self.cfg, self.ident, self.state = cfg, ident, "installing" if install else "opening"
+        self.why = self.page = self.said = ""
+        self.process: subprocess.Popen | None = None
+        self.lock = threading.Lock()
+        self.stopped = False
+        threading.Thread(target=self._run, args=(install,), daemon=True, name="sign-in-" + ident).start()
+
+    @property
+    def running(self) -> bool:
+        return self.state in ("installing", "opening", "waiting")
+
+    def shown(self) -> dict:
+        return {"state": self.state, "why": self.why, "page": bool(self.page), "code": self.running and "paste code" in self.said.lower()}
+
+    def _start(self, argv: list[str], seconds: float, **more) -> int:
+        """Run it to its end, reading what it says as it says it (a question it asks has no line end)."""
+        with self.lock:
+            if self.stopped:
+                return -1
+            own = {} if os.name == "nt" else {"start_new_session": True}
+            self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                            creationflags=system.no_window(), **own, **more)
+        self.said = ""
+        late = threading.Timer(seconds, self._late)
+        late.daemon = True
+        late.start()
+        try:
+            while True:
+                piece = os.read(self.process.stdout.fileno(), 4096)
+                if not piece:
+                    break
+                self.said = (self.said + piece.decode("utf-8", "replace"))[-20000:]
+                if self.state in ("opening", "waiting") and not self.page:
+                    self.page = _page(self.said)
+                    if self.page:
+                        self.state = "waiting"
+            return self.process.wait()
+        finally:
+            late.cancel()
+            for pipe in (self.process.stdin, self.process.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+
+    def _late(self) -> None:
+        self.why = "It took too long, so it was stopped."
+        self._kill()
+
+    def _kill(self) -> None:
+        process = self.process
+        if process and process.poll() is None:
+            if os.name == "nt":              # (with what it started: an installer runs programs of its own)
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, creationflags=system.no_window())
+            else:
+                import signal
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except OSError:
+                    process.terminate()
+
+    def _run(self, install: bool) -> None:
+        name = ACCOUNTS[self.ident]["name"]
+        try:
+            if install:
+                script = INSTALLERS[self.ident][system.kind()]
+                argv = (["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "$ProgressPreference='SilentlyContinue'; " + script]
+                        if os.name == "nt" else ["/bin/bash", "-c", "set -o pipefail; " + script])
+                code = self._start(argv, INSTALL_TIME, env={**os.environ, "CODEX_NON_INTERACTIVE": "1"})
+                if self.stopped:
+                    return self._end("stopped")
+                _forget_programs()
+                if not _program(self.cfg, self.ident):
+                    return self._end("failed", self.why or _install_problem(self.said, name, code))
+                self.state = "opening"
+            program = _program(self.cfg, self.ident)
+            code = self._start([program, *ACCOUNTS[self.ident]["login"]], SIGN_IN_TIME)
+            if self.stopped:
+                return self._end("stopped")
+            _CACHE.pop(self.ident, None)
+            if _one(self.cfg, self.ident, fresh=True)["signed_in"]:
+                return self._end("done")
+            self._end("failed", self.why or ("The page was closed before it was done. Nothing was changed." if code == 0 or self.page
+                                             else name + "’s sign-in could not be started. " + _last_words(self.said)))
+        except (OSError, ValueError) as problem:
+            self._end("failed", f"{name}’s sign-in could not be started. {problem}")
+
+    def _end(self, state: str, why: str = "") -> None:
+        self.page = self.said = ""
+        self.why, self.state = why.strip(), state
+
+    def stop(self) -> None:
+        with self.lock:
+            self.stopped = True
+        self._kill()
+
+    def answer(self, code: str) -> None:
+        if self.process and self.process.stdin and self.running:
+            self.process.stdin.write(code.encode("utf-8") + b"\n")
+            self.process.stdin.flush()
+
+
+_SIGNING: dict[str, _SignIn] = {}
+_SIGNING_LOCK = threading.Lock()
+
+
+def _page(text: str) -> str:
+    """The address of the sign-in page in what a tool has said, when it is all there and on its maker's own site."""
+    plain = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]", "", text)
+    for found in re.finditer(r"https://[^\s\x00-\x1f\"'<>]+(?=\s)", plain):
+        host = urlsplit(found.group()).hostname or ""
+        if "auth" in found.group() and any(host == site or host.endswith("." + site) for site in PAGES):
+            return found.group()
+    return ""
+
+
+def _last_words(said: str) -> str:
+    lines = [" ".join(line.split()) for line in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", said).splitlines() if line.strip()]
+    return re.sub(r"https?://\S+", "", lines[-1])[:160].strip() if lines else ""
+
+
+def _install_problem(said: str, name: str, code: int) -> str:
+    if re.search(r"could not resolve|remote name could not be|unable to connect|no such host|timed out|network is unreachable", said, re.I):
+        return f"{name}’s app could not be downloaded. Check that you are online, then try again."
+    return f"{name}’s app could not be installed. " + _last_words(said)
+
+
+def _forget_programs() -> None:
     from jcc import agents
     agents.resolve_command.cache_clear()
-    return {"started": True, "name": spec["name"]}
+
+
+def _begin(cfg, ident: str, install: bool) -> dict:
+    _CACHE.pop(ident, None)
+    with _SIGNING_LOCK:
+        going = _SIGNING.get(ident)
+        if going and going.running:
+            going.stop()                                 # (started again: its first page is no use any more)
+            going_ends = time.time() + 5
+            while going.running and time.time() < going_ends:
+                time.sleep(0.05)
+        _SIGNING[ident] = _SignIn(cfg, ident, install)
+    return {"started": True, "name": ACCOUNTS[ident]["name"]}
+
+
+def install(cfg, ident: str) -> dict:
+    """Install the tool with its maker's own installer, then start its sign-in."""
+    spec = ACCOUNTS.get(ident)
+    if not spec:
+        raise ValueError("That is not an account JARVIS can set up.")
+    if not INSTALLERS[ident].get(system.kind()):
+        raise ValueError(spec["install"])
+    return _begin(cfg, ident, True)
 
 
 def sign_in(cfg, ident: str) -> dict:
-    """Start the tool's own sign-in: it opens its page in the browser (and a small window of its own, where it may ask to
-    paste a code back). JARVIS does not see any of it; Settings shows the account once the tool says it is signed in."""
+    """Start the tool's own sign-in: it opens its page in the browser. progress() says how it goes."""
     spec = ACCOUNTS.get(ident)
     if not spec:
         raise ValueError("That is not an account JARVIS can sign in to.")
-    program = _program(cfg, ident)
-    if not program:
+    if not _program(cfg, ident):
         raise ValueError(spec["install"])
-    _CACHE.pop(ident, None)
-    argv = [program, *spec["login"]]
-    if os.name == "nt":
-        subprocess.Popen(argv, creationflags=subprocess.CREATE_NEW_CONSOLE, stdin=None, stdout=None, stderr=None, close_fds=True)
-    elif sys.platform == "darwin":
-        script = " ".join("'" + a.replace("'", "'\\''") + "'" for a in argv)
-        subprocess.Popen(["osascript", "-e", 'tell application "Terminal" to do script "' + script.replace("\\", "\\\\").replace('"', '\\"') + '"',
-                          "-e", 'tell application "Terminal" to activate'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        terminal = next((t for t in ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm") if _which(t)), "")
-        if not terminal:
-            raise ValueError("Open a terminal and run: " + " ".join([os.path.basename(program), *spec["login"]]))
-        subprocess.Popen([terminal, "-e", *argv], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return {"started": True, "name": spec["name"]}
+    return _begin(cfg, ident, False)
+
+
+def progress(ident: str) -> dict:
+    """How a sign-in goes: "installing", "opening" (its page), "waiting" (for the person), "done", "failed" (and why),
+    "stopped", or "" when none was started. "code": it asks for a code its page shows. No program is started to answer."""
+    if ident not in ACCOUNTS:
+        raise ValueError("That is not an account JARVIS can sign in to.")
+    going = _SIGNING.get(ident)
+    return {"id": ident, **(going.shown() if going else {"state": "", "why": "", "page": False, "code": False})}
+
+
+def stop(ident: str) -> dict:
+    going = _SIGNING.get(ident)
+    if going and going.running:
+        going.stop()
+    return progress(ident)
+
+
+def open_page(ident: str) -> dict:
+    """The sign-in page once more, for someone who closed it."""
+    going = _SIGNING.get(ident)
+    if not going or not going.running or not going.page:
+        raise ValueError("That sign-in is not waiting any more. Start it again.")
+    import webbrowser
+    webbrowser.open(going.page)
+    return {"opened": True}
+
+
+def give_code(ident: str, code: str) -> dict:
+    """The code a sign-in page shows when it could not reach this computer, passed on to the tool that asked for it."""
+    going, code = _SIGNING.get(ident), str(code).strip()
+    if not code or len(code) > 2000 or any(ord(c) < 32 for c in code):
+        raise ValueError("Paste the code the page shows.")
+    if not going or not going.running:
+        raise ValueError("That sign-in is not waiting any more. Start it again.")
+    going.answer(code)
+    return progress(ident)
+
+
+def stop_all() -> None:
+    """When JARVIS closes: no sign-in is left waiting behind it."""
+    for going in list(_SIGNING.values()):
+        if going.running:
+            going.stop()
+
+
+atexit.register(stop_all)
 
 
 def sign_out(cfg, ident: str) -> dict:
@@ -202,7 +376,3 @@ def sign_out(cfg, ident: str) -> dict:
         raise ValueError((spec["name"] + " could not sign out: " + " ".join(out.split()))[:200])
     return {"signed_out": True}
 
-
-def _which(name: str) -> str:
-    import shutil
-    return shutil.which(name) or ""

@@ -112,7 +112,7 @@ function placeBeside(size) {
     }
   }
   if (body.classList.contains('nv-beside') !== beside) body.classList.toggle('nv-beside', beside);
-  const badge = body.classList.contains('nv-chat') && !beside && !body.classList.contains('nv-voice') && !body.classList.contains('nv-mini');
+  const badge = body.classList.contains('nv-chat') && !body.classList.contains('nv-setup') && !beside && !body.classList.contains('nv-voice') && !body.classList.contains('nv-mini');
   if (placeBeside.badge !== badge) { placeBeside.badge = badge; window.NovaCore?.set({ badge }); }
 }
 sizeStage(); addEventListener('resize', sizeStage);
@@ -126,7 +126,7 @@ function holoState() {
   const has = c => body.classList.contains(c);
   if (has('nv-nomic') || (offlineNote && !offlineNote.classList.contains('hidden'))) return 'offline';
   if (has('nv-speaking')) return 'speaking';
-  if (has('nv-listening')) return 'listening';
+  if (has('nv-listening') || has('nv-setup-hears')) return 'listening';
   if (has('nv-thinking') || has('nv-working') || busy) return 'thinking';
   return 'idle';
 }
