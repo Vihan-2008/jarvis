@@ -107,7 +107,8 @@ def pull(x: int, y: int, right: int, down: int) -> None:
 
 def can_be_moved() -> bool:
     """Its owner moves the window by the top of the page. Tried a few times: on a small screen it opens maximised, and the
-    first pull then only takes it out of that."""
+    first pull then only takes it out of that. A Mac holds a window as wide as the screen against its sides and follows
+    a quick pull late, so there it is enough that the window came along downwards."""
     for part in (0.45, 0.3, 0.6):
         before = next((row for row in its_windows() if row["width"] > 500), None)
         if not before:
@@ -116,7 +117,7 @@ def can_be_moved() -> bool:
         after = next((row for row in its_windows() if row["width"] > 500), before)
         moved = (after["x"] - before["x"], after["y"] - before["y"])
         print(f"dragged by the top of its page: the window moved by {moved[0]}, {moved[1]}" + (f" and is now {after['width']} x {after['height']}" if after["width"] != before["width"] else ""))
-        if abs(moved[0] + 60) < 25 and abs(moved[1] - 40) < 25:
+        if (MAC and 15 <= moved[1] <= 65) or (abs(moved[0] + 60) < 25 and abs(moved[1] - 40) < 25):
             return True
     return False
 

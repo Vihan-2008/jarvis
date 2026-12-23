@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import collections
 import errno
+import hashlib
 import hmac
 import functools
 import json
@@ -37,7 +38,7 @@ from jcc.engine import Engine
 from jcc.lock import watcher_lock
 from jcc.redact import redact
 from jcc.usage import Usage
-from jcc.vault import parse_frontmatter
+from jcc.vault import header, parse_frontmatter
 from jcc.vault import atomic_write
 from jcc import history, quota, models, routing, prompt_master, cloud_memory, efficiency, job_control, diagnostics, learning, activity, review, onboarding, maintenance, context_inspector, memory_conflicts, insights, delivery, task_queue, work_history, routing_guard
 from jcc.workbench import Workbench
@@ -768,7 +769,7 @@ class GuiState:
         d = self.cfg.vault / "Jobs"
         for f in sorted(d.glob("*.md"), reverse=True)[:60] if d.exists() else []:
             try:
-                fm, _ = parse_frontmatter(f.read_text("utf-8"))
+                fm = header(f)
             except (OSError, ValueError):
                 continue                      # a note that cannot be read right now is left out, not fatal
             item = {"id": fm.get("id", f.stem), "task": str(fm.get("task", ""))[:140],
@@ -879,9 +880,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             return
 
         # -------------------------------------------------------------- helpers
-        def _headers(self, ctype: str, policy: str | None = None, frame: str = "DENY") -> None:
+        def _headers(self, ctype: str, policy: str | None = None, frame: str = "DENY", cache: str = "no-store") -> None:
             self.send_header("Content-Type", ctype)
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", frame)
@@ -899,6 +900,20 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def _own_file(self, content: bytes, ctype: str, policy: str | None = None) -> None:
+            """One of the page's own scripts or styles: the same for everyone, nothing private in it. The window may keep
+            it, but asks each time whether its copy is still the current one, so an update shows at once."""
+            tag = '"' + hashlib.sha256(content).hexdigest()[:32] + '"'
+            same = self.headers.get("If-None-Match") == tag
+            self.send_response(HTTPStatus.NOT_MODIFIED if same else HTTPStatus.OK)
+            self._headers(ctype, policy, cache="no-cache")
+            self.send_header("ETag", tag)
+            if not same:
+                self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            if not same:
+                self.wfile.write(content)
 
         def _stream(self, ctype: str, pieces) -> None:
             """Send sound as it arrives. The answer ends when the connection closes."""
@@ -1037,8 +1052,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     return
                 if system.kind() == "mac" and url.path.endswith(".js"):
                     content = _mac_script(url.path, content)
-                self._send(HTTPStatus.OK, content, ("text/css" if url.path.endswith(".css") else "text/javascript") + "; charset=utf-8",
-                           WORKER_POLICY if url.path == "/nova-ears-worker.js" else None)
+                self._own_file(content, ("text/css" if url.path.endswith(".css") else "text/javascript") + "; charset=utf-8",
+                               WORKER_POLICY if url.path == "/nova-ears-worker.js" else None)
                 return
             if url.path.startswith("/voice-models/"):
                 # The listening models and their runtime: only the known files, each checked against its fingerprint

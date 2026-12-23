@@ -1908,7 +1908,7 @@ async function openSettings(tab = 'assistant') {
     const typing = [...pane.querySelectorAll('.nv-keyrow:not(.hidden) input')].some(input => input.value || input === document.activeElement);
     if (known && typing) return void pane.querySelector('.nv-set-wait')?.remove();
     if (!services.length) {
-      pane.innerHTML = '<p class="nv-ct-warn">The list of AI services could not be read' + (servicesProblem ? ': ' + esc(servicesProblem) : '.') + '</p><div class="settings-buttons"><button class="plain" data-again>Try again</button></div>';
+      pane.innerHTML = '<p class="nv-ct-warn">The list of AI services could not be read' + (servicesProblem ? ': ' + esc(servicesProblem.replace(/\.+$/, '')) : '') + '.' + '</p><div class="settings-buttons"><button class="plain" data-again>Try again</button></div>';
       pane.querySelector('[data-again]').onclick = () => show('models');
       return;
     }
@@ -2290,6 +2290,7 @@ async function openSettings(tab = 'assistant') {
   const show = name => {
     giveBack();                // (a section that borrows the older settings page borrows it again)
     showing = name; d.querySelectorAll('.nv-set-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); pane.replaceChildren(); pane.scrollTop = 0;
+    d.querySelector('.nv-set-tabs .on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
     pane.classList.remove('nv-swap'); void pane.offsetWidth; pane.classList.add('nv-swap');
     d.querySelector('.nv-set-title').textContent = (SECTIONS.flat().find(([id]) => id === name) || [, ''])[1]; tabs[name]();
     setTimeout(() => { if (showing === name && pane.isConnected && !pane.firstChild) pane.innerHTML = '<p class="small nv-set-wait"><i class="nv-spin"></i>One moment…</p>'; }, 250);
@@ -2306,6 +2307,7 @@ async function openSettings(tab = 'assistant') {
   };
   search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('.nv-set-tabs button:not(.hidden)')?.click(); } };
   show(tabs[tab] ? tab : tab === 'usage' ? 'usage' : 'assistant');
+  const here = d.querySelector('.nv-set-tabs .on'); here?.focus({ preventScroll: true });   // (the keyboard starts at the section on screen, not at Close)
 }
 N.voiceSettings = openSettings; N.setVoice = setVoice;
 N.voiceState = () => ({ phase, voiceMode, engine: engine(), listening: capture?.mode || '', turns: turns.size, focus: !!focus, speaking: speaker.active(), natural: speaker.natural(), muted, dictating, asking: !!confirmOpen }); N.speakText = text => { A.unlock(); speaker.hush(); speaker.say(text); };

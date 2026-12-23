@@ -2,7 +2,7 @@
 import json
 import re
 import time
-from jcc.vault import atomic_write, parse_frontmatter
+from jcc.vault import atomic_write, header, parse_frontmatter, record
 from jcc.redact import redact
 from jcc import notch
 
@@ -43,7 +43,7 @@ def recent(cfg):
     rows = []
     for p in sorted((cfg.vault / 'Jobs').glob('*.md'), reverse=True)[:40]:
         if not re.fullmatch(r'\d{8}-\d{6}-[a-f0-9]{4}',p.stem): continue
-        try: fm, _ = parse_frontmatter(p.read_text('utf-8'))
+        try: fm = header(p)
         except (OSError, ValueError): continue          # a note that cannot be read right now is left out, not fatal
         row={k: fm.get(k) for k in ('id', 'task', 'status', 'agent', 'model', 'project_key', 'routing_reason', 'merged','started_at')}
         row['id']=p.stem
@@ -78,7 +78,7 @@ def alert(cfg, rid, status):
 def alerts(cfg):
     rows=[]
     for path in cfg.jobs_root.glob('*/alert.json'):
-        try: rows.append(json.loads(path.read_text('utf-8')))
+        try: rows.append(record(path))
         except (OSError, ValueError): pass
     rows=[row for row in rows if isinstance(row,dict) and isinstance(row.get('at'),(int,float))]
     return sorted(rows, key=lambda x:x['at'], reverse=True)[:20]

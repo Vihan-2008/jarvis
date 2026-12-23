@@ -130,7 +130,7 @@ function drawPerms() {
 async function look() { try { conn = await api('/api/connections'); } catch { conn = conn || { items: [] }; } if (content) { drawTalk(); drawPerms(); } }
 async function readAIs(fresh) {
   const [a, s] = await Promise.allSettled([api('/api/accounts', { action: 'status', fresh: !!fresh }), api('/api/providers', { action: 'list' })]);
-  problem = a.status === 'rejected' ? 'JARVIS could not check your accounts: ' + (a.reason?.message || 'try again') + '.' : '';
+  problem = a.status === 'rejected' ? 'JARVIS could not check your accounts: ' + (a.reason?.message || 'try again').replace(/\.+$/, '') + '.' : '';
   accounts = a.status === 'fulfilled' ? a.value.accounts : accounts || [];
   if (s.status === 'fulfilled') { const items = s.value.items || [], g = items.find(x => x.id === 'gemini'); gemini = { ...g, any: items.some(x => x.connected && x.tools !== false) }; }
   if (hasAI()) mark('ai');

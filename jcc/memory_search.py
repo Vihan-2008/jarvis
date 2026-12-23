@@ -1,4 +1,5 @@
 """Incremental local full-text retrieval. No cloud or model call is required."""
+import json
 import re
 import sqlite3
 from jcc.redact import redact
@@ -17,6 +18,27 @@ def eligible(path, root):
     return value[1] if value and not value[0].get('superseded_by') else None
 
 
+def _update(db, vault, notes, now):
+    """Bring the index up to date with the vault: `notes` is what is there, `now` the signature of each."""
+    db.execute('begin immediate')           # another search may be doing the same: wait for it, then see what is left
+    known = dict(db.execute('select path, signature from files'))
+    changed = [rel for rel in notes if known.get(rel) != now[rel]]
+    gone = [rel for rel in known if rel not in notes]
+    # The index cannot look a note up by its path, so each delete reads all of it: one delete for every changed note
+    # together, and none for a note that was never in it.
+    stale = [rel for rel in changed if rel in known] + gone
+    if stale:
+        db.execute('delete from passages where path in (select value from json_each(?))', (json.dumps(stale),))
+        db.executemany('delete from files where path=?', [(rel,) for rel in gone])
+    for rel in changed:
+        body = eligible(notes[rel][0], vault)
+        db.execute('insert or replace into files values (?,?)', (rel, now[rel]))
+        # The archive is preserved on disk; this index contains bounded passages.
+        for i in range(0, len(body or ''), 1200):
+            db.execute('insert into passages(path,content) values (?,?)', (rel, redact(body[i:i+1400])))
+    db.commit()
+
+
 def search(cfg, query, project=None, limit=3):
     words = [w for w in dict.fromkeys(re.findall(r'[\w-]{3,}', query.lower())) if w not in STOP][:12]
     if not words:
@@ -26,25 +48,13 @@ def search(cfg, query, project=None, limit=3):
     try:
         db.execute('create table if not exists files(path text primary key, signature text)')
         db.execute('create virtual table if not exists passages using fts5(path UNINDEXED, content)')
-        known = dict(db.execute('select path, signature from files'))
-        seen = set()
+        notes = {}
         for path in cfg.vault.rglob('*.md'):
-            rel = path.relative_to(cfg.vault).as_posix()
-            seen.add(rel)
-            stamp = f'{path.stat().st_mtime_ns}:{path.stat().st_size}'
-            if known.get(rel) == stamp:
-                continue
-            body = eligible(path, cfg.vault)
-            db.execute('delete from passages where path=?', (rel,))
-            db.execute('insert or replace into files values (?,?)', (rel, stamp))
-            if body:
-                # The archive is preserved on disk; this index contains bounded passages.
-                for i in range(0, len(body), 1200):
-                    db.execute('insert into passages(path,content) values (?,?)', (rel, redact(body[i:i+1400])))
-        for rel in known.keys() - seen:
-            db.execute('delete from passages where path=?', (rel,))
-            db.execute('delete from files where path=?', (rel,))
-        db.commit()
+            status = path.stat()
+            notes[path.relative_to(cfg.vault).as_posix()] = (path, f'{status.st_mtime_ns}:{status.st_size}')
+        now = {rel: stamp for rel, (_, stamp) in notes.items()}
+        if now != dict(db.execute('select path, signature from files')):
+            _update(db, cfg.vault, notes, now)
         expression = ' OR '.join('"' + w.replace('"', '') + '"' for w in words)
         where = ' and path like ?' if project else ''
         args = [expression, f'Projects/{project}/%'] if project else [expression]

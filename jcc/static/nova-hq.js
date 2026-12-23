@@ -54,7 +54,7 @@ function leave() {
   bgTimer = setTimeout(watch, 3000);
 }
 document.addEventListener('click', e => { if (on() && e.target.closest?.('#nv-side-toggle')) setTimeout(() => store.set('nv-hq-side', sideOpen()), 0); });
-tab.onclick = () => (on() ? null : enter());
+tab.onclick = () => { if (body.classList.contains('nv-voice')) document.getElementById('nv-voice-toggle')?.click(); if (!on()) enter(); };   // (Talk ends first, as it does for Chat and Code)
 modes.addEventListener('click', e => { const b = e.target.closest('button'); if (b && b !== tab) leave(); }, true);
 window.Nova.projects = { enter, leave, go: target => { go(target); enter(); } };
 
@@ -161,7 +161,7 @@ function draw(full) {
   view.classList.toggle('nv-hq-fresh', moved);
   view.querySelectorAll(':scope > :not([role="status"])').forEach(n => n.remove());
   if (where.kind === 'new' && data) { view.append(newForm()); return; }
-  view.insertAdjacentHTML('beforeend', html);
+  view.insertAdjacentHTML('beforeend', html); figure();
   const box = view.querySelector('.nv-hq-composer textarea');
   if (box) { box.value = typed; fit(box); }
   for (const [k, v] of Object.entries(answers)) { const i = view.querySelector('[data-answer-for="' + CSS.escape(k) + '"]'); if (i) i.value = v; }
@@ -171,6 +171,12 @@ function draw(full) {
   if (focused) (view.querySelector('[data-keep="' + CSS.escape(focused) + '"]') || document.getElementById(focused))?.focus();
 }
 
+// JARVIS on the overview, in the light of the room.
+function figure() {
+  const c = view.querySelector('.nv-hq-fig canvas');
+  if (c) window.NovaCore?.portrait?.(c, { color: getComputedStyle(document.body).getPropertyValue('--holo').trim() || '#ffc46b' });
+}
+new MutationObserver(figure).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 function composer(placeholder, below = '') {
   return '<div class="nv-hq-cwrap"><form class="nv-hq-composer" data-send><textarea rows="1" data-keep="box" aria-label="' + esc(placeholder) + '" placeholder="' + esc(placeholder) + '"></textarea>' +
     '<button class="nv-hq-send" type="submit" aria-label="Send">' + icon('up') + '</button></form>' + below + '</div>';
@@ -210,7 +216,7 @@ view.addEventListener('keydown', e => {
 function fit(box) { box.style.height = ''; if (box.value && box.clientWidth) { box.style.height = 'auto'; box.style.height = Math.min(160, box.scrollHeight) + 'px'; } }
 
 function loadingView() {
-  return '<div class="nv-hq-scroll" aria-busy="true"><div class="nv-hq-in open"><div class="nv-hq-lead"><div class="nv-hq-fig"><span class="orb"></span></div><div><h1>Opening your projects.</h1></div></div>' +
+  return '<div class="nv-hq-scroll" aria-busy="true"><div class="nv-hq-in open"><div class="nv-hq-lead"><div class="nv-hq-fig"><canvas></canvas></div><div><h1>Opening your projects.</h1></div></div>' +
     '<div class="nv-hq-list"><div class="nv-hq-skel"></div><div class="nv-hq-skel"></div><div class="nv-hq-skel"></div></div></div></div>';
 }
 function errorView() {
@@ -279,7 +285,7 @@ side.addEventListener('keydown', e => {
 // ---- the overview
 function overviewView() {
   if (!data.projects.length) {
-    return '<div class="nv-hq-scroll"><div class="nv-hq-in open"><div class="nv-hq-empty"><div class="nv-hq-fig"><span class="orb"></span></div><h1>No projects yet.</h1>' +
+    return '<div class="nv-hq-scroll"><div class="nv-hq-in open"><div class="nv-hq-empty"><div class="nv-hq-fig"><canvas></canvas></div><h1>No projects yet.</h1>' +
       '<p>A project gets a manager, threads for each piece of work, and agents that work at the same time. The manager checks every plan and every result before it counts.</p>' +
       '<button class="nv-hq-key main" type="button" data-go="new">' + icon('plus') + 'New project</button></div></div></div>';
   }
@@ -292,7 +298,7 @@ function overviewView() {
   const idle = threads.length ? 'Everything asked so far is finished. Type below to start something new.' :
     'Your projects are here, each with its own team. Nothing has been asked yet. Type what you need below and the manager takes it from there.';
   const sub = [working ? working + (working === 1 ? ' thread is' : ' threads are') + ' at work' : '', checking ? 'I am checking ' + checking + (checking === 1 ? ' plan or result' : ' plans and results') : ''].filter(Boolean).join(', and ');
-  let html = '<div class="nv-hq-scroll"><div class="nv-hq-in open"><div class="nv-hq-lead"><div class="nv-hq-fig"><span class="orb"></span></div><div><h1>' + esc(head) + '</h1>' +
+  let html = '<div class="nv-hq-scroll"><div class="nv-hq-in open"><div class="nv-hq-lead"><div class="nv-hq-fig"><canvas></canvas></div><div><h1>' + esc(head) + '</h1>' +
     '<p>' + esc(sub ? sub + '.' : idle) + '</p></div></div>';
   if (waiting.length) {
     html += '<section class="nv-hq-sec" aria-label="Needs you"><h2>Needs you</h2>' + waiting.map(w => askCard(w.project, w.thread, w.title, w.ask, w.who, w.stopped)).join('') + '</section>';

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -213,6 +214,9 @@ def profile(cfg, address: str = "http://127.0.0.1:8765", folder_name: str = "win
 _PREF = __import__("re").compile(r"(?:nv|jcc)-[a-z-]{1,24}")
 
 
+_PREFS_LOCK = threading.Lock()
+
+
 def prefs(cfg) -> dict:
     """What the window remembers about how its owner likes it. Kept by the app, so it does not depend on a browser profile."""
     saved = read_json(cfg.state_dir / "window-prefs.json", {})
@@ -222,11 +226,12 @@ def prefs(cfg) -> dict:
 def set_pref(cfg, key, value) -> dict:
     if not isinstance(key, str) or not _PREF.fullmatch(key) or not isinstance(value, str) or len(value) > 300:
         raise ValueError("Invalid request.")
-    saved = prefs(cfg)
-    if key not in saved and len(saved) >= 40:
-        raise ValueError("Invalid request.")
-    saved[key] = value
-    atomic_write(cfg.state_dir / "window-prefs.json", json.dumps(saved))
+    with _PREFS_LOCK:             # the window often saves two at once: without this the second write would undo the first
+        saved = prefs(cfg)
+        if key not in saved and len(saved) >= 40:
+            raise ValueError("Invalid request.")
+        saved[key] = value
+        atomic_write(cfg.state_dir / "window-prefs.json", json.dumps(saved))
     return {"ok": True}
 
 

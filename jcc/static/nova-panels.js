@@ -21,6 +21,7 @@ const dirty = () => openFile && code.value !== original;
 function markDirty() { editHead.classList.toggle('dirty', !!dirty()); saveB.disabled = !dirty(); }
 function lines() { const count = code.value.split('\n').length; if (gutter.dataset.count !== String(count)) { gutter.dataset.count = count; gutter.textContent = Array.from({ length: count }, (_, i) => i + 1).join('\n'); } gutter.scrollTop = code.scrollTop; }
 function showEditor(on) { files.querySelector('#nv-editor').classList.toggle('hidden', !on); files.querySelector('#nv-file-blank').classList.toggle('hidden', on); for (const b of [previewB, attachB, saveB]) b.classList.toggle('hidden', !on); }
+showEditor(false);   // (nothing to preview or save until a file is open)
 function blank(html) { showEditor(false); files.querySelector('#nv-file-blank').innerHTML = html; }
 async function listInto(host, path) {
   const data = await api('/api/files?project=' + encodeURIComponent(project()) + '&path=' + encodeURIComponent(path));
@@ -39,8 +40,8 @@ async function loadTree() {
   files.querySelector('#nv-files-name').textContent = key ? projectName(key) : 'Files';
   newFileB.classList.toggle('hidden', !key); reloadB.classList.toggle('hidden', !key);
   if (!key) {
-    tree.innerHTML = '<div class="nav-empty">Choose a project to see its files.</div>' + (state?.projects || []).map(p => '<button class="nv-node" type="button" data-pick="' + esc(p.key) + '">' + icon('folder') + '<span>' + esc(p.name) + '</span></button>').join('');
-    blank('Files live inside projects.<br>' + (state?.projects?.length ? 'Pick one from the list, or make a new one.' : 'Make your first one here.') + '<button class="plain" data-action="project">' + icon('plus') + 'New project</button>');
+    tree.innerHTML = '<div class="nav-empty">' + (state?.projects?.length ? 'Choose a project to see its files.' : 'No project folders yet.') + '</div>' + (state?.projects || []).map(p => '<button class="nv-node" type="button" data-pick="' + esc(p.key) + '">' + icon('folder') + '<span>' + esc(p.name) + '</span></button>').join('');
+    blank('This shows the files of a project that has a folder on this computer.<br>' + (state?.projects?.length ? 'Pick one from the list, or make a new one.' : 'None has one yet.') + '<button class="plain" data-action="project">' + icon('plus') + 'New project</button>');
     return;
   }
   await listInto(tree, '');
@@ -455,7 +456,7 @@ const termClear = textButton('', 'Clear', 'Wipe the text on screen. Nothing is u
 termHead.append(termClear, termStop);
 const terms = []; let activeTerm = null, libs = null, termCount = 0, sendQueue = Promise.resolve();
 const loadScript = src => new Promise((resolve, reject) => { const s = el('script', { src }); s.onload = resolve; s.onerror = () => reject(Error('Could not load the terminal.')); document.head.append(s); });
-function termTheme() { const light = document.documentElement.dataset.theme === 'light'; return light ? { background: '#fbfbf9', foreground: '#1b1b22', cursor: '#5b4de0', selectionBackground: '#5b4de033', black: '#1b1b22', brightBlack: '#6b6b7a', white: '#55556a', brightWhite: '#1b1b22', yellow: '#946200', brightYellow: '#946200', green: '#1a7f4e', brightGreen: '#1a7f4e', cyan: '#0b7285', brightCyan: '#0b7285', blue: '#3b5bdb', brightBlue: '#3b5bdb', magenta: '#862e9c', brightMagenta: '#862e9c', red: '#c92a2a', brightRed: '#c92a2a' } : { background: '#0b0b0f', foreground: '#e6e6ee', cursor: '#8f80ff', selectionBackground: '#8f80ff44' }; }
+function termTheme() { const light = document.documentElement.dataset.theme === 'light'; return light ? { background: '#eaeef7', foreground: '#1b1b22', cursor: '#2f4fd6', selectionBackground: '#2f4fd633', black: '#1b1b22', brightBlack: '#6b6b7a', white: '#55556a', brightWhite: '#1b1b22', yellow: '#946200', brightYellow: '#946200', green: '#1a7f4e', brightGreen: '#1a7f4e', cyan: '#0b7285', brightCyan: '#0b7285', blue: '#3b5bdb', brightBlue: '#3b5bdb', magenta: '#862e9c', brightMagenta: '#862e9c', red: '#c92a2a', brightRed: '#c92a2a' } : { background: '#0a0e1c', foreground: '#e6e9f5', cursor: '#8fb0ff', selectionBackground: '#8fb0ff44' }; }
 async function ensureLibs() {
   libs = libs || (async () => { document.head.append(el('link', { rel: 'stylesheet', href: '/vendor/xterm.css' })); await loadScript('/vendor/xterm.js'); await loadScript('/vendor/addon-fit.js'); })();
   await libs;

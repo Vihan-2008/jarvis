@@ -59,7 +59,7 @@ function fill(p) {
   const elsewhere = info.pending.filter(r => r.chat !== here && !kids.has(r.chat));
   if (elsewhere.length) {
     p.append(el('hr'), el('h5', {}, 'Waiting in other chats'));
-    for (const r of elsewhere) N.item(p, r.question, KIND_GLYPH[r.kind] || 'help', () => goTo(r), { note: (r.title || r.detail || '').slice(0, 90) + (r.project ? ' · ' + r.project : '') });
+    for (const r of elsewhere) N.item(p, r.question, KIND_GLYPH[r.kind] || 'help', () => goTo(r), { note: (t => t.length > 90 ? t.slice(0, 89).trimEnd() + '…' : t)(r.title || r.detail || '') + (r.project ? ' · ' + r.project : '') });
   }
   if (count() > info.pending.length) p.append(el('p', { class: 'small nv-perm-more' }, String(count() - info.pending.length) + ' more are waiting. /work lists them all.'));
   if (failed) p.append(el('p', { class: 'small nv-perm-more' }, 'This list could not be read just now. It is tried again in a moment.'));

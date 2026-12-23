@@ -1,9 +1,20 @@
 [
   {
+    "version": "1.2.0",
+    "date": "2026-12-23",
+    "new": [
+      "A new look for every screen, in dark and light: a brighter hologram, clearer layers, larger text, and the same style in chat, Projects and Settings.",
+      "Chats no longer disappear from the list after you open a project.",
+      "Getting started stays closed once you close it, and a reply that failed says so, with a button to try again.",
+      "Renaming, starring, archiving or deleting a chat shows at once, and is undone with a message if it could not be saved.",
+      "The first search of JARVIS's memory and the window's own updates are faster."
+    ]
+  },
+  {
     "version": "1.1.1",
     "date": "2026-12-23",
     "new": [
-      "The JARVIS window can be moved again: drag it by the top of the window, on Windows and on a Mac.",
+      "The JARVIS window can be moved again on Windows: drag it by the top of the window.",
       "Removing JARVIS from Windows no longer stops halfway when JARVIS was still open."
     ]
   },

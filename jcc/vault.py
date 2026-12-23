@@ -65,6 +65,37 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     return fm, text[m.end():]
 
 
+_KEPT: dict[tuple[str, str], tuple[tuple[int, int], Any]] = {}      # (note, how it is read) -> (its signature, what was read)
+
+
+def _kept(path: Path, how: str, read) -> dict[str, Any]:
+    """What `read` makes of a file, worked out again only when the file has changed.
+
+    The window asks every few seconds for lists made from hundreds of small files, nearly all of them finished jobs that
+    never change again. A file written in the last two seconds is not kept: a second change within the same tick of the
+    clock could look like the first."""
+    status = path.stat()
+    key, signature = (str(path), how), (status.st_mtime_ns, status.st_size)
+    known = _KEPT.get(key)
+    if known is None or known[0] != signature:
+        known = (signature, read(path.read_text("utf-8")))
+        if abs(time.time() - status.st_mtime) > 2:
+            if len(_KEPT) > 5000:
+                _KEPT.clear()
+            _KEPT[key] = known
+    return dict(known[1]) if isinstance(known[1], dict) else known[1]
+
+
+def header(path: Path) -> dict[str, Any]:
+    """A note's front matter (see _kept). Raises OSError or ValueError when the note cannot be read."""
+    return _kept(path, "header", lambda text: parse_frontmatter(text)[0])
+
+
+def record(path: Path) -> Any:
+    """What a small JSON file holds (see _kept). Raises OSError or ValueError when it cannot be read."""
+    return _kept(path, "json", json.loads)
+
+
 def read_json(path, default):
     """What a saved JSON file holds, or `default` if it is missing, half-written, damaged, or not the kind of thing expected.
 

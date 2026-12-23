@@ -80,7 +80,7 @@ void main(){
     float fade=smoothstep(-1.2,-0.72,restY);
     a*=mix(0.12,1.0,fade); p.y-=(1.0-fade)*h*0.12*(0.5+0.5*sin(t*0.9+h*6.0));
     /* offline: grey, thin, half the points missing */
-    a*=mix(1.0,0.8*step(0.45,h),uOff);
+    a*=mix(1.35,1.1*step(0.2,h),uOff);
     size*=kind<0.5?0.8:1.0;
   } else if(kind<2.5){
     /* ---- the emitter: rings of points turning on the floor ---- */
@@ -236,6 +236,7 @@ void main(){
   const CODE = hex(0x5df0b0), FRA = hex(0xff8fa8), FRB = hex(0x58f0e8);
 
   const COUNT = 30000;
+  let bust = null;   // the baked points, kept for portrait()
   let gl = null, canvas = null, prog = null, raf = 0, loc = {}, figure = null;
   let state = 'idle', explicit = false, energyTarget = 0.25, light = 0, lite = false, docked = false, frozen = false, fixed = null;
   let clock = 0, lastFrame = 0, drawCount = COUNT, slow = 0, away = 0, due = false;
@@ -374,6 +375,22 @@ void main(){
     get software() {
       if (!gl) return true;
       try { const info = gl.getExtension('WEBGL_debug_renderer_info'); const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''; return /swiftshader|llvmpipe|software|basic render/i.test(name); } catch { return false; }
+    },
+    /* A still head and shoulders in a small canvas (the overview of Projects, the account), from the same points. */
+    portrait(target, { color = '#8fb0ff', head = false } = {}) {
+      bust = bust || readBaked(COUNT); const baked = bust, g = target.getContext('2d'), wide = target.getBoundingClientRect().width || target.width / 2; if (!baked || !g) return false;   // (not on screen yet: the size it was given)
+      const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2)), S = target.width = target.height = Math.round(wide * dpr);
+      const { pos, nrm, kind, n } = baked, turn = -0.42, c = Math.cos(turn), s = Math.sin(turn), face = +window.NovaFigure.face || 0;
+      const zoom = S * (head ? 0.82 : 0.43), midY = head ? 0.42 + face * 0.6 : -0.12, dot = Math.max(0.6, S / (head ? 60 : 300));
+      g.clearRect(0, 0, S, S); g.fillStyle = color; if (!light) g.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < n; i += head ? 7 : 1) {
+        const x = pos[i * 3] / 16000, y = pos[i * 3 + 1] / 16000, z = pos[i * 3 + 2] / 16000, nx = nrm[i * 3] / 127, ny = nrm[i * 3 + 1] / 127, nz = nrm[i * 3 + 2] / 127;
+        const front = -s * nx + c * nz; if (front < -0.1 || kind[i] === 5) continue;
+        const rim = Math.pow(1 - Math.min(1, Math.abs(front)), 1.6), lit = Math.max(0, ny * 0.75 + front * 0.45), low = Math.max(0, Math.min(1, (y + 1.2) / 0.55));
+        g.globalAlpha = Math.min(1, (0.14 + rim * 0.85 + lit * lit * 0.6) * low * (light ? (head ? 0.4 : 0.8) : 1));
+        g.fillRect(S / 2 + (c * x + s * z) * zoom, S / 2 - (y - midY) * zoom, dot, dot);
+      }
+      return true;
     },
     get state() { return state; },
     get points() { return figure ? figure.count : 0; },

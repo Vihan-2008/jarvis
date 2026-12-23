@@ -214,3 +214,12 @@ test('a finished quick reply counts its own steps, even after an empty list was 
   const richer = [{ stage: 'plan' }, { stage: 'tool', message: 'Searched Gmail' }, { stage: 'tool', message: 'Wrote a draft' }];
   assert.equal(run(richer, m), richer, 'a fuller list read while it ran is kept');
 });
+
+test('a button of the Projects view does not filter the chat list by its project', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../jcc/static/desktop.html'), 'utf8');
+  const rule = page.match(/if\(b\.dataset\.project[^)]*\)selectProject\(b\.dataset\.project\);/)[0];
+  const press = dataset => { const picked = []; vm.runInNewContext(rule, { b: { dataset }, selectProject: key => picked.push(key) }); return picked; };
+  assert.deepEqual(press({ project: 'app' }), ['app'], 'the list of projects beside the chats still does');
+  assert.deepEqual(press({ project: 'p1', go: 'project' }), []);
+  assert.deepEqual(press({ project: 'p1', act: 'stop' }), []);
+});

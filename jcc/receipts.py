@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from jcc.redact import redact
-from jcc.vault import Vault, parse_frontmatter, render_note
+from jcc.vault import Vault, header, parse_frontmatter, render_note
 
 STATUSES = ("done", "failed", "queued", "running", "paused", "cancelled", "needs_approval")
 FIELDS = ("id", "time", "request", "tier", "router_method", "confidence", "model", "tokens",
@@ -106,7 +106,7 @@ def recent(vault: Vault, limit: int = 10) -> list[dict[str, Any]]:
     out = []
     for f in files:
         try:
-            fm, _ = parse_frontmatter(f.read_text("utf-8"))
+            fm = header(f)
         except (OSError, ValueError):
             continue
         if fm.get("id"):

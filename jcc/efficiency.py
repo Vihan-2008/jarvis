@@ -1,7 +1,7 @@
 """Measured task usage and bounded execution preferences."""
 import json
 import re
-from jcc.vault import atomic_write
+from jcc.vault import atomic_write, record
 
 # (timeout_minutes is kept only so that older saved settings still read: coding jobs have no time limit any more.)
 DEFAULTS = {"max_attempts": 6, "timeout_minutes": 0, "context_chars": 6000, "session_turns": 8}
@@ -70,7 +70,7 @@ def summary(cfg):
     rows = []
     for path in cfg.jobs_root.glob("*/metrics.json"):
         try:
-            rows.append(json.loads(path.read_text("utf-8")))
+            rows.append(record(path))
         except (OSError, ValueError):
             continue
     rows.sort(key=lambda x: x.get("updated_at", 0), reverse=True)

@@ -431,10 +431,11 @@ function setWorkMode(next, byHand) {
 const newChat = el('button', { class: 'nv-nav', type: 'button', data: { tip: 'Start a fresh conversation', key: 'Ctrl+Shift+O' } }, icon('plus') + '<span>New chat</span>');
 const workNav = el('button', { class: 'nv-nav', type: 'button', data: { tip: 'See what JARVIS is doing, what is finished and what needs you' } }, icon('work') + '<span>My work</span>');
 $('search').before(newChat); $('search').after(workNav); workNav.classList.add('hidden');
+$('search').addEventListener('keydown', e => { if (e.key !== 'Escape' || !$('search').value) return; e.preventDefault(); e.stopPropagation(); $('search').value = ''; $('search').dispatchEvent(new Event('input', { bubbles: true })); });   // (Esc empties it, as in Settings)
 $('search').placeholder = 'Search chats'; $('search').dataset.tip = 'Find a chat by its name'; $('search').dataset.key = 'Ctrl+K';
 sidebar.querySelector('.brand').childNodes.forEach(n => { if (n.nodeType === 1 && n.tagName === 'DIV') n.firstChild.textContent = 'JARVIS'; });
 // A small living mark next to the name. (While a chat is open the real orb sits there instead.)
-sidebar.querySelector('.brand').prepend(el('span', { class: 'nv-mark', 'aria-hidden': 'true' }));
+sidebar.querySelector('.brand').prepend(el('span', { class: 'nv-mark', 'aria-hidden': 'true' }, '<canvas width="56" height="56"></canvas>'));
 /* Full screen. JARVIS's own app window always opens as an ordinary window and is in full screen only when asked for; an app
    window of the browser opens the way it was left (jcc/placement.py). */
 const OWN = window.jarvisShell;      // JARVIS's own app window (jcc/window), which says itself whether it is in full screen
@@ -470,7 +471,7 @@ $('new-project').onclick = e => { e.stopPropagation(); openPop($('new-project'),
   item(p, 'Create a new project', 'plus', () => $('project-dialog').showModal(), { note: 'JARVIS sets up the folder for you' });
   item(p, 'Use a folder I already have', 'folder', () => legacyButton(sidebar, 'Open folder…')?.click(), { note: 'Pick a folder on this computer' });
 }); };
-const account = el('button', { id: 'nv-account', type: 'button', data: { tip: 'Settings, help, appearance and more' } }, '<span class="nv-avatar"></span><span><b>JARVIS</b><span id="nv-account-state">Connecting…</span></span>' + icon('chev'));
+const account = el('button', { id: 'nv-account', type: 'button', data: { tip: 'Settings, help, appearance and more' } }, '<span class="nv-avatar"><canvas></canvas></span><span><b>JARVIS</b><span id="nv-account-state">Connecting…</span></span>' + icon('chev'));
 sidebar.querySelector('.sidebar-footer').prepend(account);
 function themeItems(p) {   // one row of three, so the menu stays short enough for a small screen
   const seg = el('div', { class: 'nv-seg', role: 'radiogroup', 'aria-label': 'Appearance' });
@@ -481,22 +482,26 @@ function themeItems(p) {   // one row of three, so the menu stays short enough f
   }
   p.append(seg);
 }
+// The picture by the account and the one by the name are JARVIS's own head, from the hologram's points, in the theme's ink.
+function drawAvatar() { for (const c of sidebar.querySelectorAll('.nv-mark canvas,.nv-avatar canvas')) window.NovaCore?.portrait?.(c, { color: getComputedStyle(root).getPropertyValue('--h-idle').trim() || '#8fb0ff', head: true }); }
+new MutationObserver(drawAvatar).observe(root, { attributes: true, attributeFilter: ['data-theme'] }); setTimeout(drawAvatar, 0);
 account.onclick = () => openPop(account, p => {
-  item(p, 'Connections', 'keys', () => window.Nova.voiceSettings?.('connect'), { note: 'Connect what JARVIS uses, and see what is connected' });
-  item(p, 'Voice', 'mic', () => window.Nova.voiceSettings?.('voice'), { note: 'Microphone, speakers, the voice and “Hey JARVIS”' });
-  item(p, 'Usage', 'pulse', () => window.Nova.voiceSettings?.('usage'), { note: 'What your Claude and Codex plans, the voice and JARVIS itself have used' });
+  p.classList.add('nv-account-menu');
+  item(p, 'Connections', 'keys', () => window.Nova.voiceSettings?.('connect'), { tip: 'Connect what JARVIS uses, and see what is connected' });
+  item(p, 'Voice', 'mic', () => window.Nova.voiceSettings?.('voice'), { tip: 'Microphone, speakers, the voice and “Hey JARVIS”' });
+  item(p, 'Usage', 'pulse', () => window.Nova.voiceSettings?.('usage'), { tip: 'What your Claude and Codex plans, the voice and JARVIS itself have used' });
   item(p, 'Settings', 'sliders', () => window.Nova.voiceSettings ? window.Nova.voiceSettings() : $('info').click());
   item(p, 'Help and getting started', 'help', () => $('easy-help').click());
   item(p, 'Keyboard shortcuts', 'keys', showShortcuts);
   item(p, 'Notifications', 'spark', () => $('assistant-updates-button')?.click());
   p.append(el('hr')); p.append(el('h5', {}, 'Appearance')); themeItems(p);
-  item(p, 'Use less memory (light mode): ' + ({ auto: 'automatic', on: 'on', off: 'off' }[store.get('nv-light', 'auto')]), 'pulse', () => { const next = { auto: 'on', on: 'off', off: 'auto' }[store.get('nv-light', 'auto')]; store.set('nv-light', next); applyLight(window.Nova.lightHint); api('/api/voice', { action: 'settings', settings: { light: next } }).catch(() => {}); notify('Light mode is now ' + ({ auto: 'automatic', on: 'on', off: 'off' }[next]) + '.'); }, { note: 'Uses less memory and graphics power on modest PCs' });
-  item(p, isFull() ? 'Leave full screen' : 'Full screen', 'full', () => setFull(!isFull()), { note: OWN ? 'Press F11 to go in and out of it' : 'JARVIS opens the way you left it' });
+  item(p, 'Use less memory (light mode): ' + ({ auto: 'automatic', on: 'on', off: 'off' }[store.get('nv-light', 'auto')]), 'pulse', () => { const next = { auto: 'on', on: 'off', off: 'auto' }[store.get('nv-light', 'auto')]; store.set('nv-light', next); applyLight(window.Nova.lightHint); api('/api/voice', { action: 'settings', settings: { light: next } }).catch(() => {}); notify('Light mode is now ' + ({ auto: 'automatic', on: 'on', off: 'off' }[next]) + '.'); }, { tip: 'Uses less memory and graphics power on modest PCs' });
+  item(p, isFull() ? 'Leave full screen' : 'Full screen', 'full', () => setFull(!isFull()), { tip: OWN ? 'Press F11 to go in and out of it' : 'JARVIS opens the way you left it' });
   p.append(el('hr'));
   item(p, 'Deleted chats', 'trash', () => legacyButton(document.querySelector('.easy-more-list'), 'Deleted chats')?.click());
   item(p, 'AI accounts and allowance', 'pulse', () => legacyButton(topbar, 'System')?.click());
   item(p, 'Control centre', 'work', () => legacyButton(topbar, 'Control')?.click());
-  item(p, body.classList.contains('everyday') ? 'Show expert tools' : 'Hide expert tools', 'code', () => $('easy-experience').click(), { note: 'Extra panels and checks for power users' });
+  item(p, body.classList.contains('everyday') ? 'Show expert tools' : 'Hide expert tools', 'code', () => $('easy-experience').click(), { tip: 'Extra panels and checks for power users' });
 }, { up: true });
 
 // Top bar: title on the left, panel buttons and the chat menu on the right.
@@ -654,10 +659,13 @@ renderLists = function () {
   workNav.querySelector('.nv-badge')?.remove(); if (busyJobs) workNav.append(el('span', { class: 'nv-badge' }, String(busyJobs)));
   $('nv-account-state').textContent = busyJobs ? busyJobs + ' in progress' : 'Ready';
 };
-async function setStar(id, on) {
-  const d = await api('/api/library', { action: 'query', filters: {} }), meta = d.chats.find(c => c.id === id) || {};
-  await api('/api/library', { action: 'organize', id, preferences: { folder: meta.folder || '', tags: meta.tags || [], pinned: on } });
-  on ? starred.add(id) : starred.delete(id); listSig = ''; renderLists();
+async function setStar(id, on) {   // the star shows at once, and goes back if it could not be saved
+  const show = lit => { lit ? starred.add(id) : starred.delete(id); listSig = ''; renderLists(); };
+  show(on);
+  try {
+    const d = await api('/api/library', { action: 'query', filters: {} }), meta = d.chats.find(c => c.id === id) || {};
+    await api('/api/library', { action: 'organize', id, preferences: { folder: meta.folder || '', tags: meta.tags || [], pinned: on } });
+  } catch (error) { show(!on); throw error; }
 }
 // "Delete project": it leaves JARVIS. Its folder stays where it is unless the box is ticked, and then it goes to the
 // Recycle Bin (never deleted for good). Its chats are deleted with it (to Deleted chats, where they can be brought back).
@@ -697,16 +705,36 @@ document.addEventListener('contextmenu', e => {
 async function revealProject(key, file) {
   try { await api('/api/reveal', { project: key, ...(file ? { file } : {}) }); } catch (error) { toast(error.message); }
 }
+/* A change to one chat in the list shows at once and is asked for behind it. If it is refused, the chat goes back to how
+   it was and it says so. Only for what can be undone; `change` gives the chat as it will be, or null when it goes away. */
+const changing = new Map();
+const asChanged = chats => changing.size ? chats.flatMap(c => { const change = changing.get(c.id); return change ? [change(c)].filter(Boolean) : [c]; }) : chats;
+async function changeChat(id, change, send) {
+  const before = state.chats;
+  changing.set(id, change); state.chats = asChanged(before); renderLists();
+  let refused = null;
+  try { await send(); } catch (error) { refused = error; }
+  for (let i = 0; polling && i < 40; i++) await new Promise(done => setTimeout(done, 50));      // a list asked for earlier may still say the old thing
+  if (changing.get(id) === change && refused) { changing.delete(id); state.chats = asChanged(before); renderLists(); }
+  await refresh();
+  if (changing.get(id) === change) changing.delete(id);
+  if (refused) toast(refused.message);
+  return !refused;
+}
 async function renameChat(id) {
   const info = state.chats.find(c => c.id === id), title = await ask({ title: 'Rename chat', label: 'Chat name', value: info?.title || '' });
-  if (!title) return; await api('/api/chat/update', { id, title }); await refresh();
+  if (title) await setTitle(id, title);
+}
+async function setTitle(id, title) {
+  if (current === id) $('chat-title').textContent = title;
+  if (!await changeChat(id, c => ({ ...c, title }), () => api('/api/chat/update', { id, title })) && current === id) $('chat-title').textContent = chat?.title || '';
 }
 async function deleteChat(id) {
   const info = state.chats.find(c => c.id === id);
   if (!await confirmBox({ title: 'Delete this chat?', text: '"' + (info?.title || 'This chat') + '" will be removed from JARVIS. You can bring it back from Deleted chats.', ok: 'Delete', danger: true })) return;
-  await api('/api/library', { action: 'delete', id });
-  if (current === id) goHome();
-  await refresh();
+  const open = current === id;
+  if (open) goHome();
+  if (!await changeChat(id, () => null, () => api('/api/library', { action: 'delete', id }))) { if (open && !current) openChat(id).catch(() => {}); return; }
   notify('Chat deleted.', 'Undo', async () => { try { await api('/api/library', { action: 'restore', id }); await refresh(); } catch (error) { toast(error.message); } });
 }
 function exportChat(c) {
@@ -725,7 +753,7 @@ function chatMenu(p, id) {
   item(p, isStar ? 'Remove star' : 'Star', 'star', () => setStar(id, !isStar), { note: 'Starred chats stay at the top' });
   item(p, 'Rename', 'edit', () => renameChat(id));
   if (info?.project) item(p, 'Open file location', 'folder', () => revealProject(info.project), { note: 'Show the project’s folder in ' + (/Mac/.test(navigator.platform) ? 'Finder' : 'File Explorer') });
-  item(p, isWorkspace(info) ? 'Archive' : 'Move back to chats', 'box', async () => { await api('/api/chat/update', { id, archived: isWorkspace(info) }); await refresh(); }, { note: 'Hide it from the main list, but keep it' });
+  item(p, isWorkspace(info) ? 'Archive' : 'Move back to chats', 'box', () => { const archived = isWorkspace(info); return changeChat(id, c => ({ ...c, archived, workspace: !archived }), () => api('/api/chat/update', { id, archived })); }, { note: 'Hide it from the main list, but keep it' });
   if (id === current && chat) item(p, 'Save as a file', 'down', () => exportChat(chat), { note: 'Download this chat as a text document' });
   if (id === current && chat) item(p, 'Save as a web page to share', 'globe', () => sharePage(chat), { note: 'One file anyone can open in a browser' });
   p.append(el('hr'));
@@ -1162,6 +1190,7 @@ document.addEventListener('click', async e => {
 /* ---------- several chats at once ---------- */
 const priorRenderState = renderState, runningSince = new Map();
 renderState = function (d) {
+  d.chats = asChanged(d.chats || []);
   const now = new Set((d.jobs || []).filter(j => LIVE.has(j.status) && j.chat).map(j => j.chat));
   for (const id of now) if (!runningSince.has(id)) runningSince.set(id, Date.now());
   for (const id of runningChats) if (!now.has(id)) {
@@ -1384,7 +1413,7 @@ message.addEventListener('keydown', e => {
 function localReply(title, html) {
   let thread = box.querySelector('.nv-thread');
   if (!thread) { box.replaceChildren(); thread = el('div', { class: 'nv-thread' }); box.append(thread); body.classList.remove('nv-home'); }
-  const node = el('article', { class: 'nv-msg assistant nv-local' }, '<div class="nv-local-head">' + icon('slash') + '<b>' + esc(title) + '</b><button class="nv-icon" type="button" aria-label="Close" data-tip="Close">' + icon('x') + '</button></div><div class="content">' + html + '</div>');
+  const node = el('article', { class: 'nv-msg assistant nv-local' }, '<div class="nv-local-head"><b>' + esc(title) + '</b><button class="nv-icon" type="button" aria-label="Close" data-tip="Close">' + icon('x') + '</button></div><div class="content">' + html + '</div>');
   node.querySelector('.nv-local-head button').onclick = () => { node.remove(); updateMode(); };
   thread.append(node); pinned = true; updateMode(); requestAnimationFrame(stick);
   return node;
@@ -1837,7 +1866,7 @@ addEventListener('drop', e => { dragDepth = 0; body.classList.remove('nv-drop');
 const title = $('chat-title');
 title.onclick = () => { if (!current || title.contentEditable === 'true') return; title.contentEditable = 'true'; title.focus(); document.getSelection().selectAllChildren(title); };
 title.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); title.blur(); } if (e.key === 'Escape') { title.textContent = chat?.title || ''; title.blur(); } };
-title.onblur = async () => { if (title.contentEditable !== 'true') return; title.contentEditable = 'false'; const value = title.textContent.trim(); if (value && chat && value !== chat.title) { try { await api('/api/chat/update', { id: current, title: value }); await refresh(); } catch (error) { toast(error.message); } } else title.textContent = chat?.title || 'New chat'; };
+title.onblur = async () => { if (title.contentEditable !== 'true') return; title.contentEditable = 'false'; const value = title.textContent.trim(); if (value && chat && value !== chat.title) await setTitle(current, value); else title.textContent = chat?.title || 'New chat'; };
 
 /* ---------- shortcuts and first-run guide ---------- */
 function showShortcuts() {

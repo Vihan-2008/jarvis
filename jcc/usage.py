@@ -74,6 +74,9 @@ class Usage:
             " outcome text, seconds real)"
         )
         self.db.execute(TURNS)
+        # Both tables only ever grow, and are asked for one day or week at a time.
+        self.db.execute("create index if not exists agent_runs_day on agent_runs (day, agent)")
+        self.db.execute("create index if not exists turns_ts on turns (ts)")
         self.db.commit()
 
     # ------------------------------------------------------------ coding agents

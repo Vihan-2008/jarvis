@@ -234,6 +234,23 @@ class TestRememberingIt(EngineTestCase):
         (self.cfg.state_dir / "window-prefs.json").write_text('{"nv-theme": "dark", "odd key": "x", "nv-n": 5}', "utf-8")
         self.assertEqual(placement.prefs(self.cfg), {"nv-theme": "dark"}, "only what looks like a preference is passed to the page")
 
+    def test_two_preferences_saved_at_the_same_moment_are_both_kept(self):
+        # Closing Getting started saves two at once; losing one brought the card back at every start.
+        import threading
+        names = [f"nv-{a}{b}" for a in "abcd" for b in "abcd"]
+        gate = threading.Barrier(len(names))
+
+        def save(name):
+            gate.wait()
+            placement.set_pref(self.cfg, name, "1")
+
+        threads = [threading.Thread(target=save, args=(name,)) for name in names]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(placement.prefs(self.cfg)), sorted(names))
+
 
 class TestTheWindowReportsOverTheWire(GuiTestCase):
     def test_only_the_app_window_can_say_where_it_is(self):
