@@ -2356,6 +2356,8 @@ class Assistant:
         other sound, a short command at the start of a longer line, or more than one quick action could fit), the
         decider is asked first, and the quick action runs only when it is fairly sure; otherwise the AI takes it."""
         said = quick.normalise(text)
+        # (Said to whoever asked, before a quick action that takes seconds: the window that is waiting for this answer says it.)
+        saying = (lambda words: self.emit("saying", chat=chat_id, t=redact(words)[:200])) if spoken else None
         if not spoken or quick.session_word(said, asked_back):
             return self.quick.handle(text, allow_pc, asked_back)      # stop, sleep, end: always at once
         found = self.quick.probe(text, allow_pc, asked_back)
@@ -2367,7 +2369,7 @@ class Assistant:
         ambiguous = bool((whole and len(whole) >= 2 * len(text)) or len(found) > 1) and not budget["asked"]
         decider = self._get_decider() if ambiguous else None
         if decider is None or decider.backend() == "off":
-            return self.quick.handle(text, allow_pc, asked_back)
+            return self.quick.handle(text, allow_pc, asked_back, saying)
         from jcc import decide
         options = {"quick_" + name: quick.ABOUT.get(name, name) for name in found}
         options[decide.AI_OPTION] = "Hand it to the AI assistant, which understands longer or unclear requests"
@@ -2375,7 +2377,7 @@ class Assistant:
         probs, who = decider.choice({**context, "utterance": whole or text}, decide.CHOOSER, options)
         budget["asked"] = True
         if probs is None:
-            return self.quick.handle(text, allow_pc, asked_back)      # (no decision: as before)
+            return self.quick.handle(text, allow_pc, asked_back, saying)      # (no decision: as before)
         first = "quick_" + found[0]
         chosen = first if probs.get(first, 0.0) >= decide.settings(self.cfg)["quick"] and probs.get(first, 0.0) >= max(probs.values()) else decide.AI_OPTION
         ident = decider.log.record("chooser", whole or text, context, who, {k: round(v, 3) for k, v in probs.items()}, chosen,
@@ -2384,7 +2386,7 @@ class Assistant:
             budget["ai"] = True
             return None
         self.last_choice = {"id": ident, "chat": chat_id, "at": time.time()}
-        return self.quick.handle(text, allow_pc, asked_back)
+        return self.quick.handle(text, allow_pc, asked_back, saying)
 
     def _reaches_accounts(self) -> bool:
         """Whether online accounts are connected. If so the line to them is opened now, while the AI is still reading the

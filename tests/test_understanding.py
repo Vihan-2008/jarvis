@@ -547,6 +547,32 @@ class TestInstantCommands(EngineTestCase):
         self.returns["music"] = '"x" was typed into Spotify\'s search and Enter was pressed, but Spotify does not show a new song playing.'
         self.assertIn("did not start playing", self.say("play x on spotify"))
 
+    def test_a_song_and_its_artist_need_no_place_and_no_ai(self):
+        self.returns["music"] = 'Now playing on YouTube: "Lamp Song".'
+        self.assertEqual(self.say("Play the song Lamp Song by The Examples."), "Playing Lamp Song on YouTube.")
+        self.assertEqual(self.acted, [("music", ("lamp song by the examples", ""))])
+        self.returns["music"] = "No video was found for that on YouTube. Nothing is playing. Try other words."
+        self.assertIn("could not find Lamp Song by The Examples", self.say("Play Lamp Song by The Examples"))
+        self.acted.clear()
+        for text in ("play lamp song", "play a song by drake", "play something by drake", "play the latest one by drake", "play some music by drake", "play songs by drake", "play the film lamp by the examples", "play lamp song by the examples on apple music", "play it by the examples then pause",
+                     "play my playlist by mood", "play something by the examples and then dim the lights"):
+            self.assertIsNone(self.say(text), text)
+        from jcc import memory
+        memory.remember(self.cfg, "Wants music played on YouTube Music")
+        self.assertIsNone(self.say("Play Lamp Song by The Examples"), "the assistant knows how they want it")
+        self.assertEqual(self.acted, [])
+
+    def test_what_takes_seconds_is_said_before_it_is_done(self):
+        said, order = [], []
+        self.returns["music"] = 'Now playing in Spotify: "The Examples - Lamp Song".'
+        was = self.quick.act
+        self.quick.act = lambda kind, value=None: order.append(list(said)) or was(kind, value)
+        self.quick.handle("Play Lamp Song by The Examples on Spotify", saying=said.append)
+        self.assertEqual((said, order), (["Putting on Lamp Song by The Examples."], [["Putting on Lamp Song by The Examples."]]))
+        self.quick.probe("Play Lamp Song by The Examples on Spotify")
+        self.quick.handle("pause", saying=said.append)
+        self.assertEqual(len(said), 1, "looking whether it is a quick action says nothing, and neither does what is done at once")
+
     def test_everyday_words_for_what_is_playing(self):
         # What comes back says what was understood, in a word or two ("Pausing the movie."), so nobody has to wonder.
         for text, reply in (("pause", "Pausing."), ("Pause it.", "Pausing."), ("resume", "Resuming."), ("continue", "Resuming."), ("continue playing", "Resuming."),

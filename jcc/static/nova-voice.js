@@ -1364,6 +1364,8 @@ function handle(event) {
     const shown = MINI && !voiceMode && event.spoken;   // a conversation held by the app window, shown here while it is in the background
     if (shown && event.say) capYou.textContent = event.say;
     if (expecting || event.chat === current || shown) { focus = event.id; capMe.textContent = ''; hint(''); body.classList.add('nv-working'); if (voiceMode) setPhase('thinking'); }
+  } else if (k === 'saying') {   // a quick action that takes seconds has begun ("Putting on Yesterday."): said by the window whose request it is
+    if (expecting && voiceMode && (!event.chat || event.chat === current)) { capMe.textContent = event.t; if (options.speak) speaker.say(event.t); }
   } else if (k === 'text' && turn) {
     turn.text += event.t; N.liveUpdate?.(turn.id, turn.text);
     if (focus === turn.id) { capMe.textContent = speakable(turn.text).slice(-260); speakProgress(turn, false); }

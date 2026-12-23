@@ -441,6 +441,20 @@ class Quick:
         self.ready = None                 # "Get everything ready" (jcc/ready.py), given by the assistant
         self._turn = threading.RLock()   # one request at a time: probe() swaps in stand-ins while it looks
         self._probing = False
+        self._saying = None               # what to call with words to be said at once, before something that takes seconds
+
+    def _say_now(self, words: str) -> None:
+        """What is being done, said before it is done: starting a song takes 7 to 14 seconds, and nobody should wonder in silence."""
+        if self._saying and not self._probing:
+            try:
+                self._saying(words)
+            except Exception:  # noqa: BLE001 - the words are extra: the request itself is still done
+                pass
+
+    def _as_said(self, words: str) -> str:
+        """These words with the capital letters the user gave them."""
+        found = re.search(re.escape(words), self.cased, re.I)
+        return found.group(0) if found else words
 
     # ------------------------------------------------------------------ real actions
     def _act(self, kind: str, value=None):
@@ -576,13 +590,14 @@ class Quick:
         acting = (self._get_ready, self._sound, self._levels, self._window, self._page, self._open, self._search) if allow_pc else ()
         return (self._time, self._timers, self._panels, *acting, self._weather, self._sums, self._notes, self._ui)
 
-    def handle(self, text: str, allow_pc: bool = True, asked: bool = False) -> Result | None:
-        """asked: JARVIS's last answer in this chat was a question, so "nothing" or "never mind" answer it."""
+    def handle(self, text: str, allow_pc: bool = True, asked: bool = False, saying=None) -> Result | None:
+        """asked: JARVIS's last answer in this chat was a question, so "nothing" or "never mind" answer it.
+        saying: called with a few words when something that takes seconds begins ("Putting on Yesterday.")."""
         said = normalise(text)
         if not said or len(said) > 140 or "\n" in text:
             return None
         with self._turn:
-            self.asked = asked
+            self.asked, self._saying = asked, saying
             self.cased = normalise(text, True)   # the same words with the user's own capital letters, for things that are kept
             for step in self._steps(allow_pc):
                 try:
@@ -750,6 +765,7 @@ class Quick:
                              r"(?:in|at|for) ([\w .,'-]{2,60}?)(?: today| now| right now| tomorrow)?", said)
         if not match or re.search(r"\band\b|,", match.group(1)):
             return None
+        self._say_now("Checking the weather.")
         try:
             lines = str(self.act("weather", match.group(1)) or "").split("\n")
         except ValueError:
@@ -951,19 +967,35 @@ class Quick:
         match = re.fullmatch(r"(?:play|put on|watch|show me)(?: me)? (?:a |an |the |some )?(.+?)(?: videos?)? on youtube", said)
         if match and len(match.group(1)) <= 100 and not VAGUE.search(match.group(1)):
             # "Play ..." means play it: the first video starts, instead of a page of results to choose from.
+            self._say_now(f"Putting on {self._as_said(match.group(1))}.")
             found = self.act("video", match.group(1))
             if found:
                 return Result(f"Playing {found[0][:80]}." if found[0] else f"Playing {match.group(1)} on YouTube.", [f"Opened {found[1]}"])
             self.act("url", SEARCH["youtube"].format(quote(match.group(1))))       # no video could be picked: at least the results are shown
             return Result(f"Here's {match.group(1)} on YouTube.", [f"Searched YouTube for {match.group(1)}"])
         match = re.fullmatch(r"(?:play|put on) (?:the song |the track )?(.+?) (?:on|in|with|using) (?:the )?spotify(?: app)?", said)
+        where = "spotify"
+        if not match:
+            # A song and who it is by, with no place named: it is played where the owner's music is, with no AI in between.
+            # (Anything that may be more than a song, or that they have told JARVIS how they want, is the assistant's.)
+            match = re.fullmatch(r"(?:play|put on) (?:me )?(?:the song |the track )?((?!(?:an?|some|something|anything|everything|more|one|any|the (?:new|newest|latest|last|first|best|other|one)|(?:songs?|tracks?) by)\b)"
+                                 r"(?:(?!\b(?:songs|music|by|and|then|on|in|with|using|from|after|video|film|movie|episode|show|series|book|"
+                                 r"audiobook|podcast|playlist|album|game|trailer|next|every|my)\b).)+ by (?:(?!\b(?:then|on|with|using|from|after|at|in)\b).)+)", said)
+            if match and any(self._told_about(word) for word in ("spotify", "music", "songs", "youtube")):
+                return None
+            where = ""
         if match and len(match.group(1)) <= 100:
             if VAGUE.search(match.group(1)):
                 return None        # "play it on Spotify": the assistant knows what "it" is
-            told = str(self.act("music", (match.group(1), "spotify")) or "")
-            playing = re.search(r'(?:Now playing in Spotify: |already playing )"(.+)"', told)
+            self._say_now(f"Putting on {self._as_said(match.group(1))}.")
+            told = str(self.act("music", (match.group(1), where)) or "")
+            playing = re.search(r'(?:Now playing (?:in Spotify|on (YouTube)): |already playing )"(.+)"', told)
             if playing:
-                return Result(f"Playing {playing.group(1)} on Spotify.", ["Played it in Spotify"])
+                place = playing.group(1) or "Spotify"
+                return Result(f"Playing {playing.group(2)} on {place}.", ["Played it " + ("on YouTube" if playing.group(1) else "in Spotify")])
+            if not where and "Spotify" not in told:
+                return Result(f"I could not find {self._as_said(match.group(1))} to play. Tell me the exact song and artist and I'll try again.",
+                              ["Looked for " + match.group(1)])
             return Result(f"I searched Spotify for {match.group(1)}, but it did not start playing. Tell me the exact song and artist and I'll try again.",
                           ["Searched Spotify for " + match.group(1)])
         sites = "|".join(sorted((re.escape(name) for name in SEARCH), key=len, reverse=True))
