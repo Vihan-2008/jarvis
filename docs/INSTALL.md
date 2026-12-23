@@ -10,15 +10,16 @@ The packages are on the project's GitHub **Releases** page:
 |---|---|
 | `JARVIS-Setup.exe` | Windows: open it. It installs, asks nothing, and opens JARVIS. |
 | `JARVIS-windows.zip` | Windows, if you prefer a zip: unpack it and run `install.ps1`. |
-| `JARVIS.dmg` or `JARVIS-mac.zip` | Mac: open it, double-click **Install JARVIS**, click **Install**. |
+| `JARVIS.dmg` or `JARVIS-mac.zip` | Mac: open it and double-click **Install JARVIS**. It asks nothing, and opens JARVIS. |
 
 (From version 0.1.5. Earlier installers needed Python 3.11 or newer on the computer already, and the Mac one ran in Terminal.)
 
 ## Your first command
 
 When JARVIS opens, type `open calculator` and press Enter: the Calculator opens. JARVIS does that by itself, with no
-AI account. A **Getting started** card in the chat takes you through the rest, one step at a time: connecting an AI,
-trying it, the microphone and "Hey JARVIS", and on a Mac what macOS has to allow; type `/setup` to see it again.
+AI account. The first time, JARVIS asks for the rest one thing at a time, and any of it can be skipped: which AI answers
+you, whether to turn on the microphone and "Hey JARVIS", and on a Mac whether it may press buttons for you. The sign-in
+page opens in your browser and JARVIS carries on by itself when you are done. Type `/setup` to see it again.
 
 ## The installers are not code-signed
 
@@ -26,7 +27,7 @@ The project does not pay for code-signing certificates, so your computer will wa
 
 - **Windows SmartScreen** says "Windows protected your PC". Click **More info**, then **Run anyway**.
 - **macOS Gatekeeper** says "Install JARVIS" cannot be opened. Click **Done**, open **System Settings > Privacy &
-  Security**, click **Open Anyway** beside "Install JARVIS" and confirm, then open it again. (On macOS 14 or older,
+  Security**, click **Open Anyway** beside "Install JARVIS" and confirm; it then opens. (On macOS 14 or older,
   Control-click **Install JARVIS** and choose **Open**.)
 
 If you would rather not, read the scripts first (they are plain text) or run JARVIS from source (below): nothing is
@@ -53,8 +54,8 @@ Other options: `-InstallDir`, `-ShortcutDir`, `-NoShortcuts`, `-InstallObsidian`
 
 ## Mac
 
-1. Open `JARVIS.dmg` (or unpack `JARVIS-mac.zip`), double-click **Install JARVIS** and click **Install** (see the
-   Gatekeeper note above). No Terminal window opens. Everything it installs is inside it: JARVIS's own Python for
+1. Open `JARVIS.dmg` (or unpack `JARVIS-mac.zip`), double-click **Install JARVIS** (see the
+   Gatekeeper note above). It asks nothing, shows how far it is, and opens JARVIS. No Terminal window opens. Everything it installs is inside it: JARVIS's own Python for
    both kinds of Mac, the app, and "Hey JARVIS" (two Python packages, numpy and onnxruntime, about 60 MB, kept in a
    Python environment of JARVIS's own inside the install folder, and the wake word's small model, 4 MB, fetched from
    its makers and checked; they allow non-commercial use). If that download fails, JARVIS is installed anyway.
@@ -62,7 +63,7 @@ Other options: `-InstallDir`, `-ShortcutDir`, `-NoShortcuts`, `-InstallObsidian`
    Applications folder (or Launchpad, or Spotlight).
 3. The first time JARVIS presses a button in another app, looks at the screen or listens, macOS asks you to allow it.
    You can switch these on beforehand under System Settings, Privacy & Security: **Accessibility**, **Screen & System
-   Audio Recording** and **Microphone**. The Getting started card and JARVIS's Connections page show which are
+   Audio Recording** and **Microphone**. JARVIS's setup and its Connections page show which are
    allowed, with **Check again**.
 
 Or, in Terminal, from the unpacked package: `bash "Install JARVIS.app/Contents/Resources/jarvis-app/install.sh" --quiet`.
@@ -81,11 +82,11 @@ in the menu bar and the shortcuts that work from any app (Control+Option with J,
 rings and notes on the screen. Each is built on your
 Mac when Apple's command line tools are installed; otherwise the ready-built one from the download is used.
 
-**The Mac installer is new.** For every change, GitHub's real Mac builds the package, runs Install JARVIS's own
-script as the app runs it, opens JARVIS (it answers, and its menu-bar icon runs), gives it the first command
+**The Mac installer is new.** For every change, GitHub's real Mac builds the package, opens Install JARVIS,
+waits for it to open JARVIS (it answers, and its menu-bar icon runs), gives it the first command
 (`open calculator`, checked by `scripts/first_command_check.py`), updates the released version to the new one, and uninstalls it. Not tried there: Finder's
 double-click and Gatekeeper's warning, and macOS's own permission questions. If it fails, please open an issue with
-what it said (its report is in `/tmp/jarvis-install-*.log`), and meanwhile run JARVIS from source.
+what it said (**Open the report** in its window shows it), and meanwhile run JARVIS from source.
 
 ## What the installer does
 

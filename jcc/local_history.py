@@ -6,7 +6,7 @@ import os
 import time
 from pathlib import Path
 
-from jcc.config import Config, load
+from jcc.config import Config, keep_apart, load
 from jcc.history import mirror_chat
 from jcc.lock import InstanceLock
 from jcc.vault import Vault, atomic_write, render_note
@@ -134,7 +134,7 @@ def sync(cfg: Config, roots: list[tuple[str, Path]] | None = None) -> dict:
 
 
 def main() -> int:
-    cfg = load()
+    cfg = keep_apart(load())
     lock = InstanceLock(cfg.state_dir / "local-history.lock")
     if not lock.acquire():
         return 0

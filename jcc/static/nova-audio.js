@@ -424,6 +424,11 @@ function detector(o) {
 }
 
 /* ---------- playing JARVIS's voice ---------- */
+/* The first sound output opened in a window makes the page wait for the computer's sound system, over a second at worst.
+   So that system is woken beside the page first (asking what it has does not hold the page up), and the output itself is
+   opened only when there is something to hear. */
+let woken = null;
+const wakeSound = () => woken ||= Promise.race([Promise.resolve(navigator.mediaDevices?.enumerateDevices?.()).catch(() => {}), new Promise(done => setTimeout(done, 5000))]);
 function output() {
   if (!out) {
     try { out = new AudioContext(outId ? { latencyHint: 'interactive', sinkId: outId } : { latencyHint: 'interactive' }); sinkNow = outId; }
@@ -486,6 +491,7 @@ function loudness() {
 const TONES = { done: [[523, 0, 0.12], [784, 0.11, 0.26]], listen: [[660, 0, 0.09], [880, 0.08, 0.12]], heard: [[880, 0, 0.07], [660, 0.07, 0.1]], notice: [[784, 0, 0.14], [1047, 0.14, 0.14], [1319, 0.28, 0.22]], error: [[330, 0, 0.16], [262, 0.14, 0.22]] };
 function chime(name) {
   const notes = TONES[name]; if (!notes) return;
+  if (!out) { const asked = performance.now(); wakeSound().then(() => { output(); if (performance.now() - asked < 600) chime(name); }); return; }   // (a sound that comes late says the wrong thing)
   const context = output(), start = context.currentTime + 0.02, volume = context.createGain(); volume.gain.value = 0.07; volume.connect(context.destination);
   for (const [pitch, at, length] of notes) {
     const tone = context.createOscillator(), shape = context.createGain(); tone.type = 'sine'; tone.frequency.value = pitch;
@@ -514,4 +520,5 @@ window.NovaAudio = { RATE, micStart, micStop, hear, detector, join, pcm, encoded
   get micLevel() { return micLevel; }, get micOn() { return !!micNode; }, get micName() { return micName; },
   get micMuted() { return !!micStream?.getAudioTracks()[0]?.muted; },
   get speakerChosen() { return !!outId; } };   // true while JARVIS's sound is being sent to speakers other than the Windows default
+if (typeof document !== 'undefined' && window.AudioContext && navigator.mediaDevices?.enumerateDevices) setTimeout(wakeSound, 1200);
 })();

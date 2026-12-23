@@ -66,6 +66,9 @@ def chat_metadata(path,root):
             else:return None
         fm,_=parse_frontmatter('---\n'+''.join(header)+'---\n')
         if withheld(fm):return None
-        if fm.get('imported_note') and note(Path(root)/str(fm['imported_note']),root,explicit=True,headers_only=True) is None:return None
+        if fm.get('imported_note'):
+            linked=note(Path(root)/str(fm['imported_note']),root,explicit=True,headers_only=True)
+            if linked is None:return None
+            if linked[0].get('imported_note'):fm['linked_on']=True      # (it points on to yet another note: jcc/chats.py does not keep this answer)
         return fm
     except (OSError,UnicodeError):return None

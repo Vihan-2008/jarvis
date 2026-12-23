@@ -214,6 +214,21 @@ class TestWhoAnswers(BrainCase):
         self.assertEqual((message["needs"], message["model"]), ("ai", "none"), "and no AI is named as its writer")
         self.assertEqual(agent.waiting, [], "nothing waits for an AI that is not there")
 
+    def test_a_claude_that_cannot_be_started_leaves_it_to_chatgpt(self):
+        def broken(*a, **k):
+            raise OSError("blocked")
+        from jcc import providers
+        no_keys = mock.patch.object(providers, "_key", lambda ident: None)
+        no_keys.start()
+        self.addCleanup(no_keys.stop)
+        for chatgpt, status, text in ((True, "done", "From ChatGPT."), (False, "failed", "could not be started")):
+            agent = self.with_accounts(self.agent(), "ok", chatgpt, (answer("From ChatGPT."),))
+            agent.popen = broken
+            agent.say("hello there")
+            last = self.finish(agent)[-1]
+            self.assertEqual(last["status"], status, last)
+            self.assertIn(text, last["text"])
+
     def test_an_account_just_signed_in_answers_at_once(self):
         agent = self.with_accounts(self.agent([[("text", "Hello.")]]), "ok", False)
         later = time.time() + 600
@@ -340,20 +355,19 @@ class TestAccounts(unittest.TestCase):
         self.assertEqual(accounts.read("Logged in using ChatGPT", "codex", 0), {"signed_in": True, "how": "with your ChatGPT account"})
         self.assertFalse(accounts.read("Not logged in", "codex", 1)["signed_in"])
 
-    def test_install_runs_the_makers_own_installer_in_a_window_the_owner_sees(self):
+    def test_install_runs_the_makers_own_installer_and_nothing_else(self):
+        # (how it is run, and the sign-in after it: tests/test_accounts.py)
         for ident in ("claude", "codex"):
             for kind in ("windows", "mac"):
-                script = accounts.INSTALLERS[ident][kind]
-                self.assertRegex(script, r"https://(?:claude\.ai|chatgpt\.com/codex)/install\.(?:ps1|sh)")
-                self.assertIn("login", script)
-        with mock.patch.object(accounts.subprocess, "Popen") as started, mock.patch.object(accounts.system, "kind", lambda: "windows"), \
-                mock.patch.object(accounts.os, "name", "nt"), mock.patch.object(accounts.subprocess, "CREATE_NEW_CONSOLE", 16, create=True):
-            self.assertEqual(accounts.install(None, "codex")["started"], True)
-        argv = started.call_args[0][0]
-        self.assertEqual(argv[:4], ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass"])
-        self.assertIn("https://chatgpt.com/codex/install.ps1", argv[-1])
+                self.assertRegex(accounts.INSTALLERS[ident][kind], r"https://(?:claude\.ai|chatgpt\.com/codex)/install\.(?:ps1|sh)")
         with self.assertRaises(ValueError):
             accounts.install(None, "someone-else")
+
+    def test_claude_is_only_called_off_when_that_is_known(self):
+        for seen, off in (({}, False), ({"installed": True, "signed_in": True, "note": ""}, False), ({"installed": True, "signed_in": False}, True),
+                          ({"installed": False}, True), ({"installed": True, "signed_in": False, "unread": True}, False), ({"installed": True, "signed_in": True, "note": "free"}, True)):
+            with mock.patch.object(accounts, "known", lambda cfg, ident, wait=True, seen=seen: seen):
+                self.assertEqual(accounts.claude_off(None), off, seen)
 
     def test_a_recent_reading_does_not_hold_a_request_up(self):
         accounts._CACHE["codex"] = (time.time(), {"signed_in": True, "how": "with your ChatGPT account"})
