@@ -101,6 +101,15 @@ test('the PC\'s own sound is never sent to be written down', async () => {
   assert.ok(!s.log.includes('written down')); assert.ok(s.log.includes('reset'));
 });
 
+test('in setup the name is answered the moment it is said, and what was said is never written down', async () => {
+  let setup = true; const s = screen({ inSetup: () => setup, heardInSetup: () => s.log.push('that is me'), chime: () => s.log.push('chime'), texts: ['Hey JARVIS', 'Hey JARVIS'] });
+  s.wake = vm.runInContext(between("localCapture('wake'", 'const ambient').replace(/;[^;]*$/, ''), Object.assign(s, { localCapture: s.make }));
+  s.on.onStart(); s.on.onWake(0.9); s.pause(); await s.end(); await s.settle();
+  assert.deepEqual(s.log, ['that is me']);
+  setup = false; s.on.onWake(0.9); s.pause(); await s.settle();
+  assert.ok(s.log.includes('chime') && s.log.includes('written down'), 'outside setup it listens on');
+});
+
 test('while other people are talking nothing is sent early either', async () => {
   const s = screen({ helperHears: () => true, nameOnlyUntil: Date.now() + 60000, texts: ['their talk'] }); s.pause(); await s.settle();
   assert.deepEqual(s.log, []);

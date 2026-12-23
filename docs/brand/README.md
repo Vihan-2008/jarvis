@@ -1,6 +1,6 @@
 # The JARVIS logo
 
-A J that holds a light. The hologram in the window can be changed; the logo stays the same.
+The J of JARVIS's lettering, standing on the rings of light its hologram stands on. The hologram in the window can be changed; the logo stays the same.
 
 | For | File |
 |---|---|
@@ -10,8 +10,8 @@ A J that holds a light. The hologram in the window can be changed; the logo stay
 | Anywhere else on a tile | `icon.svg`, `icon-1024.png`; `icon-small.svg` for 24 pixels and less |
 | Next to the name, with no tile | `mark-on-dark.svg`, `mark-on-light.svg` |
 
-Colours: ink `#14161e` (lighter at the top, `#222632`), paper `#f6f3ec`, light `#ffa056`, and `#e06c24` for the light on a pale page.
+Colours: the room `#28345c` to `#0c1022`, the light `#8fb0ff`, the J white to `#a4c0ff`. Alone on a pale page it goes from `#121a33` to `#2f4fd6`.
 
-Leave space around it equal to the light's own width. Do not add a glow, an outline or a gradient to the mark.
+Leave space around it equal to half its width. Below 32 pixels use `icon-small.svg` or `jarvis.ico`: they hold a simpler drawing with one ring.
 
-All of these are drawn by `jcc/icon.py`. Change it there, then run `python scripts/brand.py`.
+The scene is `scripts/logo_scene.html`. After a change: `python scripts/logo_pictures.py`, then `python scripts/brand.py`.

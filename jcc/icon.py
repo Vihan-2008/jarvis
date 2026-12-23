@@ -1,96 +1,131 @@
-"""JARVIS's logo: a J that holds a light. The hologram in the window can be changed; the logo stays the same.
+"""JARVIS's logo: the J of its lettering on the rings of light its hologram stands on. The hologram can be changed; the logo stays.
 
-Everything is drawn from the few numbers below, in memory, so each size is sharp and no image files are needed.
+The pictures are in jcc/logo, one for each size that matters, each drawn for its size (scripts/logo_pictures.py). Here they
+get their shape, with nothing but Python itself:
 
   ico(size)         a Windows icon file with one size; icons() is the file with every size Windows asks for
   png(size, shape)  a PNG image
-  svg(shape)        the same drawing as an SVG (docs/brand and the website are made with these: scripts/brand.py)
+  svg(shape, size)  the same as an SVG (docs/brand and the website are made with these: scripts/brand.py)
 
   shape  'tile'  a rounded square that fills the picture (Windows, the tray, the website)
          'mac'   the same with the margin a Mac icon has around it
          'full'  a square to its edges: phones cut their own shape out of it
-         'light' and 'dark'  the mark alone, with no background, for a light or a dark page
+         'light' and 'dark'  the J alone, with no background, for a light or a dark page
 """
 from __future__ import annotations
 
+import base64
+import functools
 import struct
 import zlib
+from pathlib import Path
 
-INK, PAPER, LIGHT, LIGHT_ON_PAPER = (20, 22, 30), (246, 243, 236), (255, 160, 86), (224, 108, 36)
-TOP = (34, 38, 50)                                    # (the tile is a little lighter at its top)
-# The mark, on a 64 by 64 sheet: the middle of the bowl, the bowl's radius, the line's width, the stem's top, the light.
-CX, CY, BOWL, LINE, STEM, BALL = 30.0, 36.0, 18.5, 9.2, 7.0, 9.6
-MIDDLE = (30.0, 33.15)                                # the middle of its outline, which goes in the middle of the tile
-CORNER = 0.225                                        # of the tile's width
-SIZES = (16, 20, 24, 32, 40, 48, 64, 256)
+ART = Path(__file__).with_name("logo")
+DRAWN = (16, 20, 24, 32, 40, 48, 64, 256, 824, 1024)
+SIZES = DRAWN[:-2]                                    # what a Windows icon file holds
+CORNER, MARGIN = 0.225, 100 / 1024                    # of the tile's width; of a Mac icon's
+INKS = {"dark": ((255, 255, 255), (143, 176, 255)), "light": ((18, 26, 51), (47, 79, 214))}          # the J alone: its top, its foot
+# The J alone, on a 64 by 64 sheet: the middle of its bowl, the bowl's radius, half its line, where its top is, how high its hook reaches.
+CX, CY, BOWL, HALF, TOP, HOOK = 32.0, 41.0, 13.5, 5.2, 4.7, 3.5
 
 
-def _layout(size: int, shape: str) -> tuple[float, float]:
-    """(the empty margin around the tile, the size of the mark's sheet), as parts of the picture's width."""
-    margin = 100 / 1024 if shape == "mac" else 0.0
-    if shape in ("light", "dark"):
-        return 0.0, 1.12
-    mark = 0.70 if shape == "full" else 0.94 if size <= 24 else 0.86 if size <= 48 else 0.76     # (larger when small, to stay clear)
-    return margin, mark * (1 - 2 * margin)
+@functools.lru_cache(maxsize=4)
+def _read(size: int) -> bytes:
+    """One drawn picture as red, green, blue bytes."""
+    data, at, packed = (ART / f"{size}.png").read_bytes(), 8, b""
+    while at < len(data):
+        length, kind = struct.unpack(">I4s", data[at:at + 8])
+        if kind == b"IHDR" and data[at + 16:at + 21] != b"\x08\x02\x00\x00\x00":
+            raise ValueError("the logo's pictures are kept as plain 8-bit RGB")
+        if kind == b"IDAT":
+            packed += data[at + 8:at + 8 + length]
+        at += length + 12
+    raw, wide = zlib.decompress(packed), size * 3
+    out, above = bytearray(), bytearray(wide)
+    for start in range(0, len(raw), wide + 1):
+        how, line = raw[start], bytearray(raw[start + 1:start + 1 + wide])
+        if how == 2:
+            line = bytearray((a + b) & 255 for a, b in zip(line, above))
+        elif how:
+            for i in range(wide):
+                left, corner = (line[i - 3], above[i - 3]) if i > 2 else (0, 0)
+                if how == 1:
+                    guess = left
+                elif how == 3:
+                    guess = (left + above[i]) >> 1
+                else:
+                    a, b, c = abs(above[i] - corner), abs(left - corner), abs(left + above[i] - 2 * corner)
+                    guess = left if a <= b and a <= c else above[i] if b <= c else corner
+                line[i] = (line[i] + guess) & 255
+        out += line
+        above = line
+    return bytes(out)
+
+
+def _art(size: int) -> bytes:
+    """The picture at any size: the one drawn for it, or a larger one made smaller, each pixel the average of what it covers."""
+    if size in DRAWN:
+        return _read(size)
+    whole = next((one for one in DRAWN if one >= size), DRAWN[-1])
+    picture, step = _read(whole), whole / size
+    spans = []
+    for i in range(size):
+        a, b = i * step, min(whole, (i + 1) * step)
+        spans.append([(j, min(b, j + 1) - max(a, j)) for j in range(int(a), min(whole, int(b - 1e-9) + 1))])
+    rows, out = {}, bytearray()
+    for down in spans:
+        total = [0.0] * (size * 3)
+        for j, part in down:
+            if j not in rows:
+                line = picture[j * whole * 3:(j + 1) * whole * 3]
+                rows[j] = [sum(line[x * 3 + c] * w for x, w in span) for span in spans for c in range(3)]
+            total = [a + b * part for a, b in zip(total, rows[j])]
+        for j in [j for j in rows if j < down[-1][0]]:
+            del rows[j]
+        out += bytes(min(255, round(v / (step * step))) for v in total)
+    return bytes(out)
 
 
 def pixels(size: int, shape: str = "tile") -> bytearray:
     """The picture as red, green, blue, alpha bytes from the top-left corner. Edges are smoothed by their distance."""
-    margin, sheet = _layout(size, shape)
-    unit = size * sheet / 64                          # pixels for one step on the sheet
-    left, top = size / 2 - MIDDLE[0] * unit, size / 2 - MIDDLE[1] * unit
-    cx, cy, bowl, half, stem, ball = left + CX * unit, top + CY * unit, BOWL * unit, LINE * unit / 2, top + STEM * unit, BALL * unit
-    if size <= 48:                                    # small: the stem, the top and the bowl's rim sit on whole pixels, so they are crisp
-        half = max(1, round(2 * half)) / 2
-        cx += round(cx + bowl - half) - (cx + bowl - half)
-        cy, stem = float(round(cy)), float(round(stem))
-    edge, radius = size / 2 - margin * size, 0.0 if shape == "full" else CORNER * (1 - 2 * margin) * size
-    bare = shape in ("light", "dark")
-    line, light = (INK, LIGHT_ON_PAPER) if shape == "light" else (PAPER, LIGHT)
+    if shape in INKS:
+        return _alone(size, shape)
+    edge = round(MARGIN * size) if shape == "mac" else 0
+    wide = size - 2 * edge
+    art, radius = _art(wide), 0.0 if shape == "full" else CORNER * wide
     out = bytearray(size * size * 4)
-    mark = range(max(0, int(cx - bowl - half - 2)), min(size, int(cx + bowl + half + 3)))
+    for row in range(wide):
+        line = bytearray(b"\xff" * (wide * 4))
+        for part in range(3):
+            line[part::4] = art[row * wide * 3 + part:(row + 1) * wide * 3:3]
+        high = radius - min(row + 0.5, wide - row - 0.5)
+        for column in range(int(radius) + 1 if high > 0 else 0):
+            far = max(0.0, radius - column - 0.5)
+            alpha = min(1.0, max(0.0, 0.5 - ((far * far + high * high) ** 0.5 - radius)))
+            for x in (column, wide - 1 - column):
+                if alpha < 1:
+                    line[x * 4:x * 4 + 4] = bytes((*line[x * 4:x * 4 + 3], round(alpha * 255))) if alpha else bytes(4)
+        at = ((row + edge) * size + edge) * 4
+        out[at:at + wide * 4] = line
+    return out
+
+
+def _alone(size: int, shape: str) -> bytearray:
+    unit, (first, last), out = 64 / size, INKS[shape], bytearray(size * size * 4)
     for row in range(size):
-        y = row + 0.5
-        down = min(1.0, max(0.0, (y - margin * size) / (2 * edge)))
-        ground = tuple(a + (b - a) * down for a, b in zip(TOP, INK))
-        qy = abs(y - size / 2) - edge + radius
-        if bare:
-            columns = mark
-        else:                                         # what is only background is filled in at once; the rest is worked out below
-            side = min(size, int(margin * size + (radius if qy > -2 else 0) + 3)) if shape != "full" and qy < radius + 2 else 0
-            out[row * size * 4:(row + 1) * size * 4] = bytes((*(round(part) for part in ground), 255)) * size
-            columns = sorted({*range(side), *range(size - side, size), *mark}) if qy < radius + 2 else ()
-            if qy >= radius + 2:
-                out[row * size * 4:(row + 1) * size * 4] = bytes(size * 4)
-        for column in columns:
-            x, at = column + 0.5, (row * size + column) * 4
-            if bare:
-                red, green, blue, alpha = 0.0, 0.0, 0.0, 0.0
+        y = (row + 0.5) * unit
+        along = min(1.0, max(0.0, (y - TOP) / (CY + BOWL + HALF - TOP)))
+        colour = [round(a + (b - a) * along) for a, b in zip(first, last)]
+        for column in range(size):
+            x = (column + 0.5) * unit
+            if y > CY:
+                far = abs(((x - CX) ** 2 + (y - CY) ** 2) ** 0.5 - BOWL) - HALF
             else:
-                qx = abs(x - size / 2) - edge + radius
-                if qx > 0 and qy > 0:
-                    away = (qx * qx + qy * qy) ** 0.5 - radius
-                else:
-                    away = (qx if qx > qy else qy) - radius
-                alpha = 1.0 if shape == "full" else min(1.0, max(0.0, 0.5 - away))
-                if not alpha:
-                    out[at:at + 4] = b"\x00\x00\x00\x00"
-                    continue
-                red, green, blue = ground
-            dx, dy = x - cx, y - cy
-            if y >= stem - 1 and -bowl - half - 1 < dx < bowl + half + 1:
-                far = (dx * dx + dy * dy) ** 0.5
-                ring = max(abs(far - bowl) - half, -dy)                              # the lower half of the bowl
-                post = max(abs(dx - bowl) - half, stem - y, dy - 1)                  # and the stem that stands on it
-                on = min(1.0, max(0.0, 0.5 - min(ring, post)))
-                lit = min(1.0, max(0.0, 0.5 - (far - ball)))
-                for amount, colour in ((on, line), (lit, light)):
-                    if amount:
-                        if bare:
-                            red, green, blue, alpha = *colour, max(alpha, amount)
-                        else:
-                            red, green, blue = (a + (b - a) * amount for a, b in zip((red, green, blue), colour))
-            out[at:at + 4] = bytes((round(red), round(green), round(blue), round(alpha * 255)))
+                far = min(max(abs(x - CX - BOWL) - HALF, TOP - y), max(abs(x - CX + BOWL) - HALF, CY - HOOK - y))
+            alpha = min(1.0, max(0.0, 0.5 - far / unit))
+            if alpha:
+                at = (row * size + column) * 4
+                out[at:at + 4] = bytes((*colour, round(alpha * 255)))
     return out
 
 
@@ -116,6 +151,7 @@ def ico(size: int = 32) -> bytes:
     return _file([(size, _bitmap(size))])
 
 
+@functools.lru_cache(maxsize=1)
 def icons() -> bytes:
     """A Windows .ico with every size Windows shows, each drawn for itself."""
     return _file([(size, png(size, "tile") if size >= 256 else _bitmap(size)) for size in SIZES])
@@ -123,35 +159,28 @@ def icons() -> bytes:
 
 def png(size: int = 512, shape: str = "mac") -> bytes:
     """A PNG image of size x size pixels, with transparency."""
-    picture = pixels(size, shape)
-    rows = b"".join(b"\x00" + picture[row * size * 4:(row + 1) * size * 4] for row in range(size))      # (no filter on any row)
+    picture, wide = bytes(pixels(size, shape)), size * 4
+    rows, above = bytearray(), bytes(wide)
+    for start in range(0, len(picture), wide):                             # (each row is kept as its difference from the one above)
+        line = picture[start:start + wide]
+        rows += b"\x02" + bytes((a - b) & 255 for a, b in zip(line, above))
+        above = line
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
-            chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+            chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
 
 
 def svg(shape: str = "tile", size: int = 512) -> str:
-    """The drawing as an SVG. size: how large it will be shown (a small one has a larger mark)."""
-    def colour(rgb):
-        return "#%02x%02x%02x" % rgb
-
-    def n(value):
-        return f"{value:.3f}".rstrip("0").rstrip(".")
-    margin, sheet = _layout(size, shape)
-    line, light = (INK, LIGHT_ON_PAPER) if shape == "light" else (PAPER, LIGHT)
-    unit, ground = sheet, ""
-    left, top = 32 - MIDDLE[0] * unit, 32 - MIDDLE[1] * unit
-    if shape not in ("light", "dark"):
-        edge, width = margin * 64, 64 - 2 * margin * 64
-        corner = "" if shape == "full" else f' rx="{n(CORNER * width)}"'
-        ground = (f'<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="{colour(TOP)}"/><stop offset="1" stop-color="{colour(INK)}"/></linearGradient></defs>'
-                  f'<rect x="{n(edge)}" y="{n(edge)}" width="{n(width)}" height="{n(width)}"{corner} fill="url(#g)"/>')
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="JARVIS">{ground}'
-            f'<g transform="translate({n(left)} {n(top)}) scale({n(unit)})">'
-            f'<path d="M{n(CX + BOWL)} {n(STEM)}V{n(CY)}a{n(BOWL)} {n(BOWL)} 0 0 1-{n(2 * BOWL)} 0" fill="none" stroke="{colour(line)}" stroke-width="{n(LINE)}"/>'
-            f'<circle cx="{n(CX)}" cy="{n(CY)}" r="{n(BALL)}" fill="{colour(light)}"/></g></svg>\n')
+    """As an SVG. size: how large it will be shown. On a tile it carries the picture; the J alone is drawn as a line."""
+    head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="JARVIS">'
+    if shape not in INKS:
+        return head + f'<image width="64" height="64" href="data:image/png;base64,{base64.b64encode(png(size, shape)).decode()}"/></svg>\n'
+    first, last = ("#%02x%02x%02x" % ink for ink in INKS[shape])
+    return (head + f'<defs><linearGradient id="jarvis-j" gradientUnits="userSpaceOnUse" x1="0" y1="{TOP}" x2="0" y2="{CY + BOWL + HALF}"><stop stop-color="{first}"/>'
+            f'<stop offset="1" stop-color="{last}"/></linearGradient></defs><path d="M{CX + BOWL} {TOP}V{CY}a{BOWL} {BOWL} 0 0 1-{2 * BOWL} 0v-{HOOK}" '
+            f'fill="none" stroke="url(#jarvis-j)" stroke-width="{2 * HALF}"/></svg>\n')
 
 
 if __name__ == "__main__":                            # python -m jcc.icon <file.png> [size]   (the Mac installer's icons)

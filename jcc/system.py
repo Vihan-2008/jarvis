@@ -211,6 +211,24 @@ def own_group() -> dict:
     return {} if kind() == "windows" else {"start_new_session": True}
 
 
+def program_of(pid: int) -> Path | None:
+    """The program file a running process was started from, or None (it ended, or it is not ours to ask about)."""
+    if kind() == "windows":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x1000, False, int(pid))        # (only its name is asked for)
+        if not handle:
+            return None
+        try:
+            text, size = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+            return Path(text.value) if kernel.QueryFullProcessImageNameW(ctypes.c_void_p(handle), 0, text, ctypes.byref(size)) else None
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+    told = subprocess.run(["ps", "-ww", "-o", "comm=", "-p", str(int(pid))], capture_output=True, text=True).stdout.strip()
+    return Path(told) if told else None
+
+
 def kill_tree(pid: int, run=None) -> None:
     """End a program and every program it started. A program that has already ended is fine."""
     run = run or subprocess.run

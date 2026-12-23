@@ -140,7 +140,7 @@ LEAD_WORDS = {"open_app": "Opening {name}.", "play_music": "Putting on {query}."
 # A request that will take the AI a moment gets a word at once, so its owner is not left in silence wondering whether it
 # was heard. Only for what is plainly something to do, said to JARVIS itself: the answer to a question is its own reply,
 # and what was merely overheard may not be answered at all.
-ACK_AFTER = 1.2
+ACK_AFTER = 0.5
 # A window says every few seconds what its spoken conversation is doing; one that has not said so for this long has none.
 # (It was 12 s against a word every 5 to 10 s: one late word, and "Hey JARVIS" was taken for the start of a new conversation.)
 VOICE_FRESH = 20
@@ -156,6 +156,29 @@ ASKS_TO_DO = re.compile(
     r"update|change|compare|summari[sz]e|translate|copy|save|print|share|upload|generate|plan|research|launch|bring|get|pull up|type|click|scroll|select|"
     r"log in|sign in|connect|mute|unmute|skip|rewind|restart|shut|lock|delete|remove|cancel|order|reply|forward|archive|watch|listen|note|record|"
     r"reschedule|invite|join|export|import|convert|test|deploy|commit|review|explain this|tell (?:him|her|them)|ask (?:him|her|them))\b", re.I)
+
+
+# A question about the owner's own mail, homework or GitHub: what JARVIS is about to look at is plain from the words, so it
+# says so the moment they are heard, not when the AI has made up its mind a second or two later. Only questions and "read
+# me": anything that writes, sends or changes is left to the AI and its approval steps.
+_LOOKS_IN = ((re.compile(r"\b(?:e-?mails?|mails?|inbox|gmail)\b", re.I), "Checking your email."),
+             (re.compile(r"\b(?:homework|google classroom|assignments?)\b", re.I), "Checking your homework."),
+             (re.compile(r"\b(?:git\s?hub|pull requests?)\b", re.I), "Checking GitHub."))
+_ASKS_AFTER = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis\W+)?(?:(?:please|now|and|also|can you|could you)\s+)*(?:any\b|(?:do|have) i\b|did (?!you\b)|"
+                         r"(?:is|are) (?:there|any)|what(?:'s| is| are| homework| emails?| mails?| assignments?)\b|which\b|how many\b|who (?:has )?(?:e-?mailed|wrote)\b|"
+                         r"(?:check|read|tell me|list)\b)", re.I)
+_NOT_ONLY_LOOKING = re.compile(r"\b(?:send|reply|respond|forward|write|draft|compose|delete|remove|archive|mark|move|unsubscribe|open|close|merge|create|make|add|"
+                               r"password|address|app|website|page|screen|best|difference|mean|work)\b", re.I)
+_OWN = re.compile(r"\b(?:my|i|me|any|new|unread|latest|last|due|waiting)\b", re.I)
+
+
+def looks_in(text: str) -> str:
+    """What to say at once for a question about the owner's mail, homework or GitHub ("" for anything else)."""
+    text = " ".join(str(text or "").split())
+    if len(text) > 120 or not _ASKS_AFTER.match(text) or _NOT_ONLY_LOOKING.search(text) or not _OWN.search(text):
+        return ""
+    found = [word for pattern, word in _LOOKS_IN if pattern.search(text)]
+    return "" if not found else found[0] if len(found) == 1 else "Checking both." if len(found) == 2 else "Checking."
 
 
 # Words that say "this is how I want it from now on" (a correction, or a standing wish). Worth remembering.
@@ -2138,7 +2161,11 @@ class Assistant:
             # (A line without its name gets that word too, once it has been judged as plainly said to JARVIS: in a
             # conversation nearly every line is one, and a task of several steps was 10 to 25 seconds of silence.)
             sure = bool(promoted) and isinstance(promoted.get("p"), (int, float)) and promoted["p"] >= 0.9
-            if (not turn.heard or sure) and not research and ASKS_TO_DO.match(text):
+            looking = looks_in(text) if (not turn.heard or sure) and not research and not attached else ""
+            if looking and self._reaches_accounts():
+                turn.voiced = True
+                self.emit("lead", id=rid, t=looking, ack=True)
+            elif (not turn.heard or sure) and not research and ASKS_TO_DO.match(text):
                 word = threading.Timer(self.ack_after, self._acknowledge, args=(turn,))
                 word.daemon = True
                 word.start()
@@ -2358,6 +2385,18 @@ class Assistant:
             return None
         self.last_choice = {"id": ident, "chat": chat_id, "at": time.time()}
         return self.quick.handle(text, allow_pc, asked_back)
+
+    def _reaches_accounts(self) -> bool:
+        """Whether online accounts are connected. If so the line to them is opened now, while the AI is still reading the
+        request (a greeting only: nothing is looked up before the AI asks for it, through the gate)."""
+        from jcc import online
+        try:
+            if not online.connected(self.cfg):
+                return False
+        except Exception:  # noqa: BLE001 - then nothing is said ahead of time
+            return False
+        threading.Thread(target=online.greet, daemon=True, name="accounts-greeting").start()
+        return True
 
     ack_after = ACK_AFTER
 

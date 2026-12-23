@@ -47,8 +47,10 @@ from jcc import project_policy, planning, evaluations, handoffs, operations, gov
 STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
-           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js", "/nova-shapes.js", "/nova-pullup.js", "/nova-pullup.css", "/nova-ready.js",
+           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js", "/nova-music.js", "/nova-shapes.js", "/nova-pullup.js", "/nova-pullup.css", "/nova-ready.js",
            "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
+# What JARVIS can look like: one script for each hologram and a still picture of it, by night and by day (nova-core.js loads the chosen one).
+HOLOGRAMS = frozenset("/holo/" + path.name for path in (STATIC.parent / "holo").glob("*.*") if path.suffix in (".js", ".webp")) | {"/logo.png"}
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
@@ -129,7 +131,9 @@ class GuiState:
         from jcc.webview import WebView
         self.web = WebView(cfg)
         from jcc.edgevoice import EdgeVoice
+        from jcc.ownvoice import OwnVoice
         self.tongue = EdgeVoice(cfg.state_dir)
+        self.own_voice = OwnVoice(cfg)
         from jcc.assistant import Assistant
         self.assistant = Assistant(cfg)
         try:
@@ -539,6 +543,11 @@ class GuiState:
                     return {"text": online.find_mail(cfg, args["mail"], full=args.get("full") is True)}
                 except online.OnlineError:
                     pass                          # (another kind of key or account, or no answer: the helper looks it up, as before)
+            if args.get("look") in online.LOOKS and args.get("change") is not True:
+                try:                              # what is waiting in GitHub or due in Classroom: asked directly as well
+                    return {"text": online.look(cfg, args["look"]), "direct": True}
+                except online.OnlineError:
+                    pass
             whole = {"full": True} if args.get("full") is True and args.get("change") is not True else {}      # the whole of a message, when its owner asked to read it
             waiting = threading.Timer(self.still_after, self.assistant.still_working, (turn,))      # (the helper takes 10 to 20 seconds: not in silence)
             waiting.daemon = True
@@ -951,7 +960,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             self.send_header("X-Frame-Options", frame)
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-            self.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), display-capture=(), payment=(), usb=()")
+            self.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), display-capture=(self), payment=(), usb=()")
             origin = self.headers.get("Origin", "")
             if urlparse(self.path).path in ("/api/capture", "/api/browser/share", "/api/sync/probe") and re.fullmatch(r"chrome-extension://[a-z]{32}", origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
@@ -1116,7 +1125,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     self._send(HTTPStatus.OK, (page if online else sealed_page(page)).encode("utf-8", errors="replace"), "text/html; charset=utf-8",
                                PREVIEW_ONLINE if online else PREVIEW_POLICY, "SAMEORIGIN")
                 return
-            if url.path in SCRIPTS:
+            if url.path in SCRIPTS or url.path in HOLOGRAMS:
                 try:
                     content = (STATIC.parent / url.path.lstrip("/")).read_bytes()
                 except OSError:
@@ -1124,7 +1133,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     return
                 if system.kind() == "mac" and url.path.endswith(".js"):
                     content = _mac_script(url.path, content)
-                self._own_file(content, ("text/css" if url.path.endswith(".css") else "text/javascript") + "; charset=utf-8",
+                kind = {"css": "text/css; charset=utf-8", "webp": "image/webp", "png": "image/png"}.get(url.path.rpartition(".")[2], "text/javascript; charset=utf-8")
+                self._own_file(content, kind,
                                WORKER_POLICY if url.path == "/nova-ears-worker.js" else None)
                 return
             if url.path.startswith("/voice-models/"):
@@ -1152,6 +1162,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             elif url.path == '/api/timeline':
                 try:self._json(HTTPStatus.OK,operations.timeline(state.cfg,(parse_qs(url.query).get('id') or [''])[0]))
                 except (ValueError,OSError) as e:self._json(HTTPStatus.BAD_REQUEST,{'error':redact(str(e))[:200]})
+            elif url.path == '/api/sound/level':
+                # How loud this computer is, about 30 times a second, for the song visualiser (nova-music.js). Only while it is open.
+                from jcc import pcsound
+                self._stream('text/plain; charset=utf-8', pcsound.shared.live())
             elif url.path == '/api/voice/events':
                 args=parse_qs(url.query)
                 try:self._json(HTTPStatus.OK,state.assistant.poll(int((args.get('since') or ['0'])[0]),float((args.get('wait') or ['0'])[0]),(args.get('w') or [''])[0][:40],(args.get('kind') or [''])[0][:8]))
@@ -1170,7 +1184,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         from jcc import sound
                         from jcc import voicemodels
                         result = {**speech.status(state.cfg, True, wait=False), 'mail': mailer.status(state.cfg), 'mic_muted': sound.mic_muted(state.cfg),
-                                  'ears': voicemodels.status(state.cfg)}
+                                  'ears': voicemodels.status(state.cfg), 'own': state.own_voice.status()}
                         try:   # which of the tray helper's shortcuts are active (another app may already own one)
                             result['shortcuts'] = json.loads((state.cfg.state_dir / 'tray-status.json').read_text('utf-8'))
                             # "Waiting for a window to listen" from a helper that is no longer running would keep the window
@@ -1448,6 +1462,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     restorepoints.create(state.cfg,'Before '+self.path.rsplit('/',1)[-1]+' change')
                 if self.path == '/api/speech/tts':
                     from jcc import speech
+                    if body.get('own') is True:     # JARVIS's own voice, made here (jcc/ownvoice.py); where it cannot, the window uses another
+                        self._stream('audio/L16;rate=' + str(speech.PCM_RATE), state.own_voice.say(str(body.get('text', '')), speech.settings(state.cfg)['speed']));return
                     if body.get('local') is True:   # Windows' own voice, made here so the window can play it on the chosen speakers
                         made = speech.local_speech(state.cfg, str(body.get('text', '')))
                         self._stream('audio/L16;rate=' + str(speech.PCM_RATE), (piece for piece in (made,)));return
@@ -1476,12 +1492,16 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action == 'token': result = {'token': speech.token(str(body.get('kind', '')))}
                     elif action == 'models':     # fetch the on-device listening models once (jcc/voicemodels.py)
                         from jcc import voicemodels
-                        result = {'ears': voicemodels.fetch(state.cfg, str(body.get('pack', '')))}
-                    elif action == 'test': result = speech.self_test(state.cfg)
+                        if body.get('pack') == 'speak':          # its own voice, in the size for this computer
+                            if state.own_voice.pack(): voicemodels.fetch(state.cfg, state.own_voice.pack())
+                            result = {'own': state.own_voice.status()}
+                        else: result = {'ears': voicemodels.fetch(state.cfg, str(body.get('pack', '')))}
+                    elif action == 'test': result = speech.self_test(state.cfg, state.own_voice if body.get('own') is True else None)
                     elif action == 'unmute':                 # its owner pressed Unmute: the microphone Windows had muted is unmuted
                         from jcc import sound
                         result = {'ok': sound.unmute_mic(state.cfg), 'mic_muted': sound.mic_muted(state.cfg)}
-                    elif action == 'warm': threading.Thread(target=speech.warm, daemon=True, name='speech-warm').start(); result = {'ok': True}
+                    elif action == 'warm':
+                        threading.Thread(target=state.own_voice.warm if body.get('own') is True else speech.warm, daemon=True, name='speech-warm').start(); result = {'ok': True}
                     else: raise ValueError('Unknown speech action.')
                     self._json(HTTPStatus.OK, result);return
                 if self.path == '/api/window':               # the app window says where it is, so it can open there next time
@@ -2301,6 +2321,7 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
             state.refresh_quota()
             state.web.idle_check()
             state.tongue.idle_check()
+            state.own_voice.idle_check()
             state.assistant.idle_check()
             try:
                 from jcc import speech
@@ -2367,6 +2388,7 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
         state.ptys.stop_all()
         state.web.stop()
         state.tongue.close()
+        state.own_voice.close()
         state.computer.stop('JARVIS is closing.')
         state.assistant.close()
         httpd.server_close()

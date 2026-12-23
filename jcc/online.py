@@ -2,7 +2,7 @@
 
 JARVIS keeps no email or calendar password. The owner gives a Composio project key and connects their accounts at
 Composio, in their own browser. Which emails there are, and the text of one the owner asks to read, JARVIS asks of Gmail
-itself (find_mail: it can only read). For every other request a small helper AI is started that can reach exactly those accounts and
+itself (find_mail: it can only read), and what is waiting in GitHub or due in Google Classroom, of those (look). For every other request a small helper AI is started that can reach exactly those accounts and
 nothing else: not this PC, not JARVIS's memory, not the conversation.
 
 Three kinds of request, kept strictly apart:
@@ -41,7 +41,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
@@ -397,9 +397,9 @@ def mail_query(find: dict) -> dict:
     return {"query": " ".join(parts), "max_results": number("limit", 5, MAIL_MOST)}
 
 
-def _mail_call(secret: str, arguments: dict, opener=None) -> dict:
-    """Ask Gmail once, over the connection kept from last time when there is one."""
-    kept, why = composio_gate.passed(composio_gate.RUN, {"tools": [{"tool_slug": MAIL_LIST, "arguments": arguments}]}, "read", ["gmail"])
+def _ask(secret: str, app: str, tools: list[tuple[str, dict]], opener=None) -> dict:
+    """Ask one app once (several of its tools together), over the connection kept from last time when there is one."""
+    kept, why = composio_gate.passed(composio_gate.RUN, {"tools": [{"tool_slug": slug, "arguments": arguments} for slug, arguments in tools]}, "read", [app])
     if kept is None:
         raise OnlineError(why)
     with _mail_lock:
@@ -419,13 +419,33 @@ def _mail_call(secret: str, arguments: dict, opener=None) -> dict:
     raise OnlineError(problem)
 
 
+def greet(opener=None) -> None:
+    """Open the connection that the next question will use (a second saved on the first one). It asks for nothing."""
+    try:
+        secret = key()
+        if not consumer(secret):
+            return
+        with _mail_lock:
+            if _mail and _mail[0].key == secret:
+                return
+            link = composio_gate.Connect(secret, opener, timeout=MAIL_WAIT)
+            link.start()
+            _mail[:] = [link]
+    except Exception:  # noqa: BLE001 - only a head start: the question itself says what is wrong
+        pass
+
+
 def _when(value) -> str:
     try:
         at = datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone()
     except ValueError:
         return ""
     day = (datetime.now().astimezone().date() - at.date()).days
-    return ("today" if day == 0 else "yesterday" if day == 1 else f"{at:%A} {at.day} {at:%B %Y}") + f" at {at:%H:%M}"
+    return _day(at.date(), day) + f" at {at:%H:%M}"
+
+
+def _day(date, ago: int) -> str:
+    return {0: "today", 1: "yesterday", -1: "tomorrow"}.get(ago) or f"{date:%A} {date.day} {date:%B %Y}"
 
 
 def _message(text) -> str:
@@ -444,7 +464,7 @@ def find_mail(cfg, find, opener=None, full: bool = False) -> str:
     asked = {**mail_query(find), **({"max_results": 1} if full else {})}
     # (Everything that does not look as expected is an error, never "no emails".)
     try:
-        answer = _mail_call(secret, {**asked, "user_id": "me", "verbose": full, "include_payload": False, "include_spam_trash": False}, opener)
+        answer = _ask(secret, "gmail", [(MAIL_LIST, {**asked, "user_id": "me", "verbose": full, "include_payload": False, "include_spam_trash": False})], opener)
         told = json.loads("".join(str(part.get("text") or "") for part in answer.get("content") or [] if isinstance(part, dict)))
         result = told["data"]["results"][0]["response"]
         rows = result["data"]["messages"]
@@ -468,6 +488,112 @@ def find_mail(cfg, find, opener=None, full: bool = False) -> str:
                 + ("\n(It goes on: this is as much as is read in one go.)" if len(whole) > FULL_MOST else ""))
     more = " There may be more." if len(lines) == asked["max_results"] else ""
     return f"From the connected Gmail account, newest first ({len(lines)} shown):{more}\n" + "\n".join(lines)
+
+
+# ---------------------------------------------------------------------- what is waiting, asked directly
+# The two usual questions about GitHub ("anything waiting for me?") and Google Classroom ("what is due?") are always the
+# same few reads, so JARVIS asks them itself, the way it asks Gmail: a second or two instead of the helper's fifteen to
+# thirty. The same gate, only tools that read, a ck_ key only. Titles come back, never the text under them. Anything that
+# does not look as expected is an error (then the helper is asked), never "nothing is due".
+LOOKS = ("github", "schoolwork")
+GITHUB_ASKED = (("Your open pull requests", "is:open is:pr author:@me archived:false"), ("Waiting for your review", "is:open is:pr review-requested:@me archived:false"),
+                ("Open issues assigned to you", "is:open is:issue assignee:@me archived:false"))
+COURSES_MOST, WORK_MOST = 20, 25
+HANDED_IN = {"TURNED_IN": "handed in", "RETURNED": "handed back by the teacher", "NEW": "not handed in", "CREATED": "not handed in",
+             "RECLAIMED_BY_STUDENT": "taken back, not handed in"}
+
+
+def _results(answer: dict, count: int) -> list[dict]:
+    """What each tool gave, when every one of them worked."""
+    told = json.loads("".join(str(part.get("text") or "") for part in answer.get("content") or [] if isinstance(part, dict)))
+    results = sorted(told["data"]["results"], key=lambda result: result.get("index", 0))
+    given = [result["response"] for result in results]
+    if answer.get("isError") or told.get("successful") is not True or len(given) != count or not all(
+            one.get("successful") is True and isinstance(one.get("data"), dict) for one in given):
+        raise OnlineError("The account did not answer as expected.")
+    return [one["data"] for one in given]
+
+
+def _listed(data: dict, name: str) -> list[dict]:
+    """The list in a Classroom answer. Classroom leaves an empty list out altogether; anything else that is not known here
+    means that the answer was not understood, which is never the same as "nothing"."""
+    rows = data.get(name, [])
+    if set(data) - {name, "nextPageToken", "composio_execution_message"} or not isinstance(rows, list):
+        raise OnlineError("Classroom did not answer as expected.")
+    return rows
+
+
+def _title(value, most: int = 160) -> str:
+    return " ".join(redact(str(value or "")).split())[:most]
+
+
+def look(cfg, what, opener=None) -> str:
+    """What is waiting for the owner in GitHub ("github") or due in Google Classroom ("schoolwork"). Raises OnlineError when
+    it cannot be told this way."""
+    secret = key()
+    if not consumer(secret) or what not in LOOKS:
+        raise OnlineError("Not this way.")
+    try:
+        return (_github if what == "github" else _schoolwork)(secret, opener)
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError) as problem:
+        raise problem if isinstance(problem, OnlineError) else OnlineError("The account did not answer as expected.") from None
+
+
+def _github(secret: str, opener=None) -> str:
+    asked = [("GITHUB_SEARCH_ISSUES_AND_PULL_REQUESTS", {"q": query, "per_page": 10, "sort": "updated", "order": "desc"}) for _, query in GITHUB_ASKED]
+    lines = ["From the connected GitHub account, last changed first:"]
+    for (label, _), found in zip(GITHUB_ASKED, _results(_ask(secret, "github", asked, opener), len(asked))):
+        rows, total = found["items"], int(found["total_count"])
+        if not isinstance(rows, list) or (total and not rows) or found.get("incomplete_results") is True:
+            raise OnlineError("GitHub did not answer as expected.")
+        lines.append(f"{label}: {total or 'none'}" + (f" (the {len(rows[:10])} newest)" if total > len(rows[:10]) else ""))
+        for row in rows[:10]:
+            place = "/".join(str(row["repository_url"]).split("/")[-2:])
+            lines.append(f"- {_title(place, 100)} #{int(row['number'])}{', draft' if row.get('draft') is True else ''}, changed {_when(row.get('updated_at'))}: {_title(row.get('title'))}")
+    return "\n".join(lines)
+
+
+def _due(work: dict) -> datetime | None:
+    """When a piece of work is due (Classroom gives the day and the time apart, in UTC; without a time, the day's end)."""
+    day, at = work.get("dueDate"), work.get("dueTime")
+    if not day:
+        return None
+    if not at:
+        return datetime(day["year"], day["month"], day["day"], 23, 59).astimezone()
+    return datetime(day["year"], day["month"], day["day"], at.get("hours", 0), at.get("minutes", 0), tzinfo=timezone.utc).astimezone()
+
+
+def _schoolwork(secret: str, opener=None) -> str:
+    found = _results(_ask(secret, "google_classroom", [("GOOGLE_CLASSROOM_COURSES_LIST", {"courseStates": ["ACTIVE"], "pageSize": 50})], opener), 1)[0]
+    courses = _listed(found, "courses")                        # (an account without courses: nothing at all in the answer)
+    if not courses:
+        return "The connected Google Classroom account is in no active course. (If the user's classes are in another Google account, that one is not connected.)"
+    if len(courses) > COURSES_MOST or found.get("nextPageToken"):
+        raise OnlineError("Too many courses for one question.")
+    asked = [tool for course in courses for tool in (
+        ("GOOGLE_CLASSROOM_COURSE_WORK_LIST", {"courseId": course["id"], "orderBy": "dueDate desc", "pageSize": 20}),
+        ("GOOGLE_CLASSROOM_COURSE_WORK_STUDENT_SUBMISSIONS_LIST", {"courseId": course["id"], "courseWorkId": "-", "userId": "me", "pageSize": 100}))]
+    given = _results(_ask(secret, "google_classroom", asked, opener), len(asked))
+    now, dated, undated = datetime.now().astimezone(), [], []
+    for course, listed, mine in zip(courses, given[::2], given[1::2]):
+        state = {one["courseWorkId"]: one.get("state") for one in _listed(mine, "studentSubmissions")}
+        works = _listed(listed, "courseWork")
+        if listed.get("nextPageToken") and not any(due and due < now for due in map(_due, works)):
+            raise OnlineError("There is more work than one answer holds, and what is due soonest may be in the rest.")
+        for work in works:
+            due, how = _due(work), HANDED_IN.get(state.get(work["id"]), "whether it is handed in is not known")
+            done = state.get(work["id"]) in ("TURNED_IN", "RETURNED")
+            line = f"{_title(course.get('name'), 80)}: {_title(work.get('title'))}"
+            if due and (due >= now or (not done and due >= now - timedelta(days=14))):
+                day = _day(due.date(), (now.date() - due.date()).days) + (f" at {due:%H:%M}" if work.get("dueTime") else "")
+                dated.append((due, f"- {line}, {'was due' if due < now else 'due'} {day}, {how}"))
+            elif not due and not done and datetime.fromisoformat(str(work["creationTime"]).replace("Z", "+00:00")) >= now - timedelta(days=14):
+                undated.append(f"- {line}, no date, {how}")
+    rows = [line for _, line in sorted(dated, key=lambda one: one[0])] + undated
+    if not rows:
+        return f"Nothing is due in the {len(courses)} active courses of the connected Google Classroom account, and nothing was missed in the last two weeks."
+    return (f"From the connected Google Classroom account ({len(courses)} active courses), soonest first:\n" + "\n".join(rows[:WORK_MOST])
+            + (f"\n({len(rows) - WORK_MOST} more.)" if len(rows) > WORK_MOST else ""))
 
 
 # ---------------------------------------------------------------------- the helper

@@ -51,7 +51,7 @@ window.addEventListener('nova-mic-muted', e => {
 });
 async function loadSpeech() {
   try { speech = { ...speech, ...(await api('/api/speech')) }; } catch {}
-  earsSync();
+  earsSync(); ownSync();
   await A.use(speech.settings.mic || '', speech.settings.speaker || '').catch(() => {});   // the microphone and speakers chosen in the settings
   return speech;
 }
@@ -141,8 +141,35 @@ function pickVoice() {
     voices.find(v => /natural/i.test(v.name) && v.lang.toLowerCase().startsWith(base)) || voices.find(v => v.lang.toLowerCase() === lang) ||
     voices.find(v => v.lang.toLowerCase().startsWith(base)) || voices[0] || null;
 }
+/* JARVIS's own voice, made on this computer (jcc/ownvoice.py): what a new user hears. It speaks English, so it is the usual
+   voice only for those who use JARVIS in English, and never in place of one that somebody picked themselves. */
+// (Chosen before Settings had the list of voices. Since then, Automatic is a choice of its own: 'nv-voice-auto'.)
+const pickedVoice = () => !store.get('nv-voice-auto', '') && !!(store.get('nv-voice-name', '') || store.get('nv-voice-rate', ''));
+const ownWanted = () => speech.settings.speak === 'jarvis' || ((speech.settings.speak || 'auto') === 'auto' && speech.settings.language === 'en' && /^en\b/i.test(navigator.language || 'en') && !pickedVoice());
+const ownReady = () => !!speech.own?.ready && ownWanted();
+const LATIN = /^(?:[^\p{L}]|[\p{Script=Latin}\p{Script=Greek}])*$/u;      // (Greek letters turn up in sums)
+// Fetched once, in the background: after the first minutes with JARVIS are over, and only when it would be used. If that
+// fails (no internet), it is tried again later without a word; Settings, Voice says how it stands.
+let ownTimer = 0, ownTriedAt = 0, ownComing = false;
+function ownSync() {
+  clearTimeout(ownTimer); ownTimer = 0;
+  const own = speech.own;
+  if (own?.ready && ownComing) { ownComing = false; api('/api/speech', { action: 'warm', own: true }).catch(() => {}); }   // (its very first start is the slow one: done before anybody waits for it)
+  if (MINI || !own?.available || own.ready || !ownWanted() || (speech.speak === 'eleven')) return;
+  const look = seconds => { ownTimer = setTimeout(async () => { try { speech.own = (await api('/api/speech')).own; } catch {} ownSync(); window.dispatchEvent(new Event('nova-own-voice')); }, seconds * 1000); };
+  if (own.fetching && !own.fetching.error) { ownComing = true; return look(5); }
+  const settling = store.get('nv-start-open', '') || (!store.get('nv-started', '') && !store.get('nv-welcomed', ''));
+  if (settling && speech.settings.speak !== 'jarvis') return look(60);
+  if (ownTriedAt && Date.now() - ownTriedAt < 30 * 60000) return look(60);
+  ownTimer = setTimeout(() => ownFetch(), ownTriedAt || speech.settings.speak === 'jarvis' ? 0 : 20000);
+}
+async function ownFetch() {
+  ownTriedAt = Date.now();
+  try { speech.own = (await api('/api/speech', { action: 'models', pack: 'speak' })).own; } catch {}
+  ownSync();
+}
 const speaker = (() => {
-  let jobs = [], browserCount = 0, previous = '', warned = false, localDown = false;
+  let jobs = [], browserCount = 0, previous = '', warned = false, localDown = false, ownDownUntil = 0;
   function browserSay(text) {
     if (!window.speechSynthesis) return;
     const utterance = new SpeechSynthesisUtterance(text), voice = pickVoice();
@@ -150,7 +177,7 @@ const speaker = (() => {
     utterance.rate = Number(store.get('nv-voice-rate', '1.05')) || 1.05;
     // If Windows never reports that it finished (no voice installed, sound device gone), carry on anyway after a sensible wait.
     let over = false;
-    const done = () => { if (over) return; over = true; clearTimeout(guard); browserCount = Math.max(0, browserCount - 1); setTimeout(settle, 0); };
+    const done = () => { if (over) return; over = true; clearTimeout(guard); browserCount = Math.max(0, browserCount - 1); play(); setTimeout(settle, 0); };
     const guard = setTimeout(done, Math.max(5000, text.length * 110 + 4000));
     utterance.onstart = () => { kick = 1; animate(); }; utterance.onboundary = () => { kick = 1; };
     utterance.onend = utterance.onerror = done;
@@ -159,7 +186,7 @@ const speaker = (() => {
   async function fetchSound(job) {
     try {
       const response = await fetch('/api/speech/tts', { method: 'POST', signal: job.cancel.signal, headers: { 'Content-Type': 'application/json', 'X-JCC-Token': TOKEN },
-        body: JSON.stringify(job.local ? { text: job.text, local: true } : { text: job.text, previous: job.previous, voice: options.assistant?.voice_id || '' }) });
+        body: JSON.stringify(job.own ? { text: job.text, own: true } : job.local ? { text: job.text, local: true } : { text: job.text, previous: job.previous, voice: options.assistant?.voice_id || '' }) });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'The voice service did not answer.');
       job.kind = (response.headers.get('Content-Type') || '').includes('mpeg') ? 'mp3' : 'pcm';
       const reader = response.body.getReader();
@@ -171,9 +198,13 @@ const speaker = (() => {
   function play() {   // strictly in sentence order, even though two sentences are fetched at once
     while (jobs.length) {
       const job = jobs[0];
-      if (job.failed && !job.heard) {
+      if (browserCount) return;                                      // (the window's voice is still saying the one before)
+      if ((job.window || job.failed) && !job.heard) {
+        if (A.speaking()) return;                                    // (so is JARVIS's own: this one waits for it to finish)
         jobs.shift();
-        if (job.local) { if (!localDown) { localDown = true; notify('The built-in voice could not be sent to the chosen speakers. It is playing on the Windows default for now.'); } }
+        if (job.window) { browserSay(job.text); continue; }
+        if (job.own) ownDownUntil = Date.now() + 60000;              // (the voice used before takes over, without a word about it)
+        else if (job.local) { if (!localDown) { localDown = true; notify('The built-in voice could not be sent to the chosen speakers. It is playing on the Windows default for now.'); } }
         else if (!warned) { warned = true; notify(job.failed + ' Using the built-in voice for now.'); }
         // Chosen speakers stay chosen: the built-in voice is then made on this PC and played there too.
         if (!job.local && A.speakerChosen && !localDown) { jobs.unshift({ text: job.text, local: true, pieces: [], cancel: new AbortController() }); startMore(); continue; }
@@ -194,6 +225,12 @@ const speaker = (() => {
       const clean = speakable(text); if (!clean) return;
       lastSpoken = (lastSpoken + ' ' + clean).slice(-600); wasSpeaking = true;
       if (speech.speak === 'eleven' && !warned) { jobs.push({ text: clean, previous, pieces: [], cancel: new AbortController() }); previous = clean; startMore(); }
+      else if (ownReady() && Date.now() > ownDownUntil) {
+        // (what it cannot read, such as Hindi, is said by the window's voice, in its place between the other sentences)
+        if (LATIN.test(clean)) { jobs.push({ text: clean, own: true, pieces: [], cancel: new AbortController() }); startMore(); }
+        else if (A.speakerChosen && !localDown) { jobs.push({ text: clean, local: true, pieces: [], cancel: new AbortController() }); startMore(); }
+        else { jobs.push({ text: clean, window: true, started: true, done: true, pieces: [], cancel: new AbortController() }); play(); }
+      }
       // The voice built into the window can only play on the Windows default. For chosen speakers the sentence is made on this PC instead.
       else if (A.speakerChosen && !localDown) { jobs.push({ text: clean, local: true, pieces: [], cancel: new AbortController() }); startMore(); }
       else browserSay(clean);
@@ -205,7 +242,8 @@ const speaker = (() => {
     hold(on) { A.hold(on); if (browserCount) { try { if (on) speechSynthesis.pause(); else speechSynthesis.resume(); } catch {} } },
     active: () => jobs.length > 0 || A.speaking() || browserCount > 0,
     natural: () => A.speaking() || jobs.length > 0,
-    retry() { warned = false; localDown = false; },
+    retry() { warned = false; localDown = false; ownDownUntil = 0; },
+    next: play,
   };
 })();
 // (The small window may be showing a conversation that the app window is holding: then that window speaks, not this one.)
@@ -230,7 +268,7 @@ function speakProgress(turn, final) {   // final: nothing more follows what is w
   if (match && match[0].trim().length > 2) { if (!addsNothing(turn, match[0])) speaker.say(match[0]); turn.said += match[0].length; }
 }
 function settle() { if (wasSpeaking && !speaker.active()) { wasSpeaking = false; afterSpeech(); } }
-A.onQuiet(() => { settle(); setTimeout(settle, 80); });
+A.onQuiet(() => { speaker.next(); settle(); setTimeout(settle, 80); });
 let quietSince = 0;
 function afterSpeech() {
   quietSince = Date.now();
@@ -383,6 +421,8 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
   // nobody has said JARVIS's name: not a sound of it is sent anywhere. Its name, said over it, is heard by the helper
   // that listens for the name, and what follows is taken from there (nameHeard below).
   const roomOnly = when => mode === 'command' && helperHears() && !startedByYou && (when.forced || (Date.now() < nameOnlyUntil && !(askedSomething && Date.now() - quietSince < 30000)));
+  // (In setup the name is known the moment it is said, on this computer: what was said is not written down, or sent anywhere.)
+  const onlyTrying = () => mode === 'wake' && inSetup() && feed.ears();
   const transcribe = (sound, noisy) => post(sttPath(mode, noisy), sound.buffer).then(d => d.text || '').catch(() => null);
   // A finished sentence ends the turn after about half a second of quiet; an unfinished one ("set a timer for…") is given longer.
   const feed = dual({ kind: mode,
@@ -393,7 +433,7 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
     onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode === 'command') brainAsked = { at: Date.now(), read: refreshBrain() }; if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
     // Start transcribing during the first pause, so the answer is ready sooner. Once per sentence, to stay well inside the service's limits.
     onPause: (sofar, when) => {
-      if (tried || roomOnly(when)) return;
+      if (tried || roomOnly(when) || onlyTrying()) return;
       if (feed.ears() && !mayStartEarly()) return;
       tried = true;
       const mine = ++stamp, sound = sofar();
@@ -422,6 +462,7 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
     },
     onEnd: async (sound, said, when) => {
       const ready = early && early.mine === stamp ? early.text : null, carried = more; early = null; tried = false; more = false;
+      if (onlyTrying()) return;
       if (roomOnly(when)) {
         if (capture?.feed === feed) { capYou.textContent = ''; addressed('', mode, true); }
         return;
@@ -805,7 +846,7 @@ function nameHeard(at) {
   const room = feed.room();
   if (room.busy || room.n < 50) setTimeout(peek, 2300);   // (n < 50: the room is not known yet; it may well be full of sound)
 }
-const wake = localCapture('wake', { maxMs: 9000, onWake: () => { chime('listen'); capYou.textContent = '…'; if (voiceMode) setPhase('listening'); } });
+const wake = localCapture('wake', { maxMs: 9000, onWake: () => { if (inSetup()) return heardInSetup(); chime('listen'); capYou.textContent = '…'; if (voiceMode) setPhase('listening'); } });
 // Whenever none of the listeners above is listening (JARVIS is thinking, or asleep), this one follows what the room
 // sounds like, so that the next one knows it from its first moment. Nothing it hears is kept or sent anywhere.
 const ambient = A.detector({});
@@ -876,6 +917,7 @@ async function setVoice(on, quiet) {
     if (!quiet) startedByYou = true;   // you opened the voice chat: the first thing said is said to JARVIS
     if (!MINI) hint(TRY[Math.floor(Math.random() * TRY.length)]);
     api('/api/speech', { action: 'warm' }).catch(() => {});
+    if (ownReady()) api('/api/speech', { action: 'warm', own: true }).catch(() => {});
     await loadSpeech(); speaker.retry(); engineDown = {};
     if (!engine()) { setPhase('idle', 'Listening is not available here. Type below; JARVIS will still speak.'); return; }
     await micSync();
@@ -1505,7 +1547,7 @@ const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & a
   [['skills', 'Skills', 'box'], ['mods', 'Customize', 'sliders'], ['updates', 'Updates', 'retry']],
   [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['advanced', 'Advanced', 'code']]];
 const FINDS = { everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'chats import export backup restore memory browser connection history',
-  advanced: 'uninstall remove delete getting started setup set up first expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
+  advanced: 'uninstall remove delete getting started setup set up first expert terminal diagnostics developer tools controls', appearance: 'hologram look figure orb theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
   usage: 'allowance tokens cost spend limits left', assistant: 'get everything ready open apps mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
   voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
   skills: 'skills packs scan install', mods: 'commands hooks panels status line slash mods', updates: 'version update install restart signed' };
@@ -1622,9 +1664,26 @@ async function openSettings(tab = 'assistant') {
     if (focusAfter) $$('#vs-decider')?.focus();
   }
 
+  // How JARVIS's own voice stands on this computer: here, on its way, or not reachable.
+  function ownRow() {
+    const own = speech.own, now = own.fetching;
+    return '<div class="small nv-own" id="vs-own" role="status">' + (own.ready ? '<span>Ready.' + (speech.settings.speak === 'jarvis' ? '' : ' Automatic uses JARVIS’s own voice for English, and a voice from this computer for other languages.') + '</span>'
+      : now?.error ? '<span>It could not be downloaded. JARVIS uses another voice and tries again later.</span><button class="plain" type="button" data-own-again>Try again</button>'
+      : now ? '<span>Downloading, ' + Math.floor(100 * now.done / Math.max(1, now.total)) + '% done. JARVIS uses another voice until then.</span>'
+      : '<span>A one-time download of about ' + Math.round(own.size / 1e6) + ' MB. JARVIS uses another voice until then.</span><button class="plain" type="button" data-own-again>Download now</button>') + '</div>';
+  }
+  window.addEventListener('nova-own-voice', function told() {      // (only this line is redrawn, so nothing being chosen is lost)
+    if (!pane.isConnected) return window.removeEventListener('nova-own-voice', told);
+    const line = showing === 'voice' && pane.querySelector('#vs-own'); if (!line) return;
+    if (speech.own.ready && !/^Ready/.test(line.textContent)) return void voiceTab();
+    line.outerHTML = ownRow();
+    const again = pane.querySelector('[data-own-again]'); if (again) again.onclick = async () => { again.disabled = true; await ownFetch(); voiceTab(); };
+  });
   async function voiceTab() {
     const s = speech.settings, listenNames = { whisper: speech.whisper_label || 'Whisper', eleven: 'ElevenLabs live transcription', browser: 'the listening built into this window' };
-    if (!speech.configured || speech.speak !== 'eleven') await window.speechSynthesis?.look?.();
+    // Which voice speaks: ElevenLabs, JARVIS's own, or one of the window's.
+    const using = speech.speak === 'eleven' ? 'eleven' : ownWanted() && speech.own?.available ? 'own' : 'window';
+    if (using === 'window') await window.speechSynthesis?.look?.();
     const browserVoices = (window.speechSynthesis ? speechSynthesis.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith((navigator.language || 'en').split('-')[0].toLowerCase()));
     let voices = []; if (speech.configured) { try { voices = (await api('/api/speech/voices')).voices; } catch (error) { toast(error.message); } }
     const usage = speech.usage ? (speech.usage.plan ? speech.usage.plan[0].toUpperCase() + speech.usage.plan.slice(1) + ' plan · ' : '') + speech.usage.percent + '% of this month’s allowance used' : 'Connected';
@@ -1644,22 +1703,26 @@ async function openSettings(tab = 'assistant') {
       // (Telling you from a film in the room needs the untouched listener, which the browser gives for the Windows default microphone only.)
       ((A.micOn && !A.truly) || (s.mic && sound.defaultMic && s.mic !== sound.defaultMic) ? '<p class="small">With a film or music playing in the room, JARVIS tells your voice from it by how near you are. That works with the microphone Windows uses by default. With this one, start with “' +
         esc(options.assistant?.name || 'JARVIS') + '” while something is playing.</p>' : '');
+    const SPEED = row('Speed', pick('vs-speed', [['0.85', 'Slower'], ['1', 'Normal'], ['1.1', 'A little faster'], ['1.2', 'Fastest']]));
     pane.innerHTML = '<div class="nv-status"><div><b>Listening</b><span>' + esc(listenNames[engine()] || 'not available') + '</span></div><div><b>Speaking</b><span>' +
-      (speech.speak === 'eleven' ? 'ElevenLabs' + (s.voice_name ? ' · ' + esc(s.voice_name) : '') : A.speakerChosen ? 'Windows’ own voice, on your chosen speakers' : 'the voice built into this window') + '</span></div><button class="plain" data-test>' + icon('speak') + 'Test both</button></div><div class="nv-test hidden"></div>' +
+      (speech.speak === 'eleven' ? 'ElevenLabs' + (s.voice_name ? ' · ' + esc(s.voice_name) : '') : ownReady() ? 'JARVIS’s own voice, made on this computer' : A.speakerChosen ? 'Windows’ own voice, on your chosen speakers' : 'the voice built into this window') + '</span></div><button class="plain" data-test>' + icon('speak') + 'Test both</button></div><div class="nv-test hidden"></div>' +
       soundRows + '<h3>Listening</h3>' +
       row('How JARVIS hears you', pick('vs-listen', [['auto', 'Automatic (best available)'], ['whisper', 'Whisper' + (speech.whisper ? '' : ' (needs a free Groq key)')], ['eleven', 'ElevenLabs live' + (speech.configured ? '' : ' (needs your key)')], ['browser', 'Built in (no key needed)']])) +
       row('The language you speak', pick('vs-language', Object.entries(speech.languages || { en: 'English' }))) +
       row('Names and unusual words', '<input id="vs-words" maxlength="300" placeholder="For example: Asha, Jaipur, Zerodha">', 'Helps JARVIS spell them correctly') +
       '<h3>Speaking</h3>' + check('vs-speak', 'Speak replies out loud in voice chat') +
       check('vs-duck', 'Lower other sounds while you talk to JARVIS', 'After “Hey JARVIS” and while JARVIS listens, a film or music playing on this PC gets quieter, and goes back to normal as soon as JARVIS thinks, works or speaks. Its own voice is never lowered.') +
-      (speech.configured
-        ? row('Voice', pick('vs-voice', [...(s.voice_id && !voices.some(v => v.id === s.voice_id) ? [[s.voice_id, s.voice_name || 'Your chosen voice']] : []), ...voices.map(v => [v.id, v.name + (v.about ? ' — ' + v.about : '')])])) +
+      row('Voice', pick('vs-engine', [['auto', 'Automatic (recommended)'], ...(speech.own?.available ? [['jarvis', 'JARVIS’s own voice']] : []),
+        ...(speech.configured ? [['eleven', 'ElevenLabs']] : []), ['browser', /Mac/.test(navigator.platform) ? 'A Mac voice' : /Win/i.test(navigator.platform) ? 'A Windows or Edge voice' : 'A browser voice']]),
+        speech.own?.available ? 'JARVIS’s own voice is made on this computer: it is free, works without internet, and speaks English.' : '') +
+      (using === 'own' ? ownRow() + SPEED : using === 'eleven'
+        ? row('ElevenLabs voice', pick('vs-voice', [...(s.voice_id && !voices.some(v => v.id === s.voice_id) ? [[s.voice_id, s.voice_name || 'Your chosen voice']] : []), ...voices.map(v => [v.id, v.name + (v.about ? ' — ' + v.about : '')])])) +
           row('Or paste a voice ID', '<input id="vs-voiceid" maxlength="40" spellcheck="false" placeholder="From a voice’s page in ElevenLabs">', 'For a voice that is not in the list') + row('Style', pick('vs-model', Object.entries(speech.models || {}))) +
-          row('Speed', pick('vs-speed', [['0.85', 'Slower'], ['1', 'Normal'], ['1.1', 'A little faster'], ['1.2', 'Fastest']]))
+          SPEED
         : A.speakerChosen
         ? '<p class="small">On chosen speakers JARVIS speaks with Windows’ own voice. The more natural voices built into this window can only play on the Windows default; an ElevenLabs voice plays on any speakers.</p>' +
-          row('Speed', pick('vs-speed', [['0.85', 'Slower'], ['1', 'Normal'], ['1.1', 'A little faster'], ['1.2', 'Fastest']]))
-        : row('Voice', pick('vs-bvoice', browserVoices.map(v => [v.name, v.name.replace(/Microsoft | Online \(Natural\)/g, '') + (/natural/i.test(v.name) ? ' · natural' : '')]))) +
+          SPEED
+        : row('Which one', pick('vs-bvoice', browserVoices.map(v => [v.name, v.name.replace(/Microsoft | Online \(Natural\)/g, '') + (/natural/i.test(v.name) ? ' · natural' : '')]))) +
           row('Speed', pick('vs-brate', [['0.9', 'Slower'], ['1.05', 'Normal'], ['1.2', 'Faster'], ['1.4', 'Fastest']]))) +
       '<h3>Conversation</h3>' + check('vs-hands', 'Keep listening after each reply', 'A natural back-and-forth. Switch off to tap the microphone each time.') +
       row('Go to sleep after', pick('vs-sleep', [['1', '1 minute'], ['5', '5 minutes'], ['15', '15 minutes'], ['30', '30 minutes'], ['60', '1 hour'], ['0', 'Never: only when I say “go to sleep”']]),
@@ -1690,7 +1753,7 @@ async function openSettings(tab = 'assistant') {
         ? '<p class="nv-ok">' + icon('check') + esc(usage) + '</p><div class="actions"><button class="plain" data-forget>Remove key</button></div>'
         : '<p>A paid ElevenLabs plan gives JARVIS a far more natural voice. Create a key at elevenlabs.io (Developers, then API Keys) and paste it here. It is kept in Windows Credential Manager, never in a file or a chat.</p>' +
           '<div class="nv-keyrow"><input id="vs-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your ElevenLabs key"><button class="primary" data-key>Connect</button></div>');
-    bind('vs-listen', s.listen, 'listen', setSpeech); bind('vs-language', s.language, 'language', setSpeech); bind('vs-words', s.words, 'words', setSpeech);
+    bind('vs-listen', s.listen, 'listen', setSpeech); bind('vs-language', s.language, 'language', async values => { await setSpeech(values); ownSync(); await voiceTab(); pane.querySelector('#vs-language')?.focus(); });      // (JARVIS's own voice speaks English only) bind('vs-words', s.words, 'words', setSpeech);
     const setSound = async values => { await setSpeech(values); if (pane.isConnected && pane.querySelector('#vs-mic')) voiceTab(); };   // redraw: the voice rows depend on the speakers
     bind('vs-mic', s.mic, 'mic', setSound); bind('vs-speaker', s.speaker, 'speaker', setSound);
     const unmute = pane.querySelector('[data-unmute]');
@@ -1722,6 +1785,15 @@ async function openSettings(tab = 'assistant') {
     decisionRows(pane);
     bind('vs-duck', options.duck !== false && s.duck !== false, 'duck', async values => { await setAssistant(values); await setSpeech(values); });      // (one switch: during a talk, and just after its name)
     bind('vs-model', s.tts_model, 'tts_model', setSpeech);
+    const kind = pane.querySelector('#vs-engine');
+    // (a voice picked before this list existed is a voice from this computer)
+    kind.value = (s.speak || 'auto') === 'auto' && speech.speak !== 'eleven' && speech.own?.available && pickedVoice() ? 'browser' : s.speak || 'auto';
+    if (kind.selectedIndex < 0) kind.value = 'auto';
+    kind.onchange = async () => {
+      if (kind.value === 'auto') store.set('nv-voice-auto', '1');
+      speaker.hush(); await setSpeech({ speak: kind.value }); speaker.retry(); ownTriedAt = 0; ownSync(); await voiceTab(); pane.querySelector('#vs-engine')?.focus();
+    };
+    const again = pane.querySelector('[data-own-again]'); if (again) again.onclick = async () => { again.disabled = true; await ownFetch(); voiceTab(); };
     const speed = pane.querySelector('#vs-speed'); if (speed) { speed.value = String(s.speed); speed.onchange = () => setSpeech({ speed: Number(speed.value) }); }
     const voice = pane.querySelector('#vs-voice'); if (voice) { voice.value = s.voice_id || voices[0]?.id || ''; voice.onchange = () => setSpeech({ voice_id: voice.value, voice_name: voice.selectedOptions[0].textContent.split(' — ')[0] }); }
     const pasted = pane.querySelector('#vs-voiceid');
@@ -1730,8 +1802,9 @@ async function openSettings(tab = 'assistant') {
       if (!/^[A-Za-z0-9]{8,40}$/.test(id)) return toast('A voice ID is about twenty letters and numbers, copied from the voice’s page in ElevenLabs.');
       await setSpeech({ voice_id: id, voice_name: voices.find(v => v.id === id)?.name || 'Your chosen voice' }); voiceTab();
     };
-    const local = pane.querySelector('#vs-bvoice'); if (local) { local.value = pickVoice()?.name || ''; local.onchange = () => { store.set('nv-voice-name', local.value); saved(); }; }
-    const rate = pane.querySelector('#vs-brate'); if (rate) { rate.value = store.get('nv-voice-rate', '1.05'); rate.onchange = () => { store.set('nv-voice-rate', rate.value); saved(); }; }
+    const stays = () => { if (kind.value === 'auto') store.set('nv-voice-auto', '1'); };      // (a voice or speed set while on Automatic does not end it)
+    const local = pane.querySelector('#vs-bvoice'); if (local) { local.value = pickVoice()?.name || ''; local.onchange = () => { stays(); store.set('nv-voice-name', local.value); saved(); }; }
+    const rate = pane.querySelector('#vs-brate'); if (rate) { rate.value = store.get('nv-voice-rate', '') || '1.05'; rate.onchange = () => { stays(); store.set('nv-voice-rate', rate.value); saved(); }; }
     const connect = pane.querySelector('[data-key]');
     if (connect) connect.onclick = async () => {
       const input = pane.querySelector('#vs-key'); connect.disabled = true; connect.textContent = 'Checking…';
@@ -1739,18 +1812,23 @@ async function openSettings(tab = 'assistant') {
       catch (error) { toast(error.message); connect.disabled = false; connect.textContent = 'Connect'; }
     };
     const forget = pane.querySelector('[data-forget]');
-    if (forget) forget.onclick = async () => { if (!(await N.confirmBox({ title: 'Remove the ElevenLabs key?', text: 'JARVIS will go back to the built-in voice. You can add the key again at any time.', ok: 'Remove', danger: true }))) return; try { await api('/api/speech', { action: 'forget', which: 'elevenlabs' }); await loadSpeech(); voiceTab(); } catch (error) { toast(error.message); } };
+    if (forget) forget.onclick = async () => { if (!(await N.confirmBox({ title: 'Remove the ElevenLabs key?', text: 'JARVIS will go back to a free voice. You can add the key again at any time.', ok: 'Remove', danger: true }))) return; try { await api('/api/speech', { action: 'forget', which: 'elevenlabs' }); await loadSpeech(); voiceTab(); } catch (error) { toast(error.message); } };
     pane.querySelector('[data-test]').onclick = async e => {
-      const button = e.currentTarget;   // (kept: once the event is over the browser no longer says which button it was)
+      const button = e.currentTarget, focused = document.activeElement === button;   // (kept: once the event is over the browser no longer says which button it was)
       const out = pane.querySelector('.nv-test'); button.disabled = true; out.classList.remove('hidden'); out.textContent = 'Checking… this takes a few seconds.';
       A.unlock(); speaker.hush(); speaker.retry(); speaker.say('Hello. This is how I sound.');
+      const plain = speech.speak !== 'eleven' && !ownReady();   // (a voice from this computer: only the listener can say whether it was heard)
+      const usual = 'You should have just heard “Hello. This is how I sound.” in ' + (A.speakerChosen ? 'Windows’ own voice' : pickVoice()?.name || 'the usual voice of this computer') + '.' +
+        (speech.own?.fetching && !speech.own.fetching.error && ownWanted() ? ' JARVIS’s own voice is still downloading.' : ''), lines = [];
       try {
-        const report = await api('/api/speech', { action: 'test' }), lines = [];
+        const report = plain && !speech.whisper ? {} : await api('/api/speech', { action: 'test', own: ownReady() });
         if (report.listening) lines.push(report.listening.ok ? 'Listening works: a test sentence was understood in ' + report.listening.seconds + ' seconds.' : 'Listening problem: ' + (report.listening.problem || 'the test sentence was heard as “' + report.listening.heard + '”.'));
-        if (report.speaking) lines.push(report.speaking.ok ? 'The ElevenLabs voice works: sound started after ' + report.speaking.first_audio_seconds + ' seconds.' : 'Voice problem: ' + report.speaking.problem);
+        if (report.speaking) lines.push(report.speaking.ok ? (ownReady() ? 'JARVIS’s own voice' : 'The ElevenLabs voice') + ' works: sound started after ' + report.speaking.first_audio_seconds + ' seconds.' : 'Voice problem: ' + report.speaking.problem);
+        if (plain) lines.push(usual);
+        if (!report.listening && engine()) lines.push('To check listening, press the microphone and say something.');
         out.innerHTML = lines.map(line => '<p>' + esc(line) + '</p>').join('');
       } catch (error) { out.textContent = error.message; }
-      button.disabled = false;
+      button.disabled = false; if (focused) button.focus();
     };
   }
   function assistantTab() {
@@ -2281,15 +2359,44 @@ async function openSettings(tab = 'assistant') {
     if (busy.size) { all.disabled = true; all.lastChild.textContent = 'Checking…'; }
     all.onclick = () => { for (const item of data.items) if (item.check && !busy.has(item.id)) run(item.id); };
   }
+  // The holograms to choose from, each with its still picture. The one on screen stays until the new one is ready.
+  function holograms(grid) {
+    const core = window.NovaCore, face = document.querySelector('#nv-stage canvas'), light = () => document.documentElement.dataset.theme === 'light';
+    if (!core) return;
+    grid.innerHTML = core.LIST.map(one => '<button type="button" role="radio" data-holo-id="' + one.id + '"><img src="' + esc(core.picture(one.id, light())) + '" width="112" height="112" loading="lazy" alt=""><span>' + esc(one.name) + '</span><small></small></button>').join('');
+    const buttons = [...grid.children], theme = new MutationObserver(() => { for (const b of buttons) b.querySelector('img').src = core.picture(b.dataset.holoId, light()); });
+    const draw = () => {
+      if (!grid.isConnected) { theme.disconnect(); face?.removeEventListener('hologram', draw); face?.removeEventListener('nohologram', draw); return; }
+      for (const b of buttons) {
+        const on = b.dataset.holoId === core.id, waits = on && core.ok && core.shown !== core.id;
+        b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('waits', waits);
+        b.querySelector('small').textContent = waits ? 'Getting it ready…' : on && !core.ok ? 'Shown as a picture on this computer' : core.LIST.find(one => one.id === b.dataset.holoId).line;
+      }
+    };
+    const pick = b => { if (b.dataset.holoId !== core.id) { N.store.set('nv-hologram', b.dataset.holoId); core.choose(b.dataset.holoId); saved(); } draw(); };
+    buttons.forEach((b, i) => {
+      b.onclick = () => pick(b);
+      b.onkeydown = event => {
+        const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key], to = by ? buttons[(i + by + buttons.length) % buttons.length] : event.key === 'Home' ? buttons[0] : event.key === 'End' ? buttons.at(-1) : null;
+        if (to) { event.preventDefault(); to.focus(); pick(to); }
+      };
+    });
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    face?.addEventListener('hologram', draw); face?.addEventListener('nohologram', draw); draw();
+  }
   // Appearance, as in Claude: the theme, and how much of its work JARVIS shows in a chat.
   function appearanceTab() {
     const seg = (name, value, choices) => '<div class="nv-segrow" role="radiogroup" data-seg="' + name + '">' + choices.map(([v, label]) => '<button type="button" role="radio" data-v="' + v + '" class="' + (v === value ? 'on' : '') + '" aria-checked="' + (v === value) + '">' + label + '</button>').join('') + '</div>';
     const rowHtml = (label, note, control) => '<div class="nv-field"><span>' + label + '<small>' + note + '</small></span>' + control + '</div>';
     pane.innerHTML = rowHtml('Theme', 'Follow Windows, or always light or dark.', seg('theme', N.store.get('nv-theme', 'system'), [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']])) +
-      rowHtml('Default chat view', 'Normal shows each piece of work as one line you can open; Verbose shows every step.', seg('transcript', N.store.get('nv-transcript', 'normal'), [['normal', 'Normal'], ['verbose', 'Verbose']]));
+      rowHtml('Default chat view', 'Normal shows each piece of work as one line you can open; Verbose shows every step.', seg('transcript', N.store.get('nv-transcript', 'normal'), [['normal', 'Normal'], ['verbose', 'Verbose']])) +
+      rowHtml('Song visualiser', 'The hologram moves with the music this computer plays. The sound is only measured here: it is never recorded or sent.', seg('visualiser', window.NovaMusic?.on ? 'on' : 'off', [['off', 'Off'], ['on', 'On']])) +
+      '<div class="nv-field nv-holo-field"><span id="nv-holo-label">Hologram<small>What JARVIS looks like, in this window and in the Chat bar.</small></span></div>' +
+      '<div class="nv-holos" role="radiogroup" aria-labelledby="nv-holo-label"></div>';
+    holograms(pane.querySelector('.nv-holos'));
     pane.querySelectorAll('[data-seg]').forEach(group => group.querySelectorAll('button').forEach(b => b.onclick = () => {
       group.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
-      if (group.dataset.seg === 'theme') N.setTheme(b.dataset.v); else { N.store.set('nv-transcript', b.dataset.v); N.refreshMode?.(); }
+      if (group.dataset.seg === 'theme') N.setTheme(b.dataset.v); else if (group.dataset.seg === 'visualiser') window.NovaMusic?.set(b.dataset.v === 'on'); else { N.store.set('nv-transcript', b.dataset.v); N.refreshMode?.(); }
       saved();
     }));
   }

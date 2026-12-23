@@ -248,7 +248,15 @@ function watch(window, kind) {
 function rules() {
   const all = session.defaultSession, may = (what, address, details) =>
     ours(address) && details?.isMainFrame !== false && (what === 'media' ? !(details?.mediaTypes || [details?.mediaType]).includes('video') : ['clipboard-sanitized-write', 'clipboard-read', 'speaker-selection'].includes(what));
-  all.setPermissionRequestHandler((page, what, answer, details) => answer(what === 'fullscreen' || may(what, details.requestingUrl || page.getURL(), details)));
+  /* The song visualiser (nova-music.js) hears what the speakers play. Only on Windows, only for JARVIS's own page in its
+     main window, and never a picture of the screen: the picture that has to come with the sound is that page itself. */
+  const listener = (page, address) => WINDOWS && ours(address) && alive(windows.main) && page === windows.main.webContents;
+  all.setDisplayMediaRequestHandler((request, answer) => {
+    const frame = request.frame, main = alive(windows.main) && windows.main.webContents;
+    const own = main && frame && frame.frameTreeNodeId === main.mainFrame.frameTreeNodeId && listener(main, frame.url) && request.audioRequested;
+    try { answer(own ? { video: frame, audio: 'loopback' } : null); } catch {}
+  });
+  all.setPermissionRequestHandler((page, what, answer, details) => answer(what === 'fullscreen' || (what === 'display-capture' && details.isMainFrame !== false && listener(page, details.requestingUrl || page.getURL())) || may(what, details.requestingUrl || page.getURL(), details)));
   all.setPermissionCheckHandler((_, what, origin, details) => what === 'fullscreen' || may(what, origin, details));
   all.on('will-download', (_, item, page) => {
     // Into Downloads, under a name of its own, as in a browser; the window says so when it is there.

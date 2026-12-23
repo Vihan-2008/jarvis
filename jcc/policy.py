@@ -330,6 +330,8 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         request = str(args.get("request", ""))
         if args.get("change"):
             return _ask("send", "Shall I do this in your online accounts?", request, core=True)
+        # (When an app cannot be asked directly, the helper gets the request as it was worded: so that is always shown too.)
+        otherwise = f"\nIf that does not work, a helper looks up: {request}"
         if isinstance(args.get("mail"), dict):
             # Gmail is asked with these words, not with the request: so they are what the owner is shown (jcc/online.py, find_mail).
             find = args["mail"]
@@ -339,8 +341,10 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
             exact = ", ".join(exact) or "the newest in the inbox"
             whole = args.get("full") is True
             return _ask("careful", "Shall I read this email in your Gmail?" if whole else "Shall I look for these emails in your Gmail?",
-                        ("The whole text of the newest email: " if whole else "Who, when and the subject of emails: ") + exact) if careful else _allow()
-        return _ask("careful", "Shall I look this up in your online accounts?", request) if careful else _allow()
+                        ("The whole text of the newest email: " if whole else "Who, when and the subject of emails: ") + exact + otherwise) if careful else _allow()
+        direct = {"github": "Your open pull requests, reviews asked of you and issues assigned to you, in GitHub.",
+                  "schoolwork": "Your courses, their work and what you have handed in, in Google Classroom."}.get(str(args.get("look") or ""))
+        return _ask("careful", "Shall I look this up in your online accounts?", direct + otherwise if direct else request) if careful else _allow()
 
     if tool == "use_outlook":
         # The owner's mail and calendar in classic Outlook on this PC (jcc/outlook.py): it only reads, and only the accounts

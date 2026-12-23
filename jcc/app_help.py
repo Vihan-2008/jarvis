@@ -79,14 +79,14 @@ DATA_MAP: list[dict] = [
     {"key": "history", "name": "Browser history sync", "where": "Nowhere outside: the extension talks only to JARVIS on this computer",
      "what": "Pages you visit become vault notes. Those notes then reach cloud memory and the vault backup if those are on.",
      "when": "Only with the extension installed.", "off": "Remove the extension.", "hosts": ()},
-    {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; on Windows without an ElevenLabs key, Microsoft's "
-              "online voices (through a hidden Microsoft Edge); in a browser, its own speech service (often Microsoft or Google)",
+    {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; on Windows without an ElevenLabs key, when JARVIS's own voice is not in use, "
+              "Microsoft's online voices (through a hidden Microsoft Edge); in a browser, its own speech service (often Microsoft or Google)",
      "what": "Your voice, a hint made of names and words you added, and the words JARVIS says to you. The wake word and the end of your sentence are heard on "
-             "this computer only, and without a Groq or OpenAI key your words are written down here too. Those listening models "
-             "are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
-     "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, also choose one without 'natural' in its name "
-             "under Settings, Voice: Windows makes it on this computer.",
-     "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co")},
+             "this computer only, and without a Groq or OpenAI key your words are written down here too. JARVIS's own voice is made on this computer too. "
+             "Those models are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
+     "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, choose JARVIS's own under Settings, Voice, "
+             "or one from this computer without 'natural' in its name: both are made here.",
+     "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co", "github.com")},
     {"key": "decider", "name": "Who JARVIS is talking to",
      "where": "The fastest AI you have connected, or the one chosen in Settings: Claude Haiku (your Claude sign-in), a small "
               "ChatGPT model (your ChatGPT sign-in, through Codex) or a fast model of a provider whose API key you added",

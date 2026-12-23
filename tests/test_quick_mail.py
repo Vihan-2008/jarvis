@@ -141,8 +141,9 @@ class InCarefulMode(unittest.TestCase):
         self.assertEqual(asked.verdict, policy.CONFIRM)
         self.assertTrue(policy.needs_owner(asked, ctx))
         self.assertEqual((asked.question, asked.detail), ("Shall I read this email in your Gmail?",
-                                                          "The whole text of the newest email: from “Example Bank”, about “code”, from the last 3 days"))
-        self.assertEqual(policy.decide("use_accounts", {"request": "x", "mail": {}}, ctx).detail, "Who, when and the subject of emails: the newest in the inbox")
+                                                          "The whole text of the newest email: from “Example Bank”, about “code”, from the last 3 days\n"
+                                                          "If that does not work, a helper looks up: any new mail?"))
+        self.assertEqual(policy.decide("use_accounts", {"request": "x", "mail": {}}, ctx).detail, "Who, when and the subject of emails: the newest in the inbox\nIf that does not work, a helper looks up: x")
         change = policy.decide("use_accounts", {"request": "delete it", "change": True, "mail": {}}, ctx)
         self.assertEqual((change.kind, change.detail), ("send", "delete it"), "a change is asked about as it always was")
 

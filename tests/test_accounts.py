@@ -141,6 +141,13 @@ class TestWhatTheToolsSay(unittest.TestCase):
         self.assertEqual(asked[0][1]["env"]["CODEX_NON_INTERACTIVE"], "1")
         self.assertEqual(asked[0][1]["creationflags"], accounts.system.no_window())
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows")
+    def test_an_installer_finds_the_tools_of_windows_before_gits(self):
+        with mock.patch.dict("os.environ", {"PATH": r"C:\Program Files\Git\usr\bin"}):
+            first, *rest = accounts._installer_env()["PATH"].split(";")
+        self.assertTrue((Path(first) / "tar.exe").is_file(), first)
+        self.assertEqual(rest, [r"C:\Program Files\Git\usr\bin"])
+
     def test_only_a_makers_own_page_counts(self):
         self.assertEqual(accounts._page("go to https://evil.example/auth?a=1 now"), "")
         self.assertEqual(accounts._page("go to https://claude.ai.evil.example/auth now"), "")

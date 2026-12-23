@@ -21,13 +21,14 @@
   }
   const tell = data => api('/api/window', data).catch(() => {});
 
-  /* ---- the face: the hologram's head, in a 48px circle ---- */
+  /* ---- the face: the hologram, in a 48px circle ---- */
   const core = window.NovaCore;
-  $('face').addEventListener('nohologram', () => $('face').parentNode.classList.add('flat'));
+  const flat = () => { const at = $('face').parentNode; if (core) at.style.backgroundImage = 'url("' + core.picture(core.id, document.documentElement.dataset.theme === 'light') + '")'; at.classList.add('flat'); };
+  $('face').addEventListener('nohologram', flat);
   if (core && core.mount($('face'))) {
     core.set({ badge: true, light: document.documentElement.dataset.theme === 'light' });
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) core.still(true);
-  } else $('face').parentNode.classList.add('flat');
+  } else flat();
   function mood(state) {
     body.dataset.holo = state;
     core?.set({ state });

@@ -42,7 +42,7 @@ function place() {
   // The figure: about 250 pixels in the bottom right corner where there is room beside the message box, else beside the words.
   const box = wrap.querySelector('.composer')?.getBoundingClientRect(), free = box?.width ? m.right - box.right - 20 : 0, corner = !narrow && free >= 170;
   const size = narrow ? (words < 188 ? 52 : 76) : corner ? Math.min(250, free, innerHeight * .34) : Math.min(words, 170), fx = m.right - size / 2 - (narrow ? 8 : 12), fy = corner ? innerHeight - size / 2 - 12 : narrow ? floor - words + (words < 188 ? 16 : 26) : floor - size / 2;
-  for (const [name, value] of [['--pull-x', px(fx)], ['--pull-y', px(fy)], ['--pull-s', (size / (stage?.offsetWidth || 420)).toFixed(4)], ['--pull-side', px(corner || narrow ? 0 : size + 20)]]) root.style.setProperty(name, value);
+  for (const [name, value] of [['--pull-x', px(fx)], ['--pull-y', px(fy)], ['--pull-s', (size / (stage?.offsetWidth || 420)).toFixed(4)], ['--pull-side', px(corner || narrow ? 0 : size + 20)], ['--pull-word', px(narrow ? size * .8 : 0)]]) root.style.setProperty(name, value);
   home = [fx - x, fy - y]; const flat = count > 2 && w / count >= 230 && h < (count === 3 && w / count >= 380 ? 620 : 460), slots = flat ? row(count) : SLOTS[count]; layer.classList.toggle('one-big', !narrow && panels.some(p => p.big));
   panels.forEach((p, i) => {
     const [a, b, c, d, tilt] = slots[i], s = p.el.style;

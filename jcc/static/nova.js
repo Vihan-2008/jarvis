@@ -75,10 +75,12 @@ dark.addEventListener('change', applyTheme);
 /* ---------- the 3D core ---------- */
 const stage = el('div', { id: 'nv-stage', 'aria-hidden': 'true' }, '<canvas></canvas>');
 body.prepend(stage);
-stage.firstChild.addEventListener('nohologram', () => stage.classList.add('nv-nogl'));   // (found out a moment after mount)
-if (!window.NovaCore?.mount(stage.firstChild)) stage.classList.add('nv-nogl');
-// The figure prints itself from the floor up once, when the window opens (not in the small window, not with reduced motion).
-else if (!new URLSearchParams(location.search).has('mini') && !matchMedia('(prefers-reduced-motion: reduce)').matches) window.NovaCore.reveal?.();
+// Its still picture stands there while it gets ready, if that takes a while, and stays where it cannot be drawn.
+const holoPicture = () => { const core = window.NovaCore; if (core) stage.style.setProperty('--picture', 'url("' + core.picture(core.id, root.dataset.theme === 'light') + '")'); };
+const holoWaits = setTimeout(() => { holoPicture(); stage.classList.add('nv-getting'); }, window.NovaCore?.PICTURE_AFTER || 0);
+stage.firstChild.addEventListener('hologram', () => { clearTimeout(holoWaits); stage.classList.remove('nv-getting', 'nv-nogl'); drawAvatar(); });
+stage.firstChild.addEventListener('nohologram', () => { clearTimeout(holoWaits); holoPicture(); stage.classList.remove('nv-getting'); stage.classList.add('nv-nogl'); });
+if (!window.NovaCore?.mount(stage.firstChild)) stage.firstChild.dispatchEvent(new Event('nohologram'));
 // When the figure has finished moving or changing size, it is drawn once more at its new size (it may be standing still).
 stage.addEventListener('transitionend', event => { if (event.target === stage) window.NovaCore?.set({}); });
 // The orb is sized to the window. In voice chat it takes the room that is left above the captions, the buttons and the
@@ -297,7 +299,9 @@ function notify(text, actionLabel, action, options = {}) {
   const gone = () => { box.classList.add('hidden'); if (toastNow === options) { toastNow = null; options.then?.(); } };
   if (actionLabel) { const b = el('button', { type: 'button' }, esc(actionLabel)); b.onclick = () => { gone(); action(); }; box.append(b); }
   if (options.stay) { const x = el('button', { type: 'button', class: 'nv-toast-x', 'aria-label': 'Dismiss' }, icon('x')); x.onclick = gone; box.append(x); }
-  box.classList.remove('hidden'); box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
+  // (Settings and other dialogs lie above everything on the page: shown as a popover, the notice is above them.)
+  if (box.showPopover) { box.popover = 'manual'; if (box.matches(':popover-open')) box.hidePopover(); }
+  box.classList.remove('hidden'); if (box.isConnected) box.showPopover?.(); box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
   clearTimeout(toast.timer); window.removeEventListener('focus', notify.later);
   if (options.stay) return;
   notify.later = () => { clearTimeout(toast.timer); toast.timer = setTimeout(gone, actionLabel ? 9000 : 5200); };
@@ -435,8 +439,8 @@ $('search').before(newChat); $('search').after(workNav); workNav.classList.add('
 $('search').addEventListener('keydown', e => { if (e.key !== 'Escape' || !$('search').value) return; e.preventDefault(); e.stopPropagation(); $('search').value = ''; $('search').dispatchEvent(new Event('input', { bubbles: true })); });   // (Esc empties it, as in Settings)
 $('search').placeholder = 'Search chats'; $('search').dataset.tip = 'Find a chat by its name'; $('search').dataset.key = 'Ctrl+K';
 sidebar.querySelector('.brand').childNodes.forEach(n => { if (n.nodeType === 1 && n.tagName === 'DIV') n.firstChild.textContent = 'JARVIS'; });
-// A small living mark next to the name. (While a chat is open the real orb sits there instead.)
-sidebar.querySelector('.brand').prepend(el('span', { class: 'nv-mark', 'aria-hidden': 'true' }, '<canvas width="56" height="56"></canvas>'));
+// The logo next to the name. (While a chat is open the hologram sits there instead.)
+sidebar.querySelector('.brand').prepend(el('span', { class: 'nv-mark', 'aria-hidden': 'true' }, '<img src="/logo.png" width="28" height="28" alt="">'));
 /* Full screen. JARVIS's own app window always opens as an ordinary window and is in full screen only when asked for; an app
    window of the browser opens the way it was left (jcc/placement.py). */
 const OWN = window.jarvisShell;      // JARVIS's own app window (jcc/window), which says itself whether it is in full screen
@@ -483,9 +487,9 @@ function themeItems(p) {   // one row of three, so the menu stays short enough f
   }
   p.append(seg);
 }
-// The picture by the account and the one by the name are JARVIS's own head, from the hologram's points, in the theme's ink.
-function drawAvatar() { for (const c of sidebar.querySelectorAll('.nv-mark canvas,.nv-avatar canvas')) window.NovaCore?.portrait?.(c, { color: getComputedStyle(root).getPropertyValue('--h-idle').trim() || '#8fb0ff', head: true }); }
-new MutationObserver(drawAvatar).observe(root, { attributes: true, attributeFilter: ['data-theme'] }); setTimeout(drawAvatar, 0);
+// The picture by the account is the hologram, whichever is chosen.
+function drawAvatar() { const c = sidebar.querySelector('.nv-avatar canvas'); if (c) window.NovaCore?.portrait(c); }
+new MutationObserver(() => { drawAvatar(); if (stage.classList.contains('nv-nogl') || stage.classList.contains('nv-getting')) holoPicture(); }).observe(root, { attributes: true, attributeFilter: ['data-theme'] }); setTimeout(drawAvatar, 0);
 account.onclick = () => openPop(account, p => {
   p.classList.add('nv-account-menu');
   item(p, 'Connections', 'keys', () => window.Nova.voiceSettings?.('connect'), { tip: 'Connect what JARVIS uses, and see what is connected' });
@@ -1521,6 +1525,11 @@ async function runCommand(name, words) {
     if (name === 'advisor') return void advisorCommand(String(words || '').trim().toLowerCase());
     if (name === 'sites') return void window.Nova.sitesCommand?.();
     if (name === 'connectors') return void window.Nova.connectorsCommand?.();
+    if (name === 'hologram') return void window.Nova.voiceSettings?.('appearance');
+    if (name === 'visualiser') {
+      const music = window.NovaMusic, on = !music.on; music.set(on);
+      return void notify(!on ? 'The song visualiser is off.' : music.still ? 'The song visualiser is on, but this computer asks for less motion, so it stays still.' : 'The song visualiser is on. Play some music.');
+    }
     if (name === 'phone') return void window.Nova.phoneCommand?.();
     if (name === 'ready') return void window.Nova.readyShow?.('set');
     if (name === 'folder') { const key = chat?.project || selectedProject; return void (key ? revealProject(key) : localReply('Open file location', '<p>Choose a project first: /projects.</p>')); }

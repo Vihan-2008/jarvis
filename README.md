@@ -147,6 +147,7 @@ Comments and test names are plain sentences; see [CONTRIBUTING.md](CONTRIBUTING.
 ## License
 
 [MIT](LICENSE). Bundled third-party files keep their own licenses (`jcc/static/vendor/`).
+JARVIS's own voice is a blend of openly licensed voices and is made by Kyutai's Pocket TTS: credits in `jcc/voice/README.md`.
 
 JARVIS is an independent open-source project. It is not affiliated with, or endorsed by, any company; the name is
 only the app's name.

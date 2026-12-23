@@ -60,8 +60,14 @@ agents instead, as before.
   second, and the same happens when Groq is busy. The free Groq tier allows about twenty requests
   a minute.
 - **Speaking**: ElevenLabs when you add a key under Settings, Voice (kept in Windows
-  Credential Manager), streamed as it is made; otherwise the natural voices of Microsoft
-  Edge, which runs hidden for it (`jcc/edgevoice.py`), or Windows' own voice when Edge or the internet is missing.
+  Credential Manager), streamed as it is made. Without one, **JARVIS's own voice**, made on this computer
+  (`jcc/ownvoice.py`): an original voice, blended for JARVIS from openly licensed ones, that starts speaking in
+  about a tenth of a second and sends nothing anywhere. Its engine is Kyutai's Pocket TTS, fetched once in the
+  background after setup (about 230 MB, or 120 MB for a smaller engine on computers with fewer than 8
+  processor threads or little memory). It speaks English: for other languages, until it is there, and
+  wherever it cannot run, JARVIS uses the natural voices of Microsoft Edge, which runs hidden for it
+  (`jcc/edgevoice.py`), Windows' own voice, or the Mac's. Choose the voice under Settings, Voice; one you
+  had chosen before stays.
 - **Wake word, while JARVIS is open**: say "Hey JARVIS" (or "Hey JARVIS, open Notepad" in one breath)
   from anywhere while a JARVIS window is open, minimised included. Close JARVIS and nothing listens:
   the microphone is free until you press Talk or Dictate. The window listens for its name with
@@ -120,8 +126,8 @@ agents instead, as before.
   everywhere: voice chat, dictation, the wake word (JARVIS records the chosen microphone and
   hands the sound to the recogniser through a private pipe) and JARVIS's voice and sounds. The
   natural voices of Edge can only play on the Windows default, so on chosen speakers the
-  built-in voice is Windows' own, made on this PC (`speech.LocalVoice`); an ElevenLabs voice plays
-  on any speakers. If a chosen device is unplugged, the Windows default carries on until it is back.
+  built-in voice is Windows' own, made on this PC (`speech.LocalVoice`); JARVIS's own voice and an
+  ElevenLabs voice play on any speakers. If a chosen device is unplugged, the Windows default carries on until it is back.
 - **Dictation**: the microphone button writes what you say into the message box.
 - **Recordings**: attach an audio or video file (up to 25 MB) and it is written out as text.
 - **Acting on the PC** (`jcc/voice_tools.py`): open apps, files and websites; switch windows;

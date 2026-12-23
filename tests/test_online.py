@@ -566,7 +566,7 @@ class TestTheTool(unittest.TestCase):
     def test_the_assistant_is_offered_it_in_one_line(self):
         self.assertIn("use_accounts", voice_tools.NAMES)
         self.assertNotIn("use_accounts", voice_tools.CORE, "not sent in full on every step")
-        self.assertIn("use_accounts(request, change?, mail?, full?)", voice_tools.BRIEF["use_accounts"])
+        self.assertIn("use_accounts(request, change?, mail?, look?, full?)", voice_tools.BRIEF["use_accounts"])
         self.assertIn("To send an email use send_email", voice_tools.BRIEF["use_accounts"])
 
     def test_what_comes_back_is_marked_as_information_only(self):

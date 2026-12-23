@@ -225,7 +225,7 @@ class _SignIn:
                 script = INSTALLERS[self.ident][system.kind()]
                 argv = (["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "$ProgressPreference='SilentlyContinue'; " + script]
                         if os.name == "nt" else ["/bin/bash", "-c", "set -o pipefail; " + script])
-                code = self._start(argv, INSTALL_TIME, env={**os.environ, "CODEX_NON_INTERACTIVE": "1"})
+                code = self._start(argv, INSTALL_TIME, env=_installer_env())
                 if self.stopped:
                     return self._end("stopped")
                 _forget_programs()
@@ -271,6 +271,15 @@ def _page(text: str) -> str:
         if "auth" in found.group() and any(host == site or host.endswith("." + site) for site in PAGES):
             return found.group()
     return ""
+
+
+def _installer_env() -> dict[str, str]:
+    """What a maker's installer starts with. On Windows its own tools come first: OpenAI's installer unpacks with "tar", and
+    the one that comes with Git, first on some computers, takes C:\\ for the name of another computer."""
+    env = {**os.environ, "CODEX_NON_INTERACTIVE": "1"}
+    if os.name == "nt":
+        env["PATH"] = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32") + os.pathsep + os.environ.get("PATH", "")
+    return env
 
 
 def _last_words(said: str) -> str:

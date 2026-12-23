@@ -151,7 +151,6 @@ body.nv-dragging *{transition:none!important;user-select:none}
 :root[data-theme="light"] #nv-stage::before{background:radial-gradient(circle,rgba(91,77,224,.13),rgba(15,149,173,.05) 45%,transparent 68%)}
 body.nv-home.home-expanded #nv-stage{transform:translate3d(calc(50vw - 50%),calc(27vh - 50%),0) scale(.72)}
 body.nv-chat #nv-stage{z-index:46;transform:translate3d(calc(30px + var(--lights) - var(--stage)/2),calc(26px - var(--stage)/2),0) scale(var(--k))}
-#nv-stage.nv-nogl{border-radius:50%;background:radial-gradient(circle at 34% 28%,#d9d3ff,#8f80ff 24%,#3b8fb4 52%,#15152a 78%);filter:saturate(1.1);transform-origin:center}
 #nv-stage.nv-nogl canvas{display:none}
 
 /* ---------- sidebar ---------- */
@@ -201,7 +200,7 @@ body.nv-mini .nv-mini-bar svg{width:14px;height:14px}
 .nv-found{color:#ffb37a}
 /* JARVIS's own head next to the name (the live figure sits there while a chat is open). */
 .nv-mark{display:none;flex:none;width:28px;height:28px;margin-right:9px}
-.nv-mark canvas{display:block;width:100%;height:100%}
+.nv-mark img{display:block;width:100%;height:100%}
 body.nv-home .sidebar .brand .nv-mark{display:inline-block}
 .nv-nav{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:7px 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font-size:14px;text-align:left;transition:background var(--fast)}
 .nv-nav:hover{background:var(--surface-2)}.nv-nav svg{color:var(--ink-2)}
@@ -522,7 +521,7 @@ button.activity-row:hover,button.activity-row.selected{border-color:var(--accent
 .learning-table,.insight-table,.ops-table{font-size:13.5px}
 .assistant-check{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px;color:var(--ink)}
 .context-budget{font-size:13.5px;color:var(--ink-2)}
-.toast{top:calc(var(--top-h) + 8px);bottom:auto;animation-name:nv-toast-top}   /* (below the top bar, never over it) */
+.toast{top:calc(var(--top-h) + 8px);bottom:auto;right:auto;margin:0;overflow:visible;animation-name:nv-toast-top}   /* (below the top bar, never over it) */
 @keyframes nv-toast-top{from{opacity:0;transform:translate(-50%,-12px)}}
 #nv-page-chip{display:inline-flex;align-items:center;gap:6px;margin:0 6px 6px;padding:5px 10px;border:1px solid var(--line-2);border-radius:99px;background:var(--accent-soft);color:var(--ink);font-size:13px;animation:nv-rise var(--fast) var(--ease)}
 #nv-page-chip svg.i{width:13px;height:13px}
@@ -622,6 +621,7 @@ dialog.nv-settings[open]{display:flex;flex-direction:column;max-height:min(90vh,
 .nv-link-head>div{flex:1 1 220px;min-width:0}
 @media (max-width:620px){.nv-link{grid-template-columns:auto minmax(0,1fr)}.nv-link-do{grid-column:2;justify-content:flex-start;max-width:none}}
 .nv-sound{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:10px 0 2px}.nv-sound button{display:inline-flex;align-items:center;gap:6px}
+.nv-own{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:12px 0}.nv-own span{flex:1 1 240px}
 .nv-sound [data-speaker-test]{margin-left:auto}
 .nv-meter{flex:1 1 120px;height:8px;border-radius:99px;background:var(--surface-3);overflow:hidden}.nv-meter i{display:block;height:100%;width:0;border-radius:99px;background:var(--accent);transition:width .08s linear}
 .nv-set-body p.nv-ok,.nv-ok{display:flex;align-items:center;gap:8px;color:var(--ok);font-weight:500}.nv-ok svg.i{width:16px;height:16px}
@@ -1245,6 +1245,17 @@ body.nv-coding.nv-grouped #projects{display:none}
 .nv-pgroup-add svg.i{width:15px;height:15px}
 
 /* Settings: choices side by side (Claude's "Normal | Thinking | Verbose"), and the API keys link at the foot of the list. */
+/* Settings > Appearance: which hologram stands for JARVIS */
+.nv-holos{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px;padding:14px 0 18px}
+.nv-holos button{position:relative;display:grid;gap:2px;padding:0 0 11px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);color:var(--ink);font:500 14px var(--font);text-align:center;cursor:pointer;overflow:hidden;transition:border-color .16s,background .16s}
+.nv-holos button:hover{border-color:var(--line-2);background:var(--surface-3)}
+.nv-holos button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.nv-holos button[aria-checked="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.nv-holos img{display:block;width:112px;height:112px;margin:8px auto 2px;object-fit:contain;transition:scale .32s cubic-bezier(.2,.9,.25,1)}
+.nv-holos button:hover img{scale:1.06}
+.nv-holos small{display:block;padding:0 8px;min-height:2.7em;font-size:12.5px;line-height:1.35;color:var(--ink-3);font-weight:400}
+.nv-holos button.waits small{color:var(--ink-2)}
+@media (prefers-reduced-motion:reduce){.nv-holos img,.nv-holos button:hover img{transition:none;scale:none}#nv-stage.nv-getting{animation:none}}
 .nv-segrow{display:inline-flex;justify-self:end;gap:2px;padding:3px;border-radius:var(--r-sm);background:var(--surface-2);border:1px solid var(--line)}
 .nv-segrow button{padding:6px 14px;border:0;border-radius:var(--r-xs);background:none;color:var(--ink-2);font:500 14px var(--font);cursor:pointer}
 .nv-segrow button.on{background:var(--surface-3);color:var(--ink);box-shadow:var(--shadow-sm)}
@@ -1451,7 +1462,10 @@ body.nv-chat:not(.nv-voice)::before{opacity:.35}
 #nv-stage::after{content:"";position:absolute;left:16%;right:16%;bottom:3%;height:9%;border-radius:50%;background:radial-gradient(ellipse,color-mix(in srgb,var(--holo) 32%,transparent),transparent 68%);transition:background var(--holo-t)}
 :root[data-theme="light"] #nv-stage::before{opacity:.35}
 body.nv-chat #nv-stage::after{display:none}
-#nv-stage.nv-nogl{border-radius:0;background:radial-gradient(ellipse 22% 20% at 50% 30%,var(--holo),transparent 70%),radial-gradient(ellipse 40% 22% at 50% 74%,var(--holo),transparent 72%);opacity:.55;filter:none}
+/* The hologram's still picture: while it gets ready, and where this computer cannot draw it (jcc/static/holo). */
+#nv-stage.nv-nogl,#nv-stage.nv-getting{background:var(--picture) center/100% 100% no-repeat}
+#nv-stage.nv-getting{animation:nv-holo-in .5s ease both}@keyframes nv-holo-in{from{opacity:0}}
+body[data-holo="offline"] #nv-stage.nv-nogl{filter:grayscale(.85);opacity:.55}
 
 /* Talk / Chat / Code: one switch, a lit thumb slides to the one in use. */
 .nv-modes{position:relative;display:inline-grid;grid-template-columns:repeat(var(--n,3),1fr);gap:0;background:color-mix(in srgb,var(--surface) 80%,transparent);border-color:var(--line)}

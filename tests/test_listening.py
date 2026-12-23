@@ -352,6 +352,31 @@ class TestInterruptingWhileItWorks(AssistantCase):
         agent.stop(info["chat"])
         self.finish(agent)
 
+    def test_a_look_in_the_owners_accounts_is_named_the_moment_it_is_asked_for(self):
+        from unittest import mock
+        from jcc import online
+        for text, connected, how, wanted in (("Any new emails?", True, {}, ["Checking your email."]), ("Any new emails?", False, {}, []),
+                                             ("Any new emails?", True, {"heard": True}, []), ("Reply to my last email", True, {}, [])):
+            greeted = []
+            agent = self.make([[("hang", None)]])
+            agent.ack_after = 5
+            with mock.patch.object(online, "connected", lambda cfg=None, on=connected: on), mock.patch.object(online, "greet", lambda: greeted.append(1)):
+                info = agent.say(text, spoken=True, **how)
+                self.assertEqual([word for word, _ in self.leads(agent)], wanted, text)
+                time.sleep(0.05)
+            self.assertEqual(len(greeted), len(wanted), "the line to the accounts is opened in the meantime")
+            agent.stop(info["chat"])
+            self.finish(agent)
+
+    def test_which_questions_are_plainly_about_the_accounts(self):
+        for text, said in (("Do I have any new emails?", "Checking your email."), ("Hey JARVIS, read me the last email from Mira", "Checking your email."),
+                           ("Did Asha email me?", "Checking your email."), ("What homework is due this week?", "Checking your homework."),
+                           ("Is anything waiting for me on GitHub?", "Checking GitHub."), ("Any new emails, and is anything waiting on GitHub?", "Checking both.")):
+            self.assertEqual(assistant.looks_in(text), said, text)
+        for text in ("Send an email to Mira", "Delete my last email", "What is my email address?", "What is the best email app?", "Open GitHub", "What is GitHub?",
+                     "Check my email and reply to Mira", "Help me with my homework", "What time is it?", "Did you send my email?", "Any news about the homework policy " + "x" * 120):
+            self.assertEqual(assistant.looks_in(text), "", text)
+
     def test_no_acknowledgement_for_a_question_for_what_was_overheard_or_for_what_was_typed(self):
         for text, how in (("what time is it in Tokyo", {"spoken": True}), ("open my Netflix home page", {"spoken": True, "heard": True}),
                           ("open my Netflix home page", {"spoken": False})):

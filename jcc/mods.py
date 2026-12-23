@@ -36,6 +36,8 @@ BUILTIN = (("work", "What is running, waiting for you and finished, here in the 
            ("phone", "Use JARVIS from your phone, anywhere: set it up in your own free accounts, add phones, laptop-off answers"),
            ("ready", "Choose what “Get everything ready” opens, and where each thing goes"),
            ("connectors", "Extra tools for the assistant (a calendar, a database...): paste a link or command, or bring in Claude's"),
+           ("hologram", "Choose what JARVIS looks like: a black hole, liquid metal, a dragon, a clockwork and more"),
+           ("visualiser", "The hologram moves with the music this computer plays (on or off)"),
            ("usage", "Show what has been used"),
            ("compact", "Shorten this conversation to a summary and carry on from it"),
            ("chat", "Switch to Chat"),

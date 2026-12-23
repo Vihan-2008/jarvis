@@ -88,6 +88,7 @@ body.nv-pulled #nv-pullups{display:block}
 /* The figure steps aside, and the words move down to make room. */
 body.nv-voice.nv-home.nv-pulled:not(.nv-mini) #nv-stage{z-index:6;translate:none;transform:translate3d(calc(var(--pull-x) - 50%),calc(var(--pull-y) - 50%),0) scale(var(--pull-s));transition:transform .95s cubic-bezier(.2,.9,.25,1)}
 body.nv-voice.nv-home.nv-pulled #nv-captions{margin-top:var(--pull-words);width:min(92vw,720px,calc(100% - 2*var(--pull-side,0px)))}
+body.nv-voice.nv-home.nv-pulled #nv-captions p{max-width:calc(100% - 2*var(--pull-word,0px))}
 body.nv-pulled #nv-captions .me{font-size:18px;max-height:2.9em}
 body.nv-pulled #nv-captions .state{margin-bottom:6px}
 body.nv-home.nv-pulled:not(.nv-mini)::after{opacity:0}

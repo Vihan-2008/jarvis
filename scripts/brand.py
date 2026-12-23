@@ -1,7 +1,8 @@
-"""Make the logo's master files from jcc/icon.py:  python scripts/brand.py [--check]
+"""Make the logo's master files from jcc/icon.py and its pictures (jcc/logo, drawn by scripts/logo_pictures.py):  python scripts/brand.py [--check]
 
   docs/brand/    the logo for every place: SVG and PNG (see README.md there)
   website/       its logo and tab icon
+  jcc/static/    the one beside the name in the window
 """
 from __future__ import annotations
 
@@ -19,9 +20,9 @@ PICTURES = {"icon-1024.png": (1024, "tile"), "icon-mac-1024.png": (1024, "mac"),
 def files(large: bool = True) -> dict[str, bytes]:
     drawn = {"docs/brand/icon.svg": icon.svg("tile"), "docs/brand/icon-small.svg": icon.svg("tile", 16), "docs/brand/icon-mac.svg": icon.svg("mac"), "docs/brand/icon-phone.svg": icon.svg("full"),
              "docs/brand/mark-on-dark.svg": icon.svg("dark"), "docs/brand/mark-on-light.svg": icon.svg("light"),
-             "website/assets/logo.svg": icon.svg("tile", 32), "website/favicon.svg": icon.svg("tile", 16)}
+             "website/assets/logo.svg": icon.svg("tile", 64), "website/favicon.svg": icon.svg("tile", 48)}
     made = {name: text.encode() for name, text in drawn.items()}
-    made["docs/brand/jarvis.ico"] = icon.icons()
+    made["docs/brand/jarvis.ico"], made["jcc/static/logo.png"] = icon.icons(), icon.png(64, "tile")
     return made | {"docs/brand/" + name: icon.png(*how) for name, how in PICTURES.items() if large or how[0] < 200}
 
 
