@@ -144,7 +144,7 @@ class Engine:
             context = str(fm.get("context", ""))
             if fm.get("chat_id") and not context:
                 from jcc.chats import Chats
-                context = "<chat-history>\n" + Chats(self.cfg).context(fm["chat_id"], until=rid) + "\n</chat-history>"
+                context = "<chat-history>\n" + Chats(self.cfg).context(fm["chat_id"], until=rid, most=16_000) + "\n</chat-history>"
             outcome = self.jobs.launch(rid, str(fm.get("kind", "job")), task,
                                        project=str(fm.get("project_key", "auto")), agent=prefer,
                                        chat_id=fm.get("chat_id") or None, context=context,

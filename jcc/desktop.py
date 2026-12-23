@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from jcc import system
-from jcc.config import ROOT, load
+from jcc.config import ROOT, load, not_ours
 
 # A copy that is being tried out runs beside the one in use: JCC_PORT gives it a port of its own, and its helpers (the tray
 # icon, the shortcuts, "Hey JARVIS") are left out, because this computer has only one of each.
@@ -212,7 +212,10 @@ def where() -> str:
     """What the app window's program asks when its owner opened it directly: which settings folder, and which port."""
     import json
     from urllib.parse import urlparse
-    return json.dumps({"state": str(load().state_dir), "port": urlparse(URL).port or 8765})
+    cfg = load()
+    if not_ours(cfg):
+        return json.dumps({"refused": not_ours(cfg)})
+    return json.dumps({"state": str(cfg.state_dir), "port": urlparse(URL).port or 8765})
 
 
 def _app_window(cfg, listen: bool, *more: str):
@@ -239,6 +242,13 @@ def main(background: bool = False, listen: bool = False, service: bool = False) 
     began = time.monotonic()
     by = launcher()
     cfg = load()
+    refused = not_ours(cfg)
+    if refused:
+        if sys.stdout is None and not (background or service):      # (opened from an icon: there is no terminal to say it in)
+            tell(refused)
+        else:
+            print(refused, flush=True)
+        return 1
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT)

@@ -273,8 +273,8 @@ def wait_after(status, failures):
 
 
 def main():
-    from jcc.config import load
-    cfg = load()
+    from jcc.config import keep_apart, load
+    cfg = keep_apart(load())
     lock = InstanceLock(cfg.state_dir / "cloud-worker.lock")
     if not lock.acquire():
         return

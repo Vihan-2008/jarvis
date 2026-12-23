@@ -4,7 +4,7 @@
    of its windows (jcc/shell.py); it holds no chats, no keys and no settings. It is started by the JARVIS shortcut or
    JARVIS.app directly, or by jcc/desktop.py, and starts the service itself when that is not running. */
 'use strict';
-const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, nativeTheme, screen, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
 const fs = require('fs'), path = require('path'), { spawn, spawnSync } = require('child_process');
 const place = require('./place'), { Service } = require('./service');
 
@@ -25,12 +25,13 @@ function python(args, more) {
     : spawn(program, args, { cwd: ROOT, env, stdio: 'ignore', detached: !WINDOWS, windowsHide: true });
 }
 let state = given(process.argv, 'state'), port = Number(given(process.argv, 'port')) || 8765;
+let refused = '';
 const opened = !state;                    // opened by its owner (from its icon), not by jcc/desktop.py
 if (opened) {
-  try { ({ state, port } = JSON.parse(String(python(['-m', 'jcc.desktop', '--where'], { wait: true }).stdout).trim())); } catch { state = ''; }
+  try { ({ state = '', port = 0, refused = '' } = JSON.parse(String(python(['-m', 'jcc.desktop', '--where'], { wait: true }).stdout).trim())); } catch { state = ''; }
 }
 if (!state || !path.isAbsolute(state)) {
-  dialog.showErrorBox('JARVIS could not start', 'Its files were not found in ' + ROOT + '. Run the JARVIS installer again.');
+  dialog.showErrorBox('JARVIS could not start', refused || 'Its files were not found in ' + ROOT + '. Run the JARVIS installer again.');
   app.exit(1);
 }
 const service = new Service(state, port), home = service.url + '/';
@@ -49,16 +50,19 @@ app.setPath('userData', profile);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,Translate,MediaRouter,NetworkPrediction');
 app.commandLine.appendSwitch('disable-background-networking');
+/* Minimised, Windows would run this page after everything else, and on a busy computer the answer is then spoken seconds late. */
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('dns-prefetch-disable');
 
 const windows = { main: null, mini: null, bar: null }, wanted = { mini: false, bar: false }, ready = { mini: false, bar: false };
 const extras = new Set();                                               // a page opened on its own ("Open in a window")
-let known = '', here = true, quitting = false, starting = 0, problem = '', gap = null, barHigh = place.BAR.line, moving = null, seen = 0;
+let known = '', here = true, quitting = false, starting = 0, problem = '', gap = null, barHigh = place.BAR.line, panelHigh = place.PANEL.high, leaving = 0, work = '', moving = null, held = false, seen = 0;
 
 if (!app.requestSingleInstanceLock()) app.exit(0);                       // the one that runs is told (second-instance)
 else begin();
 
 /* ---- the app window ---- */
+const inUse = window => window.isFocused() && !window.isMinimized();     // (a window just minimised may still have the keyboard)
 const alive = window => !!window && !window.isDestroyed();
 const areas = () => { const first = screen.getPrimaryDisplay(); return [first, ...screen.getAllDisplays().filter(d => d.id !== first.id)].map(d => d.workArea); };
 const prefs = () => readJson(path.join(state, 'window-prefs.json'));
@@ -89,11 +93,14 @@ function showMain({ listen = false, quiet = false } = {}) {
   window.once('ready-to-show', () => { if (quiet) window.showInactive(); else { window.show(); window.focus(); if (MAC) app.focus({ steal: true }); } });
   const fullNow = on => { window.webContents.send('full', on); tellSoon(); };
   window.on('enter-full-screen', () => fullNow(true)); window.on('leave-full-screen', () => fullNow(false));
-  for (const what of ['focus', 'blur']) window.on(what, () => { window.webContents.send('active', what === 'focus'); tellSoon(); });
-  for (const what of ['show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize', 'resize', 'move']) window.on(what, tellSoon);
+  for (const what of ['focus', 'blur']) window.on(what, () => { window.webContents.send('active', what === 'focus'); tellSoon(); button(); });
+  for (const what of ['show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize', 'resize', 'move']) window.on(what, () => { tellSoon(); if (/mini|restore/.test(what)) button(); if (/hide|minimize/.test(what)) noCamera(); });
   window.on('closed', () => { windows.main = null; if (MAC && !quitting) { app.setActivationPolicy('accessory'); app.dock?.hide(); } tellSoon(); idle(); });
   if (known) load(window, home + (listen ? '?listen' : '')); else { window.later = listen ? '?listen' : ''; waiting(window); }
 }
+// Out of sight or locked, the camera goes off (nova-camera.js); it is put on again only when asked.
+// (A function, not a const: begin() above names it before this line has run.)
+function noCamera() { if (alive(windows.main)) windows.main.webContents.executeJavaScript('window.Nova&&Nova.camera&&Nova.camera.off()').catch(() => {}); }
 function load(window, address) { window.webContents.loadURL(address).catch(() => {}); }      // (did-fail-load says what is done)
 /* While JARVIS is starting, or when it is not running: a quiet page of this program's own. */
 function waiting(window) {
@@ -104,15 +111,16 @@ function waiting(window) {
 /* ---- the small windows ---- */
 function ensure(kind) {
   if (alive(windows[kind])) return windows[kind];
-  const mini = kind === 'mini', spot = mini ? place.panel(areas()[0], gap) : place.bar(areas()[0]);
+  const mini = kind === 'mini', spot = mini ? place.panel(areas()[0], gap, panelHigh) : place.bar(areas()[0]);
   const window = windows[kind] = new BrowserWindow({ ...spot, show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, alwaysOnTop: true, focusable: !mini, acceptFirstMouse: true, title: mini ? 'JARVIS · Listening' : 'JARVIS · Chat bar', icon: icon(),
-    backgroundColor: isLight() ? '#eef1f7' : '#05070f', ...(MAC ? { type: 'panel', hiddenInMissionControl: true } : {}), webPreferences: web(kind) });
+    ...(mini ? { transparent: true, backgroundColor: '#00000000', hasShadow: false } : { backgroundColor: isLight() ? '#eef1f7' : '#05070f' }), ...(MAC ? { type: 'panel', hiddenInMissionControl: true } : {}), webPreferences: web(kind) });
   window.setAlwaysOnTop(true, 'screen-saver');
+  if (mini) window.setContentProtection(true);                           // not in the pictures JARVIS takes of the screen
   if (MAC) window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   watch(window, kind);
   ready[kind] = false;
-  window.webContents.on('did-finish-load', () => { ready[kind] = true; if (wanted[kind] && !window.isVisible()) put(kind); tellSoon(); });
+  window.webContents.on('did-finish-load', () => { ready[kind] = true; if (wanted[kind] && !window.isVisible()) put(kind); else if (mini && wanted.mini) window.webContents.send('capsule', true); tellSoon(); });
   for (const what of ['focus', 'blur', 'show', 'hide']) window.on(what, tellSoon);
   window.on('closed', () => { windows[kind] = null; ready[kind] = false; tellSoon(); });
   if (known) load(window, service.url + PAGES[kind]);
@@ -124,33 +132,51 @@ function area(at) {
   if (Array.isArray(at) && at.length === 2 && at.every(Number.isFinite)) point = WINDOWS ? screen.screenToDipPoint({ x: at[0], y: at[1] }) : { x: at[0], y: at[1] };
   return screen.getDisplayNearestPoint({ x: Math.round(point.x), y: Math.round(point.y) }).workArea;
 }
+/* The capsule never takes the keyboard from the program under it, except while its owner writes on the card in it. */
+function typing(on) {
+  const window = windows.mini;
+  if (!alive(window) || !window.isVisible()) return;
+  if (on) { window.setFocusable(true); if (!MAC) window.setSkipTaskbar(true); window.focus(); window.webContents.focus(); }
+  else { window.blur(); window.setFocusable(false); }
+}
 let last = null;
 function put(kind, at) {
   const window = ensure(kind), mini = kind === 'mini';
   if (!ready[kind]) { last = at; return; }                               // shown as soon as its page is there (did-finish-load)
   if (mini) {
+    if (leaving) { clearTimeout(leaving); leaving = 0; window.webContents.send('capsule', true); }
     if (moving || window.isVisible()) return;
-    window.setBounds(place.panel(area(at || last), gap)); window.showInactive(); window.setAlwaysOnTop(true, 'screen-saver');
+    // (Hidden with Cmd+H, a Mac brings back every window of an app with its first one: the app window stays away by itself then.)
+    if (MAC && app.isHidden() && alive(windows.main) && !windows.main.isMinimized()) { windows.main.hide(); tucked = true; }      // (isVisible() is already false here)
+    window.setBounds(place.panel(area(at || last), gap, panelHigh)); window.showInactive(); window.setAlwaysOnTop(true, 'screen-saver');
+    window.webContents.send('capsule', true);
   } else {
     barHigh = place.BAR.line;
     window.setBounds(place.bar(area(at || last), barHigh)); window.show(); window.focus(); window.webContents.focus();
   }
   last = null;
 }
-function away(kind) {
+function away(kind, now) {
   wanted[kind] = false;
-  if (kind === 'mini' && moving) return;                                 // (it goes when it is let go of)
+  if (kind === 'mini') {
+    if (moving && !now) return;                                          // (it goes when it is let go of)
+    if (!alive(windows.mini) || !windows.mini.isVisible() || leaving && !now) return;
+    windows.mini.webContents.send('capsule', false);
+    clearTimeout(leaving);
+    leaving = now ? 0 : setTimeout(() => { leaving = 0; if (!wanted.mini && alive(windows.mini)) windows.mini.hide(); }, 200);
+    if (!now) return;
+  }
   if (alive(windows[kind]) && windows[kind].isVisible()) windows[kind].hide();
 }
 /* Taken hold of: the listening window follows the pointer until the button is let go, and stays where it was put. */
 function follow() {
   const window = windows.mini;
-  if (moving || !alive(window) || !window.isVisible()) return;
+  if (moving || !held || !alive(window) || !window.isVisible()) return;     // (a quick flick is over before the order to follow it arrives)
   const grip = screen.getCursorScreenPoint(), from = window.getBounds(), began = Date.now();
   moving = setInterval(() => {
     if (!alive(window) || Date.now() - began > 120000) return letGo();
     const now = screen.getCursorScreenPoint();
-    window.setBounds({ x: from.x + now.x - grip.x, y: from.y + now.y - grip.y, width: place.PANEL.wide, height: place.PANEL.high });
+    window.setBounds({ x: from.x + now.x - grip.x, y: from.y + now.y - grip.y, width: place.PANEL.wide, height: from.height });
   }, 12);
 }
 function letGo() {
@@ -159,9 +185,34 @@ function letGo() {
   if (!alive(windows.mini)) return;
   const box = windows.mini.getBounds(), room = screen.getDisplayMatching(box).workArea;
   gap = place.gapOf(room, box);
-  windows.mini.setBounds(place.panel(room, gap));
+  windows.mini.setBounds(place.panel(room, gap, panelHigh));
   tellSoon();
   if (!wanted.mini) away('mini');
+}
+
+/* As tall as what it says. Its foot stays where it is. */
+function high(value) {
+  if (!Number.isFinite(value)) return;
+  panelHigh = value;
+  const window = windows.mini;
+  if (!alive(window) || moving) return;
+  const box = window.getBounds(), room = screen.getDisplayMatching(box).workArea, next = place.panel(room, gap || place.gapOf(room, box), panelHigh);
+  if (next.height !== box.height) window.setBounds(next);
+}
+/* The app window's button on the taskbar (its icon in the Dock) says that JARVIS is at work, or waits for an answer,
+   while the window itself is not in use. */
+let asked = false;
+function button() {
+  const window = windows.main;
+  if (!alive(window)) { asked = false; return; }
+  const now = inUse(window) ? '' : work;
+  if (!now) window.setProgressBar(-1);
+  else if (now === 'ask') window.setProgressBar(1, { mode: 'paused' });
+  else window.setProgressBar(2, { mode: 'indeterminate' });
+  if ((now === 'ask') !== asked) {
+    asked = now === 'ask';
+    if (MAC) { if (asked) app.dock?.bounce('informational'); } else window.flashFrame(asked);
+  }
 }
 
 /* ---- what every window may and may not do ---- */
@@ -210,10 +261,21 @@ function watch(window, kind) {
   });
 }
 function rules() {
-  const all = session.defaultSession, may = (what, address, details) =>
-    ours(address) && details?.isMainFrame !== false && (what === 'media' ? !(details?.mediaTypes || [details?.mediaType]).includes('video') : ['clipboard-sanitized-write', 'clipboard-read', 'speaker-selection'].includes(what));
-  all.setPermissionRequestHandler((page, what, answer, details) => answer(what === 'fullscreen' || may(what, details.requestingUrl || page.getURL(), details)));
-  all.setPermissionCheckHandler((_, what, origin, details) => what === 'fullscreen' || may(what, origin, details));
+  // The camera is for JARVIS's own page in its main window (the camera panel in Talk): not for the capsule, a page opened
+  // beside it, or anything shown inside a page.
+  const camera = (page, address) => alive(windows.main) && page === windows.main.webContents && new URL(address).pathname === '/';
+  const all = session.defaultSession, may = (what, address, details, page) =>
+    ours(address) && details?.isMainFrame !== false && (what === 'media' ? !(details?.mediaTypes || [details?.mediaType]).includes('video') || camera(page, details?.requestingUrl || address) : ['clipboard-sanitized-write', 'clipboard-read', 'speaker-selection'].includes(what));
+  /* The song visualiser (nova-music.js) hears what the speakers play. Only on Windows, only for JARVIS's own page in its
+     main window, and never a picture of the screen: the picture that has to come with the sound is that page itself. */
+  const listener = (page, address) => WINDOWS && ours(address) && alive(windows.main) && page === windows.main.webContents;
+  all.setDisplayMediaRequestHandler((request, answer) => {
+    const frame = request.frame, main = alive(windows.main) && windows.main.webContents;
+    const own = main && frame && frame.frameTreeNodeId === main.mainFrame.frameTreeNodeId && listener(main, frame.url) && request.audioRequested;
+    try { answer(own ? { video: frame, audio: 'loopback' } : null); } catch {}
+  });
+  all.setPermissionRequestHandler((page, what, answer, details) => answer(what === 'fullscreen' || (what === 'display-capture' && details.isMainFrame !== false && listener(page, details.requestingUrl || page.getURL())) || may(what, details.requestingUrl || page.getURL(), details, page)));
+  all.setPermissionCheckHandler((page, what, origin, details) => what === 'fullscreen' || may(what, origin, details, page));
   all.on('will-download', (_, item, page) => {
     // Into Downloads, under a name of its own, as in a browser; the window says so when it is there.
     const { name, ext } = path.parse(item.getFilename() || 'file'), folder = app.getPath('downloads');
@@ -259,7 +321,7 @@ function again() {
   setTimeout(() => app.exit(0), 300);                                     // (a half-written message is on the disk by then)
 }
 const report = () => ({
-  main: alive(windows.main) ? { open: true, focused: windows.main.isFocused(), shown: windows.main.isVisible() && !windows.main.isMinimized(), full: windows.main.isFullScreen(), ...geometry() } : { open: false },
+  main: alive(windows.main) ? { open: true, focused: inUse(windows.main), shown: windows.main.isVisible() && !windows.main.isMinimized(), full: windows.main.isFullScreen(), ...geometry() } : { open: false },
   mini: small('mini'), bar: small('bar'), gap });
 const small = kind => ({ alive: alive(windows[kind]) && ready[kind], shown: alive(windows[kind]) && windows[kind].isVisible(), focused: alive(windows[kind]) && windows[kind].isFocused() });
 function geometry() {
@@ -268,7 +330,7 @@ function geometry() {
   const box = window.isMaximized() ? window.getBounds() : window.getNormalBounds();
   return { box: { x: box.x, y: box.y, width: box.width, height: box.height, max: window.isMaximized() } };
 }
-let telling = 0;
+let telling = 0, tucked = false;
 function tellSoon() { clearTimeout(telling); telling = setTimeout(() => { if (known) service.ask({ state: report() }).catch(() => {}); }, 40); }
 
 function act(what) {
@@ -277,7 +339,9 @@ function act(what) {
   else if (name === 'full') { if (alive(windows.main)) windows.main.setFullScreen(what.on === true); }
   else if (name === 'ensure') { if (Array.isArray(what.gap)) gap = what.gap; ensure(what.kind === 'bar' ? 'bar' : 'mini'); }
   else if (name === 'show') { const kind = what.kind === 'bar' ? 'bar' : 'mini'; if (Array.isArray(what.gap) && !moving) gap = what.gap; wanted[kind] = true; put(kind, what.at); }
-  else if (name === 'hide') away(what.kind === 'bar' ? 'bar' : 'mini');
+  else if (name === 'hide') away(what.kind === 'bar' ? 'bar' : 'mini', what.now === true);
+  else if (name === 'through') { if (alive(windows.mini)) windows.mini.setIgnoreMouseEvents(what.on === true); }
+  else if (name === 'work') { work = ['busy', 'ask'].includes(what.state) ? what.state : ''; button(); }
   else if (name === 'drag') follow();
   else if (name === 'size') { barHigh = what.high; if (alive(windows.bar)) { const box = windows.bar.getBounds(); windows.bar.setBounds({ ...box, height: place.bar(screen.getDisplayMatching(box).workArea, barHigh).height }); } }
   else if (name === 'notify') alert(what);
@@ -331,6 +395,7 @@ function begin() {
     if (!has(argv, 'background')) showMain({ listen: has(argv, 'listen') });
   });
   app.on('activate', () => { if (!known) start(); showMain(); });
+  app.on('did-become-active', () => { if (tucked) { tucked = false; showMain(); } });      // (Cmd+Tab brings back a window put away in put())
   app.on('window-all-closed', () => idle());
   app.on('before-quit', () => { quitting = true; });
   ipcMain.on('retry', event => { if (alive(windows.main) && event.sender === windows.main.webContents) { starting = 0; start(); waiting(windows.main); } });
@@ -341,7 +406,11 @@ function begin() {
     else if (what === 'minimize') window.minimize();
     else if (what === 'close') window.close();
   });
-  ipcMain.on('let-go', event => { if (alive(windows.mini) && event.sender === windows.mini.webContents) letGo(); });
+  ipcMain.on('let-go', event => { if (alive(windows.mini) && event.sender === windows.mini.webContents) { held = false; letGo(); } });
+  ipcMain.on('held', event => { if (alive(windows.mini) && event.sender === windows.mini.webContents) held = true; });
+  ipcMain.on('high', (event, value) => { if (alive(windows.mini) && event.sender === windows.mini.webContents) high(value); });
+  for (const what of ['lock-screen', 'suspend']) powerMonitor.on(what, noCamera);
+  ipcMain.on('typing', (event, on) => { if (alive(windows.mini) && event.sender === windows.mini.webContents) typing(on === true); });
   ipcMain.on('look', (event, background, ink) => {
     if (MAC || !alive(windows.main) || event.sender !== windows.main.webContents || !/^#[0-9a-f]{6,8}$/i.test(background + '') || !/^#[0-9a-f]{6}$/i.test(ink + '')) return;
     try { windows.main.setTitleBarOverlay({ color: background, symbolColor: ink, height: BAR }); } catch {}

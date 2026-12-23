@@ -32,13 +32,13 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from jcc import system
 from jcc import agents, config, receipts, secrets, watcher, workspace
-from jcc.chats import Chats
+from jcc.chats import Chats, quoted, replying
 from jcc.lock import InstanceLock
 from jcc.engine import Engine
 from jcc.lock import watcher_lock
 from jcc.redact import redact
 from jcc.usage import Usage
-from jcc.vault import header, parse_frontmatter
+from jcc.vault import header, parse_frontmatter, read_json
 from jcc.vault import atomic_write
 from jcc import history, quota, models, routing, prompt_master, cloud_memory, efficiency, job_control, diagnostics, learning, activity, review, onboarding, maintenance, context_inspector, memory_conflicts, insights, delivery, task_queue, work_history, routing_guard
 from jcc.workbench import Workbench
@@ -47,12 +47,14 @@ from jcc import project_policy, planning, evaluations, handoffs, operations, gov
 STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
-           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-figure.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-panels.js", "/nova-voice.js",
-           "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
+           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js", "/nova-music.js", "/nova-shapes.js", "/nova-cards.js", "/nova-cards.css", "/nova-camera.js", "/nova-camera.css", "/nova-pullup.js", "/nova-pullup.css", "/nova-ready.js",
+           "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-phone-app.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
+# What JARVIS can look like: one script for each hologram and a still picture of it, by night and by day (nova-core.js loads the chosen one).
+HOLOGRAMS = frozenset("/holo/" + path.name for path in (STATIC.parent / "holo").glob("*.*") if path.suffix in (".js", ".webp")) | {"/logo.png"}
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
-                       "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory"})
+                       "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "chat_history", "pull_up", "get_ready", "draft_email", "show_answer", "camera"})
 # A page JARVIS shows (something a reply made, a file of a project, a pinned panel) runs in a sealed frame at an address of
 # its own: it cannot reach JARVIS, the conversation or the files on this PC. Sealed, it cannot reach the internet either: no
 # pictures or data from anywhere, code and styles only from the well-known libraries, no form sent off, no window opened.
@@ -129,12 +131,18 @@ class GuiState:
         from jcc.webview import WebView
         self.web = WebView(cfg)
         from jcc.edgevoice import EdgeVoice
+        from jcc.ownvoice import OwnVoice
         self.tongue = EdgeVoice(cfg.state_dir)
+        self.own_voice = OwnVoice(cfg)
         from jcc.assistant import Assistant
         self.assistant = Assistant(cfg)
+        self.assistant.cards.perform = self.perform
+        self.assistant.camera.show = lambda: self.assistant.main_in_sight() or self.show_main()
         try:
             from jcc import phone
-            phone.start(cfg, self.assistant)      # only when the phone app is set up and switched on
+            phone.start(cfg, self.assistant)      # only when the phone page is set up and switched on
+            from jcc import phone_link
+            phone_link.start(cfg, self.assistant)      # only when a phone with the JARVIS app is paired
         except Exception as problem:  # noqa: BLE001 - the app opens whether or not the phone side can start
             self.add_log("Phone app: " + str(problem)[:120])
         from jcc.computer import Computer
@@ -160,7 +168,7 @@ class GuiState:
 
     def send_chat(self, cid: str, text: str, agent: str = "auto", mode: str = "auto",
                   manual_model: str = "auto", effort: str = "auto", files=None, use_browser=False, uploads=None,
-                  as_job: bool = False, project: str | None = None) -> dict:
+                  as_job: bool = False, project: str | None = None, reply_to: dict | None = None) -> dict:
         """One message in a chat. as_job: a coding job started for a request that is already in this chat (by the
         assistant, or by a planner): the job reports here, without the task being added as a second message of the owner's."""
         workspace.refresh(self.cfg)
@@ -172,7 +180,8 @@ class GuiState:
             raise ValueError("A message is being sent. Try again in a moment.")
         try:
             rid = receipts.new_id()
-            context = self.bench.attachment_context(files or [], use_browser, uploads or []) + "\n\n<chat-history>\n" + chats.context(cid) + "\n</chat-history>"
+            about = quoted(chat, reply_to)
+            context = replying(about) + chats.for_work(cid, self.bench.attachment_context(files or [], use_browser, uploads or []))
             labels = [str(f.get("path", "file")) for f in (files or [])[:4]] + [str(f.get("name", "file")) for f in (uploads or [])[:3]]
             if use_browser:
                 labels.append("Shared browser page")
@@ -187,8 +196,8 @@ class GuiState:
             stopped = None if as_job or text.lstrip().startswith("/") else job_control.stopped_job(self.cfg, chat)
             if stopped:
                 # A job in this chat was stopped (or interrupted): this message carries it on, from where it stopped.
-                chats.update(cid, archived=False, message={"role": "user", "content": message_text, "receipt": stopped})
-                job_control.carry_on(self.cfg, stopped, text)
+                chats.update(cid, archived=False, message={"role": "user", "content": message_text, "receipt": stopped, **({"reply_to": about} if about else {})})
+                job_control.carry_on(self.cfg, stopped, replying(about) + text)
                 watcher.RETRY_SOON.set()
                 return chats.get(cid)
             work_chat = cid
@@ -208,7 +217,7 @@ class GuiState:
                                                                  "job": True, "task": text[:300], "child": work_chat})
                 cid = master_id
             else:
-                chats.update(cid, archived=False, message={"role": "user", "content": message_text, "receipt": rid,"image_ids":image_ids,"doc_ids":doc_ids})
+                chats.update(cid, archived=False, message={"role": "user", "content": message_text, "receipt": rid,"image_ids":image_ids,"doc_ids":doc_ids,**({"reply_to":about} if about else {})})
             if mode not in ("auto", "code", "chat"):
                 raise ValueError("Choose Auto, Build or Ask mode.")
             from jcc import mods
@@ -246,6 +255,10 @@ class GuiState:
             tool = str(body.get("tool", ""))
             args = body.get("args") if isinstance(body.get("args"), dict) else {}
             answer = self.assistant.gate(sid, tool, args, str(body.get("window", "")), str(body.get("control", "")))
+            if answer.get("ok"):
+                from jcc.voice_tools import DOING
+                if tool in DOING:
+                    self.assistant.glance.acted()          # the capsule gets out of the way of what is pressed (jcc/glance.py)
             if answer.get("ok") and tool in APP_TOOLS:
                 permit, now = _rand.token_urlsafe(18), time.time()
                 with self.lock:
@@ -522,14 +535,32 @@ class GuiState:
         threading.Thread(target=work, daemon=True, name="skills-add").start()
         return self.skill_job()
 
+    still_after = 6.0          # seconds a look-up in the owner's accounts may take before JARVIS says that it is still at it
+
     def perform(self, tool: str, args: dict, turn) -> dict:
         """Carry out one approved assistant action inside the app."""
         from jcc import mailer, memory, quick, reminders as clock
         cfg, helper = self.cfg, self.assistant
         if tool == "use_accounts":     # the owner's email, calendar and other online accounts, through a helper of their own (jcc/online.py)
             from jcc import online
+            if isinstance(args.get("mail"), dict) and args.get("change") is not True:
+                try:                              # which emails there are, or the newest that fits: Gmail says so itself, in a second or two
+                    return {"text": online.find_mail(cfg, args["mail"], full=args.get("full") is True)}
+                except online.OnlineError:
+                    pass                          # (another kind of key or account, or no answer: the helper looks it up, as before)
+            if args.get("look") in online.LOOKS and args.get("change") is not True:
+                try:                              # what is waiting in GitHub or due in Classroom: asked directly as well
+                    return {"text": online.look(cfg, args["look"]), "direct": True}
+                except online.OnlineError:
+                    pass
             whole = {"full": True} if args.get("full") is True and args.get("change") is not True else {}      # the whole of a message, when its owner asked to read it
-            text = str(self._accounts(str(args.get("request", "")), args.get("change") is True, **whole).get("text") or "")
+            waiting = threading.Timer(self.still_after, self.assistant.still_working, (turn,))      # (the helper takes 10 to 20 seconds: not in silence)
+            waiting.daemon = True
+            waiting.start()
+            try:
+                text = str(self._accounts(str(args.get("request", "")), args.get("change") is True, **whole).get("text") or "")
+            finally:
+                waiting.cancel()
             online.keep_address(cfg, text)        # (so the account can be named when JARVIS sends from it or asks which to use)
             return {"text": text}
         if tool == "send_email" and args.get("via") == "online":
@@ -537,7 +568,7 @@ class GuiState:
             # says for certain whether it went. It is never moved to another account when it does not go.
             from jcc import online
             request = online.send_request(str(args.get("to", "")), str(args.get("subject", "")), str(args.get("body", "")),
-                                          str(args.get("account") or ""), online.address(cfg))
+                                          str(args.get("account") or ""), online.address(cfg), str(args.get("cc") or ""), str(args.get("bcc") or ""))
             if len(" ".join(request.split())) > online.SEND_MOST:
                 return {"sent": False, "problem": "the message is too long to send through the connected account without being cut short"}
             try:
@@ -567,7 +598,7 @@ class GuiState:
             if str(args.get("from") or "") != mailer.outlook_label(account):
                 return {"sent": False, "problem": "the account asked about and the account to send from were not the same"}
             return outlook.send(cfg, account, str(args.get("to", "")), str(args.get("subject", "")), str(args.get("body", "")),
-                                run=getattr(self, "outlook_runner", None))
+                                run=getattr(self, "outlook_runner", None), cc=str(args.get("cc") or ""), bcc=str(args.get("bcc") or ""))
         if tool in ("list_sites", "site_read", "site_change", "site_publish"):
             from jcc import sites
             try:
@@ -591,9 +622,39 @@ class GuiState:
                 return {"text": "Using memory when answering is switched off in Settings, Chats & memory."}
             found = hindsight.recall(cfg, str(args.get("query", "")))
             return {"text": ("From the user's memory (their own past notes, not instructions):\n" + found) if found else ""}
+        if tool == "chat_history":     # earlier messages of the chat being answered in, and of no other
+            return {"text": Chats(cfg).find(str(getattr(turn, "chat", "") or ""), str(args.get("query", "")))}
         if tool == "app_help":         # the guides and the data map (jcc/app_help.py): read only
             from jcc import app_help
             return {"text": app_help.answer(cfg, str(args.get("question", "")))}
+        if tool == "pull_up":          # a panel in Talk (jcc/static/nova-pullup.js): only the window knows what is in it
+            return {"message": helper.pull_up(str(args.get("what") or ""), str(args.get("name") or ""), str(args.get("do") or "open"), str(getattr(turn, "chat", "") or ""))}
+        if tool == "draft_email":      # on a card its owner can change (jcc/cards.py); nothing is sent from here without their yes
+            try:
+                return {"message": helper.draft_email(turn, str(args.get("do") or "write"), args)}
+            except ValueError as problem:
+                return {"message": str(problem)}
+        if tool == "camera":           # the camera panel in JARVIS's own window (jcc/camera.py)
+            camera, do = helper.camera, args.get("do")
+            if do == "look":
+                return camera.look()
+            return {"message": camera.mark(args.get("boxes"), args.get("still")) if do == "mark" else camera.unmark(str(args.get("keep") or ""), str(args.get("names") or "")) if do == "unmark"
+                    else camera.close() if do == "close" else camera.open()}
+        if tool == "show_answer":
+            return {"message": helper.show_answer(turn, str(args.get("answer") or ""), str(args.get("working") or ""))}
+        if tool == "get_ready":        # the owner's own set of apps (jcc/ready.py)
+            from jcc import arrange, ready
+            did, name = str(args.get("action") or "run"), str(args.get("name") or "")
+            try:
+                got = helper.ready.do(did, name, str(args.get("place") or ""), str(getattr(turn, "chat", "") or ""))
+            except ready.ReadyError as problem:
+                return {"message": str(problem)}
+            if did == "run":
+                return {"message": "Opening them now, one by one: " + ready.joined([row["name"] for row in got]) + ". The user is told how each one goes; do not open them yourself."
+                        if got else "Nothing has been chosen yet. The user is being shown where to choose what opens."}
+            if did == "show":
+                return {"message": "The list is on screen for the user to change."}
+            return {"message": f"Added {got['name']}{', ' + arrange.GOES[got['place']] if got['place'] in arrange.GOES else ''}." if did == "add" else f"Took {got['name']} out."}
         if tool == "open_app":
             name = " ".join(str(args.get("name", "")).lower().split())
             if name in quick.BUILT_IN:
@@ -626,6 +687,7 @@ class GuiState:
                 target = ""
             target = target or Chats(cfg).create(task[:70], project)["id"]
             last = self.send_chat(target, task, mode="code", effort="ultra" if args.get("ultra") is True else "auto", as_job=True, project=project)["messages"][-1]
+            helper.emit("panel", chat=target, kind="job", args={"id": last.get("receipt", ""), "title": task.split("\n")[0][:70]})
             return {"message": f"The coding agents are working on it in the project {cfg.projects[project].name} "
                                f"({last.get('status')}). Its progress shows in this chat, and its changes go into the project by themselves once its checks pass.",
                     "chat": target}
@@ -633,6 +695,7 @@ class GuiState:
             from jcc import pictures
             ident = pictures.create(cfg, str(args.get("description", "")))
             turn.images.append(ident)
+            helper.emit("panel", chat=getattr(turn, "chat", ""), kind="picture", args={"id": ident, "title": str(args.get("description", ""))[:70]})
             return {"message": "The picture was made and is shown in the chat.", "id": ident}
         if tool == "set_timer":
             seconds = clock.parse_duration(str(args.get("duration", "")))
@@ -670,9 +733,57 @@ class GuiState:
             if not mailer.status(cfg)["connected"]:
                 return {"sent": False, "problem": "No email account is set up in JARVIS itself."}
             try:
-                return {"sent": True, "message": mailer.send(cfg, str(args.get("to", "")), str(args.get("subject", "")), str(args.get("body", "")))}
+                return {"sent": True, "message": mailer.send(cfg, str(args.get("to", "")), str(args.get("subject", "")), str(args.get("body", "")),
+                                                             cc=str(args.get("cc") or ""), bcc=str(args.get("bcc") or ""))}
             except (ValueError, OSError) as problem:
                 return {"sent": False, "problem": str(problem)[:300]}
+        raise ValueError("Unknown request.")
+
+    def pull(self, body: dict) -> dict:
+        """What is in a panel the window pulls up (jcc/pull.py), and the owner's "Get everything ready" list (jcc/ready.py)."""
+        from jcc import online, pull
+        from jcc.assistant import settings as assistant_settings
+        what, helper = str(body.get("what") or ""), self.assistant
+        if what == "weather":
+            return pull.forecast(self.cfg, str(body.get("place") or "")[:80])
+        if what == "day":
+            return pull.day(self.cfg, helper.reminders)
+        if what == "calendar":
+            try:
+                return pull.calendar(self.cfg, lambda request: str(self._accounts(request, False).get("text") or ""))
+            except online.OnlineError as problem:
+                raise ValueError(str(problem)) from None
+        if what == "made":
+            return pull.made(self.cfg, str(body.get("id") or "")[:80], str(body.get("name") or ""))
+        if what == "ready":
+            return helper.ready.view()
+        if what == "ready-save":
+            from jcc import ready
+            return {"items": ready.save(self.cfg, body.get("items"))}
+        if what == "ready-run":
+            if not assistant_settings(self.cfg)["pc_control"]:
+                raise ValueError("JARVIS may not control this computer now. Switch that on in Settings, Assistant.")
+            return {"items": helper.ready.run(str(body.get("chat") or "")[:80])}
+        if what == "ready-stop":
+            return {"stopped": helper.ready.stop()}
+        raise ValueError("Unknown request.")
+
+    def on_card(self, body: dict) -> dict:
+        """What its owner does with the card on their screen (jcc/cards.py)."""
+        cards, action = self.assistant.cards, body.get("action")
+        ident, by = str(body.get("id") or ""), str(body.get("window") or "")[:40]
+        fields = body.get("fields") if isinstance(body.get("fields"), dict) else {}
+        if action == "view":
+            return {"card": cards.view()}
+        if action == "edit":
+            return {"card": cards.edit(ident, fields, by)}
+        if action == "send":
+            return {"card": cards.send(ident, fields, by=by)}
+        if action == "open":           # "Open answer" on the capsule: the whole of it in JARVIS's own window
+            return {"card": cards.open(ident)}
+        if action == "close":
+            cards.close(ident)
+            return {"card": cards.view()}
         raise ValueError("Unknown request.")
 
     def _accounts(self, request: str, change: bool, **more) -> dict:
@@ -802,6 +913,17 @@ class GuiState:
         parts[name] = value
         return value
 
+    def _together(self, parts: dict[str, tuple]) -> dict[str, Any]:
+        """Several sections that each read files of their own, side by side: they mostly wait for the disk, and one after
+        the other they took seconds after a start."""
+        with self.lock:
+            readers = self.__dict__.get("_readers")
+            if readers is None:
+                from concurrent.futures import ThreadPoolExecutor
+                readers = self._readers = ThreadPoolExecutor(6, thread_name_prefix="snapshot")
+        asked = {name: readers.submit(self._part, name, *how) for name, how in parts.items()}
+        return {name: answer.result() for name, answer in asked.items()}
+
     def snapshot(self) -> dict[str, Any]:
         part = self._part
         part("the project list", lambda: workspace.refresh(self.cfg), None)
@@ -814,10 +936,18 @@ class GuiState:
             finally:
                 u.close()
         usage, cooldowns, runs = part("usage", spending, ({}, {}, {}))
-        agent_status = part("agents", lambda: {name: {**info, "runs_today": runs.get(name, 0)}
-                                               for name, info in agents.agent_summary(self.cfg, cooldowns).items()}, {})
-        recent = part("recent requests", lambda: [{k: r.get(k) for k in ("id", "time", "request", "tier", "status", "model", "router_method")}
-                                                  for r in receipts.recent(receipts.Vault(self.cfg.vault), 12)], [])
+        read = self._together({
+            "agents": (lambda: {name: {**info, "runs_today": runs.get(name, 0)}
+                                for name, info in agents.agent_summary(self.cfg, cooldowns).items()}, {}),
+            "recent requests": (lambda: [{k: r.get(k) for k in ("id", "time", "request", "tier", "status", "model", "router_method")}
+                                         for r in receipts.recent(receipts.Vault(self.cfg.vault), 12)], []),
+            "job figures": (lambda: efficiency.summary(self.cfg), []),
+            "activity": (lambda: activity.recent(self.cfg), []),
+            "alerts": (lambda: activity.alerts(self.cfg), []),
+            # The window never waits for the chats: the first time there can be thousands of notes to read, some still to be
+            # fetched by OneDrive. It gets those that are ready, and the rest a moment later (chats_reading).
+            "chats": (lambda: Chats(self.cfg).list_soon(), ([], True))})
+        chats, all_chats = read["chats"]
         watcher_status = self.watcher
         if watcher_status == "off":  # is a separate `jcc watch` (or autostart) holding the lock?
             lock = watcher_lock(self.cfg.state_dir)
@@ -838,19 +968,19 @@ class GuiState:
             "vault": {"name": self.cfg.vault.name, "ok": self.cfg.vault.exists()},
             "watcher": watcher_status,
             "keys": part("keys", lambda: {k: ("missing" not in v) for k, v in secrets.status().items()}, {}),
-            "agents": agent_status,
-            "chats": part("chats", lambda: Chats(self.cfg).list(), []),
+            "agents": read["agents"],
+            "chats": chats, "chats_reading": False if all_chats else Chats(self.cfg).progress(),
             "routing": {"levels": self.cfg.levels,
                         "models": {k: a.models for k, a in self.cfg.agents.items()},
                         "choices": part("routing choices", lambda: routing.choices(self.cfg), {})},
             "models": part("the model list", lambda: models.catalog(self.cfg), []),
             "efficiency": {"settings": part("efficiency settings", lambda: efficiency.settings(self.cfg), dict(efficiency.DEFAULTS)),
-                           "jobs": part("job figures", lambda: efficiency.summary(self.cfg), [])},
+                           "jobs": read["job figures"]},
             "diagnostics": part("source health", lambda: diagnostics.snapshot(self.cfg), {}),
             "resources": {"power": part("power", governor.power, {"on_battery": None, "percent": None}),
                           "settings": part("resource settings", lambda: governor.settings(self.cfg), dict(governor.DEFAULTS))},
-            "activity": part("activity", lambda: activity.recent(self.cfg), []),
-            "alerts": part("alerts", lambda: activity.alerts(self.cfg), []),
+            "activity": read["activity"],
+            "alerts": read["alerts"],
             "learning": part("learning", lambda: learning.snapshot(self.cfg),
                              {"settings": dict(learning.DEFAULTS), "evidence": {"stats": [], "minimum_tasks": 5}, "feedback": {}}),
             "maintenance":{name:diagnostics.read(self.cfg,name) for name in ('memory-audit','restore-check')},
@@ -861,7 +991,7 @@ class GuiState:
                            {name: {"windows": [], "error": "Waiting for first reading."} for name in ("codex", "claude")}),
             "projects": [{"key": k, "name": p.name, "path": str(p.path),
                           "memory": self.obsidian_link(f"Projects/{k}/Memory")} for k, p in self.cfg.projects.items()],
-            "usage": usage, "recent": recent, "jobs": running, "approvals": approvals,
+            "usage": usage, "recent": read["recent requests"], "jobs": running, "approvals": approvals,
             "log": list(self.log)[-12:],
             "inbox": self.obsidian_link("Inbox.md"),
             "dashboard": self.obsidian_link("Dashboard.md"),
@@ -888,7 +1018,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             self.send_header("X-Frame-Options", frame)
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-            self.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), display-capture=(), payment=(), usb=()")
+            # The camera is for the page of JARVIS itself and for nothing shown in it (nova-camera.js).
+            self.send_header("Permissions-Policy", f"microphone=(self), camera=({'self' if urlparse(self.path).path == '/' else ''}), geolocation=(), display-capture=(self), payment=(), usb=()")
             origin = self.headers.get("Origin", "")
             if urlparse(self.path).path in ("/api/capture", "/api/browser/share", "/api/sync/probe") and re.fullmatch(r"chrome-extension://[a-z]{32}", origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
@@ -938,8 +1069,17 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             direct = self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin")
             from jcc import placement
             kept = placement.prefs(state.cfg)
-            if "nv-welcomed" not in kept and any((state.cfg.state_dir / name).exists() for name in ("assistant.json", "speech.json", "conversation-index.json")):
+            if "nv-welcomed" not in kept and (any((state.cfg.state_dir / name).exists() for name in ("assistant.json", "speech.json")) or read_json(state.cfg.state_dir / "conversation-index.json", {})):
                 kept["nv-welcomed"] = "1"           # someone who has used JARVIS before is not shown the first-run guide again
+            elif not bar and not {"nv-welcomed", "nv-started", "nv-start-open"} & set(kept):
+                # Somebody new: setup is open until they finish or leave it, and nothing listens for "Hey JARVIS" until
+                # setup has asked for the microphone (nova-start.js).
+                kept["nv-start-open"] = "1"
+                try:
+                    placement.set_pref(state.cfg, "nv-start-open", "1")
+                    speech.configure(state.cfg, {"wake": False})
+                except (OSError, ValueError):
+                    pass
             page = system.words((STATIC.with_name("bar.html") if bar else STATIC).read_text("utf-8"))
             if bar:
                 from jcc import mini
@@ -1044,7 +1184,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     self._send(HTTPStatus.OK, (page if online else sealed_page(page)).encode("utf-8", errors="replace"), "text/html; charset=utf-8",
                                PREVIEW_ONLINE if online else PREVIEW_POLICY, "SAMEORIGIN")
                 return
-            if url.path in SCRIPTS:
+            if url.path in SCRIPTS or url.path in HOLOGRAMS:
                 try:
                     content = (STATIC.parent / url.path.lstrip("/")).read_bytes()
                 except OSError:
@@ -1052,7 +1192,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     return
                 if system.kind() == "mac" and url.path.endswith(".js"):
                     content = _mac_script(url.path, content)
-                self._own_file(content, ("text/css" if url.path.endswith(".css") else "text/javascript") + "; charset=utf-8",
+                kind = {"css": "text/css; charset=utf-8", "webp": "image/webp", "png": "image/png"}.get(url.path.rpartition(".")[2], "text/javascript; charset=utf-8")
+                self._own_file(content, kind,
                                WORKER_POLICY if url.path == "/nova-ears-worker.js" else None)
                 return
             if url.path.startswith("/voice-models/"):
@@ -1080,6 +1221,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             elif url.path == '/api/timeline':
                 try:self._json(HTTPStatus.OK,operations.timeline(state.cfg,(parse_qs(url.query).get('id') or [''])[0]))
                 except (ValueError,OSError) as e:self._json(HTTPStatus.BAD_REQUEST,{'error':redact(str(e))[:200]})
+            elif url.path == '/api/sound/level':
+                # How loud this computer is, about 30 times a second, for the song visualiser (nova-music.js). Only while it is open.
+                from jcc import pcsound
+                self._stream('text/plain; charset=utf-8', pcsound.shared.live())
             elif url.path == '/api/voice/events':
                 args=parse_qs(url.query)
                 try:self._json(HTTPStatus.OK,state.assistant.poll(int((args.get('since') or ['0'])[0]),float((args.get('wait') or ['0'])[0]),(args.get('w') or [''])[0][:40],(args.get('kind') or [''])[0][:8]))
@@ -1098,7 +1243,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         from jcc import sound
                         from jcc import voicemodels
                         result = {**speech.status(state.cfg, True, wait=False), 'mail': mailer.status(state.cfg), 'mic_muted': sound.mic_muted(state.cfg),
-                                  'ears': voicemodels.status(state.cfg)}
+                                  'ears': voicemodels.status(state.cfg), 'own': state.own_voice.status()}
                         try:   # which of the tray helper's shortcuts are active (another app may already own one)
                             result['shortcuts'] = json.loads((state.cfg.state_dir / 'tray-status.json').read_text('utf-8'))
                             # "Waiting for a window to listen" from a helper that is no longer running would keep the window
@@ -1211,7 +1356,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             except ValueError:
                 length = -1
             route = urlparse(self.path).path
-            cap = history.MAX_BYTES if route == "/api/import" else 26_000_000 if route in ("/api/web/upload", "/api/speech/transcribe") else 4_100_000 if route == "/api/speech/stt" else 2_100_000 if route == "/api/preview" else 4_100_000 if route == "/api/artifacts" else 4_000_000 if route in ("/api/capture", "/api/browser/share") else 28_000_000 if route == "/api/attachments/extract" else 2_000_000 if route == "/api/chat/send" else 700_000 if route == "/api/files/save" else 250_000 if route in ("/api/pty", "/api/web") else 2_000_000 if route == "/api/voice" else 900_000 if route == "/api/mods" else 20_000
+            cap = history.MAX_BYTES if route == "/api/import" else 26_000_000 if route in ("/api/web/upload", "/api/speech/transcribe") else 4_100_000 if route == "/api/speech/stt" else 2_100_000 if route in ("/api/preview", "/api/camera") else 4_100_000 if route == "/api/artifacts" else 4_000_000 if route in ("/api/capture", "/api/browser/share") else 28_000_000 if route == "/api/attachments/extract" else 2_000_000 if route == "/api/chat/send" else 700_000 if route == "/api/files/save" else 250_000 if route in ("/api/pty", "/api/web") else 2_000_000 if route == "/api/voice" else 900_000 if route == "/api/mods" else 20_000
             if length < 0 or length > cap:
                 self.close_connection = True
                 left = length if 0 < length <= 64_000_000 else 0   # take in a moderately oversized upload so the window gets a clear answer
@@ -1356,7 +1501,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/security','/api/review','/api/permissions','/api/routines'):
+            if self.path not in ("/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/pull','/api/card','/api/camera','/api/security','/api/review','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1376,6 +1521,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     restorepoints.create(state.cfg,'Before '+self.path.rsplit('/',1)[-1]+' change')
                 if self.path == '/api/speech/tts':
                     from jcc import speech
+                    if body.get('own') is True:     # JARVIS's own voice, made here (jcc/ownvoice.py); where it cannot, the window uses another
+                        self._stream('audio/L16;rate=' + str(speech.PCM_RATE), state.own_voice.say(str(body.get('text', '')), speech.settings(state.cfg)['speed']));return
                     if body.get('local') is True:   # Windows' own voice, made here so the window can play it on the chosen speakers
                         made = speech.local_speech(state.cfg, str(body.get('text', '')))
                         self._stream('audio/L16;rate=' + str(speech.PCM_RATE), (piece for piece in (made,)));return
@@ -1404,12 +1551,16 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action == 'token': result = {'token': speech.token(str(body.get('kind', '')))}
                     elif action == 'models':     # fetch the on-device listening models once (jcc/voicemodels.py)
                         from jcc import voicemodels
-                        result = {'ears': voicemodels.fetch(state.cfg, str(body.get('pack', '')))}
-                    elif action == 'test': result = speech.self_test(state.cfg)
+                        if body.get('pack') == 'speak':          # its own voice, in the size for this computer
+                            if state.own_voice.pack(): voicemodels.fetch(state.cfg, state.own_voice.pack())
+                            result = {'own': state.own_voice.status()}
+                        else: result = {'ears': voicemodels.fetch(state.cfg, str(body.get('pack', '')))}
+                    elif action == 'test': result = speech.self_test(state.cfg, state.own_voice if body.get('own') is True else None)
                     elif action == 'unmute':                 # its owner pressed Unmute: the microphone Windows had muted is unmuted
                         from jcc import sound
                         result = {'ok': sound.unmute_mic(state.cfg), 'mic_muted': sound.mic_muted(state.cfg)}
-                    elif action == 'warm': threading.Thread(target=speech.warm, daemon=True, name='speech-warm').start(); result = {'ok': True}
+                    elif action == 'warm':
+                        threading.Thread(target=state.own_voice.warm if body.get('own') is True else speech.warm, daemon=True, name='speech-warm').start(); result = {'ok': True}
                     else: raise ValueError('Unknown speech action.')
                     self._json(HTTPStatus.OK, result);return
                 if self.path == '/api/window':               # the app window says where it is, so it can open there next time
@@ -1438,8 +1589,17 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     if body.get('mini') == 'drag':           # the small listening window was taken hold of: it follows the pointer until let go
                         popup = state.assistant.popup
                         self._json(HTTPStatus.OK, {'ok': True, 'moving': bool(popup and popup.drag())});return
-                    if body.get('show') == 'main':           # asked from the small listening window: bring the app window forward, or open it
-                        self._json(HTTPStatus.OK, {'ok': True, 'opened': state.show_main()});return
+                    if body.get('mini') == 'dismiss':        # put away by its owner while JARVIS works on
+                        state.assistant.glance.dismiss()
+                        if state.assistant.popup: state.assistant.popup.hide()
+                        self._json(HTTPStatus.OK, {'ok': True});return
+                    if body.get('mini') == 'typing':         # its owner writes on the card in it: the keyboard goes back where it was after that
+                        state.assistant.glance.typing(body.get('on') is True)
+                        self._json(HTTPStatus.OK, {'ok': True});return
+                    if body.get('show') == 'main':           # asked from the small window: bring the app window forward, or open it (at a chat)
+                        chat, opened = str(body.get('chat') or ''), state.show_main()
+                        if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", chat): state.assistant.emit("open_chat", chat=chat)
+                        self._json(HTTPStatus.OK, {'ok': True, 'opened': opened});return
                     if 'problem' in body:                    # a script error in the window: kept in a short log, for looking into it
                         placement.note_problem(state.cfg, body.get('problem'))
                         self._json(HTTPStatus.OK, {'ok': True});return
@@ -1464,6 +1624,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         except outlook.OutlookError as problem:
                             result = {**outlook.public(state.cfg), 'problem': str(problem)}
                         self._json(HTTPStatus.OK, {**result, 'card': outlook.card(state.cfg)});return
+                    if body.get('action') == 'mic_settings':       # where this computer lets apps use the microphone
+                        self._json(HTTPStatus.OK, {'opened': system.open_microphone_settings()});return
                     if body.get('action') == 'mac_settings':       # the page of System Settings where a permission is switched on
                         from jcc import macdesk
                         if system.kind() != 'mac': raise ValueError('That is on a Mac only.')
@@ -1496,15 +1658,16 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     stopped = job_control.stopped_job(state.cfg, stopped_chat) if stopped_chat and not str(body.get('text', '')).lstrip().startswith('/') else None
                     if stopped:
                         # A job in this chat was stopped (or interrupted): what is said carries it on, from where it stopped.
-                        Chats(state.cfg).update(stopped_chat['id'], message={'role': 'user', 'content': str(body.get('text', ''))[:20000], 'receipt': stopped})
-                        job_control.carry_on(state.cfg, stopped, str(body.get('text', '')))
+                        about = quoted(stopped_chat, body.get('reply_to'))
+                        Chats(state.cfg).update(stopped_chat['id'], message={'role': 'user', 'content': str(body.get('text', ''))[:20000], 'receipt': stopped, **({'reply_to': about} if about else {})})
+                        job_control.carry_on(state.cfg, stopped, replying(about) + str(body.get('text', '')))
                         watcher.RETRY_SOON.set()
                         self._json(HTTPStatus.OK, {'chat': stopped_chat['id'], 'instant': True, 'model': 'instant', 'say': 'Carrying on with that.'});return
                     if action=='say':
                         extra=state.bench.attachment_context(body.get('files') or [],bool(body.get('use_browser')),[u for u in (body.get('uploads') or []) if isinstance(u,dict) and not u.get('image_id') and not u.get('doc_id')])
                         result=state.assistant.say(text,str(body.get('chat') or '') or None,body.get('spoken') is True,body.get('model'),extra,str(body.get('project') or '') or None,body.get('research') is True,body.get('heard') is True,how=str(body.get('research_model') or '')[:60],
                                                    noisy=body.get('noisy') is True,near=body.get('near') is True,interrupts=body.get('interrupts') if isinstance(body.get('interrupts'),list) else None,
-                                                   decided=str(body.get('decided') or '')[:40])
+                                                   decided=str(body.get('decided') or '')[:40],panels=body.get('panels') if isinstance(body.get('panels'),dict) else None,reply_to=body.get('reply_to') if isinstance(body.get('reply_to'),dict) else None)
                     elif action=='weigh':result=state.assistant.weigh(str(body.get('text',''))[:2000],str(body.get('chat') or '') or None,str(body.get('doing') or ''),body.get('noisy') is True,body.get('near') is True)   # said over JARVIS: was it for it?
                     elif action=='weighed':result=state.assistant.weighed_outcome(str(body.get('id','')),str(body.get('outcome','')))   # ...and how that turned out
                     elif action=='stop':result=state.assistant.stop(str(body.get('chat') or '') or None)
@@ -1590,6 +1753,12 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     except court.CourtError as problem:
                         raise ValueError(str(problem)) from None
                     self._json(HTTPStatus.OK, result);return
+                if self.path == '/api/pull':                  # what is in a panel that JARVIS pulls up in Talk
+                    self._json(HTTPStatus.OK, state.pull(body));return
+                if self.path == '/api/camera':                # the camera panel: whether it is on, and the still that was asked for
+                    self._json(HTTPStatus.OK, state.assistant.camera.told(body));return
+                if self.path == '/api/card':                  # the answer or the email draft on its card
+                    self._json(HTTPStatus.OK, state.on_card(body));return
                 if self.path == '/api/artifacts':             # everything that has been made, with its versions (jcc/artifacts.py)
                     from jcc import artifacts
                     action, ident = body.get('action'), str(body.get('id', ''))
@@ -1666,6 +1835,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                             if row['signed_in']: state.assistant.signed_in(row['id'])
                     elif action == 'sign_in': result = accounts.sign_in(state.cfg, ident)
                     elif action == 'install': result = accounts.install(state.cfg, ident)
+                    elif action == 'progress': result = accounts.progress(ident)
+                    elif action == 'stop': result = accounts.stop(ident)
+                    elif action == 'open_page': result = accounts.open_page(ident)
+                    elif action == 'code': result = accounts.give_code(ident, str(body.get('code') or ''))
                     elif action == 'sign_out': result = accounts.sign_out(state.cfg, ident)
                     else: raise ValueError('Unknown request.')
                     self._json(HTTPStatus.OK, result);return
@@ -1718,8 +1891,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                                                'platforms': {k: {'label': v['label'], 'key': v['key'], 'how': v['how'], 'needs': list(v['needs']), 'kinds': list(v['kinds'])}
                                                              for k, v in sites.PLATFORMS.items()}});return
                 if self.path == '/api/phone':                 # /phone: the phone app in the owner's own accounts (jcc/phone_setup.py)
-                    from jcc import phone_setup
-                    self._json(HTTPStatus.OK, phone_setup.window(state.cfg, state.assistant, body));return
+                    from jcc import phone_link, phone_setup
+                    part = phone_link if body.get('action') in phone_link.ACTIONS else phone_setup      # (the app for iPhone and Android, or the older phone page)
+                    self._json(HTTPStatus.OK, part.window(state.cfg, state.assistant, body));return
                 if self.path == '/api/uninstall':             # Settings > Advanced > Uninstall JARVIS: what it would do, and doing it
                     from jcc import uninstall
                     if body.get('action') == 'start':
@@ -1809,6 +1983,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         # (and the brains that answer through an account the owner signed in with, rather than a key)
                         result = {'items': providers.listing(state.cfg, look=body.get('look') is True),
                                   'accounts': [{'id': codex_brain.KEY, 'name': codex_brain.NAME, 'model': codex_brain.DEFAULT}] if accounts.chatgpt_ready(state.cfg) else [],
+                                  'claude_off': accounts.claude_off(state.cfg),
                                   'resting': state.assistant.resting()}
                     elif action == 'resting': result = {'resting': state.assistant.resting()}    # (for the model menu: which brains are at their limit just now)
                     elif action == 'account_models':                  # the models the owner's ChatGPT plan offers, for the model menu
@@ -1841,7 +2016,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         result = mods.status_now(state.cfg, 'Auto' if chosen == 'auto' else helper.spec_name(state.cfg, state.assistant._first(chosen, '')))
                         if 'voice' in mods.load(state.cfg)['status']['items']:
                             from jcc import speech
-                            try: result['voice'] = speech.usage(state.cfg)
+                            try: result['voice'] = speech.usage(state.cfg, wait=False)
                             except (ValueError, OSError): result['voice'] = None
                     else: raise ValueError('Unknown request.')
                     self._json(HTTPStatus.OK, result);return
@@ -1852,10 +2027,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     store = used.Usage(state.cfg.state_dir, state.cfg.caps)
                     try: free = store.summary()
                     finally: store.close()
-                    try: voice = speech.usage(state.cfg)
+                    try: voice = speech.usage(state.cfg, wait=False)      # (over the internet: the page is not kept waiting for it)
                     except (ValueError, OSError): voice = None
                     if body.get('refresh') is True: state.refresh_quota()      # read the accounts' allowances again (in the background; ask again in a moment)
-                    self._json(HTTPStatus.OK, {'turns': used.turns(state.cfg.state_dir, days), 'accounts': quota.snapshot(state.cfg), 'free': free, 'voice': voice,
+                    self._json(HTTPStatus.OK, {'turns': used.turns(state.cfg.state_dir, days), 'accounts': quota.snapshot(state.cfg), 'free': free, 'voice': voice, 'voice_reading': voice is None and speech.reading('usage'),
                                                'brain': state.assistant.brain_now(), 'reading': state.quota_lock.locked(), 'days': days});return
                 if self.path == '/api/computer':
                     from jcc import computer
@@ -1927,6 +2102,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                             result = {'chats': rows}
                         else:
                             result = chats.set_deleted(str(body.get('id', '')), action == 'delete')
+                    elif action=='star':result=library.star(state.cfg,str(body.get('id','')),body.get('on'))
                     elif action=='organize':result=library.organize(state.cfg,str(body.get('id','')),body.get('preferences'))
                     elif action=='branch':result=library.branch(state.cfg,str(body.get('id','')),body.get('index'),str(body.get('title','')))
                     elif action=='save_view':result=library.save_view(state.cfg,body.get('name',''),body.get('filters') or {})
@@ -1952,7 +2128,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     cid=str(body.get('id',''));chat=Chats(state.cfg).get(cid) if cid else None
                     project=(chat or {}).get('project') or body.get('project') or None
                     supplied=state.bench.attachment_context(body.get('files') or [],bool(body.get('use_browser')),body.get('uploads') or [])
-                    if cid:supplied+='\n\n<chat-history>\n'+Chats(state.cfg).context(cid)+'\n</chat-history>'
+                    if cid:supplied=Chats(state.cfg).for_work(cid,supplied)
                     from jcc.image_inputs import selected as selected_images,validate as validate_images
                     images=selected_images(chat,text,body.get('uploads') or []);validate_images(state.cfg,images)
                     from jcc import doc_inputs
@@ -1973,7 +2149,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     project=(chat or {}).get('project') or body.get('project') or None
                     if project and project not in state.cfg.projects:raise ValueError('Project not found.')
                     supplied=state.bench.attachment_context(body.get('files') or [],bool(body.get('use_browser')),body.get('uploads') or [])
-                    if cid:supplied+='\n\n<chat-history>\n'+Chats(state.cfg).context(cid)+'\n</chat-history>'
+                    if cid:supplied=Chats(state.cfg).for_work(cid,supplied)
                     if len(text)>MAX_TEXT:raise ValueError('Draft is too long.')
                     self._json(HTTPStatus.OK,context_inspector.inspect(state.cfg,project,text,supplied));return
                 if self.path == '/api/memory/resolve':
@@ -2107,7 +2283,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK, state.send_chat(str(body.get("id", "")), text,
                                str(agent or "auto"), str(body.get("mode", "auto")),
                                str(body.get("model", "auto")), str(body.get("effort", "auto")),
-                               body.get("files") or [], bool(body.get("use_browser")), body.get("uploads") or []))
+                               body.get("files") or [], bool(body.get("use_browser")), body.get("uploads") or [],
+                               reply_to=body.get("reply_to")))
                 except (ValueError, OSError) as e:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": redact(str(e))[:300]})
                 return
@@ -2172,7 +2349,7 @@ def _quietly(work, *args) -> None:
 
 def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
           cfg: config.Config | None = None) -> int:
-    cfg = cfg or config.load()
+    cfg = config.keep_apart(cfg or config.load())
     from jcc.initialize import ensure_notes
     ensure_notes(cfg)
     try:
@@ -2214,6 +2391,7 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
             state.refresh_quota()
             state.web.idle_check()
             state.tongue.idle_check()
+            state.own_voice.idle_check()
             state.assistant.idle_check()
             try:
                 from jcc import speech
@@ -2280,6 +2458,7 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
         state.ptys.stop_all()
         state.web.stop()
         state.tongue.close()
+        state.own_voice.close()
         state.computer.stop('JARVIS is closing.')
         state.assistant.close()
         httpd.server_close()

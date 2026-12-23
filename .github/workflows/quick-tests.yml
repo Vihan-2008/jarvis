@@ -1,0 +1,65 @@
+# The everyday tests, for branches named test/...: all Python and page tests on Windows and Linux, shared between eight
+# machines so that they take minutes. Such branches are pushed by scripts/test_online.py in the working repository.
+# The installers and the Macs have a run of their own (tests.yml), for main and for a release.
+name: quick tests
+
+on:
+  push:
+    branches: ["test/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:            # a newer push to the same branch replaces the run before it
+  group: quick-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  python:
+    name: Python ${{ matrix.part }}/4 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/cache@v4
+        if: runner.os == 'Windows' && matrix.part == 1
+        with:
+          path: dist/runtime-cache
+          key: window-program-${{ hashFiles('installer/desktop_runtime.py') }}
+      - name: JARVIS's window program, so that the test that opens it runs
+        if: runner.os == 'Windows' && matrix.part == 1
+        run: python installer/desktop_runtime.py --here && test -f runtime/desktop/JARVIS.exe
+      - name: Python tests
+        run: python scripts/test_part.py ${{ matrix.part }}/4
+
+  pages:
+    name: Pages (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: JavaScript tests
+        run: node --test tests/*.test.js

@@ -132,8 +132,8 @@ def restore_check(cfg, remote=None):
 
 
 def main():
-    from jcc.config import load
-    cfg=load();lock=InstanceLock(cfg.state_dir/'maintenance.lock')
+    from jcc.config import keep_apart, load
+    cfg=keep_apart(load());lock=InstanceLock(cfg.state_dir/'maintenance.lock')
     if not lock.acquire(): return
     try:
         while True:

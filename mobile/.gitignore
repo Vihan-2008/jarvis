@@ -1,0 +1,14 @@
+node_modules/
+.expo/
+android/
+ios/
+!modules/*/android/
+!modules/*/ios/
+modules/jarvis-link/ios/Iroh.xcframework/
+modules/jarvis-link/ios/IrohLib.swift
+expo-env.d.ts
+*.apk
+*.ipa
+*.keystore
+*.jks
+dist/
