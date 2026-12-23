@@ -134,6 +134,7 @@ def sync(cfg: Config, roots: list[tuple[str, Path]] | None = None) -> dict:
 
 
 def main() -> int:
+    from jcc.vaults import follow
     cfg = keep_apart(load())
     lock = InstanceLock(cfg.state_dir / "local-history.lock")
     if not lock.acquire():
@@ -145,6 +146,7 @@ def main() -> int:
             pass
         while True:
             try:
+                follow(cfg)
                 sync(cfg)
                 from jcc.vault_git import sync as git_sync
                 from jcc.governor import reason

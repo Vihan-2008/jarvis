@@ -23,7 +23,7 @@ function page({ mini = false, answer } = {}) {
     el: (tag, attrs = {}, html) => { const n = new Node(tag, doc); for (const [k, v] of Object.entries(attrs)) if (k === 'class') n.className = v; else n.setAttribute(k, v), k === 'value' && (n.value = v); if (html) n.innerHTML = html; return n; } };
   if (!mini) N.pullup = { kinds, talking: () => true, rename() {}, retitle: (k, t) => put.push(t), close: k => put.push('closed ' + k), tell() {}, open: (kind, args) => { const p = { args, body: new Node('div', doc), note: new Node('i', doc) }; kinds[kind].fill(p); N.panel = p; } };
   const api = async (url, body) => { asked.push([url, body]); if (url === '/api/card' && answer) return answer(body); return { card: null }; };
-  const context = { window: { Nova: N, jarvisShell: { typing: on => keys.push(on) } }, document: doc, location: { search: '' }, URLSearchParams, setTimeout, api, addEventListener() {}, navigator: { clipboard: { writeText: async t => asked.push(['copied', t]) } } };
+  const context = { window: { Nova: N, jarvisShell: { typing: on => keys.push(on) } }, document: doc, location: { search: '' }, URLSearchParams, setTimeout, api, addEventListener(what, fn) { if (what === 'blur') N.left = fn; }, navigator: { clipboard: { writeText: async t => asked.push(['copied', t]) } } };
   vm.createContext(context); vm.runInContext(code, context);
   const root = () => (mini ? N.held.view.root : N.panel.body.children[0]), box = name => root().all().find(n => n.attrs.name === name), button = label => root().all().find(n => n.tag === 'button' && (n.words === label || n.attrs['aria-label'] === label));
   return { N, doc, asked, put, keys, root, box, button, note: () => root().querySelector('.nv-card-note').textContent, edits: () => asked.filter(a => a[1]?.action === 'edit') };
@@ -65,4 +65,22 @@ test('over other programs it takes the keyboard only while one of its boxes is u
 test('hiding a draft over other programs does not throw it away', () => {
   const p = page({ mini: true }); p.N.cards.hear({ card: mail() }); p.N.held.box.fire('keydown', { key: 'Escape' });
   assert.ok(p.asked.some(a => a[1]?.mini === 'dismiss')); assert.ok(!p.asked.some(a => a[1]?.action === 'close'));
+});
+
+test('an answer that came over a draft says so, and put away it lets the draft come back', async () => {
+  const p = page(), closed = () => p.asked.filter(a => a[1]?.action === 'close').map(a => a[1].id), over = id => ({ card: { id, v: 1, kind: 'answer', chat: 'c', question: 'q', answer: 'a', working: '', draft: id === 'a' } });
+  p.N.cards.hear(over('a')); assert.match(p.N.panel.note.textContent, /draft is kept/); p.N.panel.live = true; p.N.panel.off(); await later(5); assert.deepEqual(closed(), [], 'only drawn again');
+  p.N.cards.hear(over('b')); assert.equal(p.N.panel.note.textContent, ''); p.N.panel.live = false; p.N.panel.off(); await later(5); assert.deepEqual(closed(), [], 'nothing waits behind this one');
+  p.N.cards.hear(over('a')); p.N.panel.live = false; p.N.panel.off(); await later(5); assert.deepEqual(closed(), ['a']);
+});
+
+test('over other programs, the voice starting does not take the box away from somebody writing in it', async () => {
+  const p = page({ mini: true }); p.N.cards.hear({ card: { id: 'a', v: 1, kind: 'answer', chat: 'c', question: 'q', answer: 'a', working: 'w' } });
+  const { box, line } = p.N.held, held = () => box.names.has('writing');
+  p.N.held.doing('Speaking…'); assert.ok(box.names.has('busy') && !held(), 'nobody writes: JARVIS says what it is doing there');
+  p.N.held.doing(''); box.fire('pointerdown', { target: line }); assert.ok(held(), 'held from the press on, before the keyboard has come'); p.N.held.doing('Speaking…'); await later(5); assert.equal(p.doc.activeElement, line); assert.ok(held());
+  p.N.left(); assert.equal(p.doc.activeElement, line); assert.ok(!held(), 'gone to another program with nothing written: JARVIS\'s line is back');
+  box.fire('pointerdown', { target: line }); await later(5); line.value = 'and then'; line.fire('input'); p.N.left(); assert.ok(held(), 'words not sent yet stay in sight');
+  box.querySelector('.nv-card-foot').requestSubmit(); await later(5); assert.ok(!held()); assert.deepEqual(p.asked.find(a => a[0] === 'say'), ['say', 'and then', 'c']);
+  assert.match(fs.readFileSync(path.join(__dirname, '../jcc/static/nova-cards.css'), 'utf8'), /\.busy:not\(\.writing\) \.nv-card-foot input/);
 });

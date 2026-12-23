@@ -50,6 +50,8 @@ app.setPath('userData', profile);
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,Translate,MediaRouter,NetworkPrediction');
 app.commandLine.appendSwitch('disable-background-networking');
+/* Minimised, Windows would run this page after everything else, and on a busy computer the answer is then spoken seconds late. */
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('dns-prefetch-disable');
 
 const windows = { main: null, mini: null, bar: null }, wanted = { mini: false, bar: false }, ready = { mini: false, bar: false };

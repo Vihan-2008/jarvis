@@ -536,9 +536,10 @@ button.activity-row:hover,button.activity-row.selected{border-color:var(--accent
    between the orb and the buttons; the buttons and the message box stay at the bottom, whatever is being said. */
 #nv-captions{display:none;position:relative;z-index:3;width:min(92vw,720px);margin:0 auto;text-align:center;pointer-events:none}
 body.nv-voice.nv-home #nv-captions{display:flex;flex-direction:column;align-items:center;flex:1 1 0;min-height:0;margin-top:calc(var(--vy) + var(--vd)/2 + 14px - var(--top-h));transition:margin-top var(--travel) var(--ease)}
-body.nv-voice.nv-home .composer-wrap{margin-top:12px;padding-bottom:16px}
+body.nv-voice.nv-home .composer-wrap{margin-top:20px;padding-bottom:16px}
 body.nv-voice.nv-home #nv-stage{transform:translate3d(calc(50vw - 50%),calc(var(--vy) - 50%),0) scale(var(--vfit))}
 #nv-captions p{flex:none;max-width:100%;margin:0 0 6px;min-height:1.4em;transition:opacity var(--mid)}
+#nv-captions.said .me{opacity:0;transition:opacity .6s ease}
 #nv-captions .you{font-size:15px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* What JARVIS is saying: as many lines as there is room for. When there is more, the latest words are the ones shown. */
 #nv-captions .me{display:flex;flex-direction:column;justify-content:flex-end;flex:none;min-height:1.45em;max-height:calc(var(--me-lines,2)*1.45em);overflow:hidden;font:500 20px/1.45 var(--font-d);color:var(--ink);letter-spacing:-.01em}
@@ -2005,6 +2006,11 @@ dialog.nv-pa .actions{position:sticky;bottom:0}
 dialog.nv-pa .nv-pa-keys label{padding:4px 0}
 .nv-pa-does{display:flex;gap:6px;margin-left:auto}
 .nv-pa-actions{display:flex;gap:8px;margin:10px 0}
+/* What JARVIS has learned (Settings, Learning): plain rows, and its numbers a little apart from the switch above them. */
+.nv-learned{margin-top:14px;align-items:start}.nv-learned small{display:block;margin-top:2px;color:var(--ink-2);font-size:13px}
+.nv-link[data-lesson],.nv-link[data-shortcut]{grid-template-columns:minmax(0,1fr) auto}
+@media (max-width:620px){.nv-link:is([data-lesson],[data-shortcut]){grid-template-columns:minmax(0,1fr)}.nv-link:is([data-lesson],[data-shortcut]) .nv-link-do{grid-column:1}}
+.nv-link[data-lesson]:has(.nv-keyrow) .nv-link-do{display:none}
 
 /* Replying to one message: what it answers stands above the words being typed, and above the message once it is sent. */
 .nv-replying{display:flex;align-items:center;gap:10px;margin:0 0 8px;padding:7px 6px 7px 12px;border-radius:14px;background:var(--surface-2);color:var(--ink-2);cursor:pointer;animation:nv-replying var(--fast) var(--ease)}
@@ -2019,6 +2025,9 @@ dialog.nv-pa .nv-pa-keys label{padding:4px 0}
 .nv-quoted span{min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .nv-quoted:hover{background:var(--surface-2);color:var(--ink)}
 .nv-quoted+.nv-bubble{width:fit-content;margin-left:auto}      /* (as wide as its own words, not as the quote) */
+/* Where the box is one slim row (Talk, and the start page before it is typed in), the reply has a row of its own above it. */
+body.nv-home:not(.home-expanded) .composer>.nv-replying{flex:1 1 100%;min-width:0;margin:0 0 4px -6px}
+body.nv-home:not(.home-expanded) .composer:has(>.nv-replying:not(.hidden)){border-radius:24px}
 
 /* A chat that takes a moment to read: the one before it steps back at once, so that the press is seen to have worked. */
 body.nv-opening .nv-thread { opacity: .35; transition: opacity .16s ease .12s; }

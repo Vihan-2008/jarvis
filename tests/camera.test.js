@@ -42,6 +42,17 @@ test('hidden for a moment, it keeps it', () => {
   const still = scene([mug]), t = T.start('mug', box(mug), still, still); for (let i = 0; i < 3; i++) assert.ok(T.step(t, scene([]))); assert.ok(T.step(t, still)); assert.equal(t.bad, 0); assert.ok(Math.hypot(t.x - mug.x, t.y - mug.y) < 3);
 });
 
+test('a hand that passes in front does not take the box along', () => {
+  const keys = { ...mug, x: 90, y: 70, s: 50 }, hand = x => ({ x, y: 80, s: 44, look: .2 }), still = scene([keys, hand(124)]), trail = []; for (let i = 1; i < 14; i++) trail.push(scene([keys, hand(124 + i * 6)]));
+  const now = scene([keys, hand(215)]), t = T.start('keys', box(keys), still, now, trail); assert.ok(!t || Math.hypot(t.x - 90, t.y - 70) < 5, 'on its thing or nowhere');
+  const live = T.start('keys', box(keys), scene([keys]), scene([keys])); for (let x = 20; x < 220; x += 5) if (!T.step(live, scene([keys, hand(x)]))) return; assert.ok(Math.hypot(live.x - 90, live.y - 70) < 5);
+});
+
+test('lost on the way, it is not given to something that only looks much like it', () => {
+  const still = scene([mug]), away = Array.from({ length: 12 }, () => scene([])); assert.equal(T.start('mug', box(mug), still, scene([{ ...mug, x: 150, look: 1.12 }]), away), null);
+  const back = T.start('mug', box(mug), still, scene([{ ...mug, x: 120 }]), away); assert.ok(back && Math.hypot(back.x - 120, back.y - 60) < 4, 'the thing itself, put back elsewhere, is');
+});
+
 test('names go in as text, and the camera is let go everywhere it has to be', () => {
   assert.ok(!/innerHTML/.test(code), 'nothing here is markup'); assert.match(code, /node\('span', '', row\.name\)/);
   assert.match(code, /visibilitychange/); assert.match(code, /pagehide/); assert.match(code, /audio: false/);
@@ -58,4 +69,10 @@ test('only JARVIS\'s own page in its main window may use the camera', () => {
   assert.equal(may(page, home), true); assert.equal(may(page, home, ['audio']), true); assert.equal(may(other, home, ['audio']), true);
   for (const [who, url, top] of [[other, home, true], [page, home, false], [page, home + 'preview/x', true], [page, 'https://evil.test/', true]]) assert.equal(may(who, url, ['video'], top), false, url);
   assert.equal(check(page, 'media', home, { isMainFrame: true, mediaType: 'video' }), true); assert.equal(check(other, 'media', home, { isMainFrame: true, mediaType: 'video' }), false); assert.equal(check(null, 'media', home, { isMainFrame: true, mediaType: 'video' }), false);
+});
+
+test('what the panel cuts off altogether has no name left hanging at its edge', () => {
+  assert.ok(T.shows(20, 100, 400)); assert.ok(T.shows(-60, 100, 400), 'half in sight still counts'); assert.ok(T.shows(380, 100, 400)); assert.ok(T.shows(50, 9, 400), 'a small thing in full');
+  assert.ok(!T.shows(400, 100, 400)); assert.ok(!T.shows(-95, 100, 400), 'a sliver does not'); assert.ok(!T.shows(-200, 100, 400));
+  assert.match(code, /classList\.toggle\('aside'/); assert.match(fs.readFileSync(path.join(__dirname, '../jcc/static/nova-camera.css'), 'utf8'), /\.aside\)\{opacity:0\}/);
 });

@@ -698,6 +698,7 @@ def codex_argv(exe: str, tier: str, apps: list[str], instructions: Path, work: P
     argv = [exe, "exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only", "-C", str(work)]
     for feature in codex_brain.OFF:
         argv += ["-c", f"features.{feature}=false"]
+    argv += codex_brain.lean(exe, "accounts")
     return argv + ["-c", 'web_search="disabled"', "-c", 'approval_policy="never"',
                    "-c", "include_permissions_instructions=false", "-c", "include_environment_context=false",
                    "-c", "model_instructions_file=" + json.dumps(str(instructions)),

@@ -93,6 +93,14 @@ DATA_MAP: list[dict] = [
      "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, choose JARVIS's own under Settings, Voice, "
              "or one from this computer without 'natural' in its name: both are made here.",
      "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co", "github.com")},
+    {"key": "learned", "name": "What JARVIS learns from you", "where": "Kept only on this computer. The AI that answers sees a correction when your request looks like the one you corrected",
+     "what": "When you correct JARVIS, it keeps what you asked, your correction and what then worked. It also keeps shortcuts for words that led to "
+             "the same thing three times, and how each answer went (its kind, the model, the time it took and whether you corrected it; not its words). "
+             "This is one file, learned.sqlite3, in the learned folder of the JARVIS state folder. It is never copied to cloud memory, Hindsight, the vault, "
+             "its GitHub backup, your phone or a diagnostics file. At most two corrections go along with a request like the ones you corrected, inside that message.",
+     "when": "Learning happens as you use JARVIS, with no extra AI request. Nothing is learned from a phone, from talk that was not plainly said to JARVIS, or from attachments. "
+             "Deleting a chat deletes what was learned in it.",
+     "off": "Settings, Learning: switch off Learn from how I use JARVIS, forget one thing, or press Forget everything. /learned opens it.", "hosts": ()},
     {"key": "decider", "name": "Who JARVIS is talking to",
      "where": "The fastest AI you have connected, or the one chosen in Settings: Claude Haiku (your Claude sign-in), a small "
               "ChatGPT model (your ChatGPT sign-in, through Codex) or a fast model of a provider whose API key you added",

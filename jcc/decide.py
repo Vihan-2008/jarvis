@@ -448,8 +448,8 @@ class CodexBackend:
         for feature in codex_brain.OFF:
             argv += ["-c", f"features.{feature}=false"]
         argv += ["-c", 'web_search="disabled"', "-c", 'approval_policy="never"', "-c", "include_permissions_instructions=false",
-                 "-c", "include_environment_context=false", "-c", 'model_reasoning_effort="minimal"',
-                 "-c", "model_instructions_file=" + json.dumps(str(instructions))]
+                 "-c", "include_environment_context=false", "-c", 'model_reasoning_effort="low"',
+                 "-c", "model_instructions_file=" + json.dumps(str(instructions))] + codex_brain.lean(exe)
         model = self.model()
         if model != codex_brain.DEFAULT:
             argv += ["-m", model]

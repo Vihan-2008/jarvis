@@ -37,7 +37,10 @@ def main() -> int:
     print(f"Part {part} of {count}: {len(mine)} of {len(names)} test files", flush=True)
     tests = unittest.defaultTestLoader.loadTestsFromNames([f"tests.{name}" for name in mine])
     done = unittest.TextTestRunner(verbosity=2).run(tests)
-    return 0 if done.wasSuccessful() else 1
+    from tests import realdata
+    if realdata.REFUSED:
+        print("FAILED (a test tried to change real data on this computer: see REFUSED below)", flush=True)
+    return 0 if done.wasSuccessful() and not realdata.REFUSED else 1
 
 
 if __name__ == "__main__":

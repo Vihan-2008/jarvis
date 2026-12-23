@@ -88,6 +88,7 @@ class Cards:
         self.cfg, self.emit, self.clock = cfg, emit, clock
         self.lock = threading.RLock()
         self.card: dict | None = None
+        self.kept: list[tuple[dict, float]] = []    # drafts not sent yet that another card came over: they come back after it
         self.shown_at = 0.0                      # when the card came up, for the capsule (jcc/glance.py)
         self.perform = None                      # the app's own way to carry out send_email (jcc/gui.py), given by it
         self.showing = lambda: None              # told when a card comes up (the capsule may have to)
@@ -103,6 +104,8 @@ class Cards:
         card = {key: value for key, value in self.card.items() if not key.startswith("_")}
         if card["kind"] == "email":
             card["missing"] = self._missing()
+        elif self.kept:
+            card["draft"] = True                 # (its window says that a draft waits behind it)
         return card
 
     def _tell(self, by: str = "") -> dict:
@@ -112,6 +115,8 @@ class Cards:
 
     def _put(self, card: dict) -> dict:
         with self.lock:
+            if self.card and self.card["kind"] == "email" and self.card["state"] == WRITING:
+                self.kept = [*self.kept, (self.card, self.shown_at)][-4:]
             self.card, self.shown_at = {"id": secrets.token_hex(6), "v": 1, **card}, self.clock()
             shown = self._tell()
         self.showing()
@@ -128,6 +133,10 @@ class Cards:
             if self.card and (not ident or self.card["id"] == ident) and self.card.get("state") != SENDING:
                 gone, self.card = self.card, None
                 self.emit("card", card=None, id=gone["id"])
+                if self.kept:                    # (with the time it had: it does not come up by itself over other programs)
+                    self.card, self.shown_at = self.kept.pop()
+                    self.card["v"] += 1
+                    self._tell()
 
     def open(self, ident: str) -> dict:
         with self.lock:
@@ -211,7 +220,8 @@ class Cards:
     def edit(self, ident: str, fields: dict, by: str = "") -> dict:
         """Its owner changed the card. Only a window calls this."""
         with self.lock:
-            card = self._this(ident)
+            behind = next((kept for kept, _ in self.kept if kept["id"] == str(ident)), None)
+            card = behind or self._this(ident)
             if card["kind"] != "email" or card["state"] != WRITING:
                 raise ValueError("That email can no longer be changed.")
             changed = clean(fields if isinstance(fields, dict) else {})
@@ -221,7 +231,8 @@ class Cards:
                 changed["way"] = str(fields["way"] or "")
             if any(card[name] != value for name, value in changed.items()):
                 card.update(changed, v=card["v"] + 1, note="")
-                return self._tell(by)
+                if not behind:                   # (the last letters typed before another card came over it)
+                    return self._tell(by)
             return self._public()
 
     def send(self, ident: str, fields: dict | None = None, v: int | None = None, by: str = "", wait: bool = False) -> dict:

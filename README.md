@@ -81,8 +81,13 @@ Your notes are kept unless you choose to delete them.
   with every version kept.
 - **The Court of JARVIS.** One idea, five stages (grand jury, prosecution, analysts with web research, tribunal,
   executioner), a verdict worked out in code.
-- **Your notes are its memory.** It keeps what it learns in a folder of Markdown notes (an Obsidian vault): your
-  second brain, readable and editable by you.
+- **Your notes are its memory.** It keeps what it learns in its own folder of Markdown notes on your
+  computer: your second brain, which you read, search and change in JARVIS (`/notes`). Coming from Obsidian? One button
+  copies your notes over, private ones left out; or let JARVIS use your Obsidian vault instead.
+- **It gets better as you use it.** Correct JARVIS once and it knows next time; ask for the same thing three times and it
+  becomes a shortcut. What it learns is kept only on your computer. When a new request
+  looks like one you corrected, that correction is sent along with it to the AI that answers. See, change or erase it
+  with `/learned`.
 
 Every feature is described in [the guide](docs/GUIDE.md). From version 0.1.4 on, JARVIS updates itself: it installs only
 releases signed by its maker, and goes back to the version you had if a new one does not start (see

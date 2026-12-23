@@ -2,6 +2,7 @@
 import array
 import hashlib
 import io
+import json
 import math
 import threading
 import time
@@ -70,7 +71,7 @@ class OwnVoiceCase(EngineTestCase):
         files = {n: ("https://example.invalid/" + n, len(d), hashlib.sha256(d).hexdigest()) for n, d in data.items()}
         packs = {"speak-large": tuple(data)[:3], "speak-small": ("pocket-tts-windows.zip", *tuple(data)[3:])}
         for patch in (mock.patch.dict(voicemodels.FILES, files), mock.patch.dict(voicemodels.PACKS, packs), mock.patch.object(ownvoice, "machine", lambda: "windows"),
-                      mock.patch.object(ownvoice.os, "cpu_count", lambda: 8), mock.patch.object(ownvoice, "_memory", lambda: 16_000_000_000),
+                      mock.patch.object(ownvoice.os, "cpu_count", lambda: 8), mock.patch.object(ownvoice, "_memory", lambda free=False: 16_000_000_000),
                       mock.patch.object(ownvoice.system, "kill_tree")):
             patch.start()
             self.addCleanup(patch.stop)
@@ -146,6 +147,23 @@ class Speaking(OwnVoiceCase):
             self.assertEqual(b"".join(self.voice.say("Good morning.")), SOUND, "nothing is missing and nothing is said twice")
         self.assertEqual(len(engine.started), 1)
         self.assertEqual((engine.killed, len(times)), (1, 2), "with a fresh engine")
+
+    def test_a_stop_is_noted_with_its_cause_and_without_what_was_said(self):
+        self.put()
+        engine = self.stand_in()
+        self.voice.warm()
+        engine.close()                                      # (nothing answers any more)
+        engine.wait = lambda timeout=None: -1073741819
+        engine.ended = False
+        kept = self.cfg.state_dir / "voice-engine-stops.json"
+        kept.write_text(json.dumps([{"at": n} for n in range(20)]), "utf-8")
+        with self.assertRaises(ownvoice.CannotSay):
+            self.voice.say("My secret plan.")
+        text = kept.read_text("utf-8")
+        rows = json.loads(text)
+        self.assertEqual(len(rows), 20)
+        self.assertEqual((rows[-1]["engine"], rows[-1]["size"], rows[-1]["free_memory_mb"]), ("ended with 0xc0000005", "large", 16000))
+        self.assertNotIn("secret", text)
 
     def test_a_sentence_cut_off_leaves_the_way_free_for_the_next(self):
         self.put()

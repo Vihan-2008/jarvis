@@ -97,7 +97,18 @@ function setPhase(next, label) {
   capState.textContent = label || { idle: muted ? 'Microphone muted' : MINI ? 'Ready' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
   // The hologram reads its state from the window's marks (nova.js coreMood), so nothing is set on it here.
   tellPresence();
-  animate();
+  animate(); wordsFade();
+}
+// What JARVIS said last stays long enough to read once it has stopped speaking, and then fades. A question stays: it waits for you.
+let fading = 0, fadingFor = '';
+function wordsFade() {
+  const said = capMe.textContent, over = said && !focus && !/\?\s*$/.test(said) && ['listening', 'idle'].includes(phase);
+  if (over && said === fadingFor) return;                    // (listening starts afresh every few seconds: that is no reason to wait longer)
+  clearTimeout(fading); fadingFor = over ? said : ''; captions.classList.remove('said'); if (!over) return;
+  fading = setTimeout(() => {
+    captions.classList.add('said');
+    fading = setTimeout(() => { if (capMe.textContent === said) capMe.textContent = ''; captions.classList.remove('said'); fadingFor = ''; }, 700);
+  }, Math.min(20000, Math.max(8000, said.split(/\s+/).length * 400)));
 }
 
 // The microphone is not allowed, not there, or in use. You stay in Talk, where it says what to do; Space tries again.
@@ -557,10 +568,10 @@ function browserCapture(mode) {
 }
 async function listen(mode = 'command', again = false) {   // again: carrying on after a noise, quietly and without extra time
   if (muted && mode !== 'dictate') { stopCapture(); if (voiceMode) setPhase(working() ? 'thinking' : 'idle'); return; }   // muted: nothing is heard, so it does not say it is listening
-  if (capture && capture.mode === mode) return;
+  if (capture && capture.mode === mode) { if (phase === 'speaking' && !speaker.active()) setPhase('listening', mode === 'confirm' ? 'Say yes or no' : ''); return; }   // (it listened all along, to a request that was typed)
   stopCapture();
   const how = engine();
-  if (!how) { notify('Listening is not available in this window. Type instead, or press Win+H to dictate.'); if (mode === 'dictate') dictating = false; return; }
+  if (!how) { if (voiceMode && mode !== 'dictate') setPhase(working() ? 'thinking' : 'idle'); notify('Listening is not available in this window. Type instead, or press Win+H to dictate.'); if (mode === 'dictate') dictating = false; return; }
   if (mode !== 'dictate') { speaker.hush(); setPhase('listening', mode === 'confirm' ? 'Say yes or no' : ''); capYou.textContent = ''; }
   capture = { mode, feed: null };
   const mine = capture;
@@ -1444,6 +1455,7 @@ function handle(event) {
     refresh().catch(() => {});
   }
   else if (k === 'update') upLoad();   // the app found news about an update (jcc/updates.py)
+  else if (k === 'vault') N.vaultChanged?.();                       // the notes were brought over, or are kept somewhere else
   else if (k === 'open_chat') { if (!MINI && event.chat) openChat(event.chat).catch(() => {}); }   // a click on JARVIS's Windows notification
   else if (k === 'done') {
     const mine = focus === event.id;
@@ -1585,8 +1597,8 @@ const pick = (id, entries) => '<select id="' + id + '">' + entries.map(([value, 
 const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & accounts', 'spark'], ['usage', 'Usage', 'clock']],
   [['appearance', 'Appearance', 'palette'], ['assistant', 'Assistant', 'shield'], ['voice', 'Voice', 'mic'], ['email', 'Email', 'note'], ['people', 'Assistants', 'layers']],
   [['skills', 'Skills', 'box'], ['mods', 'Customize', 'sliders'], ['updates', 'Updates', 'retry']],
-  [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['advanced', 'Advanced', 'code']]];
-const FINDS = { everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'chats import export backup restore memory browser connection history',
+  [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['learned', 'Learning', 'thumb'], ['advanced', 'Advanced', 'code']]];
+const FINDS = { learned: 'learn learned learning corrections corrected mistakes habits shortcuts improve better smarter remember forget privacy private', everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'notes vault folder obsidian chats import export backup restore memory browser connection history',
   advanced: 'uninstall remove delete getting started setup set up first expert terminal diagnostics developer tools controls', appearance: 'hologram look figure orb theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
   usage: 'allowance tokens cost spend limits left', assistant: 'get everything ready open apps mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
   voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
@@ -1930,7 +1942,7 @@ async function openSettings(tab = 'assistant') {
         'How much JARVIS asks before it acts, as in Claude Code. Also the chip in the message bar, and Shift+Tab there. You can answer out loud: “yes” or “no”') +
       '<p class="small nv-never">' + SHIELD + '<span>Never done, whatever you choose: typing passwords or card numbers, reading saved passwords, and acting on banking, payment or password-manager windows. In every mode but Bypass permissions, JARVIS asks before paying, sending a message or email, deleting, and commands that install or download something. With Bypass permissions it asks nothing.</span></p>' +
       '<h3>About you</h3><label>Anything JARVIS should always keep in mind<textarea id="as-persona" rows="3" maxlength="1200" placeholder="For example: Call me Sam. Keep answers short. I am learning Python."></textarea></label>' +
-      '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> in your vault, where you can read and edit them.</p>' +
+      '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> (type /notes), where you can read and edit them.</p>' +
       '<h3>This computer</h3>' + row('Get everything ready', '<button class="plain" data-ready>Choose what opens</button>', 'Say “get everything ready” and JARVIS opens the apps you picked, one by one, each in its place') + row('Use less memory', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
     bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-marks', options.marks, 'marks', setAssistant); bind('as-pace', options.pace, 'pace', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
     pane.querySelector('[data-ready]').onclick = () => { d.close(); N.readyShow?.('set'); };
@@ -2410,6 +2422,58 @@ async function openSettings(tab = 'assistant') {
     const models = pane.querySelector('[data-open-models]'); if (models) models.onclick = () => show('models');
     if (data.reading || data.voice_reading) setTimeout(() => { if (showing === 'usage' && pane.isConnected) usageTab(); }, 3000);
   }
+  /* What JARVIS has learned from its owner (jcc/improve.py): to see, change, switch off and erase. */
+  async function learnedTab(given, focus) {
+    let data = given;
+    if (!data) {
+      try { data = await api('/api/learned', { action: 'show' }); }
+      catch (error) {
+        if (showing !== 'learned') return;
+        pane.innerHTML = '<p class="small">JARVIS couldn’t read what it has learned. <button class="plain" type="button" data-retry>Try again</button></p>';
+        pane.querySelector('[data-retry]').onclick = () => learnedTab();
+        return;
+      }
+    }
+    if (showing !== 'learned') return;
+    const act = async (payload, done, focusAfter) => { try { const now = await api('/api/learned', payload); if (done) notify(done); if (showing === 'learned') learnedTab(now, focusAfter); return true; } catch (error) { toast(error.message); return false; } };
+    const count = (n, one, many) => Number(n).toLocaleString() + ' ' + (n === 1 ? one : many);
+    const span = s => s.answers ? count(s.answers, 'answer', 'answers') + ', ' + (s.wrong ? count(s.wrong, 'needed correcting', 'needed correcting') : 'none needed correcting') : 'No answers yet';
+    const speed = s => s.first ? '<small>First words after ' + esc(String(s.first)) + '\u00a0seconds</small>' : '';
+    const used = n => n ? ' · used ' + (n === 1 ? 'once' : n + ' times') : '';
+    const lesson = r => '<div class="nv-link" data-lesson="' + r.id + '"><div class="nv-link-text"><b>' + esc(r.asked) + '</b><small>' + (r.edited ? '' : 'You said: ') + esc(r.said) +
+      '</small><small>' + esc(new Date(r.at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' }) + used(r.used)) + '</small></div>' +
+      '<div class="nv-link-do"><button class="plain" type="button" data-change aria-label="Change what JARVIS does for “' + esc(r.asked) + '”">Change</button><button class="plain" type="button" data-drop aria-label="Forget “' + esc(r.asked) + '”">Forget</button></div></div>';
+    const shortcut = (r, i) => '<div class="nv-link" data-shortcut="' + i + '"><div class="nv-link-text"><b>“' + esc(r.phrase) + '”</b><small>' + esc(r.does + used(r.used)) + '</small></div>' +
+      '<div class="nv-link-do"><button class="plain" type="button" data-drop aria-label="Forget the shortcut “' + esc(r.phrase) + '”">Forget</button></div></div>';
+    const some = data.lessons.length || data.shortcuts.length || data.recent.answers || data.before.answers;
+    pane.innerHTML = check('ln-on', 'Learn from how I use JARVIS', 'JARVIS remembers what you correct, and what you ask for again and again.' + (data.on ? '' : ' While this is off, it learns nothing new and uses nothing below.')) +
+      '<div class="nv-status nv-learned"><div><b>Last 30 days</b><span>' + esc(span(data.recent)) + '</span>' + speed(data.recent) + '</div><div><b>The 30 days before</b><span>' + esc(span(data.before)) + '</span>' + speed(data.before) + '</div></div>' +
+      '<h3>From your corrections</h3>' + (data.lessons.map(lesson).join('') || '<p class="small">Nothing yet. When JARVIS gets something wrong, say what you meant, such as “no, in the Spotify app”. Next time it will know.</p>') +
+      '<h3>Shortcuts</h3>' + (data.shortcuts.map(shortcut).join('') || '<p class="small">Nothing yet. Ask three times in the same words to open or play the same thing, and JARVIS then does it at once, without asking an AI.</p>') +
+      (data.models.length ? '<h3>Given to a stronger model</h3>' + data.models.map(m => '<p class="small">Requests about ' + esc(m.kind) + ' go to Claude Sonnet: the quick model needed correcting ' + (m.wrong === 1 ? 'once' : m.wrong + ' times') + ' in ' + count(m.n, 'answer', 'answers') +
+        '.</p>').join('') + '<p class="small">Sonnet uses more of your plan. JARVIS tries the quick model again after a month. This applies only while the model is set to Automatic.</p>' : '') +
+      '<h3>Privacy</h3><p class="small">All of this is kept only on this computer. It isn’t sent to the makers of JARVIS, to cloud memory or to your phone. When what you ask looks like something you corrected, that correction goes with your message to the AI that answers it. Deleting a chat also deletes what was learned in it.</p>' +
+      '<div class="nv-set-row"><span><b>Forget everything</b><small>Erases your corrections, the shortcuts and the numbers above.</small></span><button class="plain nv-danger" type="button" data-forget' + (some ? '' : ' disabled') + '>Forget everything…</button></div>';
+    const box = pane.querySelector('#ln-on'); box.checked = data.on;
+    box.onchange = async () => { const on = box.checked; if (!await act({ action: on ? 'on' : 'off' }, on ? 'Learning is on.' : 'Learning is off.', '#ln-on')) box.checked = !on; };
+    for (const line of pane.querySelectorAll('[data-lesson]')) {
+      const found = data.lessons.find(r => String(r.id) === line.dataset.lesson);
+      line.querySelector('[data-drop]').onclick = () => act({ action: 'drop', id: found.id }, 'Forgotten.', 'h3');
+      line.querySelector('[data-change]').onclick = () => {
+        const text = line.querySelector('.nv-link-text'), tools = line.querySelector('.nv-link-do');
+        text.innerHTML = '<b>' + esc(found.asked) + '</b><div class="nv-keyrow"><input maxlength="240" aria-label="What JARVIS should do"><button class="primary" type="button">Save</button><button class="plain" type="button">Cancel</button></div>';
+        tools.hidden = true;
+        const input = text.querySelector('input'), [save, cancel] = text.querySelectorAll('button'), back = '[data-lesson="' + found.id + '"] [data-change]';
+        input.value = found.said; input.focus(); input.select();
+        save.onclick = async () => { if (!input.value.trim()) return input.focus(); save.disabled = true; if (!await act({ action: 'change', id: found.id, said: input.value }, 'Saved.', back)) save.disabled = false; };
+        cancel.onclick = () => learnedTab(data, back);
+        input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); save.click(); } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel.click(); } };
+      };
+    }
+    for (const line of pane.querySelectorAll('[data-shortcut]')) line.querySelector('[data-drop]').onclick = () => act({ action: 'drop_shortcut', phrase: data.shortcuts[line.dataset.shortcut].phrase }, 'Forgotten.', 'h3');
+    pane.querySelector('[data-forget]').onclick = async () => { if (await N.confirmBox({ title: 'Forget everything JARVIS has learned?', text: 'Your corrections, the shortcuts and the numbers are erased from this computer. This can’t be undone. Your chats and notes stay.', ok: 'Forget everything', danger: true })) act({ action: 'forget_all' }, 'Everything it learned is erased.', '#ln-on'); };
+    if (focus) { const node = pane.querySelector(focus); if (node) { if (node.tagName === 'H3') node.tabIndex = -1; node.focus({ preventScroll: focus === 'h3' }); } }     // (the keyboard stays where it was)
+  }
   /* Everything JARVIS can be connected to, in one place: what is working, what is not, and how to connect the rest. */
   const connectTab = (checked = {}, busy = new Set()) => {
     if (busy.size && READS.last.has('connect') && showing === 'connect') drawConnect(READS.last.get('connect'), checked, busy);      // ("Checking…" the moment it is pressed)
@@ -2566,7 +2630,7 @@ async function openSettings(tab = 'assistant') {
     };
   }
   const WAIT = '<p class="small nv-set-wait"><i class="nv-spin"></i>One moment…</p>', STARTING = '<p class="small nv-set-wait" role="status"><i class="nv-spin"></i>JARVIS is still starting. This fills in by itself.</p>';
-  const tabs = { everyday: olderTab('app'), memory: olderTab('memory'), advanced: advancedTab, connect: connectTab, voice: voiceTab, models: modelsTab, skills: skillsTab, mods: modsTab, usage: usageTab, assistant: assistantTab, people: peopleTab, email: emailTab,
+  const tabs = { everyday: olderTab('app'), memory: olderTab('memory'), advanced: advancedTab, connect: connectTab, voice: voiceTab, models: modelsTab, skills: skillsTab, mods: modsTab, usage: usageTab, learned: learnedTab, assistant: assistantTab, people: peopleTab, email: emailTab,
     updates: updatesTab, appearance: appearanceTab };
   // A tab that has to ask for something says so while it waits: no tab is ever simply empty.
   const show = name => {

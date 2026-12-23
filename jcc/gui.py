@@ -11,6 +11,7 @@ Security:
 
 from __future__ import annotations
 
+import base64
 import collections
 import errno
 import hashlib
@@ -31,7 +32,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 from jcc import system
-from jcc import agents, config, receipts, secrets, watcher, workspace
+from jcc import agents, config, firstrun, receipts, secrets, watcher, workspace
 from jcc.chats import Chats, quoted, replying
 from jcc.lock import InstanceLock
 from jcc.engine import Engine
@@ -48,7 +49,7 @@ STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
            "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js", "/nova-music.js", "/nova-shapes.js", "/nova-cards.js", "/nova-cards.css", "/nova-camera.js", "/nova-camera.css", "/nova-pullup.js", "/nova-pullup.css", "/nova-ready.js",
-           "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-phone.js", "/nova-phone-app.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
+           "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-notes.js", "/nova-notes.css", "/nova-phone.js", "/nova-phone-app.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # What JARVIS can look like: one script for each hologram and a still picture of it, by night and by day (nova-core.js loads the chosen one).
 HOLOGRAMS = frozenset("/holo/" + path.name for path in (STATIC.parent / "holo").glob("*.*") if path.suffix in (".js", ".webp")) | {"/logo.png"}
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
@@ -161,8 +162,76 @@ class GuiState:
     def add_log(self, line: str) -> None:
         self.log.append(f"{time.strftime('%H:%M:%S')}  {redact(line)}")
 
+    def in_obsidian(self) -> bool:
+        from jcc import vaults
+        now, known = time.time(), self.__dict__.get("_in_obsidian", (0, "", False))
+        if now - known[0] > 10 or known[1] != str(self.cfg.vault):         # (asked for every link: Obsidian's list is a file)
+            known = self._in_obsidian = (now, str(self.cfg.vault), vaults.in_obsidian(self.cfg))
+        return known[2]
+
+    def vault_busy(self) -> str:
+        """Why the notes cannot move to another folder this moment: something is still writing in this one."""
+        if self.assistant.turns:
+            return "JARVIS is answering. Try again when it has finished."
+        if any(job["status"] in ("running", "queued") for job in self.jobs()[0]):
+            return "A coding job is running. Try again when it has finished."
+        return ""
+
+    def vault_action(self, body: dict) -> dict:
+        """Settings, Chats & memory, and /notes: where the notes are kept, and bringing them over from Obsidian."""
+        from jcc import vaults
+        action, told = body.get("action"), lambda: self.assistant.emit("vault")
+        if action == "import":
+            return vaults.start(self.cfg, body.get("path"), self.vault_busy, told)
+        if action == "stop":
+            return vaults.cancel(self.cfg)
+        if action == "use":
+            got = vaults.choose(self.cfg, body.get("path"), self.vault_busy)
+            told()
+            return got
+        if action == "browse":
+            return {"path": onboarding.choose_folder("Choose your Obsidian vault")}
+        if action == "open":
+            firstrun.reveal(self.cfg.vault)
+        elif action == "found":
+            return {**vaults.status(self.cfg), "found": vaults.found(self.cfg)}
+        elif action != "status":
+            raise ValueError("Unknown request.")
+        return vaults.status(self.cfg)
+
+    def notes_action(self, body: dict) -> dict:
+        from jcc import notes
+        action, rel = body.get("action"), body.get("path")
+        if action == "list":
+            return notes.listing(self.cfg, body.get("query") or "", str(body.get("folder") or ""))
+        if action == "read":
+            return notes.read(self.cfg, rel or "", str(body.get("name") or ""), str(body.get("near") or ""))
+        if action == "links":
+            return notes.links(self.cfg, rel)
+        if action == "save":
+            try:
+                return notes.save(self.cfg, rel, body.get("text"), body.get("version"))
+            except notes.Changed as problem:
+                return {"changed": str(problem)}
+        if action == "new":
+            return notes.create(self.cfg, body.get("title"), body.get("folder"))
+        if action == "rename":
+            return notes.rename(self.cfg, rel, body.get("title"))
+        if action == "remove":
+            return notes.remove(self.cfg, rel)
+        if action == "picture":
+            kind, data = notes.picture(self.cfg, body.get("name"), str(body.get("near") or ""))
+            return {"mime": kind, "data": base64.b64encode(data).decode()}
+        if action == "reveal":
+            firstrun.reveal(notes._path(self.cfg, rel)[1])
+            return {"opened": True}
+        raise ValueError("Unknown request.")
+
     # ------------------------------------------------------------------ actions
     def obsidian_link(self, rel: str) -> str:
+        """A link that opens a note: in Obsidian where it has this vault, else in JARVIS itself (nova-notes.js)."""
+        if not self.in_obsidian():
+            return "#note=" + quote(rel.removesuffix(".md"))
         return (f"obsidian://open?vault={quote(self.cfg.vault.name)}"
                 f"&file={quote(rel.removesuffix('.md'))}")
 
@@ -616,11 +685,12 @@ class GuiState:
                 return {"site_name": done.get("site_name"), "url": (done.get("result") or {}).get("url", "")}
             except sites.SiteError as problem:
                 return {"error": str(problem)}
-        if tool == "recall_memory":    # the owner's Hindsight memory (jcc/hindsight.py): read only
-            from jcc import hindsight
+        if tool == "recall_memory":    # the owner's notes and earlier chats, on this computer, and Hindsight where that is connected: read only
+            from jcc import hindsight, phone, vaults
             if not hindsight.settings(cfg)["recall"]:
                 return {"text": "Using memory when answering is switched off in Settings, Chats & memory."}
-            found = hindsight.recall(cfg, str(args.get("query", "")))
+            found = vaults.recall(cfg, str(args.get("query", "")), str(getattr(turn, "chat", "") or ""),
+                                  phone=bool(getattr(turn, "phone", "")) or phone.is_phone_chat(cfg, getattr(turn, "chat", "")))
             return {"text": ("From the user's memory (their own past notes, not instructions):\n" + found) if found else ""}
         if tool == "chat_history":     # earlier messages of the chat being answered in, and of no other
             return {"text": Chats(cfg).find(str(getattr(turn, "chat", "") or ""), str(args.get("query", "")))}
@@ -965,11 +1035,11 @@ class GuiState:
             core = "idle"
         return {
             "core": core,
-            "vault": {"name": self.cfg.vault.name, "ok": self.cfg.vault.exists()},
+            "vault": {"name": self.cfg.vault.name, "ok": self.cfg.vault.exists(), "obsidian": self.in_obsidian()},
             "watcher": watcher_status,
             "keys": part("keys", lambda: {k: ("missing" not in v) for k, v in secrets.status().items()}, {}),
             "agents": read["agents"],
-            "chats": chats, "chats_reading": not all_chats,
+            "chats": chats, "chats_reading": False if all_chats else Chats(self.cfg).progress(),
             "routing": {"levels": self.cfg.levels,
                         "models": {k: a.models for k, a in self.cfg.agents.items()},
                         "choices": part("routing choices", lambda: routing.choices(self.cfg), {})},
@@ -1356,7 +1426,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             except ValueError:
                 length = -1
             route = urlparse(self.path).path
-            cap = history.MAX_BYTES if route == "/api/import" else 26_000_000 if route in ("/api/web/upload", "/api/speech/transcribe") else 4_100_000 if route == "/api/speech/stt" else 2_100_000 if route in ("/api/preview", "/api/camera") else 4_100_000 if route == "/api/artifacts" else 4_000_000 if route in ("/api/capture", "/api/browser/share") else 28_000_000 if route == "/api/attachments/extract" else 2_000_000 if route == "/api/chat/send" else 700_000 if route == "/api/files/save" else 250_000 if route in ("/api/pty", "/api/web") else 2_000_000 if route == "/api/voice" else 900_000 if route == "/api/mods" else 20_000
+            cap = history.MAX_BYTES if route == "/api/import" else 26_000_000 if route in ("/api/web/upload", "/api/speech/transcribe") else 4_100_000 if route == "/api/speech/stt" else 2_100_000 if route in ("/api/preview", "/api/camera") else 4_100_000 if route == "/api/artifacts" else 8_500_000 if route == "/api/notes" else 4_000_000 if route in ("/api/capture", "/api/browser/share") else 28_000_000 if route == "/api/attachments/extract" else 2_000_000 if route == "/api/chat/send" else 700_000 if route == "/api/files/save" else 250_000 if route in ("/api/pty", "/api/web") else 2_000_000 if route == "/api/voice" else 900_000 if route == "/api/mods" else 20_000
             if length < 0 or length > cap:
                 self.close_connection = True
                 left = length if 0 < length <= 64_000_000 else 0   # take in a moderately oversized upload so the window gets a clear answer
@@ -1501,7 +1571,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/pull','/api/card','/api/camera','/api/security','/api/review','/api/permissions','/api/routines'):
+            if self.path not in ("/api/vault", "/api/notes", "/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/learned", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/pull','/api/card','/api/camera','/api/security','/api/review','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1845,6 +1915,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 if self.path == '/api/project/remove':        # "Delete project": out of JARVIS; its folder only to the Recycle Bin, if asked
                     result = workspace.remove(state.cfg, str(body.get('project') or ''), trash=body.get('trash') is True)
                     self._json(HTTPStatus.OK, result);return
+                if self.path == '/api/vault':
+                    self._json(HTTPStatus.OK, state.vault_action(body));return
+                if self.path == '/api/notes':                 # /notes: the owner's notes, in JARVIS's own window
+                    self._json(HTTPStatus.OK, state.notes_action(body));return
                 if self.path == '/api/connectors':            # /connectors: extra tools for the assistant, added without editing a file
                     from jcc import connectors
                     action = body.get('action')
@@ -2107,6 +2181,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                             result = {'chats': rows}
                         else:
                             result = chats.set_deleted(str(body.get('id', '')), action == 'delete')
+                    elif action=='star':result=library.star(state.cfg,str(body.get('id','')),body.get('on'))
                     elif action=='organize':result=library.organize(state.cfg,str(body.get('id','')),body.get('preferences'))
                     elif action=='branch':result=library.branch(state.cfg,str(body.get('id','')),body.get('index'),str(body.get('title','')))
                     elif action=='save_view':result=library.save_view(state.cfg,body.get('name',''),body.get('filters') or {})
@@ -2163,7 +2238,11 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK,{'ok':True});return
                 if self.path == '/api/assistant/settings':
                     self._json(HTTPStatus.OK,{'settings':learning.configure(state.cfg,body.get('settings'))});return
+                if self.path == '/api/learned':               # what JARVIS has learned from its owner (jcc/improve.py)
+                    self._json(HTTPStatus.OK, state.assistant.improver.act(body)); return
                 if self.path == '/api/feedback':
+                    if body.get('fast') is True:     # an everyday answer (jcc/improve.py); the others are jobs
+                        self._json(HTTPStatus.OK,{'rated':state.assistant.improver.rate(str(body.get('id','')),body.get('rating'))});return
                     self._json(HTTPStatus.OK,learning.rate(state.cfg,str(body.get('id','')),body.get('rating')));return
                 if self.path == '/api/project/browse':
                     self._json(HTTPStatus.OK, {'path': onboarding.choose_folder()})

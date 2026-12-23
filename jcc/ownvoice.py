@@ -15,6 +15,7 @@ from __future__ import annotations
 import array
 import ctypes
 import http.client
+import json
 import os
 import platform
 import socket
@@ -65,16 +66,16 @@ def machine() -> str:
     return ""
 
 
-def _memory() -> int:
-    """This computer's memory in bytes (0: not known)."""
+def _memory(free: bool = False) -> int:
+    """This computer's memory in bytes, or what is free of it (0: not known)."""
     try:
         if os.name == "nt":
             class Status(ctypes.Structure):
                 _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in "abcdefg"]
             now = Status()
             now.length = ctypes.sizeof(now)
-            return int(now.a) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now)) else 0
-        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+            return int(now.b if free else now.a) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now)) else 0
+        return os.sysconf("SC_PAGE_SIZE") * (0 if free else os.sysconf("SC_PHYS_PAGES"))
     except (OSError, ValueError, AttributeError):
         return 0
 
@@ -480,13 +481,35 @@ class OwnVoice:
                         before = time.monotonic()
                         yield piece
                         waited += time.monotonic() - before       # (time the listener took is not the engine's)
-                except (OSError, http.client.HTTPException):
+                except (OSError, http.client.HTTPException) as problem:
+                    self._note_stop(problem, made / 2 / RATE, time.monotonic() - started - waited, time.monotonic() - self.used)
                     if self.proc and self.proc.poll() is not None and not made:
                         self.failed_at = time.monotonic()
                     raise CannotSay("the engine stopped") from None
             finally:
                 connection.close()
             self._judge(made / 2 / RATE, time.monotonic() - started - waited)
+
+    def _note_stop(self, problem: Exception, sound: float, took: float, quiet: float) -> None:
+        """Why the engine stopped, for whoever looks into it (voice-engine-stops.json, the last 20). Never what was being said."""
+        proc, ended = self.proc, None
+        if proc:
+            try:
+                ended = proc.wait(timeout=1)     # (it may still be on its way out)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        path = self.cfg.state_dir / "voice-engine-stops.json"
+        try:
+            before = json.loads(path.read_text("utf-8")) if path.exists() else []
+        except (OSError, ValueError):
+            before = []
+        row = {"at": round(time.time()), "size": self.running_size, "problem": type(problem).__name__, "number": getattr(problem, "errno", None),
+               "engine": "closed by JARVIS" if proc is None else "still running" if ended is None else f"ended with {ended & 0xFFFFFFFF:#x}",
+               "sound": round(sound, 2), "took": round(took, 2), "since_last_piece": round(quiet, 2), "free_memory_mb": _memory(free=True) // 1_000_000}
+        try:
+            path.write_text(json.dumps([*(before if isinstance(before, list) else []), row][-20:], indent=1), "utf-8")
+        except OSError:
+            pass
 
     def _whole(self, text: str):
         """The sentence to its end. Where the engine stops halfway through, it is made once more and goes on from there:

@@ -139,6 +139,14 @@ agents instead, as before.
   messages are sent directly after your yes. Otherwise a draft is opened in your mail app.
 - **Assistants**: give JARVIS other roles with their own name, instructions, model and voice.
 - **Memory**: "remember that..." is kept in the note `System/JARVIS Memory`, which you can edit.
+- **Learning** (`/learned`, or Settings, Learning; `jcc/improve.py`): JARVIS gets better from being used, with no extra AI request.
+  Correct it ("no, in the Spotify app") and, once that worked, the correction goes along with later requests like it (at most two, and one
+  that keeps not helping is dropped). Ask three times in the same words to open an app or a page, or to play something, and it is done at
+  once without an AI; correct it and that shortcut is gone. When the quick model needs correcting often for one kind of request, that kind
+  starts on Claude Sonnet, and the quick model is tried again after a month. Nothing is learned from a phone, from talk that was not
+  plainly said to JARVIS, or from attachments. It is kept only on this computer (`learned/learned.sqlite3` in the state folder), never in cloud memory, Hindsight, the vault or its backup.
+  When a request looks like one you corrected, that correction does go to the AI that answers it, as part of the message. The page shows
+  everything; change it, forget it, or switch learning off there. Deleting a chat deletes what was learned in it.
 - **Deep research** (chat bar options): several web searches and a report with sources.
 - **Pictures**: made with the free Pollinations service; the description is sent to it.
 - **Your own connectors**: put MCP servers in `%LOCALAPPDATA%\JarvisCommand\connectors.json`
@@ -366,7 +374,7 @@ and puts the saved copy back if it does not. `--check` only shows what would cha
 - Model-specific fallback, provider-wide fallback, preserved edits, checkpoints and queued retries.
 - Bounded attempts to repair failing checks, with branch retention if no attempt passes.
 - Restart recovery for interrupted jobs. Jobs on the same project run serially.
-- Obsidian Markdown as durable chat, project-memory, history and job-result storage.
+- Markdown notes as durable chat, project-memory, history and job-result storage.
 - Import of Claude / ChatGPT JSON or ZIP exports. Full exported records are retained as reference.
 - Optional local browser extension to capture conversations opened on the two websites.
 

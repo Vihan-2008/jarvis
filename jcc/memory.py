@@ -16,7 +16,7 @@ from jcc.vault import Vault
 
 MEMORY_NOTE = "System/JARVIS Memory.md"
 NOTES_NOTE = "Notes/Quick notes.md"
-MAX_FACTS = 80
+MAX_FACTS = 400            # kept; the newest of them are told to the AI (prompt_block), all of them are found by recall
 _WEATHER = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle",
             55: "heavy drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain", 71: "light snow",
             73: "snow", 75: "heavy snow", 77: "snow grains", 80: "light showers", 81: "showers", 82: "heavy showers", 85: "snow showers",

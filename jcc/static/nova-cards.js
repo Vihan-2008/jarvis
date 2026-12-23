@@ -96,8 +96,9 @@ function chatCard(card) {
 if (!MINI && up?.kinds) up.kinds.card = {
   fits: true, title: a => title(a.card), words: 'answer email mail draft message card worksheet', busy: p => p.args.card.state === 'writing' || p.args.card.state === 'sending',
   fill(p) {
-    const card = now?.id === p.args.card.id ? now : p.args.card, view = make(card, 'panel'); up.rename(p, title(card)); p.body.replaceChildren(view.root); p.note.textContent = '';
-    p.off = () => { views.delete(view); setTimeout(() => { if (!up.talking() && now?.id === card.id && now.state === 'writing' && here(now) && ![...views].some(v => v.card.id === card.id)) chatCard(now); }, 0); };
+    const card = now?.id === p.args.card.id ? now : p.args.card, view = make(card, 'panel'); up.rename(p, title(card)); p.body.replaceChildren(view.root); p.note.textContent = card.draft ? 'Your email draft is kept' : '';
+    p.off = () => { views.delete(view); setTimeout(() => { if (now?.id === card.id && card.draft && !p.live) return void act('close', { id: card.id }).catch(() => {});       // (then the draft behind it comes back)
+      if (!up.talking() && now?.id === card.id && now.state === 'writing' && here(now) && ![...views].some(v => v.card.id === card.id)) chatCard(now); }, 0); };
   },
 };
 function show(card, open) {
@@ -129,17 +130,21 @@ function capsule(card) {
   const line = el('input', { type: 'text', 'aria-label': 'Ask a follow-up', placeholder: card.kind === 'email' ? 'Ask for a change, or say it' : 'Ask a follow-up, or say it', maxlength: '4000' }), busy = el('p', { class: 'nv-card-busy', role: 'status' });
   const go = round('up', 'Ask', () => foot.requestSubmit()), halt = round('stop', 'Stop', () => { N.assistantStop?.(); api('/api/voice', { action: 'stop', chat: card.chat }).catch(() => {}); }); go.type = 'submit'; go.onclick = null;
   foot.append(line, busy, go, halt);
-  foot.onsubmit = async event => { event.preventDefault(); const text = line.value.trim(); if (!text) return; line.value = ''; keyboard(false); try { await N.assistantSend(text, { chat: card.chat || null }); } catch { line.value = text; busy.textContent = 'That did not get through.'; } };
+  foot.onsubmit = async event => { event.preventDefault(); const text = line.value.trim(); if (!text) return; line.value = ''; keyboard(false); writes(); try { await N.assistantSend(text, { chat: card.chat || null }); } catch { line.value = text; writes(); busy.textContent = 'That did not get through.'; } };
+  // Once its owner is in the box, or has words in it, it stays: JARVIS starting to speak or work puts its line there only when the box is not in use.
+  // (Gone to another program, the page still calls the box its active one: whether the capsule has the keyboard is asked too.)
+  const writes = () => box.classList.toggle('writing', typing && document.activeElement === line || !!line.value);
+  for (const what of ['focus', 'blur', 'input']) line.addEventListener(what, writes);
   // (Read here in full where it fits; the button is for the rest of it, in JARVIS's own window.)
   const whole = card.kind === 'answer' && card.working ? press('Open answer', 'nv-pull-do nv-card-open', () => head.querySelector('button').click()) : null;
   box.append(head, words, ...(whole ? [whole] : []), foot);
   box.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); head.querySelector('button:last-child').click(); } });
   // (Pressed on, it is not a grip and not a way to open JARVIS: nova-voice.js and nova-capsule.js take hold of the rest.)
-  box.addEventListener('pointerdown', event => { if (!event.target.closest('.nv-card-head') || event.target.closest('button')) event.stopPropagation(); if (mine(event.target)) keyboard(true).then(() => event.target.focus()); else if (typing && !event.target.closest('button')) keyboard(false); });
-  return { box, view, line,
+  box.addEventListener('pointerdown', event => { if (!event.target.closest('.nv-card-head') || event.target.closest('button')) event.stopPropagation(); if (event.target === line) box.classList.add('writing'); if (mine(event.target)) keyboard(true).then(() => { event.target.focus(); writes(); }); else if (typing && !event.target.closest('button')) keyboard(false); });
+  return { box, view, line, writes,
     doing(text) { box.classList.toggle('busy', !!text); busy.textContent = text || ''; } };
 }
-if (MINI) addEventListener('blur', () => { if (typing) { typing = false; window.jarvisShell?.typing?.(false); } });
+if (MINI) addEventListener('blur', () => { if (typing) { typing = false; window.jarvisShell?.typing?.(false); cap?.writes(); } });
 
 /* ---------- told from outside ---------- */
 function hear(event) {

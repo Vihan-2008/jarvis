@@ -182,6 +182,8 @@ class _List:
         self.stamp, self.rows, self.saved, self.saved_at = None, {}, {}, 0.0
         self.partial: list[dict] = []          # what a listing that is still going on has so far
         self.last: list[dict] | None = None    # the last whole list
+        self.began = self.last_began = 0       # when each of these two was begun (as a file's time)
+        self.progress = {"done": 0, "of": 0}   # how many notes that listing has been through
         self.worker = None                     # that listing, when somebody did not wait for it
 
     def load(self) -> dict:
@@ -305,6 +307,11 @@ class Chats:
             self.get(cid)
             folder.mkdir(parents=True, exist_ok=True)
             marker.touch()
+            try:                                    # (what JARVIS learned in this chat goes with it: jcc/improve.py)
+                from jcc import improve
+                improve.of(self.cfg).forget_chat(cid)
+            except (OSError, ValueError, improve.sqlite3.Error):
+                pass
         else:
             marker.unlink(missing_ok=True)
         return {"id": cid, "deleted": deleted}
@@ -317,10 +324,15 @@ class Chats:
         index = self._index()
         with index.lock:                       # two at once (the window and a background job) would each open every note
             try:
-                index.last = self._read_list(index)
+                index.began, index.progress = time.time_ns(), {"done": 0, "of": 0}
+                index.last, index.last_began = self._read_list(index), index.began
                 return index.last[:]
             finally:
                 index.partial = []
+
+    def progress(self) -> dict:
+        """How far the listing that is going on has come: {"done": notes, "of": notes}."""
+        return dict(self._index().progress)
 
     def list_soon(self, within: float | None = None) -> tuple[list[dict], bool]:
         """The chats for the window, and whether that is all of them. The first time it waits no longer than 0.3 seconds:
@@ -337,52 +349,77 @@ class Chats:
                 worker = index.worker
             worker.join(max(0.0, end - time.monotonic()))
             if worker.is_alive():
-                if index.last is not None:
-                    return index.last[:], False
-                return sorted(index.partial[:], key=lambda c: c.get("updated") or 0, reverse=True), False
+                return self._up_to_now(index), False
             if joined:                         # it began before this question: a chat made since then may not be in it
                 continue
             if worker.problem:
                 raise worker.problem
             return worker.rows, True
 
+    def _notes(self) -> dict[str, tuple[int, int]]:
+        """Every chat note there is with its time and size, from the folder's listing alone (jcc/vault.py; it leaves out links to elsewhere)."""
+        return {rel.rpartition("/")[2][:-3]: stamp for rel, stamp in scan(self.cfg.vault, "Conversations").items()
+                if rel.count("/") == 1 and CHAT_ID.fullmatch(rel.rpartition("/")[2][:-3])}
+
+    def _up_to_now(self, index: _List) -> list[dict]:
+        """What a listing that is still going on has so far, with everything that was made, changed or deleted since it began:
+        a chat that was just written must be in the list at once, however long the old ones take."""
+        since, rows = (index.last_began, index.last) if index.last is not None else (index.began, index.partial)
+        shown = {row["id"]: row for row in rows[:]}
+        notes, deleted, folders = self._notes(), self.deleted_ids(), _Folders(self.cfg.vault)
+        newest = sorted((cid for cid, stamp in notes.items() if stamp[0] >= since - 2_000_000_000), key=lambda cid: notes[cid][0], reverse=True)
+        for cid in newest[:100]:               # (an import can write thousands: those come with the listing)
+            try:
+                found = None if cid in deleted else self._row(cid, notes[cid], {}, folders)
+            except (ValueError, OSError):
+                continue                       # (being written at this moment: as it was)
+            if found:
+                shown[cid] = found[0]
+            else:
+                shown.pop(cid, None)
+        return sorted((row for cid, row in shown.items() if cid in notes and cid not in deleted), key=lambda c: c.get("updated") or 0, reverse=True)
+
+    def _row(self, stem: str, stamp: tuple[int, int], cached: dict, folders: _Folders) -> tuple[dict, dict] | None:
+        """One chat as it is listed, and what is kept of it. None: it may not be shown."""
+        signature = f"{stamp[0]}:{stamp[1]}"
+        kept = cached.get(stem) if (cached.get(stem) or {}).get("signature") == signature else {}
+        linked, row = kept.get("linked"), kept.get("row")
+        if kept.get("read_as") == READ_AS and isinstance(row, dict) and (not linked or folders.stamp(linked) == kept.get("linked_stamp")):
+            return dict(row), kept
+        metadata = _metadata(self.cfg.vault / "Conversations" / (stem + ".md"), signature, self.cfg.vault, folders)
+        if metadata is None:
+            return None
+        local = metadata.get("has_local_work")
+        if local is None:
+            local = kept["has_local_work"] if "has_local_work" in kept else any(m.get("receipt") for m in self.get(stem).get("messages", []))
+        row = {k: metadata.get(k) for k in LISTED}
+        row["workspace"] = not metadata.get("archived") and (metadata.get("pinned") or not metadata.get("source") or bool(metadata.get("project")) or bool(local))
+        kept = {"signature": signature, "has_local_work": bool(local)}
+        if not metadata.get("linked_on"):
+            linked = str(metadata.get("imported_note") or "")
+            kept.update(read_as=READ_AS, row=row, **({"linked": linked, "linked_stamp": folders.stamp(linked)} if linked else {}))
+        return dict(row), kept
+
     def _read_list(self, index: _List) -> list[dict]:
         cached, current, folders = index.load(), {}, _Folders(self.cfg.vault)
         out = index.partial = []
-        deleted = self.deleted_ids()
-        # From the folder's listing alone (jcc/vault.py; it leaves out links to elsewhere). The newest are read first.
-        notes = {rel.rpartition("/")[2][:-3]: stamp for rel, stamp in scan(self.cfg.vault, "Conversations").items()
-                 if rel.count("/") == 1 and CHAT_ID.fullmatch(rel.rpartition("/")[2][:-3])}
+        deleted, notes = self.deleted_ids(), self._notes()
+        index.progress["of"] = len(notes)
         kept_at = time.monotonic()
-        for stem, (changed, size) in sorted(notes.items(), key=lambda n: n[1][0], reverse=True):
+        for stem in sorted(notes, key=lambda cid: notes[cid][0], reverse=True):      # the newest first
+            index.progress["done"] += 1
             if stem in deleted:
                 continue
-            path = self.cfg.vault / "Conversations" / (stem + ".md")
+            if time.monotonic() - kept_at > 10:                   # JARVIS may be closed before the end: what was read is not read again
+                index.keep({**cached, **current})
+                kept_at = time.monotonic()
             try:
-                signature = f"{changed}:{size}"
-                kept = cached.get(stem) if (cached.get(stem) or {}).get("signature") == signature else {}
-                linked, row = kept.get("linked"), kept.get("row")
-                if not (kept.get("read_as") == READ_AS and isinstance(row, dict)
-                        and (not linked or folders.stamp(linked) == kept.get("linked_stamp"))):
-                    if time.monotonic() - kept_at > 10:       # JARVIS may be closed before the end: what was read is not read again
-                        index.keep({**cached, **current})
-                        kept_at = time.monotonic()
-                    metadata = _metadata(path, signature, self.cfg.vault, folders)
-                    if metadata is None:
-                        continue
-                    local = metadata.get("has_local_work")
-                    if local is None:
-                        local = kept["has_local_work"] if "has_local_work" in kept else any(m.get("receipt") for m in self.get(stem).get("messages", []))
-                    row = {k: metadata.get(k) for k in LISTED}
-                    row["workspace"] = not metadata.get("archived") and (metadata.get("pinned") or not metadata.get("source") or bool(metadata.get("project")) or bool(local))
-                    kept = {"signature": signature, "has_local_work": bool(local)}
-                    if not metadata.get("linked_on"):
-                        linked = str(metadata.get("imported_note") or "")
-                        kept.update(read_as=READ_AS, row=row, **({"linked": linked, "linked_stamp": folders.stamp(linked)} if linked else {}))
-                out.append(dict(row))
-                current[stem] = kept
+                found = self._row(stem, notes[stem], cached, folders)
             except (ValueError, OSError):
                 continue
+            if found:
+                out.append(found[0])
+                current[stem] = found[1]
         index.keep(current)
         return sorted(out, key=lambda c: c.get("updated") or 0, reverse=True)
 

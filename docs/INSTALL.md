@@ -1,8 +1,8 @@
 # Installing JARVIS
 
 JARVIS runs on your own computer. The installers bring everything it needs, its own Python included, so nothing else
-has to be installed first and nothing else on your computer changes. Your notes are kept in an ordinary folder (an
-Obsidian vault) that you own.
+has to be installed first and nothing else on your computer changes. Your notes are kept in an ordinary folder that
+you own.
 
 The packages are on the project's GitHub **Releases** page:
 
@@ -36,8 +36,8 @@ downloaded as a program, so there is nothing to warn about.
 ## Windows
 
 1. Open `JARVIS-Setup.exe`. It needs no administrator rights and asks nothing: it checks there is room, unpacks
-   JARVIS's own Python, puts the app in `%LOCALAPPDATA%\Programs\JARVIS`, makes your notes vault in
-   `Documents\JARVIS Vault`, adds JARVIS to the Desktop and the Start menu, and
+   JARVIS's own Python, puts the app in `%LOCALAPPDATA%\Programs\JARVIS`, makes your notes vault,
+   adds JARVIS to the Desktop and the Start menu, and
    opens it. A JARVIS that is already running is closed first and opened again. JARVIS does not start when you sign
    in unless you turn that on: right-click its tray icon and tick **Start JARVIS at sign-in**. **Quit JARVIS** in
    the same menu closes all of it. Updates and running Setup again keep your choice.
@@ -93,11 +93,10 @@ what it said (**Open the report** in its window shows it), and meanwhile run JAR
 - Unpacks JARVIS's own Python (python-build-standalone 3.12, checked against its fingerprint when the package was
   built) into the app's folder. With `-Python` / `--python` it uses the one you name instead.
 - Copies the app into its own folder (`%LOCALAPPDATA%\Programs\JARVIS` on Windows, `~/Applications/JARVIS` on a Mac).
-- Sets up your notes vault: the folders and starter notes JARVIS uses, and a `Start here.md` that explains them. An
+- Sets up your notes vault, a folder beside JARVIS's data (or the one you name): the folders and starter notes JARVIS uses, and a `Start here.md` that explains them. An
   existing folder is never emptied and an existing note is never overwritten.
-- Saves where the vault is in the app's `config/local.toml`.
+- If you named a folder for the vault, saves where it is in the app's `config/local.toml`.
 - Makes a **JARVIS** shortcut (Windows: Desktop and Start menu) or `JARVIS.app` (Mac).
-- Offers to install Obsidian, the free app for reading and editing your notes.
 - Leaves an uninstaller in the app's folder.
 
 Running it again upgrades JARVIS in place. Your `config/local.toml` and any other file you put in the app folder are
@@ -106,18 +105,22 @@ kept.
 ## What it does not do
 
 - It does not ask for administrator rights, change system settings or install anything without asking.
-- It does not edit Obsidian's own settings. To open your notes in Obsidian, choose **Open folder as vault** and pick
-  the vault folder (the installer prints its path).
+- It does not install Obsidian, and JARVIS does not need it: type `/notes` to read, search and change your notes. If you
+  have an Obsidian vault, **Import from Obsidian** there copies its notes into JARVIS's (private ones are left out, and
+  your vault is not changed), or JARVIS can keep its notes in your Obsidian vault instead.
 - It does not ask for, or store, any keys or passwords. You add keys later in the app; they are kept in the system's
   own key store (Windows Credential Manager or the macOS Keychain), never in a file.
 
 ## Where things are kept
 
+(Installed before version 1.3? Your notes stay in `Documents\JARVIS Vault` until you move them in **Settings, Chats &
+memory**.)
+
 | What | Windows | Mac |
 |---|---|---|
 | The app | `%LOCALAPPDATA%\Programs\JARVIS` | `~/Applications/JARVIS` |
 | Your settings | `config\local.toml` in the app folder | `config/local.toml` in the app folder |
-| Your notes (vault) | `Documents\JARVIS Vault`, or where you chose | `~/Documents/JARVIS Vault`, or where you chose |
+| Your notes (vault) | `%LOCALAPPDATA%\JarvisCommand-notes`, or where you chose | `~/Library/Application Support/JarvisCommand-notes`, or where you chose |
 | The app's data (chats, sessions, settings) | `%LOCALAPPDATA%\JarvisCommand` | `~/Library/Application Support/JarvisCommand` |
 | Keys | Windows Credential Manager | Keychain |
 

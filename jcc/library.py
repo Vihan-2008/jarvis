@@ -19,7 +19,7 @@ def query(cfg,filters=None):
     text=str(filters.get('q','')).strip().lower()
     if len(text)>180:raise ValueError('Search is limited to 180 characters.')
     prefs=preferences(cfg);rows=[];chats=Chats(cfg);ready,whole=chats.list_soon()
-    for row in ready[:1500]:      # (while thousands are read for the first time: those that are ready)
+    for row in ready[:1500 if text else None]:      # (while thousands are read for the first time: those that are ready)
         meta=prefs['chats'].get(row['id'],{});row={**row,**meta}
         if any(filters.get(k) and row.get(k)!=filters[k] for k in ('project','folder','source')):continue
         if filters.get('tag') and filters['tag'] not in row.get('tags',[]):continue
@@ -31,7 +31,7 @@ def query(cfg,filters=None):
             at=max(0,match.lower().find(text)-80);row['snippet']=match[at:at+280]
         rows.append(row)
     rows.sort(key=lambda r:(bool(r.get('pinned')),r.get('updated') or 0),reverse=True)
-    return {'chats':rows[:150],'total':len(rows),'reading':not whole,'views':prefs['views'],'scope':'Local saved conversations; archived and private source exclusions apply. Full account history still depends on exports or supported capture.'}
+    return {'chats':rows[:150],'total':len(rows),'reading':not whole,'starred':[cid for cid,meta in prefs['chats'].items() if meta.get('pinned')],'views':prefs['views'],'scope':'Local saved conversations; archived and private source exclusions apply. Full account history still depends on exports or supported capture.'}
 
 
 def organize(cfg,cid,value):
@@ -40,10 +40,21 @@ def organize(cfg,cid,value):
     if not isinstance(value['folder'],str) or len(value['folder'])>60 or not isinstance(value['pinned'],bool):raise ValueError('Invalid folder or pin preference.')
     tags=value['tags']
     if not isinstance(tags,list) or len(tags)>12 or any(not isinstance(t,str) or not re.fullmatch(r'[\w -]{1,32}',t) for t in tags):raise ValueError('Choose up to twelve short tags.')
+    return _keep(cfg,cid,{'folder':redact(value['folder'].strip()),'tags':list(dict.fromkeys(tags)),'pinned':value['pinned']})
+
+
+def star(cfg,cid,on):
+    """Only the star of a chat. Its folder and tags stay as they are, whichever chats the window has in its list."""
+    if not isinstance(on,bool):raise ValueError('Say whether the chat is starred.')
+    Chats(cfg).get(cid)
+    return _keep(cfg,cid,{'pinned':on})
+
+
+def _keep(cfg,cid,change):
     lock=InstanceLock(cfg.state_dir/'library.lock')
     if not lock.acquire():raise ValueError('Library is being saved. Try again.')
     try:
-        prefs=preferences(cfg);prefs['chats'][cid]={'folder':redact(value['folder'].strip()),'tags':list(dict.fromkeys(tags)),'pinned':value['pinned']};atomic_write(cfg.state_dir/'library.json',json.dumps(prefs))
+        prefs=preferences(cfg);prefs['chats'][cid]={'folder':'','tags':[],'pinned':False,**prefs['chats'].get(cid,{}),**change};atomic_write(cfg.state_dir/'library.json',json.dumps(prefs))
     finally:lock.release()
     return prefs['chats'][cid]
 

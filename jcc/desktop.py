@@ -31,6 +31,7 @@ def ready() -> bool:
     port = urlparse(URL).port or 80
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
     try:
+        conn.sock = peer.connect(port)            # (at once when nothing is there, which is so at every start)
         conn.request("GET", "/")
         if peer.answered_by_me(conn.sock.getsockname()[1], port) is False:      # (asked while the connection is open)
             return False

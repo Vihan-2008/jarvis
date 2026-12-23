@@ -19,9 +19,10 @@ const button = (label, press, name = 'nv-pull-do') => { const b = el('button', {
 
 // The camera (nova-camera.js) lies under everything else, so the other panels can open on top of it.
 const layer = el('div', { id: 'nv-pullups' }), below = el('div', { id: 'nv-under' }); body.append(layer, below);
+for (const what of ['wheel', 'pointerdown', 'touchstart', 'focusin']) layer.addEventListener(what, () => { fresh = null; }, { capture: true, passive: true });
 const over = () => panels.filter(p => !p.def.under), wide = p => p.def.under && (p.big || narrow);
 const stage = document.getElementById('nv-stage'), main = document.querySelector('main.center'), wrap = document.querySelector('.composer-wrap'), root = document.documentElement;
-let panels = [], gone = [], top = 1, home = [0, 0], area = [0, 0], narrow = false;
+let panels = [], gone = [], top = 1, home = [0, 0], area = [0, 0], narrow = false, fresh = null;
 
 /* ---------- where things go ---------- */
 // x, y, width and height as shares of the room there is, then the tilt in degrees; one row for each number of panels.
@@ -34,10 +35,13 @@ function place() {
   const count = panels.length, cam = panels.find(p => p.def.under); body.classList.toggle('nv-cam-up', !!cam); if (!cam) body.classList.remove('nv-cam-big');
   if (body.classList.contains('nv-pulled') !== !!count) body.classList.toggle('nv-pulled', !!count);
   if (!count || !main || !wrap) return;
-  const m = main.getBoundingClientRect(), bar = parseFloat(getComputedStyle(root).getPropertyValue('--top-h')) || 52, floor = wrap.getBoundingClientRect().top - 12;
+  const m = main.getBoundingClientRect(), bar = parseFloat(getComputedStyle(root).getPropertyValue('--top-h')) || 52, typed = wrap.getBoundingClientRect();
+  // (Made smaller at once, the window still has the old room above the message box, which pushes it out at the bottom: reckon from where it comes to rest.)
+  const floor = Math.min(typed.top, m.bottom - typed.height) - 20;
   narrow = m.width < 720; body.classList.toggle('nv-cam-big', !!cam && wide(cam));
   // The words keep the height they need, just above the buttons (nova-pullup.css has the same two heights); the panels have the rest.
-  const words = innerHeight < 660 ? 126 : innerHeight < 820 ? 152 : 188, at = m.top + bar + 4; let y = at, h = Math.max(150, floor - words - 8 - y); const x = m.left + 12, w = m.width - 24;
+  // Over the large camera they are one strip (nova-camera.css), and the figure is smaller: the picture is what counts.
+  const strip = !!cam && wide(cam), words = strip ? (narrow ? 112 : 66) : innerHeight < 660 ? 118 : innerHeight < 820 ? 152 : 188, at = m.top + bar + 4; let y = at, h = Math.max(150, floor - words - 8 - y); const x = m.left + 12, w = m.width - 24;
   root.style.setProperty('--pull-words', px(floor - words - m.top - bar));
   Object.assign(below.style, { left: px(x), top: px(y), width: px(w), height: px(h) });
   if (cam && wide(cam)) { y += 50; h = Math.max(150, h - 50); }          // (the camera's own buttons stay in reach under other panels)
@@ -45,8 +49,8 @@ function place() {
   layer.classList.toggle('narrow', narrow);
   // The figure: about 250 pixels in the bottom right corner where there is room beside the message box, else beside the words.
   const box = wrap.querySelector('.composer')?.getBoundingClientRect(), free = box?.width ? m.right - box.right - 20 : 0, corner = !narrow && free >= 170;
-  const size = narrow ? (words < 188 ? 52 : 76) : corner ? Math.min(250, free, innerHeight * .34) : Math.min(words, 170), fx = m.right - size / 2 - (narrow ? 8 : 12), fy = corner ? innerHeight - size / 2 - 12 : narrow ? floor - words + (words < 188 ? 16 : 26) : floor - size / 2;
-  for (const [name, value] of [['--pull-x', px(fx)], ['--pull-y', px(fy)], ['--pull-s', (size / (stage?.offsetWidth || 420)).toFixed(4)], ['--pull-side', px(corner || narrow ? 0 : size + 20)], ['--pull-word', px(narrow ? size * .8 : 0)]]) root.style.setProperty(name, value);
+  const size = narrow ? (words < 188 ? 52 : 76) : corner ? Math.min(strip ? 150 : 250, free, innerHeight * .34) : Math.min(words, 170), fx = m.right - size / 2 - (narrow ? 8 : 12), fy = corner ? innerHeight - size / 2 - 12 : narrow ? floor - words + (strip ? -28 : words < 188 ? 16 : 26) : floor - size / 2;
+  for (const [name, value] of [['--pull-x', px(fx)], ['--pull-y', px(fy)], ['--pull-s', (size / (stage?.offsetWidth || 420)).toFixed(4)], ['--pull-side', px(corner || narrow ? 0 : size + 20)], ['--pull-word', px(narrow && !strip ? size * .8 : 0)]]) root.style.setProperty(name, value);
   home = [fx - x, fy - y]; const shown = panels.filter(p => !wide(p)), some = shown.length, flat = some > 2 && w / some >= 230 && h < (some === 3 && w / some >= 380 ? 620 : 460), slots = flat ? row(some) : SLOTS[some]; layer.classList.toggle('one-big', !narrow && over().some(p => p.big));
   if (cam && wide(cam)) Object.assign(cam.el.style, { left: 0, top: 0, width: px(w), height: px(innerHeight - at - 12) });
   shown.forEach((p, i) => {
@@ -61,9 +65,12 @@ function place() {
     }
     aim(p);
   });
+  show();
   // (made small and dragged under the words, the camera needs them on a ground of their own as well)
   if (cam && !wide(cam)) body.classList.toggle('nv-cam-big', parseFloat(cam.el.style.top) + parseFloat(cam.el.style.height) > h);
 }
+// One under the other, in a narrow window: the one just asked for stands with its name at the top, also while it fills, until you scroll or press something.
+function show() { if (narrow && fresh?.live && fresh.el.classList.contains('in')) layer.scrollTo?.({ top: fresh.el.offsetTop, behavior: calm() ? 'auto' : 'smooth' }); }
 // A panel grows out of the figure and goes back into it, from wherever it is.
 function aim(p) {
   const s = p.el.style;
@@ -82,7 +89,7 @@ function pull(kind, args = {}) {
   const id = kind + ':' + (def.key ? def.key(args) : '');
   let p = panels.find(q => q.id === id);
   const large = def.under ? null : over().find(q => q.big && q !== p); if (large) size(large, false);         // (else the one asked for would stay behind it)
-  if (p) { p.args = args; lift(p); fill(p); return p; }
+  if (p) { p.args = args; lift(p); if (!def.under) fresh = p; fill(p); show(); return p; }
   if (over().length >= MOST && !def.under) {
     const go = over().find(q => !q.moved && !q.def.busy?.(q)) || over().find(q => !q.def.busy?.(q));
     if (!go) { notify('Four jobs are on screen already. Put one away to see another.'); return null; }
@@ -93,13 +100,13 @@ function pull(kind, args = {}) {
   const bigB = el('button', { type: 'button', 'aria-label': 'Make bigger', 'aria-pressed': 'false', data: { tip: 'Make bigger' } }, icon('full')), shutB = el('button', { type: 'button', 'aria-label': 'Put away', data: { tip: 'Put away' } }, icon('x'));
   head.append(name, note, bigB, shutB); card.append(head, inside);
   p = { id, kind, def, args, title, el: card, body: inside, name, note, bigB, shutB, big: false, moved: null, live: true, off: null, z: 0 };
-  gone = gone.filter(q => q.id !== id); panels.push(p); (def.under ? below : layer).append(card); lift(p); if (def.under) size(p, true); else place();
+  gone = gone.filter(q => q.id !== id); panels.push(p); if (!def.under) fresh = p; (def.under ? below : layer).append(card); lift(p); if (def.under) size(p, true); else place();
   bigB.onclick = () => size(p, !p.big); shutB.onclick = () => { const held = card.contains(document.activeElement); away(p); if (held) (panels.at(-1)?.el.querySelector('header button:last-child') || document.querySelector('.nv-voice-keys button'))?.focus(); };
   card.addEventListener('pointerdown', () => lift(p), true); drag(p, head);
   if (def.fits) { const seen = new MutationObserver(() => measure(p)); seen.observe(inside, { childList: true, subtree: true, characterData: true }); }
   fill(p); void card.offsetWidth;
   // The figure sets off first; the panel follows out of it.
-  setTimeout(() => { if (p.live) { card.classList.add('in'); if (narrow) card.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); } }, still() ? 0 : first ? 180 : 20);
+  setTimeout(() => { if (p.live) { card.classList.add('in'); show(); } }, still() ? 0 : first ? 180 : 20);
   return p;
 }
 function away(p, quiet) {

@@ -66,7 +66,7 @@ class Fetching(EngineTestCase):
 
     def test_another_file_is_not_kept(self):
         for body in (DATA[:-1] + b"x", DATA + b"more"):
-            with self.assertRaisesRegex(fetching.NotFetched, "not the known file"):
+            with self.assertRaisesRegex(fetching.NotFetched, "not the file it should be"):
                 self.get(Site(body))
             self.assertEqual(list(self.to.parent.iterdir()), [])
 

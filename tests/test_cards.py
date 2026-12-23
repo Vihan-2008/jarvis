@@ -94,6 +94,24 @@ class TestDrafts(CardCase):
         self.assertGreater(again["v"], card["v"])
         self.assertNotEqual(self.cards.draft("other", body="New.")["id"], card["id"], "another chat has a draft of its own")
 
+    def test_an_answer_that_comes_over_a_draft_does_not_lose_it(self):
+        card = self.cards.draft("c", subject="Sick", body="Long words.")
+        self.cards.edit(card["id"], {"to": "boss@work.test"}, by="w")
+        self.now += 5
+        first = self.cards.answer("c", "what is this?", "A mug.")
+        self.assertTrue(first["draft"], "its window can say that the draft is kept")
+        self.cards.edit(card["id"], {"body": "Long words, and more."}, by="w")       # (typed just before the answer came)
+        self.assertEqual(self.cards.view()["id"], first["id"], "typing brings nothing back")
+        self.assertIsNone(self.cards.writing("c"), "\"send it\" is never about a draft that is out of sight")
+        second = self.cards.answer("c", "and this?", "A book.")
+        self.cards.close(second["id"])
+        back = self.cards.view()
+        self.assertEqual((back["id"], back["to"], back["body"]), (card["id"], "boss@work.test", "Long words, and more."))
+        self.assertEqual(self.cards.shown_at, 100.0, "it does not come up by itself over other programs")
+        self.cards.close(card["id"])
+        self.assertIsNone(self.cards.view(), "discarded, it is gone")
+        self.assertNotIn("draft", self.cards.answer("c", "what is this?", "A mug."))
+
     def test_an_address_line_stays_one_line(self):
         card = self.cards.draft("c", to="a@b.test\nBcc: spy@evil.test", subject="Hi\r\nBcc: spy@evil.test", body="x")
         self.assertNotIn("\n", card["to"] + card["subject"])

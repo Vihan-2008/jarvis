@@ -11,10 +11,10 @@ What it does, in order:
   3. Copies the app's files into -InstallDir. Run again over an existing install, it upgrades it: config\local.toml
      and every other file the installer did not put there are kept.
   4. Writes ".python" in the install folder: one line, the full path of pythonw.exe.
-  5. Runs "python -m jcc.firstrun" to set up the notes vault (an Obsidian vault) and remember where it is.
+  5. Runs "python -m jcc.firstrun" to set up the notes vault (JARVIS's own, or the folder named with -Vault).
   6. Makes "JARVIS" shortcuts to the program that shows its window, in runtime\desktop (Desktop and
      Start menu, or -ShortcutDir).
-  7. Optionally installs Obsidian (winget, or opens its download page) and starts JARVIS at sign-in (-Autostart).
+  7. With -InstallObsidian installs Obsidian (winget, or opens its download page), and starts JARVIS at sign-in (-Autostart).
   8. Writes uninstall.ps1 into the install folder.
 If it stops half-way, a first install is taken away again; with -Progress, a JARVIS that was there is put back.
 
@@ -37,7 +37,7 @@ param(
     [switch]$Friendly,
     [switch]$Progress
 )
-# -Friendly is how JARVIS-Setup.exe runs it: no questions (notes in Documents\JARVIS Vault, no Obsidian), JARVIS
+# -Friendly is how JARVIS-Setup.exe runs it: no questions (notes in JARVIS's own vault, no Obsidian), JARVIS
 # listed in Settings > Apps so it can be removed from there, a running JARVIS restarted, and JARVIS opened at the end.
 # -Progress adds lines for the program that shows the installing (setup.cs), each starting with "@@".
 if ($Friendly) {
@@ -471,27 +471,16 @@ Tell 'now' 'Adding JARVIS to your apps'
 Write-TextFile (Join-Path $InstallDir '.python') ($pythonw + "`r`n")
 
 # --------------------------------------------------------------------------------------------------- the vault
-$local = Join-Path $InstallDir 'config\local.toml'
-$hasVault = (Test-Path -LiteralPath $local) -and (Select-String -LiteralPath $local -Pattern '^\s*vault\s*=' -Quiet)
+# Without -Vault: the one that is in use, or on a first install JARVIS's own, beside its data. It needs no other program.
 $firstrun = @('-m', 'jcc.firstrun', '--app-dir', $InstallDir, '--yes')
 if ($Vault) {
     $firstrun += @('--vault', $Vault)
-} elseif (-not $hasVault -and $Friendly) {
-    $firstrun += @('--vault', (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'JARVIS Vault'))
-} elseif (-not $hasVault -and -not $Quiet) {
-    $offered = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'JARVIS Vault'
-    Say ''
-    Say 'JARVIS keeps its memory as plain notes in a folder you own (an Obsidian vault).'
-    $answer = Read-Host "Where should your notes be kept? Press Enter for $offered"
-    $answer = $answer.Trim().Trim('"')
-    if (-not $answer) { $answer = $offered }
-    $firstrun += @('--vault', $answer)
 }
-if ($Quiet) { $firstrun += '--no-open' }
+if ($Quiet -or -not $Vault) { $firstrun += '--no-open' }
 Push-Location -LiteralPath $InstallDir
 try {
     & $pythonExe @firstrun
-    if ($LASTEXITCODE -ne 0) { throw 'Setting up the notes vault did not finish (see the message above).' }
+    if ($LASTEXITCODE -ne 0) { throw 'Setting up your notes did not finish (see the message above).' }
 } finally { Pop-Location }
 
 # ------------------------------------------------------------------------------------------- icon and shortcuts
@@ -549,12 +538,8 @@ if (-not $opensWith) {
 Write-TextFile $shortcutList (($all -join "`r`n") + "`r`n")
 
 # ------------------------------------------------------------------------------------------------------ Obsidian
-$wantObsidian = $false
-if ($InstallObsidian) { $wantObsidian = $true }
-elseif (-not $NoObsidian -and -not $Quiet) {
-    $wantObsidian = Ask-YesNo 'Install Obsidian (a free app to read and edit your notes)?' $true
-}
-if ($wantObsidian) {
+# Only when asked for: JARVIS shows and changes your notes itself.
+if ($InstallObsidian -and -not $NoObsidian) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         & winget install --id Obsidian.Obsidian -e --source winget
     } else {

@@ -66,7 +66,7 @@ body.nv-mini[data-cap=card] #nv-stage{left:43px;top:54px;z-index:4;pointer-event
 .nv-card-foot input:focus{background:color-mix(in srgb,var(--ink) 7%,transparent)!important;outline:2px solid var(--ink-3)!important;outline-offset:-2px}
 .nv-card-foot input::placeholder{color:var(--ink-3);opacity:1}
 .nv-card-busy{flex:1;margin:0;padding:0 8px;font-size:14.5px;line-height:38px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:none}
-.nv-cap-card.busy .nv-card-busy{display:block}.nv-cap-card.busy .nv-card-foot input,.nv-cap-card.busy .nv-card-foot [aria-label=Ask],.nv-cap-card:not(.busy) .nv-card-foot [aria-label=Stop]{display:none}
+.nv-cap-card.busy:not(.writing) .nv-card-busy{display:block}.nv-cap-card.busy:not(.writing) .nv-card-foot input,.nv-cap-card.busy:not(.writing) .nv-card-foot [aria-label=Ask],.nv-cap-card:not(.busy) .nv-card-foot [aria-label=Stop]{display:none}
 .nv-card-foot [aria-label=Stop]{background:color-mix(in srgb,var(--ink) 11%,transparent)}.nv-card-foot [aria-label=Stop] svg{fill:currentColor;stroke:none}
 .nv-cap-card :focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
 body:is(.nv-lite,.quiet) .nv-cap-card{animation:none!important}

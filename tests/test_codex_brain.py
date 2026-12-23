@@ -4,6 +4,7 @@ nothing here starts the real Codex or Claude, or reads the real sign-ins."""
 import io
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -504,6 +505,38 @@ class TestTheCodexThatIsKeptOpen(AssistantCase):
         session = codex_brain.CodexSession(self.cfg, "default", "You are JARVIS.", "abc123", 1234, "secret-helper-key", True, exe="codex.exe", popen=both, live=True, **kw)
         self.addCleanup(session.close)
         return session
+
+    def test_what_a_talker_never_uses_is_left_out_only_where_this_codex_knows_the_setting(self):
+        exe = Path(tempfile.mkdtemp(prefix="jcc-codex-exe-")) / "codex.exe"
+        exe.write_text("one", "utf-8")
+        tried, unknown = [], []
+
+        def takes(_exe, settings):
+            tried.append(tuple(settings))
+            return not any(name in setting for name in unknown for setting in settings)
+
+        with mock.patch.object(codex_brain, "_takes", takes):
+            line = " ".join(codex_brain.command(str(exe), Path("i.md"), Path("."), python="python.exe"))
+            for part in ("skills.include_instructions=false", 'direct_only_tool_namespaces=["mcp__jarvis"]', "agents.enabled=false"):
+                self.assertIn(part, line)
+            self.assertIn("skills.include_instructions=false", " ".join(codex_brain.server_command(str(exe), [], python="python.exe")))
+            self.assertIn('["mcp__accounts"]', " ".join(codex_brain.lean(str(exe), "accounts")))
+            self.assertNotIn("project_doc", " ".join(codex_brain.lean(str(exe), skip=("project_doc",))))
+            self.assertEqual(len(tried), 1, "one try for each version of Codex")
+            unknown.append("sleep_tool")
+            exe.write_text("a newer one", "utf-8")
+            line = " ".join(codex_brain.lean(str(exe)))
+            self.assertNotIn("sleep_tool", line, "a setting this Codex refuses would stop ChatGPT altogether")
+            self.assertIn("skills.include_instructions=false", line)
+
+    def test_a_codex_that_cannot_be_tried_runs_as_before(self):
+        self.assertEqual(codex_brain.lean("no-such-codex.exe"), [])
+        exe = Path(tempfile.mkdtemp(prefix="jcc-codex-exe-")) / "codex.exe"
+        exe.write_text("x", "utf-8")
+        with mock.patch.object(codex_brain, "_takes", side_effect=subprocess.TimeoutExpired("codex", 10)) as tried:
+            self.assertEqual(codex_brain.lean(str(exe)), [])
+            self.assertEqual(codex_brain.lean(str(exe)), [])
+            self.assertEqual(tried.call_count, 1, "a Codex that hangs is not waited for again with every request")
 
     def test_it_runs_with_the_same_limits_and_the_owners_own_tool_servers_switched_off(self):
         line = " ".join(codex_brain.server_command("codex.exe", ["node_repl", "chrome-devtools"], python="python.exe"))

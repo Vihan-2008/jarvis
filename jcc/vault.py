@@ -14,7 +14,7 @@ from typing import Any
 from jcc.redact import redact
 
 FOLDERS = ["Requests", "Reports", "Research", "Conversations", "Jobs", "System", "Private"]
-_FM = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
+_FM = re.compile(r"\A\ufeff?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
 
 class PrivateNoteError(PermissionError):
@@ -183,10 +183,13 @@ class Vault:
     def is_private_rel(rel: str) -> bool:
         return any(p.lower()=='private' for p in rel.replace('\\','/').split('/'))
 
-    def notes(self) -> list[Note]:
+    def notes(self, skip: tuple[str, ...] = ()) -> list[Note]:
+        """The notes that are not private. `skip`: folders to leave out, such as "Conversations/"."""
         out = []
-        for p in self.root.rglob("*.md"):
-            rel = p.relative_to(self.root).as_posix()
+        for rel in sorted(scan(self.root)):
+            if skip and rel.startswith(skip):
+                continue
+            p = self.root / rel
             from jcc.privacy import safe_path, withheld
             if not safe_path(p,self.root):
                 continue
@@ -205,11 +208,12 @@ class Vault:
         target=name.strip().strip('[]').split('|')[0].removesuffix('.md').lower()
         if not target:return None
         candidates=[]
-        for p in self.root.rglob('*.md'):
-            rel=p.relative_to(self.root).as_posix();stem=p.stem.lower()
+        for rel in scan(self.root):
+            stem=rel.rsplit('/',1)[-1][:-3].lower()
             score=0 if rel.lower().removesuffix('.md')==target else 1 if stem==target else 2 if target in stem else 3
-            if score<3:candidates.append((score,rel,p))
-        for _,rel,p in sorted(candidates):
+            if score<3:candidates.append((score,rel))
+        for _,rel in sorted(candidates):
+            p=self.root/rel
             value=note(p,self.root,explicit=True)
             if value is None:return Note(p,rel,{'private':True},'')
             fm,body=value;return Note(p,rel,fm,body)
@@ -223,3 +227,13 @@ class Vault:
         if self.is_private_rel(n.rel) or n.frontmatter.get("private") in (True, "true", "yes"):
             raise PrivateNoteError(f"{n.rel} is private and is never sent to an AI model")
         return n
+
+
+class Live(Vault):
+    """The vault that is in use, also after its owner has changed to another one (jcc/vaults.py)."""
+    def __init__(self, cfg) -> None:
+        self.cfg = cfg
+
+    @property
+    def root(self) -> Path:
+        return Path(self.cfg.vault)

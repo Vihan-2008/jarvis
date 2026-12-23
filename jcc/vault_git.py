@@ -100,6 +100,9 @@ def sync(cfg: Config):
     status = json.loads(status_path.read_text("utf-8")) if status_path.exists() else {}
     if time.time() - status.get("at", 0) < 600:
         return
+    if not (cfg.vault / ".git").exists():        # (the backup belongs to a vault its owner has since changed from)
+        atomic_write(status_path, json.dumps({"at": time.time(), "status": "paused, because it belongs to your Obsidian vault"}))
+        return
     lock = InstanceLock(cfg.state_dir / "vault-git.lock")
     if not lock.acquire():
         return

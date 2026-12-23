@@ -787,6 +787,27 @@ class TestChatListIsQuick(EngineTestCase):
         self.note("Conversations/Local/last.md", chr(10).join(last[:1] + ["private: true"] + last[1:]))
         self.assertEqual(store.list(), [])
 
+    def test_a_star_changes_only_the_star_also_for_a_chat_outside_the_list(self):
+        from jcc import chats as chat_store, library
+        cfg = config.load()
+        store = chat_store.Chats(cfg)
+        old = store.create("The oldest")["id"]
+        library.organize(cfg, old, {"folder": "School", "tags": ["maths"], "pinned": False})
+        for index in range(152):
+            store.create(f"Chat {index}")
+        store.list()                                       # (all read: what follows waits for the whole list)
+        self.assertNotIn(old, [c["id"] for c in library.query(cfg)["chats"]], "the list is cut at 150")
+        library.star(cfg, old, True)
+        self.assertEqual(library.preferences(cfg)["chats"][old], {"folder": "School", "tags": ["maths"], "pinned": True})
+        self.assertEqual([c["id"] for c in library.query(cfg, {"pinned": True})["chats"]], [old])
+        self.assertEqual(library.query(cfg)["starred"], [old], "also while the list has not come to it yet")
+        self.assertEqual(library.star(cfg, old, False), {"folder": "School", "tags": ["maths"], "pinned": False})
+        store.update(old, title="Renamed")
+        self.assertEqual(library.preferences(cfg)["chats"][old]["folder"], "School")
+        for wrong in (None, "yes", 1):
+            with self.assertRaises(ValueError):
+                library.star(cfg, old, wrong)
+
     def test_what_was_read_is_kept_when_jarvis_is_closed_halfway(self):
         from jcc import chats as chat_store, privacy
         store = chat_store.Chats(config.load())
@@ -808,13 +829,41 @@ class TestChatListIsQuick(EngineTestCase):
         self.assertEqual(len(store.list()), 5)
         self.assertEqual(len(calls), 2, "the first three were kept")
 
+    def test_what_you_do_while_older_chats_are_read_shows_at_once(self):
+        import threading
+        from jcc import chats as chat_store, privacy
+        store = chat_store.Chats(config.load())
+        old = [store.create(f"Chat {index}")["id"] for index in range(4)]
+        for number, cid in enumerate(old):
+            os.utime(self.vault / "Conversations" / (cid + ".md"), (1700000000 + number,) * 2)
+        self.restart()
+        go, original, stuck = threading.Event(), privacy.chat_metadata, old[0]
+        self.addCleanup(go.set)
+        with patch.object(privacy, "chat_metadata", lambda path, root: (path.stem == stuck and go.wait(20), original(path, root))[1]):
+            titles = lambda: [c["title"] for c in store.list_soon(0.4)[0]]
+            for _ in range(20):
+                if len(titles()) == 3:
+                    break
+            self.assertEqual(titles(), ["Chat 3", "Chat 2", "Chat 1"])
+            store.create("Zebra picnic")
+            store.update(old[2], title="Giraffe")
+            store.set_deleted(old[3], True)
+            self.assertEqual(sorted(titles()), ["Chat 1", "Giraffe", "Zebra picnic"])
+            store.set_deleted(old[3], False)
+            self.assertIn("Chat 3", titles(), "and Undo brings it back")
+            go.set()
+            rows, everything = store.list_soon(20)
+        self.assertTrue(everything)
+        self.assertEqual(sorted(c["title"] for c in rows), ["Chat 0", "Chat 1", "Chat 3", "Giraffe", "Zebra picnic"])
+
     def test_the_window_does_not_wait_for_the_chats(self):
         import threading
         from jcc import chats as chat_store
         cfg = config.load()
         store = chat_store.Chats(cfg)
         for index in range(3):
-            store.create(f"Chat {index}")
+            made = store.create(f"Chat {index}")["id"]
+            os.utime(self.vault / "Conversations" / (made + ".md"), (1700000000,) * 2)
         self.restart()
         go = threading.Event()
         self.addCleanup(go.set)
@@ -824,15 +873,12 @@ class TestChatListIsQuick(EngineTestCase):
         self.assertEqual(store.list_soon(0.1), ([], False))
         self.assertLess(time.monotonic() - began, 3)
         self.assertEqual(len(calls), 1, "asked twice, read once")
+        self.assertEqual(store.progress(), {"done": 1, "of": 3})
         go.set()
         rows, everything = store.list_soon(20)
         self.assertEqual((len(rows), everything), (3, True))
         new = store.create("Just made")["id"]
         self.assertIn(new, [c["id"] for c in store.list_soon(20)[0]])
-        go.clear()
-        store.update(new, title="Renamed")
-        self.assertEqual([len(store.list_soon(0.1)[0]), store.list_soon(0.1)[1]], [4, False], "the chats shown before stay while one is read again")
-        go.set()
         with patch.object(chat_store.Chats, "list", side_effect=ValueError("damaged")), self.assertRaises(ValueError):
             store.list_soon(20)
 
@@ -910,6 +956,26 @@ class TestOwnSessionsStayOutOfTheChatList(EngineTestCase):
 
 
 class TestPeer(unittest.TestCase):
+    def test_nobody_there_is_known_at_once_and_a_program_that_listens_is_reached(self):
+        """Left to itself, Windows takes a second or two to say so, and every start of JARVIS waited for that."""
+        from jcc import desktop, peer
+        with socket.socket() as spare:
+            spare.bind(("127.0.0.1", 0))
+            port = spare.getsockname()[1]
+            quickest = 9.0
+            for _ in range(3):                                      # (the computer may be busy: the best of three counts)
+                began = time.monotonic()
+                with self.assertRaises(OSError):
+                    peer.connect(port, 5)
+                quickest = min(quickest, time.monotonic() - began)
+            self.assertLess(quickest, 0.4)
+            with patch.object(desktop, "URL", f"http://127.0.0.1:{port}/"):
+                self.assertFalse(desktop.ready())
+            spare.listen()
+            line = peer.connect(port, 5)
+            self.assertEqual(line.getpeername(), ("127.0.0.1", port))
+            line.close()
+
     @unittest.skipUnless(os.name == "nt", "Windows only")
     def test_a_connection_from_this_account_is_recognised(self):
         from jcc import peer

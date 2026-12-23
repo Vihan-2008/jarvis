@@ -32,6 +32,27 @@ def _expand(p: str) -> Path:
     return Path(os.path.expandvars(text)).expanduser()
 
 
+CHOSEN_VAULT = "vault.json"      # in the data folder: the vault chosen in the window, {"vault": a folder, or "" for JARVIS's own}
+OLD_VAULT = Path("~") / "Documents" / "JARVIS Vault"      # where notes went when no place was set, up to 1.2
+
+
+def own_vault(state_dir: Path) -> Path:
+    """JARVIS's own vault: a folder beside its data, so a copy with data of its own has notes of its own too."""
+    state_dir = Path(state_dir)
+    return state_dir.with_name(state_dir.name + "-notes")
+
+
+def _vault(named: str, usual_state: str, state_dir: Path) -> Path:
+    """The folder with the notes: the one that is named, or JARVIS's own. (The usual data folder with no vault named, and
+    notes still where 1.2 kept them: those are used, or an update would seem to have lost them.)"""
+    if str(named).strip():
+        return _expand(named)
+    own, old = own_vault(state_dir), OLD_VAULT.expanduser()
+    if state_dir == _expand(usual_state) and not own.exists() and (old / "Conversations").is_dir():
+        return old
+    return own
+
+
 def _merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     out = dict(a)
     for k, v in b.items():
@@ -139,6 +160,7 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
     local = ROOT / "config" / "local.toml"
     if local.exists() and not os.environ.get("JCC_NO_LOCAL_CONFIG"):       # (tests never read one PC's own settings)
         data = _merge(data, tomllib.loads(local.read_text("utf-8")))
+    named = str(data["paths"]["vault"])
     if overrides:
         data = _merge(data, overrides)
     p, r, t = data["paths"], data["router"], data["tier3"]
@@ -148,7 +170,6 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
         for key, folder in (("jobs_root", "jobs"), ("projects_root", "projects")):
             if p.get(key) == usual.get(key):
                 p[key] = str(Path(p["state_dir"]) / folder)
-    vault = os.environ.get("JCC_VAULT") or p["vault"]
     state = os.environ.get("JCC_STATE_DIR") or p["state_dir"]
     jobs = os.environ.get("JCC_JOBS_ROOT") or p["jobs_root"]
     if os.environ.get("JCC_PROJECTS_ROOT") and "projects_root" not in ((overrides or {}).get("paths") or {}):
@@ -164,6 +185,12 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
                 continue                      # a damaged list or entry must not stop JARVIS from starting
             added[key] = value
         data["projects"] = {**data.get("projects", {}), **added}
+    if "vault" not in ((overrides or {}).get("paths") or {}):
+        from jcc.vault import read_json
+        chosen = read_json(_expand(state) / CHOSEN_VAULT, {}).get("vault")
+        named = str(own_vault(_expand(state))) if chosen == "" else chosen if isinstance(chosen, str) else named
+    else:
+        named = str(p["vault"])
     routing = _expand(state) / "routing.json"
     import copy
     data["routing_defaults"] = copy.deepcopy({"levels": t.get("levels", {}), "agents": data.get("agents", {})})
@@ -180,7 +207,7 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
             data["tier3"]["levels"][level] = [provider] + [p for p in order if p != provider]
             data["agents"][provider].setdefault("models", {})[level] = model
     return Config(
-        vault=_expand(vault),
+        vault=_vault(os.environ.get("JCC_VAULT") or named, usual["state_dir"], _expand(state)),
         state_dir=_expand(state),
         jobs_root=_expand(jobs),
         protected=[_expand(x) for x in p.get("protected", [])],

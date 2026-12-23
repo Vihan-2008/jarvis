@@ -2,11 +2,12 @@
 first message on. Each test says a fact first, talks on, and then does one of the things that used to lose it."""
 import json
 import os
+import shutil
 import threading
 import time
 from unittest import mock
 
-from jcc import assistant, codex_brain, config, memory, providers, secrets, standin
+from jcc import assistant, codex_brain, config, memory, providers, secrets, standin, vaults
 from jcc.chats import Chats, quoted, replying
 from tests.helpers import EngineTestCase
 from tests.test_assistant_voice import AssistantCase
@@ -52,6 +53,16 @@ class TestNothingIsForgotten(Talk, AssistantCase):
     def test_left_alone_for_half_an_hour(self):
         self.after(lambda agent, chat: agent.sessions[chat].close())
 
+    def test_the_record_is_sent_once_and_not_with_every_message(self):
+        agent = self.make([], [])
+        chat = self.talk(agent, 12)
+        agent.sessions[chat].close()
+        for text in ("what is my locker code word", "and the third river", "thanks"):
+            self.ask(agent, text, chat)
+        sent = [words(self.procs[1], at) for at in range(3)]
+        self.assertEqual(["Earlier in this conversation" in text for text in sent], [True, False, False])
+        self.assertLess(max(len(text) for text in sent[1:]), 1500, "a message in a warm session is only that message")
+
     def test_jarvis_was_started_again(self):
         def restart(agent, chat):
             agent.close()
@@ -73,7 +84,7 @@ class TestNothingIsForgotten(Talk, AssistantCase):
         os.environ.pop("JCC_VAULT", None)
         with mock.patch.dict(os.environ, {"USERPROFILE": str(home), "HOME": str(home)}):
             self.cfg = config.load()
-            self.assertTrue(str(self.cfg.vault).startswith(str(home)), self.cfg.vault)
+            self.assertEqual(self.cfg.vault, vaults.own(self.cfg))
             self.assertFalse(self.cfg.vault.exists())
 
             def restart(agent, chat):
@@ -95,6 +106,23 @@ class TestNothingIsForgotten(Talk, AssistantCase):
         memory.forget(self.cfg, "Biscuit")
         self.ask(agent, "so what else is there", chat)
         self.assertRegex(words(self.procs[0]), r"(?s)No longer so:\n.*Biscuit")
+
+    def test_changing_to_another_vault_in_the_middle_of_a_chat(self):
+        agent = self.make([], [])
+        memory.remember(self.cfg, "Has a cat called Biscuit")
+        chat = self.talk(agent, 2)
+        other = self.tmp / "Another vault"
+        shutil.copytree(self.cfg.vault, other)
+        self.cfg.vault = other
+        memory.forget(self.cfg, "Biscuit")
+        memory.remember(self.cfg, "Lives beside the harbour")
+        self.assertIn(chat, [c["id"] for c in assistant.Chats(self.cfg).list()])
+        self.ask(agent, "and what now", chat)
+        self.assertEqual(len(self.procs), 1, "the same session carries on")
+        self.assertRegex(words(self.procs[0]), r"(?s)New:\n.*harbour.*No longer so:\n.*Biscuit")
+        agent.close()
+        self.ask(self.make([], []), "and after a restart", chat)
+        self.assertIn("harbour", " ".join(self.procs[-1].argv))
 
     def test_a_stopped_answer(self):
         agent = self.make([[("text", "Noted.")], [("text", "Well"), ("hang", 0)]], [])
@@ -155,7 +183,7 @@ class TestOtherServices(Talk, BrainCase):
         self.assertEqual(sum("Earlier in this conversation" in str(m.get("content")) for m in sent), 1)
 
     def test_gemini_remembers_and_carries_its_own_talk_on(self):
-        secrets.store("gemini", "AIza_test_key_for_the_standin_00000000")
+        secrets.store("gemini", "AIza_test_key_for_the_standin_00000000")          # (the tests' own keys, never the computer's: tests/__init__.py)
         self.addCleanup(secrets.delete, "gemini")
         model = providers.CATALOG["gemini"].get("model") or "gemini-3.1-flash-lite"
         providers._models["gemini"] = (time.time(), [model])
@@ -308,12 +336,15 @@ class TestWhileTheListIsStillRead(Talk, AssistantCase):
         chat = self.talk(agent)
         agent.sessions[chat].close()
         rows = Chats(self.cfg).get(chat)["messages"]
+        slow = Chats(self.cfg).create("The one that takes long")["id"]
+        for number, cid in enumerate((chat, slow)):            # (both from long ago: the slow one is read first, the other waits for it)
+            os.utime(self.cfg.vault / "Conversations" / (cid + ".md"), (1700000000 + number,) * 2)
         store._SEEN.clear()
         store._LISTS.clear()
         (self.cfg.state_dir / "conversation-index.json").unlink(missing_ok=True)
         go, read = threading.Event(), privacy.chat_metadata
         self.addCleanup(go.set)
-        with mock.patch.object(privacy, "chat_metadata", lambda *how: (go.wait(20), read(*how))[1]):
+        with mock.patch.object(privacy, "chat_metadata", lambda path, *how: (path.stem == slow and go.wait(20), read(path, *how))[1]):
             self.assertEqual(Chats(self.cfg).list_soon(0.1), ([], False))
             self.ask(agent, "what is my locker code word", chat)
             self.assertIn("marigold", words(self.procs[1]))
@@ -321,7 +352,7 @@ class TestWhileTheListIsStillRead(Talk, AssistantCase):
             self.assertIn("<quoted>\n" + FACT, words(self.procs[1]))
             self.assertIn("marigold", Chats(self.cfg).find(chat, "locker"))
             found = library.query(self.cfg, {"q": "marigold"})
-            self.assertEqual((found["chats"], found["reading"]), ([], True), "a search says that there is more to come")
+            self.assertEqual(([c["id"] for c in found["chats"]], found["reading"]), ([chat], True), "talked in just now, so it is found; and there is more to come")
             go.set()
             Chats(self.cfg).list_soon(20)
             found = library.query(self.cfg, {"q": "marigold"})

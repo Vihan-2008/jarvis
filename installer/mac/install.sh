@@ -15,7 +15,7 @@
 #   5. Installs JARVIS's small Mac programs (the one that tells the Mac's own sound from your voice, and the
 #      menu-bar icon with its shortcuts): built here when Apple's command line tools are installed, otherwise the
 #      ready-built ones from the download.
-#   6. Runs "python3 -m jcc.firstrun" to set up the notes vault (an Obsidian vault) and remember where it is.
+#   6. Runs "python3 -m jcc.firstrun" to set up the notes vault (JARVIS's own, or the folder named with --vault).
 #   7. Makes JARVIS.app, which shows JARVIS in a window of its own (on macOS 12 or older: a plain app that starts JARVIS,
 #      whose page then opens in a window of Chrome, Edge or Brave): in the Applications
 #      folder (/Applications) when this account may write there, as most can without a password, otherwise in
@@ -23,7 +23,7 @@
 #   8. With --login: starts JARVIS in the background when you log in, so the menu-bar icon and the shortcuts work without
 #      opening it first (a LaunchAgent in ~/Library/LaunchAgents; the uninstaller removes it). Off unless asked for, as on
 #      Windows: "Start JARVIS at login" in the icon's menu turns it on and off. An upgrade keeps it as it was.
-#   9. Optionally installs Obsidian (Homebrew, or opens its download page).
+#   9. With --install-obsidian installs Obsidian (Homebrew, or opens its download page).
 #  10. Writes uninstall.sh into the install folder, and offers to open JARVIS.
 #
 # What is big (JARVIS's own Python, the program that is JARVIS.app) is unpacked beside what is there before anything is
@@ -39,7 +39,7 @@ INSTALL_DIR="$HOME/Applications/JARVIS"
 BUNDLE_DIR=""
 VAULT=""
 MAKE_APP=1
-OBSIDIAN="ask"
+OBSIDIAN="no"
 WAKE="ask"
 LOGIN="ask"
 QUIET=0
@@ -423,19 +423,13 @@ install_program jarvis-marks marks.swift "the line and the marks that show on th
 install_program jarvis-launcher launcher.swift "the program that starts JARVIS when you click its icon"
 
 # ---------------------------------------------------------------------------------------------------------- vault
+# Without --vault: the one that is in use, or on a first install JARVIS's own, beside its data. It needs no other program.
 firstrun=(-m jcc.firstrun --app-dir "$INSTALL_DIR" --yes)
 if [ -n "$VAULT" ]; then
   firstrun+=(--vault "$VAULT")
-elif [ "$QUIET" = 0 ] && ! grep -Eq '^[[:space:]]*vault[[:space:]]*=' "$INSTALL_DIR/config/local.toml" 2>/dev/null; then
-  offered="$HOME/Documents/JARVIS Vault"
-  say ""
-  say "JARVIS keeps its memory as plain notes in a folder you own (an Obsidian vault)."
-  answer=""
-  read -r -p "Where should your notes be kept? Press Return for $offered: " answer || true
-  firstrun+=(--vault "${answer:-$offered}")
 fi
-[ "$QUIET" = 1 ] && firstrun+=(--no-open)
-( cd "$INSTALL_DIR" && "$PY" "${firstrun[@]}" ) || fail "setting up the notes vault did not finish (see the message above)."
+if [ "$QUIET" = 1 ] || [ -z "$VAULT" ]; then firstrun+=(--no-open); fi
+( cd "$INSTALL_DIR" && "$PY" "${firstrun[@]}" ) || fail "setting up your notes did not finish (see the message above)."
 
 # -------------------------------------------------------------------------------------------------------- the app
 plain_app() {   # without that program: an app that only starts JARVIS, whose page then opens in a browser's app window
@@ -564,12 +558,8 @@ elif [ -f "$agent" ] && [ "$LOGIN" = no ]; then
 fi
 
 # ------------------------------------------------------------------------------------------------------- Obsidian
-want=0
-if [ "$OBSIDIAN" = yes ]; then want=1
-elif [ "$OBSIDIAN" = ask ] && [ "$QUIET" = 0 ] && [ ! -d /Applications/Obsidian.app ]; then
-  if ask_yes "Install Obsidian (a free app to read and edit your notes)?" y; then want=1; fi
-fi
-if [ "$want" = 1 ]; then
+# Only when asked for: JARVIS shows and changes your notes itself.
+if [ "$OBSIDIAN" = yes ]; then
   if command -v brew >/dev/null 2>&1; then
     brew install --cask obsidian || say "Homebrew could not install Obsidian; get it from https://obsidian.md/download"
   else

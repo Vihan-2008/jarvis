@@ -77,7 +77,7 @@ def get(url: str, size: int, digest: str, to: Path, step=lambda have: None, stop
                         if stop and stop():
                             raise Stopped("It was stopped.")
                         if have + len(block) > size:
-                            raise NotFetched("What arrived is not the known file, so it was not kept.")
+                            raise NotFetched("The download was not the file it should be, so it was not kept. Please try again.")
                         out.write(block)
                         have += len(block)
                         step(have)
@@ -103,6 +103,6 @@ def get(url: str, size: int, digest: str, to: Path, step=lambda have: None, stop
             wait(0.5)
     if _digest(part, stop) != digest:
         part.unlink(missing_ok=True)
-        raise NotFetched("What arrived is not the known file, so it was not kept.")
+        raise NotFetched("The download was not the file it should be, so it was not kept. Please try again.")
     part.replace(to)
     return to

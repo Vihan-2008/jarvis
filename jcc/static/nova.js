@@ -98,12 +98,12 @@ function sizeStage() {
   const size = 2 * Math.round(Math.max(200, Math.min(H * 0.46, W * 0.52, 520)) / 2);   // even, so its middle falls on a whole pixel
   root.style.setProperty('--stage', size + 'px'); root.style.setProperty('--k', (30 / size).toFixed(4));
   const box = document.querySelector('.composer-wrap');
-  const under = (H <= 440 ? 150 : 204) + 12 + Math.max(68, box ? box.offsetHeight : 68);   // captions and buttons, then the message box
+  const under = (H <= 440 ? 150 : 204) + 20 + Math.max(68, box ? box.offsetHeight : 68);   // captions and buttons, then the message box
   const wide = Math.round(Math.max(84, Math.min(size * (typing ? 0.9 : 1.06), H - 44 - under, W * 0.8)));
   const centre = Math.round(Math.max(44 + wide / 2, Math.min(H * (typing ? 0.3 : 0.34), H - under - wide / 2)));
   root.style.setProperty('--vd', wide + 'px'); root.style.setProperty('--vy', centre + 'px'); root.style.setProperty('--vfit', (wide / size).toFixed(4));
   // What JARVIS is saying is shown in whole lines: as many as fit between the orb and the buttons (never half a line).
-  const spare = H - (centre + wide / 2 + 14) - under + 61, line = (H <= 620 ? 17 : 20) * 1.45;
+  const spare = H - (centre + wide / 2 + 14) - under + 51, line = (H <= 620 ? 17 : 20) * 1.45;
   root.style.setProperty('--me-lines', String(Math.max(1, Math.min(6, Math.floor(spare / line)))));
   placeBeside(size);
 }
@@ -628,8 +628,8 @@ registerPane({ id: 'recall', label: 'Recall', icon: 'search', adv: true, tip: 'S
 
 /* ---------- chat list ---------- */
 let starred = new Set(), listSig = '', projectSig = '', runningChats = new Set(), unread = new Set(), sending = new Set();
-let readingSince = 0;                                // since when the chats are still being read (jcc/chats.py: list_soon)
-async function loadStars() { try { const d = await api('/api/library', { action: 'query', filters: { pinned: true } }); starred = new Set(d.chats.map(c => c.id)); listSig = ''; if (state) renderLists(); } catch {} }
+let lastSearch = '', readingSince = 0;                                // since when the chats are still being read (jcc/chats.py: list_soon)
+async function loadStars() { try { const d = await api('/api/library', { action: 'query', filters: { pinned: true } }); starred = new Set(d.starred); listSig = ''; if (state) renderLists(); } catch {} }
 function dayGroup(ts) {
   const now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
   return !ts ? 'Earlier' : ts >= start ? 'Today' : ts >= start - 86400 ? 'Yesterday' : ts >= start - 7 * 86400 ? 'Previous 7 days' : 'Earlier';
@@ -652,10 +652,11 @@ renderLists = function () {
   if (libraryMode === 'history' && !q) {
     const labels = { 'Claude': 'From Claude', 'ChatGPT': 'From ChatGPT', 'Codex local': 'Codex on this computer', 'Claude Code local': 'Claude Code on this computer', 'null': 'Archived JARVIS chats' };
     const order = ['Claude', 'ChatGPT', 'Codex local', 'Claude Code local'], sources = [...new Set(items.map(c => c.source))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
-    html = sources.map(source => { const group = items.filter(c => c.source === source); return '<details class="history-group" data-group="' + esc(source) + '" ' + (openGroups.has(String(source)) ? 'open' : '') + '><summary>' + esc(labels[source] || source) + '<span>' + group.length + '</span></summary><div class="nav-list">' + group.slice(0, 50).map(row).join('') + (group.length > 50 ? '<div class="nav-empty">Search to find more.</div>' : '') + '</div></details>'; }).join('') || '<div class="nav-empty">Chats you archive or import appear here.</div>';
+    const lit = items.filter(c => starred.has(c.id));
+    html = (lit.length ? '<div class="section-label">Starred</div>' + lit.map(row).join('') : '') + sources.map(source => { const group = items.filter(c => c.source === source && !starred.has(c.id)); if (!group.length) return ''; return '<details class="history-group" data-group="' + esc(String(source)) + '" ' + (openGroups.has(String(source)) ? 'open' : '') + '><summary>' + esc(labels[source] || source) + '<span>' + group.length + '</span></summary><div class="nav-list">' + group.slice(0, 50).map(row).join('') + (group.length > 50 ? '<div class="nav-empty">Search to find more.</div>' : '') + '</div></details>'; }).join('') || (lit.length ? '' : '<div class="nav-empty">Chats you archive or import appear here.</div>');
   } else if (q) html = items.slice(0, 60).map(row).join('') || '<div class="nav-empty">No chats match that search.</div>';
   else {
-    const stars = items.filter(c => starred.has(c.id)), rest = items.filter(c => !starred.has(c.id)).slice(0, 120); html = '';
+    const stars = items.filter(c => starred.has(c.id)), others = items.filter(c => !starred.has(c.id)), rest = others.slice(0, 120); html = '';
     if (stars.length) html += '<div class="section-label">Starred</div>' + stars.map(row).join('');
     // As in Claude Code: the chats under their project, newest project first, each folding away; "+" starts a chat in it.
     const byProject = new Map();
@@ -675,11 +676,15 @@ renderLists = function () {
       let group = '';
       for (const c of rest) { const g = dayGroup(c.updated); if (g !== group) { group = g; html += '<div class="section-label">' + g + '</div>'; } html += row(c); }
     }
+    if (others.length > rest.length) html += '<div class="nav-empty">Search to find more.</div>';
     html = html || '<div class="nav-empty">' + (state.chats_reading ? 'Getting your chats…' : workMode === 'code' ? 'No code sessions yet. Choose a project and describe what to build.' : 'No chats yet. Type a message to start one.') + '</div>';
   }
   // The first time there can be thousands to read, which takes minutes: said here, so that no chat looks lost.
-  if (readingSince && Date.now() - readingSince > 1200) html = '<div class="nav-empty nv-reading" role="status"><i class="nv-spin"></i>Still getting your older chats…</div>' + (/^<div class="nav-empty">/.test(html) ? '' : html);
+  if (readingSince && Date.now() - readingSince > 1200) html = '<div class="nav-empty nv-reading"><i class="nv-spin"></i><span></span></div>' + (/^<div class="nav-empty">/.test(html) ? '' : html);
   if (html !== listSig) { listSig = html; $('chats').innerHTML = html; }
+  if (q !== lastSearch) { lastSearch = q; for (let box = $('chats'); box && box !== body; box = box.parentElement) box.scrollTop = 0; }      // (a new search is read from its best match)
+  const note = $('chats').querySelector('.nv-reading span'), far = state.chats_reading;     // (only its words change, so the list keeps its place)
+  if (note) note.textContent = (q ? 'Still getting your older chats, so some may be missing' : 'Still getting your older chats') + (far?.of ? ' (' + Math.floor(100 * far.done / far.of) + '%)' : '…');
   const projects = '<button class="nav-item project-item ' + (!selectedProject ? 'active' : '') + '" data-project="all">' + (workMode === 'code' ? 'All projects' : 'All chats') + '</button>' + state.projects.map(p => '<button class="nav-item project-item ' + (selectedProject === p.key ? 'active' : '') + '" data-project="' + esc(p.key) + '">' + icon('folder') + '<span>' + esc(p.name) + '</span><span class="project-count">' + (active.filter(c => c.project === p.key).length || '') + '</span></button>').join('');
   if (projects !== projectSig) { projectSig = projects; $('projects').innerHTML = projects; }
   const busyJobs = (state.jobs || []).filter(j => ['running', 'queued'].includes(j.status)).length + (state.approvals || []).length;
@@ -690,8 +695,7 @@ async function setStar(id, on) {   // the star shows at once, and goes back if i
   const show = lit => { lit ? starred.add(id) : starred.delete(id); listSig = ''; renderLists(); };
   show(on);
   try {
-    const d = await api('/api/library', { action: 'query', filters: {} }), meta = d.chats.find(c => c.id === id) || {};
-    await api('/api/library', { action: 'organize', id, preferences: { folder: meta.folder || '', tags: meta.tags || [], pinned: on } });
+    await api('/api/library', { action: 'star', id, on });      // (only the star: its folder and tags are not this window's to send)
   } catch (error) { show(!on); throw error; }
 }
 // "Delete project": it leaves JARVIS. Its folder stays where it is unless the box is ticked, and then it goes to the
@@ -780,7 +784,7 @@ function chatMenu(p, id) {
   item(p, isStar ? 'Remove star' : 'Star', 'star', () => setStar(id, !isStar), { note: 'Starred chats stay at the top' });
   item(p, 'Rename', 'edit', () => renameChat(id));
   if (info?.project) item(p, 'Open file location', 'folder', () => revealProject(info.project), { note: 'Show the project’s folder in ' + (/Mac/.test(navigator.platform) ? 'Finder' : 'File Explorer') });
-  item(p, isWorkspace(info) ? 'Archive' : 'Move back to chats', 'box', () => { const archived = isWorkspace(info); return changeChat(id, c => ({ ...c, archived, workspace: !archived }), () => api('/api/chat/update', { id, archived })); }, { note: 'Hide it from the main list, but keep it' });
+  item(p, isWorkspace(info) ? 'Archive' : 'Move back to chats', 'box', () => { const archived = isWorkspace(info); return changeChat(id, c => ({ ...c, archived, workspace: !archived }), () => api('/api/chat/update', { id, archived })); }, { note: isWorkspace(info) ? 'Hide it from the main list, but keep it' : 'Show it in the main list again' });
   if (id === current && chat) item(p, 'Save as a file', 'down', () => exportChat(chat), { note: 'Download this chat as a text document' });
   if (id === current && chat) item(p, 'Save as a web page to share', 'globe', () => sharePage(chat), { note: 'One file anyone can open in a browser' });
   p.append(el('hr'));
@@ -971,14 +975,14 @@ function messageHtml(m, i, c) {
       // (a reply to something JARVIS overheard without its name: say so when it was not meant for it, and it learns from that)
       (m.fast && m.overheard && m.receipt ? (notedOverheard.has(m.receipt) ? '<span class="small nv-notme">Noted</span>'
         : '<button class="plain nv-notme" type="button" data-nv-notme="' + esc(m.receipt) + '" aria-label="That wasn’t for JARVIS" data-tip="You weren’t talking to JARVIS. It learns from this.">Not for you</button>') : '') +
-      (m.agent && m.receipt && !m.fast ? '<button class="nv-icon ' + (rated === 'helpful' ? 'on' : '') + '" type="button" aria-label="Good reply" data-tip="Good reply. Helps JARVIS choose better next time." data-nv-rate="helpful" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button><button class="nv-icon nv-flip ' + (rated === 'needs_work' ? 'on' : '') + '" type="button" aria-label="Not helpful" data-tip="Not helpful. Helps JARVIS choose better next time." data-nv-rate="needs_work" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button>' : '') +
+      (m.agent && m.receipt && !m.compact && (!m.fast || m.status === 'done') ? '<button class="nv-icon ' + (rated === 'helpful' ? 'on' : '') + '" type="button" aria-label="Good reply" data-tip="Good reply. Helps JARVIS choose better next time." data-nv-rate="helpful" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button><button class="nv-icon nv-flip ' + (rated === 'needs_work' ? 'on' : '') + '" type="button" aria-label="Not helpful" data-tip="Not helpful. Helps JARVIS choose better next time." data-nv-rate="needs_work" data-rid="' + esc(m.receipt) + '">' + icon('thumb') + '</button>' : '') +
       '<span class="nv-meta">' + (m.image_ids?.length ? '<span>' + m.image_ids.length + ' image' + (m.image_ids.length === 1 ? '' : 's') + '</span>' : '') + (m.doc_ids?.length ? '<span>' + m.doc_ids.length + ' document' + (m.doc_ids.length === 1 ? '' : 's') + '</span>' : '') + (m.status && m.status !== 'done' ? '<span class="status ' + esc(byYou(m) ? 'cancelled' : m.status) + '">' + esc(wordFor(m)) + '</span>' : '') +
       (m.needs && m.status === 'failed' ? '<button class="primary nv-again" type="button" data-nv-act="' + (m.needs === 'ai' ? 'connect' : 'accounts') + '" data-i="' + i + '">' + (m.needs === 'ai' ? 'Connect an AI' : 'Open AI accounts') + '</button>' : '') +
       (m.status === 'failed' && !byYou(m) ? '<button class="plain nv-again" type="button" data-nv-act="retry" data-i="' + i + '">Try again</button>' : '') +
       (m.model && m.model !== 'none' && m.model !== 'compact' ? '<span data-tip="' + (m.switched?.length ? esc('Carried on here after ' + m.switched.join(' and ') + ' reached its limit') : 'The AI that wrote this reply') + '">' +
         esc(m.agent === 'own' ? 'AI on this computer' : m.agent === 'chatgpt' ? 'ChatGPT' + (m.model && m.model !== 'default' ? ' ' + m.model : '') :
           (m.agent === 'codex' ? 'GPT ' : m.agent === 'claude' ? 'Claude ' : m.agent && m.agent !== 'jarvis' ? m.agent[0].toUpperCase() + m.agent.slice(1) + ' ' : '') + String(m.model).split('/').pop()) + (m.switched?.length ? ' ↺' : '') + '</span>' : '') +
-      (m.receipt && !m.fast ? '<a href="' + esc(obsidian('Requests/' + m.receipt.slice(0, 4) + '/' + m.receipt.slice(4, 6) + '/' + m.receipt)) + '" data-tip="Open the saved record of this request in Obsidian">Record</a>' : '') + '</span></div>';
+      (m.receipt && !m.fast ? '<a href="' + esc(obsidian('Requests/' + m.receipt.slice(0, 4) + '/' + m.receipt.slice(4, 6) + '/' + m.receipt)) + '" data-tip="Open the saved record of this request">Record</a>' : '') + '</span></div>';
   }
   return html;
 }
@@ -1098,7 +1102,7 @@ renderChat = function (c) {
   $('send').disabled = busy || !!window.jarvisUploading;
   if ($('chat-title').contentEditable !== 'true') $('chat-title').textContent = c?.title || (selectedProject ? projectName(selectedProject) : 'New chat');
   $('project-pill').textContent = projectName(c?.project || selectedProject);
-  $('chat-note').classList.toggle('hidden', !c); if (c) $('chat-note').href = obsidian('Conversations/' + c.id);
+  $('chat-note').classList.toggle('hidden', !c || !state?.vault.obsidian); if (c) $('chat-note').href = obsidian('Conversations/' + c.id);
   const project = state?.projects.find(p => p.key === (c?.project || selectedProject));
   $('project-memory').classList.toggle('hidden', !project); if (project) $('project-memory').href = project.memory;
   const key = JSON.stringify(c?.messages || []) + (busy ? '|busy' : '') + '|' + (c?.id || '');
@@ -1266,8 +1270,11 @@ document.addEventListener('click', async e => {
     }
     if (b.dataset.nvStop !== undefined) return await stopReply(b.dataset.nvStop);
     if (b.dataset.nvRate) {
-      await api('/api/feedback', { id: b.dataset.rid, rating: b.dataset.nvRate }); ratings.set(b.dataset.rid, b.dataset.nvRate);
-      b.parentElement.querySelectorAll('[data-nv-rate]').forEach(x => x.classList.toggle('on', x === b)); return notify('Thanks. JARVIS will use that when choosing an AI.');
+      const fast = !!chat?.messages.find(m => m.receipt === b.dataset.rid && m.role === 'assistant')?.fast;
+      const noted = await api('/api/feedback', { id: b.dataset.rid, rating: b.dataset.nvRate, fast });
+      if (fast && !noted.rated) return notify('Not noted: JARVIS isn’t learning from this reply.', 'Learning', () => window.Nova.voiceSettings?.('learned'));
+      ratings.set(b.dataset.rid, b.dataset.nvRate);
+      b.parentElement.querySelectorAll('[data-nv-rate]').forEach(x => x.classList.toggle('on', x === b)); return notify(!fast ? 'Thanks. JARVIS will use that when choosing an AI.' : b.dataset.nvRate === 'helpful' ? 'Thanks. JARVIS will remember that.' : 'Noted. Say “no” and what you meant, and JARVIS will know next time.');
     }
     const i = Number(b.dataset.i), m = chat?.messages[i]; if (!m) return;
     if (/^(reply|edit|retry)$/.test(b.dataset.nvAct) && !onScreen()) return;
@@ -1303,7 +1310,7 @@ renderState = function (d) {
   if ([...runningChats].some(id => !now.has(id))) runHooks('job');
   runningChats = now; if (changed) listSig = '';
   if (d.chats_reading) { if (!readingSince) { readingSince = Date.now(); setTimeout(renderLists, 1300); } }
-  else if (readingSince) { readingSince = 0; loadStars(); }        // (a starred chat may have been among the last)
+  else readingSince = 0;
   priorRenderState(d);
   if (d.chats_reading) setTimeout(refresh, 1500);       // (the newest are there already; the rest follow as they are read)
 };
@@ -1494,7 +1501,7 @@ function drawSlash() {
   list.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
 }
 const AT_ONCE = new Set(['activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'chat', 'code', 'ultracode', 'new', 'usage', 'mods', 'help', 'compact', 'work', 'mode', 'status', 'projects', 'undo', 'stop', 'settings', 'files', 'terminal', 'browser',
-  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'ready']);      // nothing follows these: chosen, they are done
+  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'learned', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'ready', 'notes']);      // nothing follows these: chosen, they are done
 function takeSlash(c) {
   slash.classList.add('hidden');
   if (c.own && AT_ONCE.has(c.name)) { message.value = '/' + c.name; grow(); form.requestSubmit(); return; }
@@ -1616,10 +1623,11 @@ async function runCommand(name, words) {
       return void notify(!on ? 'The song visualiser is off.' : music.still ? 'The song visualiser is on, but this computer asks for less motion, so it stays still.' : 'The song visualiser is on. Play some music.');
     }
     if (name === 'phone') return void window.Nova.phoneCommand?.();
+    if (name === 'notes') return void window.Nova.openNotes?.();
     if (name === 'ready') return void window.Nova.readyShow?.('set');
     if (name === 'folder') { const key = chat?.project || selectedProject; return void (key ? revealProject(key) : localReply('Open file location', '<p>Choose a project first: /projects.</p>')); }
     if (name === 'settings') return void window.Nova.voiceSettings?.(words || undefined);
-    if (['voice', 'connections', 'models', 'updates'].includes(name)) return void window.Nova.voiceSettings?.(name === 'connections' ? 'connections' : name);
+    if (['voice', 'learned', 'connections', 'models', 'updates'].includes(name)) return void window.Nova.voiceSettings?.(name === 'connections' ? 'connections' : name);
     if (PANE_COMMANDS[name]) return void paneInChat(PANE_COMMANDS[name]);
   } catch (error) { toast(error.message); }
 }
@@ -1650,7 +1658,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.useProject) { setWorkMode('code', true); selectProject(b.dataset.useProject); projectChip(); b.closest('.nv-local')?.remove(); message.focus(); }
 });
 // JARVIS's own commands are done by the window. True: it was one of them, and it is done.
-const IN_CHAT = new Set(['ready', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
+const IN_CHAT = new Set(['ready', 'notes', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'learned', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
 function runBuiltin(name, words = '') {
   if (IN_CHAT.has(name)) { runCommand(name, words); return true; }
   if (name === 'chat' || name === 'code') setWorkMode(name, true);

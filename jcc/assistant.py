@@ -100,9 +100,9 @@ Understanding the user (this matters most):
 - Ask a question only when you are missing something you cannot work out, such as who an email is for, or when a tool says it needs something only the user knows (which profile is theirs, which account, which of two files). One short question. When they answer, carry on with the same task from where it stopped: do not start over and do not ask again what they wanted. If the answer will be the same next time, save it with remember. Never ask again for something the user has already said, and never ask them to confirm anything: JARVIS itself asks them before something is sent, deleted or paid for.
 
 Getting it done:
-- Your tools really act on this PC: apps, files and websites, music and shows, windows, buttons and boxes by name, the screen, the mouse and keyboard, commands, timers and reminders, volume, web pages, the weather, projects, email and pictures. The less common ones (files, commands, projects, pictures, the clipboard, notes) are reached through the tool called more.
+- Your tools really act on this PC. The less common ones (files, commands, projects, pictures, the clipboard, notes) are reached through the tool called more.
 - A request is finished when the user has what they asked for: the song is playing, the show is running, the page is open at the right place, the text is in the right box. A page of search results is not "playing", and words typed into a search box without Enter are not a search. Take the last step yourself.
-- Pick the most direct tool: play_music for songs and music; play_show for films and series (name a service only if the user did: it uses the one that is open, and otherwise finds where the title is streaming; with no title it carries on what they were watching); find_videos and then open_website for other videos; open_website with site to search inside a site; send_email to send an email (it sends from the account the user names, including the connected account that use_accounts reads their mail in, and its result says which account it went from: tell them); site_change for the user's websites (list_sites says which are connected; it only makes a preview that the user publishes, so say the preview is ready, never that it is live); use_accounts for their mail, calendar and messages (it tells who, when and the subject; ask for the whole text, with full, only when the user wants to open, read or hear one); media for pause, resume, next and previous. To work inside a window use list_controls and then click_control or type_into: they are fast and exact. Use see_screen with click only when the controls are not listed. Every call to a tool costs the user seconds of waiting, so make as few as you can: when you know two or more steps ahead (press this, type that, press Enter), send them together with do_steps, which also tells you what the window shows afterwards, so do not look again unless something went wrong. To read out or answer from what a window says (an email, an article, a document), use read_window: one call gives the whole text, the part scrolled out of view too. On a web page, the page's own controls are the ones listed under "on the page".
+- Pick the most direct tool: play_music for songs and music; play_show for films and series (name a service only if the user did); find_videos and then open_website for other videos; open_website with site to search inside a site; send_email to send an email; site_change for the user's websites (say the preview is ready, never that it is live); use_accounts for their mail, calendar and messages; media for pause, resume, next and previous. To work inside a window use list_controls and then click_control or type_into: they are fast and exact. Use see_screen with click only when the controls are not listed. Every call to a tool costs the user seconds of waiting, so make as few as you can: when you know two or more steps ahead (press this, type that, press Enter), send them together with do_steps, and do not look again unless something went wrong. To read out or answer from what a window says (an email, an article, a document), use read_window: one call gives the whole text, the part scrolled out of view too. On a web page, the page's own controls are the ones listed under "on the page".
 - When the user asks where something is or how to do something themselves ("where do I change that?", "which button is it?", "show me how"), show them on their own screen: point_at the control, with a note of a few words, and say in a sentence what to do there. Do not press it for them. Do it yourself only when they ask you to ("do it", "turn it on for me", "change it"). If they ask for the next step, point at that one.
 - Read what each tool reports. Say that something was done, sent, played or opened only when the report says so. If a report says it could not confirm, look once (list_controls or see_screen) and try the obvious fix once; if that does not work either, stop and tell the user plainly what happened and what is left to do. Never guess, never claim success to be agreeable, and do not keep trying one thing after another.
 - You work in one window at a time: the one you opened, switched to with focus_window, or clicked in. The tools tell you which. JARVIS's own window is never that window. If a tool says a window could not be brought to the front, do not type; use click_control and type_into, or tell the user.
@@ -813,6 +813,8 @@ class Turn:
         self.carry: dict = {}         # a request that waited for an allowance to come back: what had been done and said before
         self.upto = 0                 # (compacting) how many messages the summary stands for
         self.compact = False          # not a question: the conversation is being shortened to a summary
+        self.learns = False           # its owner typed or said it here themselves: how it goes may be learned from (jcc/improve.py)
+        self.lessons: tuple | None = None   # what was learned that goes along with it: (the words, which lessons)
         # (failover, jcc/failover.py) the brain that ran out of allowance and has not been dealt with yet; whether this
         # request already had its one more try after a "slow down"; why it waits (the brain and until when); the line
         # said when another brain takes over
@@ -888,6 +890,8 @@ class Assistant:
         self.reminders = Reminders(cfg, self._announce)
         self.apps = quick.Apps(cfg)
         self.quick = quick.Quick(cfg, self.apps, self.reminders, act)
+        from jcc import improve
+        self.improver = improve.of(cfg)              # what it has learned from its owner, kept on this computer only
         self.ready = self.quick.ready = Ready(cfg, self.apps, self.emit)     # "get everything ready": its owner's own list of apps
         self.cards = self.quick.cards = Cards(cfg, self.emit)                # the answer or the email draft that is on screen
         self.camera = self.quick.camera = Camera(self.emit)                  # the camera panel in Talk
@@ -1535,6 +1539,8 @@ class Assistant:
                 choice = helper["model"] or options["model"]
                 spec = self._first(choice, "")
                 self.want_up = False
+                if choice not in MODELS and spec == ("claude", "haiku") and not self._roomy():
+                    spec = ("claude", self.improver.warm_first())      # (room for one: the one this owner's requests go to)
                 if spec[0] != "claude" or self._blocked(spec) or self._accounts(wait=False)["claude"] in ("free", "off"):
                     return                                 # a stand-in needs no warming up, and a Claude that is out would only fail
                 wanted = [("spare", spec)]
@@ -1589,6 +1595,8 @@ class Assistant:
             spec = ("api", service, name)
         else:
             spec = ("claude", route(text, research, spoken, recent, heard))
+            if spec[1] == "haiku" and text and self.improver.stronger(text):
+                spec = ("claude", "sonnet")              # (the quick one had to be corrected too often for this kind of request)
         return ("claude", "sonnet") if research and spec == ("claude", "haiku") else spec
 
     def _plan(self, turn: Turn) -> list[tuple]:
@@ -2092,6 +2100,10 @@ class Assistant:
         asked, command = mods.expand(self.cfg, text) if not spoken and not from_phone else (text, "")
         about = quoted(Chats(self.cfg).get(chat_id), reply_to) if chat_id and reply_to else None
         promoted = None                 # (overheard, and the decision said it was for JARVIS: {"id", "p", "who"})
+        learns = not (from_phone or attached or research or command or (noisy and spoken))
+        if about and not spoken:         # (a reply to the latest answer can correct it; one to an older message is about something else)
+            learns = learns and self.improver.is_last(chat_id, about.get("receipt"))
+            self.improver.heard(chat_id, text, learns)
         if not attached and not research and not command and not from_phone and (spoken or not about):      # (what a typed reply is about is for the AI to read)
             if chat_id and not spoken and re.fullmatch(r"/compact|compact (?:this|the) (?:chat|conversation)", text.lower()):
                 return self.compact(chat_id)
@@ -2133,15 +2145,24 @@ class Assistant:
                     # Sending, deleting or buying on an overheard line: still [heard], judged by the assistant, nothing done at
                     # once. Switched Off ("model"): as it was before there was a decider.
                     asked_back = None if verdict == "answer" else asked_back
-            done = None if unsure or asked_back is None else self._quick(text, options["pc_control"], asked_back, noisy and spoken, chat_id, spoken=spoken, budget=budget)
+            learns = learns and not (heard and spoken) and (not promoted or (promoted.get("p") or 0) >= 0.9)
+            self.improver.heard(chat_id, text, learns)      # does this say that the last answer was wrong?
+            # An instant command its owner has corrected before is left to the AI, which is told how they want it.
+            ai_first = learns and not steering and self.improver.leave_to_ai(text)
+            done = None if unsure or asked_back is None or ai_first else self._quick(text, options["pc_control"], asked_back, noisy and spoken, chat_id, spoken=spoken, budget=budget)
             if not done and noisy and spoken and not unsure and asked_back is not None and not budget["ai"]:
                 # Heard over other voices: what was said to JARVIS comes first, and a film's next line may follow it.
                 # If the first sentence on its own is something JARVIS does directly, that is the request.
                 first = re.match(r"\s*(.{3,120}?[.!?])(?:\s|$)", text)
                 done = self._quick(first.group(1), options["pc_control"], asked_back, True, chat_id, whole=text, spoken=spoken, budget=budget) if first and first.end() < len(text) else None
                 text = first.group(1).strip() if done else text
+            if not done and learns and not ai_first and not asked_back:
+                done = self._learned(text, chat_id, options, spoken)
             if done:
-                return self._instant(text, done, chat_id, spoken, project)
+                out = self._instant(text, done, chat_id, spoken, project)
+                if out["id"]:
+                    self.improver.answered(out["id"], out["chat"], text, done.say, "jarvis", started=time.time(), steps=done.steps, spoken=spoken, trusted=learns, instant=True)
+                return out
         if decided and spoken and not promoted:
             # Said over JARVIS, judged (or confirmed with "yes") to be for it: the reply offers "Not for you" too.
             weighed = self.weighed.get(decided)
@@ -2185,6 +2206,7 @@ class Assistant:
                 self.last_gate = {"id": promoted.get("id", ""), "chat": chat_id, "rid": rid, "at": time.time()}
             turn.noisy = bool(noisy and spoken)
             turn.near = bool(near)
+            turn.learns = learns and not overheard
             if interrupts is not None and spoken:
                 turn.interrupts = [redact(" ".join(str(step).split()))[:120] for step in (interrupts if isinstance(interrupts, list) else [])[-8:]]
             session = fresh = None
@@ -2475,6 +2497,40 @@ class Assistant:
             turn.waited = True
         self.emit("lead", id=turn.id, t="Still on it. A few more seconds.", ack=True)
 
+    def _learned(self, text: str, chat_id: str | None, options: dict, spoken: bool):
+        """Do at once what these same words have always led to (jcc/improve.py), where the owner's own rules allow it without
+        a question. None: it is not one of those, or it did not work this time, and the AI takes it."""
+        action = self.improver.shortcut(text) if options["pc_control"] else None
+        if not action:
+            return None
+        tool, marks = action["tool"], self.flags(chat_id) if chat_id else {"exposed": False, "private": False}
+        given = {"address_or_search": action["address"]} if tool == "open_website" else {key: value for key, value in action.items() if key != "tool"}
+        if policy.decide(tool, given, policy.Context(exposed=marks["exposed"], private=marks["private"], level=options["ask"])).verdict != policy.ALLOW:
+            return None
+        try:
+            if tool == "open_app":
+                name = " ".join(action["name"].lower().split())
+                found = None if name in quick.BUILT_IN else self.apps.find(name)
+                if name not in quick.BUILT_IN and not found:
+                    return None
+                self.quick.act(*(("app", found[1]) if found else ("run", quick.BUILT_IN[name])))
+                said, did = f"Opening {found[0].title() if found else name}.", "Opened " + (found[0].title() if found else name)
+            elif tool == "open_website":
+                self.quick.act("url", action["address"])
+                site = re.sub(r"^https://(?:www\.)?|/.*$", "", action["address"])
+                said, did = f"Opening {site}.", "Opened " + action["address"]
+            else:
+                if spoken:
+                    self.emit("saying", chat=chat_id, t=redact(f"Putting on {action['query']}.")[:200])
+                said = str(self.quick.act("music", (action["query"], action["where"])) or "")
+                did = "Playing " + action["query"]
+                if not said:
+                    return None
+        except (ValueError, OSError):
+            return None
+        self.improver.shortcut_used(text)
+        return quick.Result(said, [did])
+
     def _compose(self, turn: Turn, session, fresh: bool, steps=(), said: str = "") -> str:
         """What a brain is sent for this turn: the request, the moment, the screen, and whatever it needs to know that it
         did not see for itself (earlier talk, what JARVIS did directly, what another brain answered or had begun)."""
@@ -2508,6 +2564,10 @@ class Assistant:
         if LASTING.search(text) and not plain:
             # Said so that it holds from now on. The AI is reminded to keep it, so the user never has to say it twice.
             prompt += "\n(This sounds like something the user wants from now on: do it, and save it with remember.)"
+        if turn.learns and not plain:
+            if turn.lessons is None:
+                turn.lessons = self.improver.hint(text)
+            prompt += turn.lessons[0]
         from jcc import phone
         turn_phone = phone.is_phone_chat(self.cfg, chat_id)
         if not plain and not turn_phone and self.camera.on:
@@ -2773,6 +2833,8 @@ class Assistant:
                         feed.emit("step", label)
                         turn.doing = label
                         steps.append(label)
+                        if tool["name"] != "ToolSearch":
+                            state.setdefault("calls", []).append((tool["name"].split("__")[-1], args))
                         rounds += 1
                         self.emit("step", id=rid, t=label)
                 elif kind == "result":
@@ -2877,6 +2939,10 @@ class Assistant:
                 session.knows |= getattr(session, "telling", set()) | {rid}
             elif session and (self.sessions.get(chat_id) is session or session in self.alt.values()):
                 self._end(session)
+        self.improver.answered(rid, chat_id, turn.text, content, f"{message['agent']}:{message['model']}", started=turn.started,
+                               first=0.0 if turn.left or turn.carry else state["first"], seconds=time.time() - turn.started, steps=done_steps,
+                               calls=state.get("calls", ()), status=status, spoken=turn.spoken, exposed=self.flags(chat_id)["exposed"],
+                               trusted=turn.learns and not turn.carry, lessons=(turn.lessons or ("", ()))[1])
         if status == "done" and not turn.heard:
             try:                                               # (the owner's Hindsight memory, in the background: jcc/hindsight.py)
                 from jcc import hindsight, phone
@@ -3044,6 +3110,7 @@ class Assistant:
         self.started = False
         self.ready.stop()
         self.reminders.close()
+        self.improver.close()
         if self.popup:
             self.popup.close()
         if getattr(self, "chatbar", None):
