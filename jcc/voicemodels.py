@@ -1,6 +1,6 @@
-"""The small models JARVIS listens with, run inside its own window: fetched once, checked, and served from this PC.
+"""The models JARVIS listens and speaks with on this computer: fetched once, and checked.
 
-Everything that hears runs on this computer, in the JARVIS window (jcc/static/nova-ears.js):
+Speaking: JARVIS's own voice, a small program and its model (jcc/ownvoice.py). Listening: everything that hears runs on this computer, in the JARVIS window (jcc/static/nova-ears.js):
 - ONNX Runtime Web, which runs the models (Microsoft, MIT).
 - Silero VAD: is someone speaking right now (MIT).
 - Smart Turn: has the person finished what they were saying, or only paused (Daily / pipecat, BSD 2-clause).
@@ -16,16 +16,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 import threading
 import time
 import urllib.request
 from pathlib import Path
+
+from jcc import system
 
 ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/"
 SILERO = "https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data/"
 TURN = "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/"
 WAKE = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/"
 MOON = "https://huggingface.co/onnx-community/moonshine-base-ONNX/resolve/b1e9b6aae3c3c7298f10c3798393fdf38e8fbbad/"
+POCKET = "https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.1/"          # (code MIT)
+POCKET_MODEL = "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/"      # (CC BY 4.0)
 
 # name: (where it comes from, size in bytes, SHA-256)
 FILES: dict[str, tuple[str, int, str]] = {
@@ -40,17 +45,39 @@ FILES: dict[str, tuple[str, int, str]] = {
     "moonshine-encoder.onnx": (MOON + "onnx/encoder_model_int8.onnx", 20488801, "4edb38db96b52ddee5a3b25d2211bb6394f9a9a2d95f67bce0e8c861da018a4d"),
     "moonshine-decoder.onnx": (MOON + "onnx/decoder_model_merged_int8.onnx", 42427261, "45febab0347ffbe1326459e092ae20a2cfda10ca33ab018b3c299247284de61b"),
     "moonshine-tokenizer.json": (MOON + "tokenizer.json", 3761754, "7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f"),
+    "pocket-tts-windows.zip": (POCKET + "pocket-tts-3.3.0-x86_64-pc-windows-msvc.zip", 7914990, "98753041f2e65744b989776f87bccb93f1f574a08afe1890c5427ec94cd6309c"),
+    "pocket-tts-mac-arm.tar.gz": (POCKET + "pocket-tts-3.3.0-aarch64-apple-darwin.tar.gz", 7696220, "ee9ca6c7c000ee72c5846e3a8ba01d08f56636d94a614d2259c3f12b8fd69afa"),
+    "pocket-tts-mac-intel.tar.gz": (POCKET + "pocket-tts-3.3.0-x86_64-apple-darwin.tar.gz", 8376592, "f04baa94d4fc47a689cc9f11ca2b0ba869dc002f9e78e15d387c6ecaeb1d654b"),
+    "speak-large-model.safetensors": (POCKET_MODEL + "english_2026-10/model.safetensors", 219029196, "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d"),
+    "speak-large-tokenizer.json": (POCKET_MODEL + "english_2026-10/tokenizer.json", 245020, "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687"),
+    "speak-small-model.safetensors": (POCKET_MODEL + "english_18m_refl_2026-10/model.safetensors", 111728528, "4e7a106c1ac5e3c43226565df57523184e574127c4c30c1ea6aadc4ba5e9bafb"),
+    "speak-small-tokenizer.model": (POCKET_MODEL + "english_18m_refl_2026-10/tokenizer.model", 59339, "d461765ae179566678c93091c5fa6f2984c31bbe990bf1aa62d92c64d91bc3f6"),
 }
+
+
+def _speaking_program() -> tuple[str, ...]:
+    """The archive with the speaking program for this computer (none on Linux or Windows for ARM)."""
+    intel = platform.machine().lower() in ("amd64", "x86_64")
+    if system.kind() == "windows":
+        return ("pocket-tts-windows.zip",) if intel else ()
+    if system.kind() == "mac":
+        return ("pocket-tts-mac-intel.tar.gz",) if intel else ("pocket-tts-mac-arm.tar.gz",)
+    return ()
+
+
 # What each part of listening needs. "hear" is always wanted while voice is used; the others only when switched on.
 PACKS: dict[str, tuple[str, ...]] = {
     "hear": ("ort.wasm.min.js", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm", "silero_vad.onnx", "smart-turn-v3.2-cpu.onnx"),
     "wake": ("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx"),
     "write": ("moonshine-encoder.onnx", "moonshine-decoder.onnx", "moonshine-tokenizer.json"),     # writing down, without a key
+    # JARVIS's own voice: one of the two, chosen by jcc/ownvoice.py for this computer.
+    "speak-large": (*_speaking_program(), "speak-large-model.safetensors", "speak-large-tokenizer.json") if _speaking_program() else (),
+    "speak-small": (*_speaking_program(), "speak-small-model.safetensors", "speak-small-tokenizer.model") if _speaking_program() else (),
 }
 TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".onnx": "application/octet-stream",
          ".json": "application/json", ".txt": "text/plain"}
 
-_lock = threading.Lock()
+_lock = threading.RLock()                       # (fetch answers with status, which takes it again)
 _fetching: dict[str, dict] = {}       # pack: {"done": bytes so far, "total": bytes, "error": "", "started": time}
 
 
@@ -90,22 +117,25 @@ def present(cfg, name: str) -> bool:
     return ok
 
 
+def pack_status(cfg, pack: str) -> dict:
+    """{"ready": bool, "size": bytes, "fetching": {...} or None, "available": bool}"""
+    names = PACKS[pack]
+    if not names:
+        return {"ready": False, "size": 0, "fetching": None, "available": False}
+    with _lock:
+        busy = dict(_fetching[pack]) if pack in _fetching else None
+    return {"ready": all(present(cfg, n) for n in names), "size": sum(FILES[n][1] for n in names), "fetching": busy, "available": True}
+
+
 def status(cfg) -> dict:
-    """{"hear": {"ready": bool, "size": bytes, "fetching": {...} or None}, ...}"""
-    out = {}
-    for pack, names in PACKS.items():
-        if not names:
-            out[pack] = {"ready": False, "size": 0, "fetching": None, "available": False}
-            continue
-        with _lock:
-            busy = dict(_fetching[pack]) if pack in _fetching else None
-        out[pack] = {"ready": all(present(cfg, n) for n in names), "size": sum(FILES[n][1] for n in names), "fetching": busy, "available": True}
-    return out
+    """What listening needs: {"hear": pack_status, ...}. (Speaking has its own: ownvoice.status.)"""
+    return {pack: pack_status(cfg, pack) for pack in PACKS if not pack.startswith("speak")}
 
 
-def _download(url: str, size: int, progress) -> bytes:
+def _download(url: str, size: int, progress, into) -> None:
+    """Straight into the file `into`: the largest model is too big to hold in memory for this."""
     request = urllib.request.Request(url, headers={"User-Agent": "jarvis-voice-models"})
-    parts, got = [], 0
+    got = 0
     with urllib.request.urlopen(request, timeout=60) as answer:
         while True:
             block = answer.read(1 << 18)
@@ -114,15 +144,14 @@ def _download(url: str, size: int, progress) -> bytes:
             got += len(block)
             if got > size:
                 raise OSError("more arrived than the known file holds")
-            parts.append(block)
+            into.write(block)
             progress(len(block))
-    return b"".join(parts)
 
 
 def fetch(cfg, pack: str, get=None) -> dict:
     """Start fetching a pack in the background (does nothing if it is there or already coming). Returns status(cfg)."""
     if pack not in PACKS or not PACKS[pack]:
-        raise ValueError("Unknown listening part.")
+        raise ValueError("Unknown voice part.")
     names = [n for n in PACKS[pack] if not present(cfg, n)]
     with _lock:
         if not names or pack in _fetching and not _fetching[pack].get("error"):
@@ -140,19 +169,25 @@ def fetch(cfg, pack: str, get=None) -> dict:
                 def step(n):
                     with _lock:
                         job["done"] += n
-                data = get(url) if get else _download(url, size, step)
-                if get:
-                    step(len(data))
-                if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-                    raise OSError(f"{name} did not arrive as the known file, so it was not kept")
                 partial = place / (name + ".part")
-                partial.write_bytes(data)
-                partial.replace(place / name)
+                try:
+                    with partial.open("wb") as into:
+                        if get:
+                            into.write(get(url))
+                        else:
+                            _download(url, size, step, into)
+                    if get:
+                        step(partial.stat().st_size)
+                    if not good(partial, size, digest):
+                        raise OSError(f"{name} did not arrive as the known file, so it was not kept")
+                    partial.replace(place / name)
+                finally:
+                    partial.unlink(missing_ok=True)
             with _lock:
                 _fetching.pop(pack, None)
         except Exception as problem:  # noqa: BLE001 - said to the owner; trying again starts afresh
             with _lock:
-                job["error"] = "Could not fetch the listening models: " + str(problem)[:200]
+                job["error"] = ("Could not fetch JARVIS's own voice: " if pack.startswith("speak") else "Could not fetch the listening models: ") + str(problem)[:200]
     threading.Thread(target=run, daemon=True, name="voice-models-" + pack).start()
     return status(cfg)
 

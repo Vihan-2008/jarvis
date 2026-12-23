@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -11,10 +12,106 @@ from jcc import receipts
 from jcc.config import Config
 from jcc.lock import InstanceLock
 from jcc.redact import redact
-from jcc.vault import Vault, parse_frontmatter, render_note
+from jcc.vault import Vault, parse_frontmatter, render_note, scan
 
 CHAT_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4,12}$")
+RECORD = 24_000                # characters of a chat handed to an AI that takes it up (about 6,000 tokens, paid for once)
+UNFINISHED = ("running", "queued")
+SHORTENED = "The start of the conversation, each message shortened:"
+COMMON = frozenset("the and for you your was were what when where which who how did does that this with from have has had are about "
+                   "is it in on of to my me we do be an as at or if so say said tell told earlier before again".split())
 _SEEN: dict[str, tuple] = {}   # chat note -> (its signature, the linked note and its signature, what was read, when)
+
+
+_TEXTS: dict[str, tuple] = {}  # the chats read last: path -> (the file's signature, its text)
+
+
+def _chat_text(vault: Vault, rel: str) -> str | None:
+    """A chat's note. One request reads it several times over, and opening a file just written takes some milliseconds
+    each time (it is checked for viruses first), so its text is kept until the file is another one or has changed."""
+    path = vault.path(rel)
+    try:
+        status = path.stat()
+    except OSError:
+        return vault.read(rel)
+    key, signature = str(path), (status.st_mtime_ns, status.st_size, status.st_ino)
+    kept = _TEXTS.get(key)
+    if kept and kept[0] == signature:
+        return kept[1]
+    text = vault.read(rel)
+    if text is not None:                       # (signed with what the file was before it was read: a newer one is read again)
+        _TEXTS.pop(key, None)
+        while len(_TEXTS) >= 8:
+            _TEXTS.pop(next(iter(_TEXTS), None), None)
+        _TEXTS[key] = (signature, text)
+    return text
+
+
+def clip(text: str, most: int) -> str:
+    """Text cut to a length: its start and its end, since an answer's point is as often in its last lines as in its first."""
+    text = str(text or "").strip()
+    if len(text) <= most:
+        return text
+    end = most // 4
+    return text[:most - end - 5].rstrip() + " […] " + text[-end:].lstrip()
+
+
+def said(message: dict, most: int) -> str:
+    """One message of a chat as it is told to an AI: who said it, what it answered, and what was done for it."""
+    about, steps = message.get("reply_to"), message.get("steps")
+    line = str(message.get("role") or "")
+    if isinstance(about, dict) and about.get("text"):
+        line += ' (replying to "' + clip(" ".join(str(about["text"]).split()), 200) + '")'
+    line += ": " + clip(message.get("content"), most)
+    if isinstance(steps, list) and steps and message.get("model") != "instant":
+        line += "\n(Done for it: " + "; ".join(str(step) for step in steps[-6:])[:300] + ")"
+    if message.get("status") == "cancelled":
+        line += "\n(The user stopped this before it was finished.)"
+    return line
+
+
+def outline(rows: list[dict], most: int) -> str:
+    """A line for each message. Where even those are too many: the first few, how many are left out, and the latest."""
+    lines = [f"{m['role']}: " + clip(" ".join(str(m["content"]).split()), 160) for m in rows]
+    if sum(len(line) + 1 for line in lines) <= most:
+        return "\n".join(lines)
+    start, end, room = [], [], most - 60
+    for line in lines[:6]:
+        if len(line) + 1 > room // 2:
+            break
+        start.append(line)
+        room -= len(line) + 1
+    for line in reversed(lines[len(start):]):
+        if len(line) + 1 > room:
+            break
+        end.insert(0, line)
+        room -= len(line) + 1
+    return "\n".join([*start, f"({len(lines) - len(start) - len(end)} messages left out here)", *end])
+
+
+def quoted(chat: dict, wanted) -> dict | None:
+    """The message its owner is replying to, as it is kept with the reply: {"role", "text", "receipt"}. Its words are taken
+    from the chat itself; from the window comes only which message it is, and which part of it was selected."""
+    if not isinstance(wanted, dict):
+        return None
+    role, receipt, at = wanted.get("role"), str(wanted.get("receipt") or ""), wanted.get("index")
+    rows = chat.get("messages") or []
+    found = next((m for m in rows if receipt and m.get("receipt") == receipt and m.get("role") == role), None)
+    if not found and not receipt and isinstance(at, int) and not isinstance(at, bool) and 0 <= at < len(rows) and rows[at].get("role") == role:
+        found = rows[at]                            # (a chat brought in from another app: its messages have no receipt)
+    text = str((found or {}).get("content") or "").strip()
+    if not text:
+        return None
+    part = str(wanted.get("part") or "").strip()[:2000]
+    plain = lambda words: re.sub(r"[\W_]+", "", words)   # noqa: E731 - (what is selected on the screen has no Markdown in it)
+    chosen = bool(part) and plain(part) in plain(text)
+    return {"role": found["role"], "text": redact(part if chosen else clip(text, 2000)), **({"receipt": found["receipt"]} if found.get("receipt") else {}),
+            **({"part": True} if chosen else {})}
+
+
+def replying(about: dict | None) -> str:
+    """The same, as a coding job is told it."""
+    return "The user's request is a reply to this earlier message of the chat:\n<quoted>\n" + str(about["text"]) + "\n</quoted>\n\n" if about else ""
 
 
 class _Folders:
@@ -22,6 +119,9 @@ class _Folders:
 
     def __init__(self, vault: Path):
         self.vault, self.seen = vault, {}
+
+    def listed(self, note: str) -> bool:
+        return note.replace("\\", "/").rpartition("/")[0] in self.seen
 
     def stamp(self, note: str) -> str:
         folder, _, name = note.replace("\\", "/").rpartition("/")
@@ -57,10 +157,85 @@ def _metadata(path: Path, signature: str, vault: Path, folders: _Folders):
             return metadata
     metadata = chat_metadata(path, vault)
     linked = str(metadata.get("imported_note") or "") if metadata else ""
+    if linked and not folders.listed(linked):        # its folder is listed before the note is read, so a change in between is never missed
+        folders.stamp(linked)
+        metadata = chat_metadata(path, vault)
+        linked = str(metadata.get("imported_note") or "") if metadata else ""
     if len(_SEEN) > 20000:
         _SEEN.clear()
     _SEEN[key] = (signature, linked, folders.stamp(linked) if linked else "", metadata, time.time())
     return metadata
+
+
+# The list of chats is kept between starts (conversation-index.json), with what each note said when it was last read. There
+# can be thousands of them, in a synced folder: opening every one before the window showed anything took minutes.
+LISTED = ("id", "title", "project", "updated", "source", "source_id", "archived", "parent")
+READ_AS = 1                      # how the header of a chat is read. One more when that or the privacy rules change: all are then read again
+SAVE_EVERY = 20                  # seconds between two savings of the list, while chats are only added or changed
+_LISTS: dict[str, "_List"] = {}  # the list of each index file, for the whole program
+_LISTS_LOCK = threading.Lock()
+
+
+class _List:
+    def __init__(self, path: Path):
+        self.path, self.lock, self.starting = path, threading.Lock(), threading.Lock()
+        self.stamp, self.rows, self.saved, self.saved_at = None, {}, {}, 0.0
+        self.partial: list[dict] = []          # what a listing that is still going on has so far
+        self.last: list[dict] | None = None    # the last whole list
+        self.began = self.last_began = 0       # when each of these two was begun (as a file's time)
+        self.progress = {"done": 0, "of": 0}   # how many notes that listing has been through
+        self.worker = None                     # that listing, when somebody did not wait for it
+
+    def load(self) -> dict:
+        """What was kept, read again only when another program (or a test) has written the file."""
+        try:
+            status = self.path.stat()
+            stamp = (status.st_mtime_ns, status.st_size)
+        except OSError:
+            stamp = None
+        if stamp != self.stamp or stamp is None:
+            try:
+                rows = json.loads(self.path.read_text("utf-8")) if stamp else {}
+            except (OSError, ValueError):
+                rows = {}
+            self.rows = {k: v for k, v in rows.items() if isinstance(v, dict)} if isinstance(rows, dict) else {}
+            self.saved, self.stamp = self.rows, stamp
+        return self.rows
+
+    def keep(self, rows: dict) -> None:
+        from jcc.vault import atomic_write
+        self.rows = rows
+        if rows == self.saved:
+            return
+        gone = any(cid not in rows for cid in self.saved)           # deleted, or private now: its title does not stay behind
+        few = len(self.saved) > 200 and sum(rows[k] != self.saved.get(k) for k in rows) < 50
+        if few and not gone and time.time() - self.saved_at < SAVE_EVERY:
+            return
+        try:
+            atomic_write(self.path, json.dumps(rows))
+            status = self.path.stat()
+            self.stamp, self.saved, self.saved_at = (status.st_mtime_ns, status.st_size), rows, time.time()
+        except (OSError, TypeError):
+            pass                 # it only saves reading the notes again: the list itself is ready
+
+
+def _list_of(path: Path) -> _List:
+    with _LISTS_LOCK:
+        return _LISTS.setdefault(str(path), _List(path))
+
+
+class _Listing(threading.Thread):
+    """One listing in the background: see Chats.list_soon."""
+
+    def __init__(self, chats):
+        super().__init__(daemon=True, name="chat-list")
+        self.chats, self.rows, self.problem = chats, [], None
+
+    def run(self):
+        try:
+            self.rows = self.chats.list()
+        except Exception as problem:  # noqa: BLE001 - handed to whoever asked
+            self.problem = problem
 
 
 class Chats:
@@ -70,7 +245,7 @@ class Chats:
     def get(self, cid: str) -> dict:
         if not CHAT_ID.fullmatch(cid):
             raise ValueError("Invalid chat.")
-        text = self.vault.read(f"Conversations/{cid}.md")
+        text = _chat_text(self.vault, f"Conversations/{cid}.md")
         if text is None:
             raise ValueError("Chat not found.")
         fm, _ = parse_frontmatter(text)
@@ -132,39 +307,121 @@ class Chats:
             self.get(cid)
             folder.mkdir(parents=True, exist_ok=True)
             marker.touch()
+            try:                                    # (what JARVIS learned in this chat goes with it: jcc/improve.py)
+                from jcc import improve
+                improve.of(self.cfg).forget_chat(cid)
+            except (OSError, ValueError, improve.sqlite3.Error):
+                pass
         else:
             marker.unlink(missing_ok=True)
         return {"id": cid, "deleted": deleted}
 
+    def _index(self) -> _List:
+        return _list_of(self.cfg.state_dir / "conversation-index.json")
+
     def list(self) -> list[dict]:
-        from jcc.vault import atomic_write
-        cache_path=self.cfg.state_dir/'conversation-index.json'
-        try:cached=json.loads(cache_path.read_text('utf-8')) if cache_path.exists() else {}
-        except (OSError,ValueError):cached={}
-        current={};out=[];folders=_Folders(self.cfg.vault)
-        deleted = self.deleted_ids()
-        try:entries=[e for e in os.scandir(self.cfg.vault/'Conversations') if e.name.endswith('.md')]
-        except OSError:entries=[]
-        for entry in entries:
-            stem=entry.name[:-3]
-            if stem in deleted or not CHAT_ID.fullmatch(stem):continue
+        """Every chat that may be shown, newest first. A note is only opened when it is new or has changed."""
+        index = self._index()
+        with index.lock:                       # two at once (the window and a background job) would each open every note
             try:
-                status=entry.stat()
-                signature=str(status.st_mtime_ns)+':'+str(status.st_size)
-                metadata=_metadata(Path(entry.path),signature,self.cfg.vault,folders)
-                if metadata is None:continue
-                local=metadata.get('has_local_work')
-                if local is None:
-                    prior=cached.get(stem,{})
-                    local=prior.get('has_local_work') if prior.get('signature')==signature else any(m.get('receipt') for m in self.get(stem).get('messages',[]))
-                row={k:metadata.get(k) for k in ('id','title','project','updated','source','source_id','archived','parent')}
-                row['workspace']=not metadata.get('archived') and (metadata.get('pinned') or not metadata.get('source') or bool(metadata.get('project')) or bool(local))
-                out.append(row);current[stem]={'signature':signature,'has_local_work':bool(local)}
-            except (ValueError,OSError):continue
-        if current!=cached:
-            try:atomic_write(cache_path,json.dumps(current))
-            except OSError:pass          # it only saves reading the notes again: the list itself is ready
-        return sorted(out,key=lambda c:c.get('updated') or 0,reverse=True)
+                index.began, index.progress = time.time_ns(), {"done": 0, "of": 0}
+                index.last, index.last_began = self._read_list(index), index.began
+                return index.last[:]
+            finally:
+                index.partial = []
+
+    def progress(self) -> dict:
+        """How far the listing that is going on has come: {"done": notes, "of": notes}."""
+        return dict(self._index().progress)
+
+    def list_soon(self, within: float | None = None) -> tuple[list[dict], bool]:
+        """The chats for the window, and whether that is all of them. The first time it waits no longer than 0.3 seconds:
+        what is there by then is given (the newest are read first), and the rest is read on in the background. After that
+        a listing takes a moment, so it is waited for; on a very busy computer the last whole list is shown again."""
+        index = self._index()
+        end = time.monotonic() + (within if within is not None else 0.3 if index.last is None else 5)
+        while True:
+            with index.starting:
+                joined = index.worker is not None and index.worker.is_alive()
+                if not joined:
+                    index.worker = _Listing(self)
+                    index.worker.start()
+                worker = index.worker
+            worker.join(max(0.0, end - time.monotonic()))
+            if worker.is_alive():
+                return self._up_to_now(index), False
+            if joined:                         # it began before this question: a chat made since then may not be in it
+                continue
+            if worker.problem:
+                raise worker.problem
+            return worker.rows, True
+
+    def _notes(self) -> dict[str, tuple[int, int]]:
+        """Every chat note there is with its time and size, from the folder's listing alone (jcc/vault.py; it leaves out links to elsewhere)."""
+        return {rel.rpartition("/")[2][:-3]: stamp for rel, stamp in scan(self.cfg.vault, "Conversations").items()
+                if rel.count("/") == 1 and CHAT_ID.fullmatch(rel.rpartition("/")[2][:-3])}
+
+    def _up_to_now(self, index: _List) -> list[dict]:
+        """What a listing that is still going on has so far, with everything that was made, changed or deleted since it began:
+        a chat that was just written must be in the list at once, however long the old ones take."""
+        since, rows = (index.last_began, index.last) if index.last is not None else (index.began, index.partial)
+        shown = {row["id"]: row for row in rows[:]}
+        notes, deleted, folders = self._notes(), self.deleted_ids(), _Folders(self.cfg.vault)
+        newest = sorted((cid for cid, stamp in notes.items() if stamp[0] >= since - 2_000_000_000), key=lambda cid: notes[cid][0], reverse=True)
+        for cid in newest[:100]:               # (an import can write thousands: those come with the listing)
+            try:
+                found = None if cid in deleted else self._row(cid, notes[cid], {}, folders)
+            except (ValueError, OSError):
+                continue                       # (being written at this moment: as it was)
+            if found:
+                shown[cid] = found[0]
+            else:
+                shown.pop(cid, None)
+        return sorted((row for cid, row in shown.items() if cid in notes and cid not in deleted), key=lambda c: c.get("updated") or 0, reverse=True)
+
+    def _row(self, stem: str, stamp: tuple[int, int], cached: dict, folders: _Folders) -> tuple[dict, dict] | None:
+        """One chat as it is listed, and what is kept of it. None: it may not be shown."""
+        signature = f"{stamp[0]}:{stamp[1]}"
+        kept = cached.get(stem) if (cached.get(stem) or {}).get("signature") == signature else {}
+        linked, row = kept.get("linked"), kept.get("row")
+        if kept.get("read_as") == READ_AS and isinstance(row, dict) and (not linked or folders.stamp(linked) == kept.get("linked_stamp")):
+            return dict(row), kept
+        metadata = _metadata(self.cfg.vault / "Conversations" / (stem + ".md"), signature, self.cfg.vault, folders)
+        if metadata is None:
+            return None
+        local = metadata.get("has_local_work")
+        if local is None:
+            local = kept["has_local_work"] if "has_local_work" in kept else any(m.get("receipt") for m in self.get(stem).get("messages", []))
+        row = {k: metadata.get(k) for k in LISTED}
+        row["workspace"] = not metadata.get("archived") and (metadata.get("pinned") or not metadata.get("source") or bool(metadata.get("project")) or bool(local))
+        kept = {"signature": signature, "has_local_work": bool(local)}
+        if not metadata.get("linked_on"):
+            linked = str(metadata.get("imported_note") or "")
+            kept.update(read_as=READ_AS, row=row, **({"linked": linked, "linked_stamp": folders.stamp(linked)} if linked else {}))
+        return dict(row), kept
+
+    def _read_list(self, index: _List) -> list[dict]:
+        cached, current, folders = index.load(), {}, _Folders(self.cfg.vault)
+        out = index.partial = []
+        deleted, notes = self.deleted_ids(), self._notes()
+        index.progress["of"] = len(notes)
+        kept_at = time.monotonic()
+        for stem in sorted(notes, key=lambda cid: notes[cid][0], reverse=True):      # the newest first
+            index.progress["done"] += 1
+            if stem in deleted:
+                continue
+            if time.monotonic() - kept_at > 10:                   # JARVIS may be closed before the end: what was read is not read again
+                index.keep({**cached, **current})
+                kept_at = time.monotonic()
+            try:
+                found = self._row(stem, notes[stem], cached, folders)
+            except (ValueError, OSError):
+                continue
+            if found:
+                out.append(found[0])
+                current[stem] = found[1]
+        index.keep(current)
+        return sorted(out, key=lambda c: c.get("updated") or 0, reverse=True)
 
     def update(self, cid: str, *, project=None, title=None, message=None, archived=None, careful=None, summary=None) -> dict:
         lock = InstanceLock(self.cfg.state_dir / f"chat-{cid}.lock")
@@ -248,6 +505,9 @@ class Chats:
             if not kept and not chat.get("source"):
                 self.vault.path(f"Conversations/{cid}.md").unlink(missing_ok=True)
                 return True
+            for m in kept:                     # (nor does a reply to it keep its words)
+                if isinstance(m.get("reply_to"), dict) and m["reply_to"].get("receipt") == receipt:
+                    m.pop("reply_to")
             chat["messages"] = kept
             if chat.get("title") and not any(m["role"] == "user" and m["content"][:70] == chat["title"] for m in kept):
                 first = next((m["content"][:70] for m in kept if m["role"] == "user"), "")
@@ -257,21 +517,60 @@ class Chats:
         finally:
             lock.discard()
 
-    def context(self, cid: str, until: str | None = None) -> str:
+    def context(self, cid: str, until: str | None = None, most: int = RECORD) -> str:
+        """What was said in a chat, for an AI that was not there: word for word as far back as `most` characters go, and
+        before that a line for each message. until: only what came before the message with this receipt."""
         chat = self.get(cid)
         messages = chat["messages"]
         if until:
             end = next((i for i, m in enumerate(messages) if m.get("receipt") == until and m["role"] == "user"), len(messages))
             messages = messages[:end]
-        summary = chat.get("summary") if isinstance(chat.get("summary"), str) else ""
-        if summary and not until:
-            # A compacted conversation: the summary stands for everything up to it; only what came after is quoted.
+        summary, upto = chat.get("summary") if isinstance(chat.get("summary"), str) else "", 0
+        if summary:                                # a compacted conversation: the summary stands for everything up to it
             try:
                 upto = int(chat.get("summary_upto") or 0)
             except (TypeError, ValueError):
                 upto = 0
-            later = [m for m in messages[upto:] if m.get("status") not in ("running", "queued") and not m.get("compact")][-4:]
-            recent = "\n\n".join(f"{m['role']}: {m['content'][:900]}" for m in later)[-2400:]
-            return "Summary of the conversation so far:\n" + summary[:3000] + ("\n\nSince then:\n" + recent if recent else "")
-        messages = [m for m in messages if m.get("status") not in ("running", "queued")][-4:]
-        return "\n\n".join(f"{m['role']}: {m['content'][:900]}" for m in messages)[-2400:]
+            if upto > len(messages):
+                summary, upto = "", 0
+        rows = [m for m in messages[upto:] if m.get("status") not in UNFINISHED and not m.get("compact") and str(m.get("content") or "").strip()]
+        head = "Summary of the conversation so far:\n" + clip(summary, max(1500, most // 3)) if summary else ""
+        room = most - len(head)
+        full = [said(m, 6000 if len(rows) - i <= 2 else 2500) for i, m in enumerate(rows)]
+        if sum(len(line) + 2 for line in full) > room:
+            # Too long to hand over whole: the latest word for word, and a line for each of those before.
+            left, first = room * 3 // 4, len(full)
+            while first and (len(full[first - 1]) + 2 <= left or first == len(full)):
+                first -= 1
+                full[first] = clip(full[first], left)
+                left -= len(full[first]) + 2
+            older = outline(rows[:first], room // 4)
+            full = ([SHORTENED + "\n" + older] if older else []) + ["Word for word from here:"] + full[first:]
+        recent = "\n\n".join(full)
+        return "\n\n".join(part for part in (head, ("Since then:\n" if head else "") + recent if recent else "") if part)
+
+    def for_work(self, cid: str, supplied: str = "") -> str:
+        """What a coding job is told of the chat it was asked in, with what was attached. The chat comes first: a job takes
+        18,000 characters of all this, and a long file used to push the whole conversation out of it."""
+        talk = self.context(cid, most=6_000 if supplied.strip() else 16_000)
+        return ("<chat-history>\n" + talk + "\n</chat-history>\n\n" + supplied).strip()
+
+    def find(self, cid: str, query: str = "", most: int = 6000) -> str:
+        """The messages of a chat that hold these words (its first ones when no words are given), in the order they were said."""
+        rows = [m for m in self.get(cid)["messages"] if m.get("status") not in UNFINISHED and not m.get("compact") and str(m.get("content") or "").strip()]
+        words = {w for w in re.findall(r"\w{2,}", str(query or "").lower()) if w not in COMMON}
+        picked = list(range(min(8, len(rows))))
+        if words:
+            texts = [str(m["content"]).lower() for m in rows]
+            weight = {w: 1.0 / (1 + sum(w in text for text in texts)) for w in words}
+            scores = [(sum(weight[w] for w in words if w in text), i) for i, text in enumerate(texts)]
+            picked = sorted(i for score, i in sorted(scores, reverse=True)[:6] if score > 0)
+            picked = sorted({j for i in picked for j in (i, i + 1 if rows[i]["role"] == "user" else i - 1) if 0 <= j < len(rows)})   # (a question with its answer)
+        out, room = [], most
+        for i in picked:
+            line = f"[{i + 1} of {len(rows)}] " + said(rows[i], 1500)
+            if len(line) > room:
+                break
+            out.append(line)
+            room -= len(line) + 2
+        return "\n\n".join(out)

@@ -22,5 +22,5 @@ when the site is put live (`scripts/site_sizes.py`, run by `pages.yml`, also aft
   that start with `/jarvis/`, because GitHub shows it at any depth, so it looks unstyled in that preview.
 - The colours, type and radii are the app's own (`jcc/static/nova.css`). `data-holo` on a part of a page gives it the
   light of one of the app's states: listening, thinking, speaking, code or projects.
-- Without JavaScript or WebGL a still picture (`assets/hologram.webp`) stands in for the hologram. With reduced motion
+- Without JavaScript or WebGL a still picture (`assets/holo/singularity.webp`) stands in for the hologram. With reduced motion
   the hologram stands still.

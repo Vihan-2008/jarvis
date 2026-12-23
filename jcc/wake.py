@@ -486,7 +486,7 @@ class Ears:
                     from jcc import wakeword
                     files = wakeword.parts(self.cfg)
                     if not files:
-                        self.neural_retry = time.time() + 3600      # its parts are not installed on this PC
+                        self.neural_retry = time.time() + (20 if wakeword.packages() else 3600)      # (not installed on this computer, or still on their way)
                         return False
                     neural = wakeword.NeuralListener(self._heard, files, device=device, sound=self.sound)
                 else:
