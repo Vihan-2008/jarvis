@@ -135,6 +135,18 @@ class TestPcSound(unittest.TestCase):
         self.assertEqual(len(gone.samples), 0)
         self.assertEqual(gone.verdict(time.time() - 1, [0.1] * 50)["pc"], False)
 
+    def test_the_visualiser_reads_each_new_loudness_once_and_measuring_stops_with_it(self):
+        found, asked = pcsound.Monitor(meter=lambda: None), []
+        found.want = asked.append
+        lines = found.live(every=0)
+        self.assertEqual(next(lines), b"0.0000\n", "nothing measured yet")
+        found.add(1.0, 0.25)
+        found.add(1.02, 0.5)
+        self.assertEqual([next(lines), next(lines)], [b"0.5000\n", b"0.0000\n"])
+        self.assertEqual(asked, [5.0] * 3, "only for a few seconds more at a time")
+        lines.close()
+        self.assertEqual(list(pcsound.Monitor(meter=lambda: None).live(most=0)), [], "never without an end")
+
 
 if __name__ == "__main__":
     unittest.main()

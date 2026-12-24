@@ -4,7 +4,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["website/**", "scripts/site_sizes.py", ".github/workflows/pages.yml"]
+    paths: ["website/**", "scripts/site_sizes.py", "scripts/site_index.py", ".github/workflows/pages.yml"]
   workflow_run:                      # (a finished release: the sizes of its downloads are new)
     workflows: ["release"]
     types: [completed]
@@ -37,3 +37,7 @@ jobs:
           path: website
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Tell search engines which pages there are
+        if: ${{ !github.event.repository.fork }}      # (not from someone's copy)
+        continue-on-error: true
+        run: python3 scripts/site_index.py website

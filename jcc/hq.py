@@ -33,7 +33,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from jcc import hq_modes
+from jcc import hq_modes, profiles
 from jcc.redact import redact
 from jcc.vault import atomic_write, read_json
 
@@ -392,7 +392,7 @@ def start(cfg, pid: str, tid: str, hands, wait: bool = False) -> dict:
         _live.add(key)
     if wait:
         return _work(cfg, pid, tid, hands)
-    threading.Thread(target=_work, args=(cfg, pid, tid, hands), name="hq " + key, daemon=True).start()
+    threading.Thread(target=profiles.keep(_work), args=(cfg, pid, tid, hands), name="hq " + key, daemon=True).start()
     return run
 
 
@@ -820,6 +820,7 @@ def codex_argv(exe: str, work: str, model: str, effort: str, web: bool) -> list[
     for feature in codex_brain.OFF:
         argv += ["-c", f"features.{feature}=false"]
     argv += ["-c", 'web_search="' + ("live" if web else "disabled") + '"', "-c", 'approval_policy="never"', "-m", model]
+    argv += codex_brain.lean(exe, skip=("project_doc", "features.code_mode"))     # (the project's own AGENTS.md is wanted here; there are no tools to call)
     if effort:
         argv += ["-c", "model_reasoning_effort=" + json.dumps(effort)]
     return argv + ["-"]

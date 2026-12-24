@@ -29,12 +29,17 @@ if [ ! -f "$INSTALL_DIR/jcc/__init__.py" ] || [ ! -f "$INSTALL_DIR/.jarvis-files
   exit 1
 fi
 
+data="${JCC_STATE_DIR:-$HOME/Library/Application Support/JarvisCommand}"
+# The notes vault: the one chosen in JARVIS, else the one the installer was given, else JARVIS's own, beside its data.
+own_vault="${data%/}-notes"
 vault="$(sed -n "s/^[[:space:]]*vault[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" "$INSTALL_DIR/config/local.toml" 2>/dev/null | head -n 1 || true)"
+if [ -f "$data/vault.json" ]; then vault="$(sed -n 's/.*"vault": "\(.*\)"}.*/\1/p' "$data/vault.json" | head -n 1)"
+elif [ -z "$vault" ] && [ "$data" = "$HOME/Library/Application Support/JarvisCommand" ] && [ ! -d "$own_vault" ] && [ -d "$HOME/Documents/JARVIS Vault/Conversations" ]; then vault="$HOME/Documents/JARVIS Vault"; fi
+vault="${vault:-$own_vault}"
 case "$vault" in "~"*) vault="$HOME${vault#\~}" ;; esac
 case "$vault/" in
   "$INSTALL_DIR"/*) printf 'Your notes vault (%s) is inside the install folder. Move it somewhere else first; nothing was removed.\n' "$vault"; exit 1 ;;
 esac
-data="${JCC_STATE_DIR:-$HOME/Library/Application Support/JarvisCommand}"
 
 if [ "$QUIET" = 0 ]; then
   answer=""
@@ -88,5 +93,6 @@ if [ "$DELETE_DATA" = 1 ]; then to_trash "$data"; fi
 if [ "$DELETE_NOTES" = 1 ] && [ -n "$vault" ]; then to_trash "$vault"; fi
 printf 'Kept, for you to keep or delete yourself:\n'
 if [ -n "$vault" ] && [ -d "$vault" ]; then printf '  Your notes vault:      %s\n' "$vault"; fi
+if [ "$own_vault" != "$vault" ] && [ -d "$own_vault" ]; then printf "  JARVIS's own notes:    %s\n" "$own_vault"; fi
 if [ -d "$data" ]; then printf "  The app's data folder: %s\n" "$data"; fi
 printf '  Keys, if you saved any: in the Keychain.\n'

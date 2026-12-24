@@ -372,6 +372,25 @@ def _take_out(cfg, cid: str) -> None:
             _forget(cfg, ident)
 
 
+def forget_chats(cfg, cids) -> None:
+    """These chats are deleted for good: what they made goes with them. A thing its owner changed is the owner's: it stays,
+    as something made by hand."""
+    with _lock:
+        for ident, known in list(_index(cfg).items()):
+            if known.get("chat") not in cids:
+                continue
+            if known.get("yours"):
+                _save(cfg, {**_load(cfg, ident), "chat": "", "key": ""})
+            else:
+                _forget(cfg, ident)
+        for name in ("chats.json", "removed.json"):
+            path = _folder(cfg) / name
+            rows = read_json(path, {})
+            kept = {key: value for key, value in rows.items() if key.split("\n", 1)[0] not in cids}
+            if len(kept) != len(rows):
+                atomic_write(path, json.dumps(kept))
+
+
 def _private(cfg, chats, cid: str) -> bool:
     """Whether a chat is still there but may not be read (it has been marked private)."""
     try:
