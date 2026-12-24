@@ -1,10 +1,10 @@
 # Compares models for the AI on this computer (scripts/own_ai_compare.py), each on a machine of its own without a graphics
-# card. Only for branches named models/...; nothing here is part of a release.
+# card. Only for branches named test/models...; nothing here is part of a release.
 name: compare on-computer models
 
 on:
   push:
-    branches: ["models/**"]
+    branches: ["test/models*"]
 
 permissions:
   contents: read
