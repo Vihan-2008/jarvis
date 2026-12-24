@@ -1,6 +1,6 @@
 """Does the JARVIS people already have update itself to this one, and come back when that fails?
 
-    python scripts/update_from_release_check.py --package dist/JARVIS-windows.zip [--from v1.1.1] [--shots folder]
+    python scripts/update_from_release_check.py --package dist/JARVIS-windows.zip [--from v1.2.0] [--shots folder]
 
 Installs a published release as a person would, in a temporary folder, and has THAT version's own update helper install
 two updates: one that never starts (the old version must come back and answer, opened from its icon too), and the
@@ -79,7 +79,7 @@ def stop(app: Path, state: Path) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", required=True)
-    parser.add_argument("--from", dest="tag", default="v1.1.1")
+    parser.add_argument("--from", dest="tag", default="v1.2.0")
     parser.add_argument("--shots", default="")
     args = parser.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") != "true":

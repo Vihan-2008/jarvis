@@ -125,7 +125,7 @@ class TestRunningOutInAChat(FailoverCase):
         self.ask_answer(agent, False)
         events = self.finish(agent)
         self.assertEqual(events[-1]["status"], "paused")
-        self.assertRegex(events[-1]["text"], r"^This is paused\. I will carry on with it by myself at ")
+        self.assertRegex(events[-1]["text"], r"^Claude has reached its limit, so this is paused\. Its limit resets at .+\. I will carry on with it by myself then\.$")
         self.assertEqual(self.asked, [], "the weaker model was not used")
         saved = json.loads((self.cfg.state_dir / "assistant-waiting.json").read_text("utf-8"))
         self.assertEqual(saved[0]["for"], ["claude", "opus"])
@@ -211,6 +211,12 @@ class FailingOverJob(EngineTestCase):
         said = [e["message"] for e in activity.events(self.cfg, self.rid) if e["stage"] == "switching"]
         self.assertTrue(any(m.startswith("Claude has reached its limit.") and m.endswith("is finishing this job.") for m in said), said)
 
+    def test_every_agent_at_its_limit_leaves_the_job_waiting_and_says_when_it_carries_on(self):
+        self.setup_job("gpt-6-astra")
+        res = self.run_it(codex="limit")
+        self.assertEqual(res.status, "queued", res.log)
+        self.assertRegex(res.merge_note, r"^Every coding agent that can do this has reached its usage limit\. The work so far is kept, and the job carries on by itself (at about .+|when one is available again)\.$")
+
     def test_only_a_weaker_model_left_asks_and_a_switch_carries_the_job_on(self):
         self.setup_job("gpt-6-luna")
         res = self.run_it()
@@ -271,9 +277,10 @@ class TestEveryAIRunsOut(FailoverCase):
         self.assertEqual(self.asked, [], "no paid key was used")
 
     def test_grok_running_out_with_only_a_weaker_one_left_asks_and_waiting_comes_back_to_grok(self):
-        secrets.store("ai-xai", "xai-test-key-000000000000000000")
-        providers._models["xai"] = (time.time(), ["grok-4.7"])
+        from unittest import mock
+        secrets.store("ai-xai", "xai-test-key-000000000000000000")          # (the tests' own keys, never the computer's: tests/__init__.py)
         self.addCleanup(secrets.delete, "ai-xai")
+        providers._models["xai"] = (time.time(), ["grok-4.7"])
         assistant.configure(self.cfg, {"model": "xai:grok-4.7"})
         agent = self.with_accounts(self.agent(), "free", False)
         self.replies = [providers.ProviderError("Grok has reached its limit: you have used this month's credits. Try again in 2 days.",

@@ -453,9 +453,13 @@ class Computer:
                     self._note(("Finished: " if step["action"] == "done" else "Needs you: ") + step["reason"])
                     self.stop(step["reason"] if step["action"] == "done" else "JARVIS needs you: " + step["reason"])
                     break
-                self.proposal, self.choice = step, ""
+                # Ready for the answer before the step is shown: one given at once would otherwise be lost.
+                self.choice = ""
+                self.decision.clear()
+                if self._stopped():
+                    break
+                self.proposal = step
                 if settings(self.cfg)["mode"] == "ask":
-                    self.decision.clear()
                     if not self.decision.wait(300):
                         self.stop("Stopped: no answer for five minutes.")
                     if self._stopped():
