@@ -36,6 +36,24 @@ def git_works() -> bool:
 LEFT_OUT = ("tests/", "installer/", "website/", ".github/")
 
 
+class WindowProgram(unittest.TestCase):
+    """An update leaves the window program that is there alone when its marker says the same (1.3.0 nearly went out with
+    a new icon that nobody who updated would have got)."""
+    MADE = (2, "a7f30d13951c55c9")          # (desktop_runtime.RECIPE, the fingerprint below)
+
+    def test_a_changed_window_program_gets_a_new_marker(self):
+        import hashlib
+        import re
+        runtime = load("installer/desktop_runtime.py", "jarvis_desktop_runtime")
+        source = (REPO / "installer" / "desktop_runtime.py").read_text("utf-8")
+        parts = [re.sub(r"(?m)^RECIPE = .*$", "", source).encode(), (REPO / "jcc" / "icon.py").read_text("utf-8").encode()]
+        from jcc import icon
+        parts += [picture.read_bytes() for picture in sorted(icon.ART.glob("*.png"))]
+        found = hashlib.sha256(b"\0".join(hashlib.sha256(part).digest() for part in parts)).hexdigest()[:16]
+        self.assertEqual((runtime.RECIPE, found), self.MADE, "What JARVIS's window program is made from has changed. Raise RECIPE in installer/desktop_runtime.py, so updates "
+                         "bring the new one, and write both here. (Only the fingerprint, if the finished program is the same as before.)")
+
+
 @unittest.skipUnless(git_works(), "the packages are built from the files git lists")
 class Packages(unittest.TestCase):
     def setUp(self):

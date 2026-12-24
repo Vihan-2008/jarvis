@@ -30,6 +30,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 
+from jcc import profiles
 from jcc.redact import redact
 from jcc.vault import atomic_write, read_json
 
@@ -302,7 +303,7 @@ def resume(cfg, ident: str, runner=None, start: bool = True) -> dict:
 def _begin(cfg, ident, runner) -> None:
     with _lock:
         _live.add(ident)
-    threading.Thread(target=_trial, args=(cfg, ident, runner), name="court " + ident, daemon=True).start()
+    threading.Thread(target=profiles.keep(_trial), args=(cfg, ident, runner), name="court " + ident, daemon=True).start()
 
 
 # ---------------------------------------------------------------------- the trial
