@@ -53,7 +53,8 @@ class Tier1:
         today = date.today().isoformat()
         found: list[str] = []
         sources: list[str] = []
-        for n in self.vault.notes():
+        # (A task is something its owner wrote down: what was said in chats, receipts and job logs are not read for it.)
+        for n in self.vault.notes(skip=("Conversations/", "Requests/", "Jobs/")):
             is_daily = n.rel.startswith("Daily/") and today in n.rel
             if n.rel in ("Tasks.md",) or is_daily:
                 items = re.findall(r"^\s*- \[ \] (.+)$", n.body, re.MULTILINE)
@@ -101,19 +102,11 @@ class Tier1:
                  if w not in {"the", "and", "for", "about", "what", "my", "with", "this"}]
         if not words:
             return TierResult("Tell me what to look for, e.g. `/find chemistry notes`.")
-        scored = []
-        for n in self.vault.notes():
-            if n.rel.startswith(("Requests/", "System/")):
-                continue
-            hay = (n.rel + " " + n.body).lower()
-            score = sum(hay.count(w) for w in words)
-            if score:
-                scored.append((score, n.rel.removesuffix(".md")))
-        scored.sort(reverse=True)
-        if not scored:
+        from jcc.memory_search import passages
+        found = [rel.removesuffix(".md") for rel, _ in passages(self.cfg, " ".join(words), limit=10, allowed=lambda rel: not rel.startswith("System/"))]
+        if not found:
             return TierResult(f"No notes found for: {' '.join(words)}")
-        return TierResult("**Matching notes**\n\n" + "\n".join(f"- [[{r}]]" for _, r in scored[:10]),
-                          outputs=[r for _, r in scored[:5]])
+        return TierResult("**Matching notes**\n\n" + "\n".join(f"- [[{r}]]" for r in found), outputs=found[:5])
 
     def h_private(self, text: str) -> TierResult:
         res = self.h_find(text)

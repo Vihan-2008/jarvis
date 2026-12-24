@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from jcc import agents, projects, receipts, efficiency, sessions, job_control, learning, activity, resilience, budgets
-from jcc import live, system, permissions
+from jcc import live, system, permissions, toolbox
 
 NO_LIMIT = 7 * 24 * 3600
 RETRY_PAUSE_S = 5                 # before an agent that stopped with an error tries once more
@@ -208,6 +208,8 @@ def run_job(cfg: Config, spec: dict[str, Any], workdir: Path,
         said = job_control.take_answer(workdir)        # its owner's answer to what it asked before it stopped (read once)
         heard = job_control.take_next(workdir)         # what its owner said after stopping it, or what JARVIS found to do (read once)
         carrying_on = bool(previous_attempts) or (workdir / "HANDOFF.md").exists() or bool(heard.get("text"))
+        if kind != "chat":
+            toolbox.for_project(proj.path if proj else workdir, task, lambda words: activity.emit(cfg, rid, "context", words + "."))
         env = scrub_env(dict(os.environ))
         env["JCC_CONTROL_FILE"] = str(workdir / "control.json")
         if proj:
@@ -261,19 +263,26 @@ def run_job(cfg: Config, spec: dict[str, Any], workdir: Path,
             perms.setdefault('allow',[]).extend(rule for rule in agents.claude_permissions(workdir/doc_inputs.FOLDER,[])['allow'] if rule.startswith('Read('))
             prompt+=doc_inputs.prompt(documents)
         if kind != "rewrite":
-            # Playbooks from the owner's skills library that fit this task (jcc/skills.py): named in a line or two each and
-            # put beside the job as files. The agent reads one only if it needs it.
+            # Playbooks from the owner's skills library (jcc/skills.py) and JARVIS's own (jcc/playbooks.py) that fit this task: named
+            # in a line or two each and put beside the job as files. The agent reads one only if it needs it.
+            notes, offered = "", []
             try:
                 from jcc import skills
                 listed = projects.git(["ls-files"], cwd, check=False).splitlines()[:3000] if proj else []
                 chosen = skills.pick(cfg, task, listed)
-                notes = skills.attach(cfg, chosen, workdir)
-                if notes:
-                    prompt += notes
-                    perms.setdefault('allow', []).extend(rule for rule in agents.claude_permissions(workdir / "playbooks", [])['allow'] if rule.startswith('Read('))
-                    activity.emit(cfg, rid, 'context', 'Playbooks offered from your skills library: ' + ', '.join(item['name'] for item in chosen))
+                notes, offered = skills.attach(cfg, chosen, workdir), [item['name'] for item in chosen]
             except Exception:  # noqa: BLE001 - the library is a help, never a reason for a job to fail
                 pass
+            try:
+                from jcc import playbooks
+                told, names = playbooks.offer(task, workdir)
+                notes, offered = notes + told, offered + names
+            except Exception:  # noqa: BLE001 - as above; and a broken library does not take JARVIS's own along
+                pass
+            if notes:
+                prompt += notes
+                perms.setdefault('allow', []).extend(rule for rule in agents.claude_permissions(workdir / "playbooks", [])['allow'] if rule.startswith('Read('))
+                activity.emit(cfg, rid, 'context', 'Playbooks offered: ' + ', '.join(offered))
         if proj and spec.get('delivery_version'):
             from jcc.delivery import instructions,report_name
             if projects.git(['ls-files','--',report_name(rid)],cwd,check=False).strip():
@@ -901,9 +910,13 @@ def record(cfg: Config, spec: dict[str, Any], workdir: Path, res: JobResult,
             answer = result.read_text("utf-8", errors="replace")
         # (a pause or cancel in its control file is only ever its owner's: Stop, Cancel)
         stopped = res.status in ("paused", "cancelled") and job_control.signal(workdir) in ("pause", "cancel")
-        Chats(cfg).update(spec["chat_id"], message={"role": "assistant", "receipt": rid,
-                         "status": res.status, "agent": res.agent, "model": res.model, "stopped": stopped, "unfinished": res.unfinished,
-                         **({"review": tried["id"]} if tried else {}), "content": answer})
+        try:
+            Chats(cfg).update(spec["chat_id"], message={"role": "assistant", "receipt": rid,
+                             "status": res.status, "agent": res.agent, "model": res.model, "stopped": stopped, "unfinished": res.unfinished,
+                             **({"review": tried["id"]} if tried else {}), "content": answer})
+        except ValueError:
+            if not Chats(cfg).is_deleted(spec["chat_id"]):       # (its chat was deleted meanwhile: the job itself ends as usual)
+                raise
     summary = f"## Job finished: {res.status}\n\n" + (res.merge_note or "") + "\n" + \
         "\n".join(f"- [[{o}]]" for o in res.outputs)
     receipts.update_status(vault, rid, res.status, append=summary,
@@ -930,6 +943,7 @@ def main(workdir_arg: str) -> int:
     atomic_write(workdir/'worker.json',json.dumps({'pid':os.getpid(),'started_at':time.time(),'prior_seconds':runtime.get('active_seconds',0),'prior_attempts':len(attempts)}))
     t0 = time.monotonic()
     try:
+        toolbox.use()
         res = run_job(cfg, spec, workdir)
     except Exception as e:  # noqa: BLE001 - always leave a record
         res = JobResult(status="failed", log=f"{type(e).__name__}: {e}")
