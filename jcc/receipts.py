@@ -4,22 +4,36 @@ from __future__ import annotations
 
 import json
 import secrets as _rand
+import threading
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from jcc.redact import redact
-from jcc.vault import Vault, header, parse_frontmatter, render_note
+from jcc.vault import Vault, header, parse_frontmatter, render_note, scan
 
 STATUSES = ("done", "failed", "queued", "running", "paused", "cancelled", "needs_approval")
 FIELDS = ("id", "time", "request", "tier", "router_method", "confidence", "model", "tokens",
           "cost", "duration_ms", "status", "outputs")
 
 
+_given: dict[str, set[int]] = {}       # the second -> the endings given out in it, for as long as JARVIS runs (clocks go back an hour in autumn)
+_giving = threading.Lock()
+
+
 def new_id(now: datetime | None = None) -> str:
+    """The second and four hex digits, which is what everything that reads an id expects. Never the same one twice in one run,
+    also when several threads ask at once: a message or receipt with the id of another one is written over it."""
     now = now or datetime.now()
-    return now.strftime("%Y%m%d-%H%M%S-") + _rand.token_hex(2)
+    with _giving:
+        while len(taken := _given.setdefault(now.strftime("%Y%m%d-%H%M%S-"), set())) >= 0x10000:
+            now += timedelta(seconds=1)
+        ending = int(_rand.token_hex(2), 16)
+        while ending in taken:
+            ending = (ending + 1) % 0x10000
+        taken.add(ending)
+    return f"{now:%Y%m%d-%H%M%S}-{ending:04x}"
 
 
 def receipt_rel(rid: str) -> str:
@@ -102,7 +116,7 @@ def update_status(vault: Vault, rid: str, status: str, append: str = "",
 
 def recent(vault: Vault, limit: int = 10) -> list[dict[str, Any]]:
     root = vault.root / "Requests"
-    files = sorted(root.rglob("*.md"), reverse=True)[: limit * 3] if root.exists() else []
+    files = [root / rel for rel in sorted(scan(root), reverse=True)[: limit * 3]]
     out = []
     for f in files:
         try:

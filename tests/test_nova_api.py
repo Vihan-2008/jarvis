@@ -20,13 +20,14 @@ class TestNovaApi(GuiTestCase):
     def test_page_and_scripts_are_served(self):
         status, _, page = self.raw("/")
         self.assertEqual(status, 200)
-        for needed in ('href="/nova.css"', 'src="/nova-core.js"', 'src="/nova-rich.js"', 'src="/nova.js"', 'src="/nova-panels.js"', 'src="/nova-work.js"', 'src="/nova-security.js"', 'src="/nova-reviewer.js"', 'src="/nova-permissions.js"', 'src="/nova-routines.js"', 'src="/nova-kinds.js"', 'src="/nova-gallery.js"'):
+        for needed in ('href="/nova.css"', 'src="/nova-core.js"', 'src="/nova-rich.js"', 'src="/nova.js"', 'src="/nova-panels.js"', 'src="/nova-work.js"', 'src="/nova-security.js"', 'src="/nova-reviewer.js"', 'src="/nova-permissions.js"', 'src="/nova-routines.js"', 'src="/nova-kinds.js"', 'src="/nova-gallery.js"', 'href="/nova-pullup.css"', 'src="/nova-shapes.js"', 'src="/nova-pullup.js"', 'src="/nova-ready.js"'):
             self.assertIn(needed, page)
         for path, kind, marker in (("/nova.css", "text/css", "--accent"), ("/nova.js", "text/javascript", "window.Nova"),
                                    ("/nova-core.js", "text/javascript", "NovaCore"), ("/nova-rich.js", "text/javascript", "NovaRich"),
                                    ("/nova-panels.js", "text/javascript", "registerPane"), ("/nova-work.js", "text/javascript", "registerPane({ id: 'agents'"), ("/nova-security.js", "text/javascript", "registerPane({ id: 'security'"), ("/nova-permissions.js", "text/javascript", "'/api/permissions'"),
                                    ("/nova-routines.js", "text/javascript", "registerPane({ id: 'routines'"),
                                    ("/nova-kinds.js", "text/javascript", "root.NovaKinds ="), ("/nova-gallery.js", "text/javascript", "N.openGallery = openGallery"),
+                                   ("/nova-pullup.css", "text/css", ".nv-pull"), ("/nova-shapes.js", "text/javascript", "root.NovaShapes ="), ("/nova-pullup.js", "text/javascript", "N.pullup ="), ("/nova-ready.js", "text/javascript", "N.readyHear ="),
                                    ("/vendor/xterm.js", "text/javascript", "Terminal"),
                                    ("/vendor/xterm.css", "text/css", ".xterm"), ("/vendor/addon-fit.js", "text/javascript", "FitAddon")):
             status, ctype, body = self.raw(path)
@@ -35,16 +36,49 @@ class TestNovaApi(GuiTestCase):
             self.assertIn(marker, body, path)
         self.assertEqual(self.raw("/vendor/../gui.py")[0], 404)
 
-    def test_the_hologram_figure_is_served_and_whole(self):
-        """Without nova-figure.js the page quietly draws a stand-in, so a lost or damaged file would go unnoticed."""
+    def test_the_feedback_form_is_a_sealed_page_that_knows_nothing_of_the_app(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/feedback", headers={"Host": f"127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        body, policy = r.read().decode("utf-8"), r.getheader("Content-Security-Policy")
+        c.close()
+        self.assertEqual((r.status, r.getheader("X-Frame-Options")), (200, "SAMEORIGIN"))
+        rules = {part.split()[0]: part.split()[1:] for part in policy.split(";")}
+        self.assertEqual(rules["sandbox"], ["allow-scripts", "allow-forms"])            # (no allow-same-origin: that would open the app to it)
+        self.assertEqual(rules["connect-src"], ["https://vihan-2008.github.io", "https://api.web3forms.com"])
+        self.assertEqual(rules["default-src"], ["'none'"])
+        nonce = rules["script-src"][0].strip("'").removeprefix("nonce-")
+        self.assertEqual(body.count(f'nonce="{nonce}"'), 2)
+        self.assertNotIn(self.state.token, body)
+        self.assertNotRegex(body, "__[A-Z]+__")
+        self.assertNotEqual(self.raw("/feedback")[2], body)                             # (each one has a nonce of its own)
+        self.assertIn("N.feedback = open", self.raw("/nova-feedback.js")[2])
+
+    def test_every_hologram_is_served_with_its_pictures(self):
+        """The list in nova-core.js, the drawings and their pictures belong together; without one of them a choice in Settings
+        would leave the stage empty."""
+        import re
+        _, _, core = self.raw("/nova-core.js")
+        listed = re.findall(r"\['([a-z-]+)', '[^']+', '[^']+'\]", core[core.index("const LIST"):core.index("].map(")])
+        self.assertEqual(len(listed), 11)
+        self.assertEqual(listed[0], re.search(r"FIRST = '([a-z-]+)'", core).group(1))
+        for name in listed:
+            status, ctype, body = self.raw(f"/holo/{name}.js")
+            self.assertEqual((status, ctype.split(";")[0]), (200, "text/javascript"), name)
+            self.assertIn("window.HoloClassic =" if name == "classic" else f"NovaCore.add({{ id: '{name}'", body)
+            for picture in (name, name + "-day"):
+                status, ctype, _ = self.raw(f"/holo/{picture}.webp")
+                self.assertEqual((status, ctype), (200, "image/webp"), picture)
+        for needed in re.findall(r"'([a-z-]+-figure\.js)'", core):
+            self.assertEqual(self.raw("/holo/" + needed)[0], 200)
+        self.assertEqual(self.raw("/holo/../../gui.py")[0], 404)
+
+    def test_the_classic_figure_is_whole(self):
+        """Without classic-figure.js the page quietly draws a stand-in, so a lost or damaged file would go unnoticed."""
         import base64
         import re
-        status, _, page = self.raw("/")
-        self.assertIn('src="/nova-figure.js"', page)
-        self.assertLess(page.index('src="/nova-figure.js"'), page.index('src="/nova-core.js"'))
-        status, ctype, body = self.raw("/nova-figure.js")
+        status, _, body = self.raw("/holo/classic-figure.js")
         self.assertEqual(status, 200)
-        self.assertTrue(ctype.startswith("text/javascript"))
         count = int(re.search(r"count: (\d+)", body).group(1))
         packed = base64.b64decode(re.search(r'packed: "([^"]+)"', body).group(1))
         self.assertEqual(len(packed), count * 10)          # int16 x3, int8 x3, one kind byte per point
@@ -63,7 +97,7 @@ class TestNovaApi(GuiTestCase):
             self.assertIn(part, body)
 
     def test_new_routes_need_the_token(self):
-        for path in ("/api/live?id=20260101-010101-abcd", "/api/pty?id=x", "/api/web/frame", "/api/computer"):
+        for path in ("/api/live?id=20260101-010101-abcd", "/api/pty?id=x", "/api/web/frame", "/api/computer", "/api/sound/level"):
             self.assertEqual(self.req("GET", path, token=False)[0], 401, path)
         for path in ("/api/files/save", "/api/pty", "/api/web", "/api/computer", "/api/routines"):
             self.assertEqual(self.req("POST", path, {"action": "start"}, token=False)[0], 401, path)

@@ -216,7 +216,7 @@ class TestStandIn(BrainCase):
         info = agent.say("plan my week", spoken=True)
         events = self.finish(agent)
         self.assertEqual(events[-1]["status"], "paused")
-        self.assertRegex(events[-1]["text"], r"Every AI I can use has reached its limit, so this is paused\. I will carry on with it by myself at ")
+        self.assertRegex(events[-1]["text"], r"Every AI I can use has reached its limit, so this is paused\. The first one resets at .+, and I will carry on by myself then\.")
         self.assertEqual([e["kind"] for e in events if e["k"] == "notice"], ["waiting"])
         waiting = agent.poll(0)["brain"]["waiting"]
         self.assertEqual((len(waiting), waiting[0]["chat"], waiting[0]["text"]), (1, info["chat"], "plan my week"))
@@ -255,7 +255,7 @@ class TestStandIn(BrainCase):
         agent.say("hello there")
         events = self.finish(agent)
         self.assertEqual(events[-1]["status"], "failed")
-        self.assertRegex(events[-1]["text"], r"Every AI I can use has reached its limit\. They are available again at ")
+        self.assertRegex(events[-1]["text"], r"Claude has reached its limit\. It is available again at ")
         self.assertEqual((self.asked, agent.waiting), ([], []))
 
     def test_trouble_that_is_not_a_limit_also_brings_in_a_stand_in(self):
@@ -489,6 +489,7 @@ class TestServices(AssistantCase):
 
     def test_a_wrong_gemini_key_is_refused_and_not_kept(self):
         before = secrets.get("gemini")
+        self.addCleanup(secrets.delete, "gemini")       # (the key from before is put back into the store: not for the tests after this one)
         def refuse(*args, **kwargs):          # what Google answers to a wrong key: 400, not 401
             raise providers._problem(self.cfg, "gemini", 400, b'[{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}]')
         with mock.patch.object(providers, "_open", refuse), self.assertRaisesRegex(providers.ProviderError, "did not accept the key"):

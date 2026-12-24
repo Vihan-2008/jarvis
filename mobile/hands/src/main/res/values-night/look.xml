@@ -1,0 +1,5 @@
+<resources>
+  <color name="bg">#101011</color><color name="surface">#1b1b1d</color><color name="raised">#262628</color><color name="ink">#f3f3f2</color><color name="soft">#b4b4b3</color><color name="accent">#7fb2ff</color><color name="line">#14ffffff</color>
+  <bool name="light">false</bool>
+  <style name="Hands" parent="android:Theme.DeviceDefault.NoActionBar"><item name="android:windowBackground">@color/bg</item><item name="android:colorAccent">@color/accent</item><item name="android:statusBarColor">@color/bg</item><item name="android:navigationBarColor">@color/bg</item><item name="android:windowLightStatusBar">@bool/light</item></style>
+</resources>

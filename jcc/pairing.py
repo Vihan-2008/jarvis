@@ -32,6 +32,7 @@ import subprocess
 import threading
 import time
 
+from jcc import profiles
 from jcc.redact import redact
 from jcc.vault import atomic_write, read_json
 
@@ -227,7 +228,7 @@ def start(cfg, ident: str, hands, wait: bool = False) -> dict:
         _live.add(ident)
     if wait:
         return _work(cfg, ident, hands)
-    threading.Thread(target=_work, args=(cfg, ident, hands), name="pair " + ident, daemon=True).start()
+    threading.Thread(target=profiles.keep(_work), args=(cfg, ident, hands), name="pair " + ident, daemon=True).start()
     return pair
 
 
