@@ -60,8 +60,11 @@ PICKS = [{"type": "function", "function": {"name": name, "description": what, "p
     ("just_answer", "Nothing has to be done, or everything is done: answer in words. For questions, sums, facts, explaining, writing, rewriting and conversation."),
     ("stay_silent", "Only for a [heard] message that was said to somebody else."))]
 
-# Words with which somebody asks for something to be kept, or tells about themselves.
-KEEP = re.compile(r"remember|forget|keep in mind|note (?:that|down)|make a note|save|from now on|always|never|prefer|call me|\b(?:i|i'm|my|we|our)\b", re.I)
+# A request for a text, and the words with which somebody asks for something to be kept as well.
+TEXT = re.compile(r"\s*(?:\[\w+\])?\W*(?:(?:please|can you|could you|now)\W+)*(?:re-?)?(?:write|word|phrase|draft|translate|summari[sz]e|give me|suggest|list|think of|come up with|explain|correct|fix|make up)\b", re.I)
+KEEP = re.compile(r"remember|forget|\bkeep|\bnote (?:it|that|this|down)\b|make a note|\bsave|\bstore|from now on|always|never|prefer", re.I)
+# The program in front, in the line about the screen: On screen, in front: "Shopping list - Notepad" [Notepad].
+FRONT = re.compile(r'in front: "[^"]*" \[([^\]]+)\]')
 MARK = "[not for me]"
 
 
@@ -232,7 +235,7 @@ class ApiSession:
 
     engine = "api"
     picks = False
-    said = ""
+    said = front = ""
 
     def __init__(self, cfg, provider: str, model: str, system: str, ident: str, helper=None, stream=None, shelf: dict | None = None):
         """shelf: where the list of tools is kept between chats. With it there, the first question of a new chat is asked
@@ -302,8 +305,14 @@ class ApiSession:
         return any(address.lower() not in given for address in found)
 
     def _unasked(self, name: str, arguments: dict) -> bool:
-        """Something a small model does with a text it was only asked to write: it saves it as a memory, or makes an email of it."""
-        return name == "remember" and not KEEP.search(self.said) or self._made_up(name, arguments) and not re.search(r"mail|send", self.said, re.I)
+        """What a small model does by itself: it saves a text it was only asked to write as a memory, or makes an email of it.
+        Or it opens the program it has read is in front, which nobody mentioned."""
+        if not self.picks:
+            return False
+        if name == "open_app":
+            app = str(arguments.get("name") or "").strip().lower()
+            return bool(app) and app == self.front and not any(word in self.said.lower() for word in re.findall(r"\w{3,}", app))
+        return name == "remember" and bool(TEXT.match(self.said)) and not KEEP.search(self.said) or self._made_up(name, arguments) and not re.search(r"mail|send", self.said, re.I)
 
     def _use(self, name: str, arguments: dict) -> str:
         """Carry out one tool and give back its report."""
@@ -368,6 +377,8 @@ class ApiSession:
             if self.picks and "\n\n(Now: " in prompt:         # (a small model repeats what comes last: the time and the screen go first)
                 said, _, now = prompt.rpartition("\n\n(Now: ")
                 prompt = "(Now: " + now + "\n\n" + said
+                if "screen is as before" not in now:
+                    self.front = (FRONT.search(now) or ["", ""])[1].lower()
             tag = next(reversed(list(TAG.finditer(said))), None)       # (only the request, without the talk and the reports before it)
             said = said[tag.start(1):] if tag else said
             self.said = said

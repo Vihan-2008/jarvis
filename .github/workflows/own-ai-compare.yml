@@ -1,5 +1,6 @@
-# Compares models for the AI on this computer (scripts/own_ai_compare.py), each on a machine of its own without a graphics
-# card. Only for branches named test/models...; nothing here is part of a release.
+# Compares the models for the AI on this computer (scripts/own_ai_compare.py), one after another on the same machine so that
+# their speeds can be compared too. The machine has no graphics card. Only for branches named test/models...; nothing here
+# is part of a release.
 name: compare on-computer models
 
 on:
@@ -11,37 +12,35 @@ permissions:
 
 jobs:
   compare:
-    name: ${{ matrix.name }}
+    name: machine ${{ matrix.machine }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {name: gemma-4-e2b, url: "ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf"}
-          - {name: bolt-e2b, url: "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB/resolve/2d9e14bfc11f514814d65fd3c1f7126ded6cc524/Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf"}
-          - {name: gemma-4-e4b, url: "ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q4_0.gguf"}
+        machine: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Fetch the program and the model
+      - name: Fetch the program and the models
         run: |
           curl -sL --fail --retry 5 -o engine.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz
-          mkdir engine && tar xzf engine.tar.gz -C engine --strip-components=1
-          curl -sL --fail --retry 5 -o model.gguf "https://huggingface.co/${{ matrix.url }}"
-          ls -l model.gguf; lscpu | grep "Model name"; free -g | head -2
-      - name: Ask it the requests, twice
+          mkdir engine models && tar xzf engine.tar.gz -C engine --strip-components=1
+          get() { curl -sL --fail --retry 5 -o "models/$1" "https://huggingface.co/$2"; }
+          get gemma-4-e2b ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf
+          get nemotron-3.5-bolt-e2b nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB/resolve/2d9e14bfc11f514814d65fd3c1f7126ded6cc524/Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf
+          get gemma-4-e4b ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q4_0.gguf
+          ls -l models; lscpu | grep "Model name"; free -g | head -2
+      - name: Ask each of them the 48 requests
         run: |
-          ASK=$(seq -s, 25 48)      # (1 to 24 were asked of eight models on 24 December 2026)
-          # (started as jcc/ownai.py starts it)
-          engine/llama-server -m model.gguf --host 127.0.0.1 --port 8099 --alias "${{ matrix.name }}" -c 8192 -np 1 -t 4 -cram 512 --reasoning off --offline --no-ui --no-slots > server.log 2>&1 &
-          pid=$!
-          for i in $(seq 1 120); do curl -sf http://127.0.0.1:8099/health > /dev/null && break; sleep 1; done
-          echo "ready after $i s"
-          for round in 1 2; do python -W ignore scripts/own_ai_compare.py "$PWD" own http://127.0.0.1:8099/v1 "${{ matrix.name }}" "$PWD/round$round.json" ${ASK:-}; done
-          grep "VmHWM\|RssAnon\|RssFile" /proc/$pid/status
-          grep "eval time" server.log | tail -4
-          kill $pid
-      - if: failure()
-        run: tail -30 server.log
+          for name in gemma-4-e2b nemotron-3.5-bolt-e2b gemma-4-e4b; do
+            # (started as jcc/ownai.py starts it)
+            engine/llama-server -m models/$name --host 127.0.0.1 --port 8099 --alias $name -c 8192 -np 1 -t 4 -cram 512 --reasoning off --offline --no-ui --no-slots > $name.log 2>&1 &
+            pid=$!
+            for i in $(seq 1 120); do curl -sf http://127.0.0.1:8099/health > /dev/null && break; sleep 1; done
+            python -W ignore scripts/own_ai_compare.py "$PWD" own http://127.0.0.1:8099/v1 $name "$PWD/$name.json"
+            grep "VmHWM\|RssAnon" /proc/$pid/status
+            grep "       eval time" $name.log | tail -2
+            kill $pid; wait $pid || true
+          done

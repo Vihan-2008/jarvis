@@ -174,7 +174,8 @@ class OwnAI(EngineTestCase):
         super().setUp()
         self.cfg = config.load()
         for patch in (mock.patch.object(ownai, "_job", {}), mock.patch.object(ownai, "_run", {}), mock.patch.object(ownai.ownvoice, "machine", return_value="windows"),
-                      mock.patch.object(ownai.ownvoice, "_memory", return_value=16_000_000_000)):
+                      mock.patch.object(ownai.ownvoice, "_memory", return_value=16_000_000_000), mock.patch.object(ownai, "_graphics", return_value=0),
+                      mock.patch.object(ownai, "CALM", 0)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -190,8 +191,7 @@ class OwnAI(EngineTestCase):
         return to
 
     def small(self):
-        name, row = next(iter(ownai.MODELS.items()))
-        patch = mock.patch.dict(ownai.MODELS, {name: (row[0], row[1], 5000, *row[3:])})
+        patch = mock.patch.dict(ownai.MODELS, {name: (row[0], row[1], 5000 + n, *row[3:]) for n, (name, row) in enumerate(ownai.MODELS.items())})
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -211,6 +211,68 @@ class OwnAI(EngineTestCase):
         self.assertIn("own", providers.ready(self.cfg))
         self.assertFalse(ownai.remove(self.cfg)["ready"])
         self.assertFalse(ownai.folder(self.cfg).exists())
+
+    def test_the_suggestion_fits_the_computer(self):
+        light, *_, best = ownai.MODELS
+        for memory, card, machine, right in ((8e9, 8e9, "windows", light), (32e9, 0, "windows", light), (32e9, 0.5e9, "windows", light), (32e9, 8.5e9, "windows", best),
+                                             (17e9, 0, "mac-arm", best), (8.5e9, 0, "mac-arm", light), (4e9, 8e9, "windows", ""), (32e9, 0, "mac-intel", "")):
+            with mock.patch.object(ownai.ownvoice, "_memory", return_value=int(memory)), mock.patch.object(ownai, "_graphics", return_value=int(card)), \
+                    mock.patch.object(ownai.ownvoice, "machine", return_value=machine):
+                self.assertEqual(ownai.suggested(), right, (memory, card, machine))
+                self.assertEqual([row["id"] for row in ownai.status(self.cfg)["models"] if row["best"]], [right] if right else [])
+        self.assertEqual(set(ownai.ABOUT), set(ownai.MODELS), "each has its words")
+
+    @unittest.skipUnless(os.name == "nt", "the Windows program's name")
+    def test_another_model_takes_over_only_once_it_is_here(self):
+        self.small()
+        light, other, *_ = ownai.MODELS
+        ownai.fetch(self.cfg, self.bring)
+        self.assertEqual(self.wait()["model"], light)
+        go = threading.Event()
+
+        def slowly(url, size, digest, to, step, stop):
+            self.assertTrue(go.wait(5))
+            return self.bring(url, size, digest, to, step)
+        ownai.fetch(self.cfg, slowly, other)
+        now = ownai.status(self.cfg)
+        self.assertTrue(now["ready"] and now["fetching"], "the first is still there to answer")
+        self.assertEqual((now["model"], providers.models(self.cfg, "own")), (light, [light]))
+        self.assertEqual({row["id"]: (row["ready"], row["fetching"]) for row in now["models"]}[other], (False, True))
+        ownai._run.update(answers=1, proc=mock.Mock(poll=lambda: None))
+        go.set()
+        time.sleep(0.2)
+        self.assertTrue(ownai._whole(self.cfg, light), "not while it is answering")
+        proc = ownai._run["proc"]
+        ownai._run["answers"] = 0
+        self.assertEqual(self.wait()["model"], other)
+        proc.kill.assert_called_once()
+        self.assertFalse(ownai._weights(self.cfg, light).exists())
+        self.assertEqual(providers.models(self.cfg, "own"), [other])
+
+    def test_the_chosen_model_is_carried_on_with_after_a_restart(self):
+        _, other, *_ = ownai.MODELS
+        ownai.fetch(self.cfg, mock.Mock(side_effect=fetching.NotFetched("The download stopped.")), other)
+        self.assertEqual(self.wait()["model"], other)
+        ownai._job.clear()
+        get = mock.Mock(side_effect=fetching.NotFetched("The download stopped."))
+        with mock.patch.object(ownai.fetching, "get", get), mock.patch.object(ownai, "_program", return_value=ownai.folder(self.cfg) / "wanted"):
+            ownai.fetch(self.cfg, get)
+            self.wait()
+        self.assertIn(ownai.MODELS[other][1], get.call_args[0][0])
+        with self.assertRaises(ValueError):
+            ownai.fetch(self.cfg, get, "another")
+
+    @unittest.skipUnless(os.name == "nt", "the Windows program's name")
+    def test_a_started_change_can_be_taken_back(self):
+        self.small()
+        light, other, *_ = ownai.MODELS
+        ownai.fetch(self.cfg, self.bring)
+        self.wait()
+        ownai._part(self.cfg, other).write_bytes(b"x" * 100)
+        self.assertEqual({row["id"]: row["done"] for row in ownai.status(self.cfg)["models"]}[other], 100)
+        now = ownai.remove(self.cfg, other)
+        self.assertTrue(now["ready"] and now["model"] == light)
+        self.assertFalse(ownai._part(self.cfg, other).exists())
 
     def test_the_size_and_what_it_cannot_do_are_known_before_anything_comes(self):
         now = ownai.status(self.cfg)
@@ -286,6 +348,9 @@ class Connections(EngineTestCase):
         self.assertEqual([ident for ident in providers.CATALOG if picks(ident, "qwen2.5:7b")], ["own", "ollama", "lmstudio"])
         self.assertTrue(picks("ollama", "mistral:latest"), "a name that does not tell its size counts as small")
         self.assertFalse(picks("ollama", "gpt-oss:20b") or picks("lmstudio", "llama-3.3-70b"), "a larger one speaks freely")
+        large = standin.ApiSession(config.load(), "ollama", "gpt-oss:20b", "s", "x")
+        large.said = "write a thank-you note for Mira"
+        self.assertFalse(large._unasked("remember", {"fact": "x"}) or large._unasked("send_email", {"to": "mira@example.com"}), "and nothing it asks for is dropped")
         options, helper = assistant.settings(config.load()), {"name": "JARVIS", "instructions": ""}
         self.assertIn("just_answer", assistant.standin_prompt(config.load(), options, helper, "ollama", model="qwen2.5:7b"))
         self.assertNotIn("just_answer", assistant.standin_prompt(config.load(), options, helper, "ollama", model="gpt-oss:20b"))
@@ -334,10 +399,20 @@ class Picks(unittest.TestCase):
             result, _, did = self.ask(tool, {"text": "Dear Mira, thank you."}, prompt="[typed] write a thank-you note for Mira")
             self.assertEqual((did, result["result"]), ([], "Dear Mira, thank you."))
         done = self.pick("just_answer"), {"text": "Done."}
+        for asked in ("Sam is vegetarian, note it", "don't forget that Ben's number is 12", "Merk dir: Sam isst kein Fleisch", "write down that Sam is vegetarian and remember it"):
+            self.assertEqual(self.ask(self.pick("remember", fact="Sam is vegetarian"), *done, prompt="[typed] " + asked)[2][0][0], "remember", asked)
         self.assertEqual(self.ask(self.pick("remember", fact="Her birthday is 4 March"), *done, prompt="[typed] remember that her birthday is 4 March")[2][0][0], "remember")
         self.assertEqual(self.ask(self.pick("send_email", to="sam@example.com"), *done, prompt="[typed] email Sam@example.com that I am late")[2][0][0], "send_email")
         self.assertEqual(self.ask(self.pick("send_email", to="Sam"), *done, prompt="[typed] email Sam that I am late")[2][0][0], "send_email")
         self.assertEqual(self.ask(self.pick("send_email", to="sam@example.com"), *done, prompt="[typed] email Sam that I am late")[2], [], "it is told to ask for the address")
+
+    def test_the_program_in_front_is_not_opened_because_it_is_in_front(self):
+        jazz, done = self.pick("play_music", query="jazz"), (self.pick("just_answer"), {"text": "Done."})
+        opened = {"call": {"id": "1", "name": "open_app", "arguments": {"name": "Notes"}}}
+        self.assertEqual(self.ask(opened, {"text": "I do not know."}, prompt='[typed] what did I have for lunch?\n\n(Now: Monday. On screen, in front: "Milk - Notes" [Notes].)')[2], [])
+        self.assertEqual(self.ask(jazz, opened, {"text": "Playing."}, prompt='[typed] play some jazz\n\n(Now: Monday. On screen, in front: "Milk - Notes" [Notes].)')[2], [("play_music", {"query": "jazz"})])
+        self.assertEqual(len(self.ask(opened, *done, prompt='[typed] open my notes\n\n(Now: Monday. On screen, in front: "Milk - Notes" [Notes].)')[2]), 1)
+        self.assertEqual(len(self.ask(opened, *done, prompt='[typed] somewhere to write, please\n\n(Now: Monday. On screen, in front: "Notes for Sam" [Mail]. Also open: "Milk" [Notes].)')[2]), 1)
 
     def test_what_was_said_before_is_not_repeated_with_the_request(self):
         _, asked, _ = self.ask(self.pick("just_answer"), {"text": "Dear Mira, thank you."}, prompt="Earlier in this conversation (for context only):\nUser: open the garage\n\nNow: "

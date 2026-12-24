@@ -2231,9 +2231,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                                   'resting': state.assistant.resting()}
                     elif action == 'own':                             # the free AI that runs on this computer (jcc/ownai.py)
                         from jcc import ownai
-                        do = {'status': ownai.status, 'fetch': providers.fetch_own, 'pause': ownai.pause, 'remove': ownai.remove}.get(body.get('do'))
-                        if not do: raise ValueError('Unknown request.')
-                        result = do(state.cfg)
+                        do, which = body.get('do'), str(body.get('model') or '')
+                        if do in ('fetch', 'remove'): result = (providers.fetch_own if do == 'fetch' else ownai.remove)(state.cfg, which=which)
+                        elif do in ('status', 'pause'): result = getattr(ownai, do)(state.cfg)
+                        else: raise ValueError('Unknown request.')
                     elif action == 'resting': result = {'resting': state.assistant.resting(str(body.get('chat') or ''))}    # (for the model menu: which brains are at their limit just now)
                     elif action == 'account_models':                  # the models the owner's ChatGPT plan offers, for the model menu
                         from jcc import codex_brain

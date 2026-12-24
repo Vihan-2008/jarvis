@@ -269,13 +269,13 @@ def connect(cfg, ident: str, key: str = "", address: str = "", name: str = "") -
     return describe(cfg, ident)
 
 
-def fetch_own(cfg) -> dict:
-    """The owner wants the AI that runs on this computer: fetch it, and use it once it is here."""
+def fetch_own(cfg, which: str = "") -> dict:
+    """The owner wants the AI that runs on this computer: fetch it, and use it once it is here. which: the model they chose."""
     from jcc import ownai
     saved = settings(cfg)
     if (saved.get("own") or {}).pop("off", None):
         _save(cfg, saved)
-    return ownai.fetch(cfg)
+    return ownai.fetch(cfg, which=which)
 
 
 def disconnect(cfg, ident: str) -> dict:
@@ -396,7 +396,7 @@ def models(cfg, ident: str, refresh: bool = False, timeout: float = 8) -> list[s
         from jcc import ownai
         if not ownai.present(cfg):
             raise ProviderError("The AI on this computer has not been downloaded yet.")
-        return [ownai.model()]
+        return [ownai.model(cfg)]
     with _lock:
         known, failed = _models.get(held(ident)), _failed.get(held(ident))
     if known and not refresh and time.time() - known[0] < 21600:
@@ -725,6 +725,16 @@ def stream(cfg, ident: str, model: str, messages: list[dict], tools: list[dict] 
     effort: how long a model that thinks first may do so: "quick" (someone is waiting to hear it), "low", or "" for its own choice.
     choice: "required" when it must use a tool, "none" when it must not, "" when it decides.
     Secrets are taken out of everything that is sent. Raises ProviderError."""
+    asked = (cfg, ident, model, messages, tools, max_tokens, temperature, timeout, stop, effort, choice)
+    if ident != "own":
+        yield from _stream(*asked)
+        return
+    from jcc import ownai
+    with ownai.answering():                                 # (it is not ended, or changed for another model, in the middle of an answer)
+        yield from _stream(*asked)
+
+
+def _stream(cfg, ident: str, model: str, messages: list[dict], tools, max_tokens: int, temperature: float, timeout: float, stop, effort: str, choice: str) -> Iterator[dict]:
     if CATALOG.get(ident, {}).get("agent"):
         yield from _agent_stream(cfg, ident, model, messages, max_tokens, timeout, stop)
         return

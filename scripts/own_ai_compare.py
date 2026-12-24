@@ -11,9 +11,9 @@ sys.path.insert(0, code); os.chdir(code)
 from jcc import config, standin, voice_tools, assistant, providers, ownai, secrets
 secrets.get = lambda *a, **k: None
 providers.base = lambda cfg, ident: base
-ownai.key = lambda: ''; ownai.used = lambda: None
+ownai.key = lambda: ''
 cfg = config.load(); assert str(cfg.state_dir).startswith(str(T))
-SCREEN = "\n\n(Now: Thursday 24 December 2026, 10:15 AM. In front: Notepad.)"
+SCREEN = "\n\n(Now: Thursday 24 December 2026, 10:15 AM. On screen, in front: \"Untitled - Notepad\" [Notepad].)"
 REPORT = {"weather": "Mumbai: 29 degrees, clear, light wind.", "read_web_page": "Example Bakery. Open 8 to 6. Closed on Sundays.", "send_email": "The email is ready and waits for the user's yes.",
           "set_timer": "Timer set for 10 minutes.", "set_reminder": "Reminder set.", "set_volume": "The volume is now 30.", "media": "Paused.", "read_window": "Notepad, one text field.", "list_controls": "File, Edit, View"}
 class Helper:
