@@ -12,10 +12,11 @@ from jcc.lock import InstanceLock
 from jcc.vault import Vault, atomic_write, render_note
 
 
-def choose_folder():
+def choose_folder(title="", ending=""):
+    """The computer's own window for choosing a folder; with `ending`, for a file that ends so."""
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "jcc.folder_picker"],
+            [sys.executable, "-m", "jcc.folder_picker", *(["--file", ending] if ending else []), *([title] if title else [])],
             cwd=Path(__file__).resolve().parent.parent,
             capture_output=True, timeout=300, check=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

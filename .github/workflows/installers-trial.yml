@@ -1,0 +1,242 @@
+# The 1.3.0 installers on Apple silicon Macs, and the real models for the AI on this computer. A trial: never part of a release.
+name: installers trial
+on:
+  push:
+    branches: ["test/installers*"]
+permissions:
+  contents: read
+jobs:
+  real-ai-windows:
+    name: the real AI on Windows, both models
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python scripts/real_ai_check.py
+        env: {PYTHONIOENCODING: utf-8}
+  real-ai-mac:
+    name: the real AI on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python scripts/real_ai_check.py
+  mac-live:
+    name: the Mac installer on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The wake word's parts (two Python packages and its model, fetched and checked)
+        run: |
+          python -m pip install --quiet --disable-pip-version-check numpy onnxruntime
+          python scripts/get_wake_word.py "$RUNNER_TEMP/wake-models"
+      - name: Build JARVIS's small Mac programs (the sound helper, the menu-bar icon and the marks on the screen)
+        if: ${{ !cancelled() }}
+        run: bash installer/mac/build_helper.sh "$RUNNER_TEMP/helper"
+      - name: The Mac installer installs into a temporary folder
+        if: ${{ !cancelled() }}
+        run: |
+          bash installer/mac/install.sh --quiet --no-obsidian --no-wake-word --no-login --install-dir "$RUNNER_TEMP/JARVIS" \
+            --bundle-dir "$RUNNER_TEMP/Apps" --vault "$RUNNER_TEMP/Vault"
+          test -s "$RUNNER_TEMP/Apps/JARVIS.app/Contents/Resources/AppIcon.icns"
+          test ! -e "$HOME/Library/LaunchAgents/local.jarvis.background.plist"
+          test -x "$RUNNER_TEMP/Apps/JARVIS.app/Contents/MacOS/JARVIS"
+          test -x "$RUNNER_TEMP/JARVIS/bin/jarvis-sound-level"
+          test -x "$RUNNER_TEMP/JARVIS/bin/jarvis-menu"
+          test -x "$RUNNER_TEMP/JARVIS/bin/jarvis-marks"
+          plutil -lint "$RUNNER_TEMP/Apps/JARVIS.app/Contents/Info.plist"
+      - name: Check JARVIS's hands, eyes and ears on this Mac
+        if: ${{ !cancelled() }}
+        run: >
+          python scripts/mac_live_check.py --sound-helper "$RUNNER_TEMP/helper/jarvis-sound-level"
+          --menu-helper "$RUNNER_TEMP/helper/jarvis-menu" --marks-helper "$RUNNER_TEMP/helper/jarvis-marks"
+          --shots "$RUNNER_TEMP/pictures" --wake-models "$RUNNER_TEMP/wake-models"
+      - name: From the downloaded package, as a person would (Install JARVIS, no Python on the Mac for it), then the first command, then uninstalled
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p dist && cp "$RUNNER_TEMP/helper/jarvis-menu" "$RUNNER_TEMP/helper/jarvis-marks" "$RUNNER_TEMP/helper/jarvis-sound-level" "$RUNNER_TEMP/helper/jarvis-launcher" dist/
+          cp -R "$RUNNER_TEMP/helper/Install JARVIS.app" dist/
+          python installer/mac/build.py --out "$RUNNER_TEMP/package"
+          echo "JARVIS-mac.zip: $(du -m "$RUNNER_TEMP/package/JARVIS-mac.zip" | cut -f1) MB"
+          ditto -x -k "$RUNNER_TEMP/package/JARVIS-mac.zip" "$RUNNER_TEMP/package/unpacked"
+          shown="$RUNNER_TEMP/package/unpacked/JARVIS Installer"
+          echo "what the unpacked package shows:"; ls "$shown"
+          plutil -lint "$shown/Install JARVIS.app/Contents/Info.plist"
+          codesign --verify --deep --strict --verbose=1 "$shown/Install JARVIS.app" && echo "the download shows the Install JARVIS app, signed on this Mac with what it installs inside it"
+          ls -l "$shown/Install JARVIS.app/Contents/Resources/jarvis-app/runtime"
+          # Its window as a person sees it, a picture every second and a half; it asks nothing and closes when JARVIS is open.
+          mkdir -p "$RUNNER_TEMP/shots"
+          pictures() { local n=0; while kill -0 "$1" 2>/dev/null; do n=$((n + 1)); screencapture -x "$(printf '%s/mac-%s-%02d.png' "$RUNNER_TEMP/shots" "$2" "$n")" || true; [ "$n" -lt 40 ] || break; sleep 1.5; done; }
+          window="$shown/Install JARVIS.app/Contents/MacOS/Install JARVIS"
+          # First an install that cannot work (the notes' folder is a file): it says so, and leaves nothing behind.
+          echo x > "$RUNNER_TEMP/afile"
+          JARVIS_INSTALL_STAY=1 JARVIS_INSTALL_ARGS="--install-dir '$RUNNER_TEMP/JARVIS0' --bundle-dir '$RUNNER_TEMP/Apps0' --vault '$RUNNER_TEMP/afile/x'" "$window" & one=$!
+          ( sleep 45; kill "$one" ) & pictures "$one" install-failed; wait "$one" || true
+          test ! -e "$RUNNER_TEMP/JARVIS0" && test ! -e "$RUNNER_TEMP/Apps0/JARVIS.app" && echo "an install that failed left nothing behind"
+          clock=$SECONDS
+          JARVIS_INSTALL_ARGS="--install-dir '$RUNNER_TEMP/JARVIS2' --bundle-dir '$RUNNER_TEMP/Apps2' --vault '$RUNNER_TEMP/Vault2'" "$window" & one=$!
+          pictures "$one" install & wait "$one" || { cat "$TMPDIR/jarvis-install.log"; exit 1; }
+          echo "installed in $((SECONDS - clock)) s; what the installer said:"; tail -n 12 "$TMPDIR/jarvis-install.log"
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+          echo "JARVIS answers $((SECONDS - clock)) s after the installer was opened"
+          sleep 8; screencapture -x "$RUNNER_TEMP/shots/mac-setup-after-install.png" || true
+          # "Hey JARVIS" is fetched once JARVIS is open; its model comes last.
+          models="$HOME/Library/Application Support/JarvisCommand/wake-models"
+          for i in $(seq 1 180); do ls "$models"/*hey_jarvis* >/dev/null 2>&1 && "$RUNNER_TEMP/JARVIS2/.venv/bin/python" -c "import numpy, onnxruntime" 2>/dev/null && break; sleep 1; done
+          tail -n 5 "$HOME/Library/Logs/JARVIS/hey-jarvis.log" || true
+          "$RUNNER_TEMP/JARVIS2/.venv/bin/python" -c "import numpy, onnxruntime" && ls -l "$models" && echo '"Hey JARVIS" was fetched after JARVIS opened'
+          osascript -e 'tell application id "local.jarvis.desktop" to quit' || true; sleep 2
+          py="$(head -n 1 "$RUNNER_TEMP/JARVIS2/.python")"
+          base="$("$py" -c 'import sys; print(sys.base_prefix)')"
+          case "$base" in "$RUNNER_TEMP/JARVIS2/runtime/python"*) echo "JARVIS runs on the Python it carries: $py (from $base)" ;; *) echo "not the carried Python: $py ($base)"; exit 1 ;; esac
+          "$py" -c "import platform, ssl, sqlite3, tkinter; print('carried Python', platform.python_version(), platform.machine())"
+          app="$RUNNER_TEMP/Apps2/JARVIS.app"
+          agent="$HOME/Library/LaunchAgents/local.jarvis.background.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          test ! -e "$agent" || { echo "the installer made JARVIS start at login, which is only for its owner to turn on"; exit 1; }
+          test -s "$app/Contents/Resources/AppIcon.icns"
+          echo "JARVIS.app is JARVIS's own window program: $(cat "$app/Contents/Resources/jarvis-desktop")"
+          file "$app/Contents/MacOS/JARVIS" | grep -q "Mach-O" && echo "JARVIS.app holds a real program"
+          codesign --verify --deep --verbose=1 "$app" && echo "JARVIS.app is signed on this Mac"
+          test -f "$RUNNER_TEMP/Vault2/Start here.md"
+          # Does macOS end what an app started once the app's own process has ended? (A JARVIS.app that opened a
+          # window which could not connect, while the same command typed in Terminal worked, pointed that way.)
+          probe="$RUNNER_TEMP/Probe.app"; mkdir -p "$probe/Contents/MacOS"
+          plutil -create xml1 "$probe/Contents/Info.plist"
+          plutil -insert CFBundleExecutable -string probe "$probe/Contents/Info.plist"
+          plutil -insert CFBundleIdentifier -string local.jarvis.probe "$probe/Contents/Info.plist"
+          plutil -insert CFBundlePackageType -string APPL "$probe/Contents/Info.plist"
+          plutil -insert LSUIElement -bool true "$probe/Contents/Info.plist"
+          printf '#!/bin/bash\nsleep 300 &\necho $! > "%s/probe-same"\n/usr/bin/python3 -c "import subprocess; print(subprocess.Popen([\\"sleep\\", \\"301\\"], start_new_session=True).pid)" > "%s/probe-own"\nsleep 2\n' \
+            "$RUNNER_TEMP" "$RUNNER_TEMP" > "$probe/Contents/MacOS/probe"
+          chmod 755 "$probe/Contents/MacOS/probe"
+          open -W "$probe"; sleep 3
+          if kill -0 "$(cat "$RUNNER_TEMP/probe-same")" 2>/dev/null; then echo "probe: what an app starts in its own group outlives it"; else echo "probe: what an app starts in its own group ENDS with it"; fi
+          if kill -0 "$(cat "$RUNNER_TEMP/probe-own")" 2>/dev/null; then echo "probe: what it starts in a session of its own outlives it"; else echo "probe: even a session of its own ends with it"; fi
+          # Opened the way the login item opens it (through macOS's own "open", in the background).
+          open -g -j -a "$app" --args --background
+          for i in $(seq 1 90); do curl -fsS -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:8765/ && echo "JARVIS answers at 127.0.0.1:8765"
+          # Still there well after the app's launcher has done its work and ended.
+          sleep 20
+          if pgrep -f "Apps2/JARVIS.app/Contents/MacOS/JARVIS" >/dev/null; then echo "(its window program is running too)"; fi
+          curl -fsS -o /dev/null http://127.0.0.1:8765/ || { echo "JARVIS stopped by itself"; exit 1; }
+          echo "JARVIS still answers 20 seconds later"
+          # Opened from its icon: its own window, on this Mac's screen.
+          python scripts/window_check.py --app-dir "$RUNNER_TEMP/JARVIS2" --shot "$RUNNER_TEMP/shots/mac-opened.png" || { tail -n 20 "$HOME/Library/Application Support/JarvisCommand/service.log"; exit 1; }
+          for i in $(seq 1 20); do pgrep -f "JARVIS2/bin/jarvis-menu" >/dev/null && break; sleep 1; done
+          pgrep -fl "JARVIS2/bin/jarvis-menu" && echo "the menu-bar icon is running"
+          # The first command, as a new user gives it (typed; no AI account): JARVIS does it itself.
+          python scripts/first_command_check.py --app-dir "$RUNNER_TEMP/JARVIS2"
+          osascript -e 'quit app "Calculator"' || true
+          # Start at login, turned on the way the icon's menu does it, and gone again with JARVIS.
+          (cd "$RUNNER_TEMP/JARVIS2" && "$py" -c "import sys; from jcc import autostart; sys.exit(0 if autostart.set_enabled(True) else 1)")
+          plutil -lint "$agent" && plutil -p "$agent"
+          # Uninstalled as Settings > Advanced > Uninstall JARVIS does it, with "Also delete my notes" ticked.
+          bash "$RUNNER_TEMP/JARVIS2/uninstall.sh" --quiet --delete-notes
+          sleep 2
+          if curl -fsS -o /dev/null http://127.0.0.1:8765/; then echo "JARVIS is still running after the uninstall"; exit 1; fi
+          for _ in 1 2 3 4 5; do pgrep -f "JARVIS2/bin/jarvis-menu" >/dev/null || break; sleep 1; done      # (a moment to end)
+          if pgrep -f "JARVIS2/bin/jarvis-menu"; then echo "the menu-bar icon is still running"; exit 1; fi
+          test ! -e "$RUNNER_TEMP/JARVIS2" && test ! -e "$app" && test ! -e "$agent"
+          test ! -e "$RUNNER_TEMP/Vault2" && ls "$HOME/.Trash" | grep -q '^Vault2 '
+          echo "uninstalled: app, app bundle and login item gone; the notes went to the Trash, as asked"
+      - name: The disk image, opened as a person opens it
+        if: ${{ !cancelled() }}
+        run: |
+          bash installer/mac/build_dmg.sh
+          echo "JARVIS.dmg: $(du -m dist/JARVIS.dmg | cut -f1) MB"
+          open dist/JARVIS.dmg; sleep 8
+          screencapture -x "$RUNNER_TEMP/shots/mac-disk-image.png" || true
+          ls -A "/Volumes/JARVIS"; test -d "/Volumes/JARVIS/Install JARVIS.app"
+          hdiutil detach -force "/Volumes/JARVIS" || true
+      - name: Signing in to Claude and ChatGPT starts without a window and brings up their pages
+        if: ${{ !cancelled() }}
+        run: python scripts/sign_in_check.py
+      - name: A Mac with nothing on it (Git, Node.js, the skill scanner and the AI on this computer come by themselves and work)
+        if: ${{ !cancelled() }}
+        run: python scripts/bare_computer_check.py
+      - name: Opened from its icon with the notes in Documents (a folder macOS guards)
+        if: ${{ !cancelled() }}
+        run: |
+          vault="$HOME/Documents/JARVIS Vault (check)"
+          bash installer/mac/install.sh --quiet --no-obsidian --no-wake-word --no-login --install-dir "$RUNNER_TEMP/JARVIS3" \
+            --bundle-dir "$RUNNER_TEMP/Apps3" --vault "$vault"
+          app="$RUNNER_TEMP/Apps3/JARVIS.app"
+          open -g -j -a "$app" --args --background
+          for i in $(seq 1 90); do curl -fsS -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+          page="$(curl -fsS http://127.0.0.1:8765/ || true)"
+          token="$(printf '%s' "$page" | sed -n 's/.*const TOKEN="\([^"]*\)".*/\1/p' | head -n 1)"
+          echo "answers: $([ -n "$page" ] && echo yes || echo no)"
+          state="$(curl -fsS -H "X-JCC-Token: $token" http://127.0.0.1:8765/api/state || echo '{}')"
+          ok="$(printf '%s' "$state" | python3 -c 'import json, sys; print((json.load(sys.stdin).get("vault") or {}).get("ok"))' 2>/dev/null || echo unknown)"
+          echo "JARVIS, opened from its icon, can reach the notes vault in Documents: $ok"
+          echo "the app's log:"; tail -n 8 "$HOME/Library/Logs/JARVIS/launcher.log" || true
+          echo "the service's log:"; tail -n 8 "$HOME/Library/Application Support/JarvisCommand/service.log" || true
+          bash "$RUNNER_TEMP/JARVIS3/uninstall.sh" --quiet
+          rm -rf "$vault"
+          [ "$ok" = True ] || { echo "JARVIS opened from its icon could not reach the notes in Documents"; exit 1; }
+      - name: An update installed by JARVIS's own helper and started again, and one that fails, rolled back
+        if: ${{ !cancelled() }}
+        run: |
+          python installer/mac/build.py --out "$RUNNER_TEMP/upd"
+          bash installer/mac/install.sh --quiet --no-obsidian --no-wake-word --no-login --install-dir "$RUNNER_TEMP/JARVIS5" \
+            --bundle-dir "$RUNNER_TEMP/Apps5" --vault "$RUNNER_TEMP/Vault5"
+          app="$RUNNER_TEMP/JARVIS5"; state="$HOME/Library/Application Support/JarvisCommand"; py="$(head -n 1 "$app/.python")"
+          open -g -j -a "$RUNNER_TEMP/Apps5/JARVIS.app" --args --background
+          for i in $(seq 1 90); do curl -fsS -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:8765/ && echo "JARVIS $(cat "$app/VERSION") answers"
+          python - "$RUNNER_TEMP/upd/JARVIS-mac.zip" "$RUNNER_TEMP/upd" <<'MAKE'
+          import hashlib, sys, zipfile
+          source, out = sys.argv[1], sys.argv[2]
+          for version, broken in (("9.9.9", False), ("9.9.10", True)):
+              target = f"{out}/{version}.zip"
+              with zipfile.ZipFile(source) as old, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new:
+                  for info in old.infolist():
+                      data = old.read(info)
+                      if info.filename.endswith("jarvis-app/VERSION"):
+                          data = (version + "\n").encode()
+                      elif broken and info.filename.endswith("jarvis-app/jcc/__main__.py"):
+                          data = b"raise SystemExit('this version never starts')\n"
+                      new.writestr(info, data)
+              open(target + ".sha256", "w").write(hashlib.sha256(open(target, "rb").read()).hexdigest())
+          MAKE
+          "$py" -I jcc/update_helper.py --package "$RUNNER_TEMP/upd/9.9.9.zip" --sha256 "$(cat "$RUNNER_TEMP/upd/9.9.9.zip.sha256")" \
+            --version 9.9.9 --app-dir "$app" --state "$state" --start background
+          [ "$(cat "$app/VERSION")" = 9.9.9 ] || { echo "the app is not the new version"; exit 1; }
+          curl -fsS -o /dev/null http://127.0.0.1:8765/ || { echo "the new version does not answer"; exit 1; }
+          echo "updated to 9.9.9 by the helper: stopped, installed, started again, and it answers"
+          if "$py" -I jcc/update_helper.py --package "$RUNNER_TEMP/upd/9.9.10.zip" --sha256 "$(cat "$RUNNER_TEMP/upd/9.9.10.zip.sha256")" \
+              --version 9.9.10 --app-dir "$app" --state "$state" --start background; then echo "a version that never starts was kept"; exit 1; fi
+          [ "$(cat "$app/VERSION")" = 9.9.9 ] || { echo "the version before was not put back"; exit 1; }
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:8765/ || { echo "the version put back does not answer"; exit 1; }
+          echo "a version that never started was rolled back to 9.9.9, which answers again"
+          echo "the update log:"; tail -n 25 "$state/update.log"
+          bash "$app/uninstall.sh" --quiet
+      - name: The JARVIS people have today updates itself to this one, and comes back when an update fails
+        if: ${{ !cancelled() }}
+        run: python scripts/update_from_release_check.py --package "$RUNNER_TEMP/package/JARVIS-mac.zip" --shots "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/pictures
+          if-no-files-found: ignore

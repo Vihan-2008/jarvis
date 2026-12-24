@@ -239,7 +239,7 @@ def delete(name: str) -> None:
 
 def get(name: str) -> str | None:
     """Env var first (handy for tests/CI), then the system's key store. Registers it for redaction."""
-    value = os.environ.get(ENV_NAMES[name]) or _cred_read(name)
+    value = os.environ.get(ENV_NAMES.get(name, "")) or _cred_read(name)
     if value:
         value = value.strip()
         register_secret(value)

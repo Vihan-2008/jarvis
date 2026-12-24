@@ -21,6 +21,7 @@ const tab = el('button', { type: 'button', role: 'tab', 'aria-selected': 'false'
 modes.append(tab);
 modes.setAttribute('aria-label', 'Talk, Chat, Code or Projects');
 modes.style.setProperty('--n', String(modes.querySelectorAll('button').length));
+window.NovaCustom?.modes();      // (it may be one its owner has hidden)
 const view = el('section', { id: 'nv-hq', 'aria-label': 'Projects' });
 document.querySelector('main.center').append(view);
 const side = el('nav', { id: 'nv-hq-side', 'aria-label': 'Projects' });
@@ -174,8 +175,9 @@ function draw(full) {
 // JARVIS on the overview, in the light of the room.
 function figure() {
   const c = view.querySelector('.nv-hq-fig canvas');
-  if (c) window.NovaCore?.portrait?.(c, { color: getComputedStyle(document.body).getPropertyValue('--holo').trim() || '#ffc46b' });
+  if (c) window.NovaCore?.portrait(c);
 }
+document.querySelector('#nv-stage canvas')?.addEventListener('hologram', figure);
 new MutationObserver(figure).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 function composer(placeholder, below = '') {
   return '<div class="nv-hq-cwrap"><form class="nv-hq-composer" data-send><textarea rows="1" data-keep="box" aria-label="' + esc(placeholder) + '" placeholder="' + esc(placeholder) + '"></textarea>' +

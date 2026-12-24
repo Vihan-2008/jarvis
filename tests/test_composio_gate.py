@@ -97,6 +97,30 @@ class TestTheConnection(unittest.TestCase):
         self.assertIsNone(gate.connected_in(gate.check(KEY, FakeConnect(connected=""))))
 
 
+class TestWhatIsKnownAhead(unittest.TestCase):
+    def test_every_tool_named_to_the_helper_is_one_that_only_reads(self):
+        import re
+        for app, line in gate.KNOWN.items():
+            slugs = re.findall(r"\b[A-Z]+(?:_[A-Z]+){2,}\b", line)
+            self.assertTrue(slugs, app)
+            for slug in slugs:
+                self.assertEqual(gate.refusal(slug, "read", [app]), "", slug)
+        self.assertEqual(gate.known(["github"]), "")
+        self.assertNotIn("CLASSROOM", gate.known(["gmail"]), "only of apps that are connected")
+
+    def test_an_offer_handed_on_never_widens_what_the_helper_sees(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "accounts-0123456789abcdef.tools.json"
+            self.assertIsNone(gate._offered(path, "read"), "no file: Composio is asked")
+            for bad in ("{", "[]", json.dumps([{"name": "COMPOSIO_REMOTE_BASH_TOOL"}])):
+                path.write_text(bad, "utf-8")
+                self.assertIsNone(gate._offered(path, "read"))
+            path.write_text(json.dumps([{"name": name} for name in ALL]), "utf-8")
+            self.assertEqual({tool["name"] for tool in gate._offered(path, "read")}, set(gate.TIERS["read"]))
+
+
 class TestWhatPasses(unittest.TestCase):
     def setUp(self):
         self.server = FakeConnect()
