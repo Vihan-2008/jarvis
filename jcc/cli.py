@@ -157,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--no-browser", action="store_true")
     g.add_argument("--no-watch", action="store_true", help="don't run the Inbox watcher here")
     args = p.parse_args(argv)
+    config.keep_apart(config.load())
 
     if args.cmd == "gui":
         from jcc import gui

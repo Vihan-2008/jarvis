@@ -2,6 +2,7 @@
 import os
 
 os.environ.setdefault("JCC_NO_LOCAL_CONFIG", "1")
+os.environ["JCC_NO_CREDMAN"] = "1"                 # never the PC's real saved keys, also in what a test clears up after itself
 os.environ.setdefault("JCC_NO_DUCKING", "1")      # never turn the PC's real sound down
 os.environ.setdefault("JCC_NO_WINDOW_FIND", "1")  # never look for, or bring forward, the real app's window
 
@@ -26,6 +27,18 @@ if "JCC_VOICE_STATE" not in os.environ:
     _folder = tempfile.mkdtemp(prefix="jcc-test-voice-")
     os.environ["JCC_VOICE_STATE"] = _folder
     atexit.register(shutil.rmtree, _folder, ignore_errors=True)
+
+# Which Obsidian vaults this PC has is its owner's business: tests find none, unless they bring a list of their own.
+if "JCC_OBSIDIAN_HOME" not in os.environ:
+    _vaults = tempfile.mkdtemp(prefix="jcc-test-obsidian-")
+    os.environ["JCC_OBSIDIAN_HOME"] = _vaults
+    atexit.register(shutil.rmtree, _vaults, ignore_errors=True)
+
+# Deleting a chat also deletes what Claude Code and Codex recorded of its work: tests have pretend records, never the real ones.
+if "JCC_AGENT_HOMES" not in os.environ:
+    _homes = tempfile.mkdtemp(prefix="jcc-test-agents-")
+    os.environ["JCC_AGENT_HOMES"] = _homes
+    atexit.register(shutil.rmtree, _homes, ignore_errors=True)
 
 
 def _agents_present() -> None:
@@ -66,3 +79,5 @@ def _no_real_mac() -> None:
 
 
 _no_real_mac()
+
+from tests import realdata  # noqa: E402,F401 - (last: it refuses any change to the real keys, registry and folders of this computer)

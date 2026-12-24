@@ -64,8 +64,8 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .holo{display:flex;flex-direction:column;align-items:center;min-width:0}
 .figure{position:relative;width:min(100%,560px,62svh);aspect-ratio:1}
 .figure canvas,.figure img{position:absolute;inset:0;width:100%;height:100%}
-.figure img{object-fit:contain;mix-blend-mode:screen}
-.figure.live img{display:none}
+.figure img{object-fit:contain}
+.figure.live img{visibility:hidden}
 .figure::after{content:"";position:absolute;left:18%;right:18%;bottom:4%;height:9%;border-radius:50%;background:radial-gradient(ellipse,color-mix(in srgb,var(--holo) 30%,transparent),transparent 68%);transition:background var(--slow)}
 .said{min-height:88px;margin-top:6px;text-align:center}
 .said .who{color:var(--holo);font:400 22px/1.3 var(--font-d);transition:color var(--slow)}
@@ -75,7 +75,10 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .states[data-at="1"]::before{translate:100%}.states[data-at="2"]::before{translate:200%}
 .states button{position:relative;min-height:44px;border:0;border-radius:99px;background:none;color:var(--ink-2);font:500 15px var(--font);cursor:pointer;transition:color var(--fast)}
 .states button:hover,.states [aria-pressed=true]{color:var(--ink)}
-.no-js .states{display:none}
+.look{display:inline-flex;align-items:center;gap:10px;margin-top:16px;color:var(--ink-2);font-size:15px}
+.look select{max-width:min(100%,300px);min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:99px;background:var(--surface);color:var(--ink);font:500 15px var(--font);cursor:pointer}
+.no-js .states,.no-js .look{display:none}
+.states[hidden],.look[hidden]{display:none}
 [data-holo=listening]{--holo:var(--listening)}[data-holo=thinking]{--holo:var(--thinking)}[data-holo=speaking]{--holo:var(--speaking)}
 [data-holo=code]{--holo:var(--code)}[data-holo=projects]{--holo:var(--projects)}
 
@@ -180,18 +183,45 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .nothing{color:var(--ink-2);font-size:15.5px}
 .nothing:not(:empty){margin-bottom:14px}
 [hidden]{display:none!important}
-.get{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.get>section{padding:clamp(22px,3vw,36px);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--bg-2)}
-.get>section.yours{border-color:color-mix(in srgb,var(--holo) 60%,transparent)}
-.get h2{margin-bottom:10px;font-size:32px}
-.get p{color:var(--ink-2)}
-.get .actions{margin:22px 0}
-.get .size{margin:-12px 0 22px;color:var(--ink-3);font-size:15px}
-.get .size:empty{display:none}
-.steps{padding-left:1.4em;color:var(--ink-2)}
-.steps li{padding-left:6px}
-.steps li+li{margin-top:10px}
-.steps b{color:var(--ink);font-weight:600}
+.getting{padding-block:clamp(56px,8vw,104px) 0}
+.get-head .lede{margin-top:16px}
+.elsewhere{margin-top:16px;color:var(--ink)}
+.pick{display:inline-flex;gap:4px;margin-top:28px;padding:4px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--bg-2)}
+.pick[hidden]{display:none}
+.pick button{min-height:44px;padding:0 22px;border:0;border-radius:10px;background:none;color:var(--ink-2);font:inherit;cursor:pointer;transition:background-color var(--fast),color var(--fast)}
+.pick button:hover{color:var(--ink)}
+.pick button[aria-pressed=true]{background:var(--surface-3);color:var(--ink)}
+.sys-get{padding-top:36px;scroll-margin-top:480px}
+.sys-get[hidden]{display:none}
+.sys-get h2{margin-bottom:18px;font-size:32px}
+.picked .sys-get{padding-top:24px}
+.picked .sys-get h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.sys-get .actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.sys-get .size{color:var(--ink-3);font-size:15px}
+.sys-get .size:empty{display:none}
+.needs{max-width:44em;margin-top:20px;color:var(--ink-2)}
+.press{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:40px;padding:0;list-style:none;counter-reset:press}
+.press li{display:grid;grid-template-rows:subgrid;grid-row:span 2;gap:18px;counter-increment:press}
+.press p{padding-left:40px;position:relative;color:var(--ink-2)}
+.press p::before{content:counter(press);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:var(--surface-3);color:var(--ink);font-size:15px;line-height:28px;text-align:center}
+.press p b{color:var(--ink);font-weight:600}
+/* Drawings of what Windows and macOS show, with what to press ringed. */
+.shot{display:flex;flex-direction:column;gap:12px;min-height:236px;padding:24px;border-radius:var(--r);font-size:14px;line-height:1.45}
+.shot b{font-size:19px;font-weight:600;line-height:1.25}
+.shot i{display:flex;flex-wrap:wrap;gap:12px;margin-top:auto;font-style:normal}
+.shot em{flex:1;padding:8px 12px;font-style:normal;text-align:center;white-space:nowrap}
+.shot .here{outline:3px solid #ffa056;outline-offset:4px;border-radius:4px}
+.shot.file{align-items:center;justify-content:center;border:1px solid var(--line-2);background:var(--bg-2);color:var(--ink)}
+.shot.smart{background:#0b5cad;color:#fff}
+.shot.smart u{align-self:flex-start}
+.shot.smart em{flex:0 1 auto;min-width:96px;border:1px solid rgba(255,255,255,.75)}
+.shot.smart i{justify-content:flex-end}
+.shot.mac{background:#ececee;color:#1d1d1f;text-align:center}
+.shot.mac em{border-radius:8px;background:#d3d3d8}
+.shot.mac em.here{background:#0a66d8;color:#fff;border-radius:8px}
+.shot.mac.wide{text-align:left}
+.shot.mac.wide i{justify-content:flex-end}
+.shot.mac.wide em{flex:0 1 auto}
 .term{margin:24px 0;padding:20px 22px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);overflow-x:auto;line-height:1.8}
 .lost{min-height:70svh;display:grid;align-content:center;justify-items:start;gap:18px}
 
@@ -224,7 +254,7 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
   .head li a{padding:0 11px;font-size:14.5px}
   .head .git{display:none}
   .actions .btn{flex:1 1 100%}
-  .talk>div,.rows>div,.more,.two,.get{grid-template-columns:minmax(0,1fr)}
+  .talk>div,.rows>div,.more,.two,.press{grid-template-columns:minmax(0,1fr)}
   .line .hint{display:none}
   .desk{height:460px}
   .sheet{top:28px}.sheet li{padding-inline:18px}
@@ -235,3 +265,24 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
   .head li a{padding:0 8px;font-size:14px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+/* phone/: the button a pairing code brings */
+#join{margin-top:28px}
+
+/* ---------- guides, questions and feedback ---------- */
+.over>:only-child{grid-column:1/-1}
+.get{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:56px}
+.get section{display:grid;gap:18px;align-content:start}.get p{color:var(--ink-2)}
+.get .steps{display:grid;gap:14px;margin-top:8px;padding-left:1.4em;color:var(--ink-2)}
+.part .steps{display:grid;gap:14px;max-width:46em;padding-left:1.4em;color:var(--ink-2)}
+.answers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:44px clamp(28px,5vw,72px);padding-bottom:var(--gap)}
+.answers h2{margin-bottom:10px;font-size:23px}
+.answers p{color:var(--ink-2)}
+.foot .text-link{display:inline;min-height:0;text-decoration-line:underline}
+.say{padding-bottom:var(--gap)}
+.say>*{max-width:760px}
+.say textarea,.say input[type=email]{width:100%;padding:12px 14px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);font:16px/1.5 var(--font)}
+.say textarea{resize:vertical;min-height:150px}
+.say ::placeholder{color:var(--ink-3);opacity:1}
+.say [aria-invalid]{border-color:#ff9a9a}
+.say h2{margin-bottom:12px;font-size:32px}
+@media (max-width:640px){.answers{grid-template-columns:minmax(0,1fr);gap:32px}}

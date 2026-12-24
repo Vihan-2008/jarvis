@@ -16,7 +16,7 @@ from jcc.redact import redact
 from jcc.router import Decision, GeminiLiteClassifier, NoClassifier, Router, rules_markdown
 from jcc.tiers import Tier1, Tier2, TierResult
 from jcc.usage import Usage
-from jcc.vault import Vault, parse_frontmatter, render_note
+from jcc.vault import Live, parse_frontmatter, render_note, scan
 
 INBOX = "Inbox.md"
 _TODO = re.compile(r"^(\s*)- \[ \] (.+?)\s*$")
@@ -26,7 +26,7 @@ class Engine:
     def __init__(self, cfg: Config, transport: Transport | None = None,
                  spawner: Spawner | None = None) -> None:
         self.cfg = cfg
-        self.vault = Vault(cfg.vault)
+        self.vault = Live(cfg)
         self.usage = Usage(cfg.state_dir, cfg.caps)
         self.models = Models(cfg, self.usage, transport)
         classifier = (GeminiLiteClassifier(self.models) if cfg.classifier == "gemini_lite"
@@ -116,7 +116,8 @@ class Engine:
         workspace.refresh(self.cfg)
         out = []
         root = self.vault.root / "Requests"
-        for f in sorted(root.rglob("*.md")) if root.exists() else []:
+        for rel in sorted(scan(root)):
+            f = root / rel
             fm, body = parse_frontmatter(f.read_text("utf-8"))
             if fm.get("status") != "queued" or int(fm.get("tier", 0)) != 2:
                 continue
@@ -144,7 +145,7 @@ class Engine:
             context = str(fm.get("context", ""))
             if fm.get("chat_id") and not context:
                 from jcc.chats import Chats
-                context = "<chat-history>\n" + Chats(self.cfg).context(fm["chat_id"], until=rid) + "\n</chat-history>"
+                context = "<chat-history>\n" + Chats(self.cfg).context(fm["chat_id"], until=rid, most=16_000) + "\n</chat-history>"
             outcome = self.jobs.launch(rid, str(fm.get("kind", "job")), task,
                                        project=str(fm.get("project_key", "auto")), agent=prefer,
                                        chat_id=fm.get("chat_id") or None, context=context,

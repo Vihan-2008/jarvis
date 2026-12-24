@@ -1,0 +1,161 @@
+# The JARVIS app for iPhone and Android (mobile/): checked, built, and opened on a simulator and an emulator. The files
+# it leaves are not signed for release: the Android one is signed on the owner's computer (its key is not on GitHub), and
+# the iPhone one is signed by whoever puts it on their own phone.
+name: phone app
+
+on:
+  push:
+    branches-ignore: ["test/**"]
+    paths: ["mobile/**", ".github/workflows/phone.yml"]
+  pull_request:
+    paths: ["mobile/**", ".github/workflows/phone.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: mobile
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build the app (64-bit phones, and the emulator)
+        run: cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon
+      - run: mkdir -p out && cp android/app/build/outputs/apk/release/app-release.apk out/JARVIS-test.apk && ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: mobile/out, retention-days: 14 }
+
+  # Opened on an emulator as a phone and as a tablet, with made-up chats in it, and a picture taken of each screen.
+  android-look:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { kind: [phone, tablet] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: android, path: mobile/out }
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          TOOLS="$ANDROID_HOME/cmdline-tools/latest/bin"; IMAGE="system-images;android-35;google_apis;x86_64"
+          (yes || true) | "$TOOLS/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          export ANDROID_AVD_HOME="$HOME/avd"; mkdir -p "$ANDROID_AVD_HOME"      # (the two tools do not agree by themselves on where it is kept)
+          echo no | "$TOOLS/avdmanager" create avd -n look -k "$IMAGE" --force
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd look -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            [ "$(timeout 10 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
+            pgrep -f 'avd look' > /dev/null || break
+            sleep 4
+          done
+          echo "The emulator did not start:"; tail -40 emulator.log; exit 1
+      - name: Walk through it
+        run: |
+          adb install -r out/JARVIS-test.apk
+          for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
+          python3 scripts/look.py shots ${{ matrix.kind }} || { adb logcat -d -t 300 '*:E' | tail -60; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "android-shots-${{ matrix.kind }}", path: mobile/shots, retention-days: 14, if-no-files-found: ignore }
+
+  # In two halves side by side: the file for a real iPhone, and the app opened on a simulator. Both on Intel Macs, because
+  # GitHub seldom has one of the newer ones free.
+  ios:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sdk: iphoneos, arch: arm64 }
+          - { sdk: iphonesimulator, arch: x86_64 }
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env:
+      SDK: ${{ matrix.sdk }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+        working-directory: .
+      - run: npm ci
+      - run: node scripts/get-iroh.mjs
+      - run: npx expo prebuild --platform ios --no-install
+      - run: cd ios && (pod install || pod install)      # (a download that stalls is tried once more)
+      - name: Build it, unsigned
+        run: |
+          xcodebuild -version
+          xcodebuild -workspace ios/JARVIS.xcworkspace -scheme JARVIS -configuration Release -sdk $SDK -derivedDataPath build ARCHS=$ARCH ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || { grep -n "error:" build.log | head -40; tail -40 build.log; exit 1; }
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-$SDK/JARVIS.app out/Payload/
+          (cd out && zip -qry JARVIS-$SDK.ipa Payload && rm -rf Payload)
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: "ios-${{ matrix.sdk }}", path: mobile/out, retention-days: 14 }
+      - name: Open it on a simulator
+        if: matrix.sdk == 'iphonesimulator'
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone 17')][-1])")
+          xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build/Build/Products/Release-iphonesimulator/JARVIS.app
+          mkdir -p shots
+          PID=$(xcrun simctl launch "$DEVICE" app.jarvis.phone | awk '{print $NF}')
+          . scripts/seen.sh; seen shots/light.png
+          xcrun simctl ui "$DEVICE" appearance dark; sleep 30; xcrun simctl io "$DEVICE" screenshot shots/dark.png
+          xcrun simctl ui "$DEVICE" content_size accessibility-large; sleep 20; xcrun simctl io "$DEVICE" screenshot shots/large.png
+          xcrun simctl ui "$DEVICE" content_size large; xcrun simctl terminate "$DEVICE" app.jarvis.phone
+          PID=$(xcrun simctl launch "$DEVICE" app.jarvis.phone | awk '{print $NF}'); sleep 40; xcrun simctl io "$DEVICE" screenshot shots/dark-start.png
+          xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "JARVIS"' --style compact 2>/dev/null | grep -i "error\|fault\|exception" | head -40 || true
+          ps -p "$PID" > /dev/null || { echo "The app closed by itself."; cat ~/Library/Logs/DiagnosticReports/JARVIS* 2>/dev/null | head -80; exit 1; }
+      - name: Open it on an iPad, with made-up chats in it
+        if: matrix.sdk == 'iphonesimulator'
+        run: |
+          xcrun simctl shutdown all
+          . scripts/seen.sh
+          for KIND in "iPad mini" "iPad Pro 11"; do
+            DEVICE=$(xcrun simctl list devices available -j | KIND="$KIND" python3 -c "import json,os,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith(os.environ['KIND'])][-1])")
+            NAME=$(echo "$KIND" | tr ' ' '-'); xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+            xcrun simctl install "$DEVICE" build/Build/Products/Release-iphonesimulator/JARVIS.app
+            xcrun simctl launch "$DEVICE" app.jarvis.phone; seen "shots/$NAME-first.png"; xcrun simctl terminate "$DEVICE" app.jarvis.phone
+            DATA=$(find "$(xcrun simctl get_app_container "$DEVICE" app.jarvis.phone data)" -name jarvis.db | head -1); test -n "$DATA"
+            python3 scripts/sample.py | sqlite3 "$DATA"
+            xcrun simctl launch "$DEVICE" app.jarvis.phone; seen "shots/$NAME-light.png"
+            xcrun simctl ui "$DEVICE" appearance dark; sleep 45; xcrun simctl io "$DEVICE" screenshot "shots/$NAME-dark.png"
+            xcrun simctl shutdown "$DEVICE"
+          done
+      - if: always() && matrix.sdk == 'iphonesimulator'
+        uses: actions/upload-artifact@v4
+        with: { name: ios-shots, path: mobile/shots, retention-days: 14, if-no-files-found: ignore }
