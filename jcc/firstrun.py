@@ -6,13 +6,13 @@ The installers run this once (`python -m jcc.firstrun`), and a person who runs J
 
 What it does, in order:
 
-1. Chooses the vault: the --vault folder, else the one already named in config/local.toml, else
-   "Documents/JARVIS Vault" in the person's home folder. The folder is created if it is missing.
+1. Chooses the vault: the --vault folder, else the one that is already in use, else JARVIS's own: a folder beside its
+   data (config.own_vault). The folder is created if it is missing.
 2. Puts in it the folders and starter notes the app expects (the same ones `python -m jcc setup-vault` and the app's
    own start make), plus "Start here.md", which says in plain words what each folder is for.
-3. Gives the folder a minimal ".obsidian" settings folder when it has none, so Obsidian opens it as a vault without
-   asking questions.
-4. Writes `[paths] vault = '...'` into config/local.toml, changing only that one value.
+3. Gives a folder named with --vault a minimal ".obsidian" settings folder when it has none, so Obsidian opens it as a
+   vault without asking questions. (JARVIS's own vault needs no Obsidian: its notes are read and changed in JARVIS.)
+4. Writes a folder named with --vault into config/local.toml as `[paths] vault = '...'`, changing only that one value.
 5. Prints the vault's path and, unless --no-open, opens the folder in the system's file manager.
 
 The rules it keeps, because the vault is the person's own notes and local.toml is their own settings:
@@ -39,9 +39,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from jcc.config import ROOT
-
-DEFAULT_VAULT = Path("~") / "Documents" / "JARVIS Vault"
+from jcc.config import CHOSEN_VAULT, ROOT, _expand, _vault
+from jcc.vault import read_json
 
 # A table header, [name] or [[name]]. The text written is always read back with tomllib, so a line this takes wrongly
 # for a header (it would have to look exactly like one) cannot produce a broken or wrong file.
@@ -50,9 +49,9 @@ _VAULT_KEY = re.compile(r"^\s*vault\s*=")
 
 START_HERE = """# Start here
 
-This folder is your **second brain**: a set of plain Markdown notes that you own, that Obsidian shows and edits, and
-that JARVIS reads and writes as its memory. Nothing here is locked into JARVIS. If you stop using it, the notes stay
-yours and stay readable in any text editor.
+This is your **second brain**: a set of plain Markdown notes that you own, kept on this computer, that JARVIS reads and
+writes as its memory. Read, search and change them in JARVIS: type `/notes`. Nothing here is locked into JARVIS. If you
+stop using it, the notes stay yours and stay readable in any text editor.
 
 ## How JARVIS uses this vault
 
@@ -67,7 +66,7 @@ yours and stay readable in any text editor.
 | Folder or note | What it holds |
 |---|---|
 | **Inbox.md** | Requests you type as `- [ ] ...`; JARVIS picks them up, ticks them and links the answer. |
-| **Dashboard.md** | One page with what needs your approval, what is running and what happened today. |
+| **Dashboard.md** | A page to start from, with links to the notes JARVIS uses. Make it your own. |
 | **Priorities.md**, **Tasks.md** | Your own lists. JARVIS reads them when you ask "what are my priorities" or "what's on today". |
 | **Conversations** | Your chats with JARVIS, one note each. |
 | **Projects** | One folder per project, with a Memory note of requirements and decisions JARVIS should remember. |
@@ -81,8 +80,8 @@ You can add your own folders and notes anywhere. JARVIS never deletes or overwri
 
 ## Next steps
 
-1. Open JARVIS from the Desktop, the Start menu or the Applications folder.
-2. Open this folder in Obsidian ("Open folder as vault") if you want to browse and edit your notes there.
+1. Type `/notes` in JARVIS to see and change your notes.
+2. You have notes in Obsidian? Press **Import from Obsidian** there. They are copied; your Obsidian vault stays as it is.
 3. Read [[System/JARVIS Guide]] for what JARVIS can do.
 """
 
@@ -111,12 +110,20 @@ def configured_vault(app_dir: Path) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def choose_vault(app_dir: Path, given: str | os.PathLike | None = None) -> Path:
-    """The --vault folder, else the one in config/local.toml, else ~/Documents/JARVIS Vault."""
+def _state(state_dir: Path | None = None) -> tuple[str, Path]:
+    """The usual data folder as the settings write it, and the one in use."""
+    usual = tomllib.loads((ROOT / "config" / "default.toml").read_text("utf-8"))["paths"]["state_dir"]
+    return usual, Path(state_dir or _expand(os.environ.get("JCC_STATE_DIR") or usual))
+
+
+def choose_vault(app_dir: Path, given: str | os.PathLike | None = None, state_dir: Path | None = None) -> Path:
+    """The --vault folder, else the one chosen in JARVIS, else the one in config/local.toml, else JARVIS's own."""
     if given:
         return _absolute(given)
-    configured = configured_vault(app_dir)
-    return _absolute(configured if configured else DEFAULT_VAULT)
+    usual, state = _state(state_dir)
+    chosen = read_json(state / CHOSEN_VAULT, {}).get("vault")
+    configured = chosen if isinstance(chosen, str) else configured_vault(app_dir)
+    return _absolute(_vault(configured or "", usual, state))
 
 
 def toml_literal(path: Path) -> str:
@@ -267,8 +274,9 @@ def run(app_dir: Path, vault: str | os.PathLike | None = None, *, state_dir: Pat
     """Do the whole first run and return what was done, as sentences for a person to read."""
     app_dir = Path(app_dir).absolute()
     configured_vault(app_dir)                    # a broken local.toml stops the run before anything is created
-    chosen = choose_vault(app_dir, vault)
-    toml_literal(chosen)                         # and so does a path that cannot be written into it safely
+    chosen = choose_vault(app_dir, vault, state_dir)
+    if vault:
+        toml_literal(chosen)                     # and so does a path that cannot be written into it safely
     if chosen.exists() and not chosen.is_dir():
         raise FirstRunError(f"{chosen} is a file, not a folder. Please choose a folder for your notes.")
     said = []
@@ -282,8 +290,15 @@ def run(app_dir: Path, vault: str | os.PathLike | None = None, *, state_dir: Pat
         said.append(f"Added {len(created)} starter notes and the folders JARVIS uses; read \"Start here.md\" first.")
     else:
         said.append("The vault already had every starter note, so none were added.")
+    if not vault:
+        said.append("Read, search and change your notes in JARVIS: type /notes.")
+        if open_it:
+            open_folder(chosen)
+            said.append("Opened the vault folder for you.")
+        return said
     if make_obsidian_vault(chosen):
         said.append("Marked the folder as an Obsidian vault, so Obsidian can open it straight away.")
+    (_state(state_dir)[1] / CHOSEN_VAULT).unlink(missing_ok=True)      # (the folder named now, not the one chosen before)
     if remember_vault(app_dir, chosen):
         said.append(f"Saved the vault's place in {app_dir / 'config' / 'local.toml'}.")
     else:
@@ -311,8 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not vault and not args.yes and sys.stdin and sys.stdin.isatty():
             offered = choose_vault(Path(args.app_dir))
-            answer = input(f"Where should your notes be kept? Press Enter for {offered}\n> ").strip().strip('"')
-            vault = answer or str(offered)
+            vault = input(f"Where should your notes be kept? Press Enter for {offered}\n> ").strip().strip('"') or None
         for sentence in run(Path(args.app_dir), vault, open_it=not args.no_open):
             print(sentence)
     except FirstRunError as problem:

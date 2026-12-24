@@ -3,7 +3,7 @@ import json
 import time
 from collections import defaultdict
 from statistics import median
-from jcc import activity,budgets,diagnostics,evaluations,governor,insights,restorepoints,task_queue,release_health
+from jcc import activity,budgets,diagnostics,evaluations,governor,insights,restorepoints,task_queue,release_health,profiles
 from jcc.privacy import safe_path
 from jcc.vault import atomic_write
 
@@ -42,7 +42,7 @@ def health(cfg):
         if task['status'] in ('failed','paused','needs_approval'):attention.append({'kind':'task','title':task['task'][:120],'detail':task['reason'] or task['status'],'id':task['id'],'action':'Inspect Activity; work remains preserved.'})
     quotas={}
     for name in ('claude','codex'):
-        path=cfg.state_dir/('quota-'+name+'.json')
+        path=profiles.quota_file(cfg.state_dir,name)
         try:row=json.loads(path.read_text('utf-8')) if path.exists() else {}
         except (ValueError,OSError):row={}
         quotas[name]={'state':'unknown' if not row else 'stale' if time.time()-row.get('at',0)>600 else 'recent','at':row.get('at'),'scope':'Provider allowance reading; not an exact token balance.'}

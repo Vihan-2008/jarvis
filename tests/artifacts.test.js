@@ -208,3 +208,14 @@ test('the gallery: nothing yet, and nothing that matches', async () => {
   await g.click({ dataset: { clear: '' } });
   same(g.calls[g.calls.length - 1][1], { action: 'list', query: '', kind: '', only: '' });
 });
+
+test('a drafted skill is shown whole with a Save button, and nothing in it can become part of the page', () => {
+  const html = NovaRich.rich('Here it is.\n\n```skill\nname: Weekly Report!\nabout: Sums up ' + EVIL + '\n\n1. Read $ARGUMENTS\n2. ' + SCRIPT + '\n```\nOne thing is open.');
+  assert.match(html, /data-name="weekly-report"/); assert.match(html, /data-nv-skill>Save skill/); assert.match(html, /1\. Read \$ARGUMENTS\n2\. /);
+  assert.ok(!html.includes('<img') && !html.includes('<script')); assert.match(html, /One thing is open/);
+  assert.match(NovaRich.rich('```skill\nname: "__proto__"\n\nDo it\n```'), /data-name="proto"/);
+  assert.match(NovaRich.rich('```skill\n---\nname: a\nabout: b\n---\nDo it\n```'), />Do it<\/div>/);      // (some AIs draw lines around the head)
+  assert.equal(NovaRich.rich('```skill\nname: x'), '<p>Writing the skill…</p>');
+  const coming = NovaRich.rich('```skill\nname: x\n\nhalf of it'); assert.match(coming, /half of it/); assert.ok(!coming.includes('data-nv-skill>'), 'nothing to save before it is whole');
+  for (const text of ['```skill\njust words\n```', '```skill\nname: ???\n\ntext\n```']) assert.ok(!NovaRich.rich(text).includes('nv-skill-draft'), text);
+});

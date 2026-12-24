@@ -285,7 +285,8 @@ function gather() {
   return [...groups.values()];
 }
 function showVersion(versions, at, keepMode) {
-  const one = versions[at]; flush();
+  const one = versions[at]; if (N.pullup?.made?.(one)) return;      // (in Talk it is pulled up as a panel: nova-pullup.js)
+  flush();
   shown = { ...BLANK, code: one.code, lang: one.lang, kind: one.kind, title: one.name, versions, at, run: keepMode ? shown.run : true, online: false };
   drawPreview(); openPane('preview'); attach();
 }
@@ -297,6 +298,21 @@ async function step(by) {
   if (code === undefined) { try { code = (await api('/api/artifacts', { action: 'version', id: shown.lib.id, n: v.n })).code; } catch (error) { return void toast(error.message); } shown.lib.codes.set(v.n, code); }
   shown.code = code; shown.at = to; shown.editing = false; drawPreview();
 }
+// Something that was made, shown by itself in a panel of Talk: drawn or sealed exactly as here, to look at and not to change.
+// The internet stays closed to it there. Returns a word about it for the panel's header.
+N.madeInto = (host, one) => {
+  const was = shown; let kind, own, page = '';
+  shown = { ...BLANK, ...one, run: true };
+  try { kind = kindOf(); own = drawnHere(); if (!own && kind && kind !== 'document') page = pageOf(); } finally { shown = was; }
+  host.replaceChildren(); host.classList.toggle('full', !!own || !!page); host.classList.toggle('edge', !!own);
+  if (own) { const box = el('div', { class: 'nv-kind nv-kind-' + kind }); host.append(box); own.render(box, { code: one.code, title: one.title, save: null, note: '' }); }
+  else if (kind === 'document') { const text = el('div', { class: 'nv-doc' }); text.innerHTML = window.NovaRich.rich(one.code); host.append(text); }
+  else if (page) {
+    const frame = el('iframe', { sandbox: 'allow-scripts allow-forms allow-modals', title: 'What JARVIS made, working', referrerpolicy: 'no-referrer' }); host.append(frame);
+    api('/api/preview', { html: page, online: false }).then(made => { frame.src = '/preview/' + made.id; }).catch(error => { const note = el('p', { class: 'nv-pull-sorry' }); note.textContent = error.message; host.classList.remove('full'); host.replaceChildren(note); });
+  } else { const pre = el('pre'); pre.textContent = one.code; host.append(pre); }
+  return kind === 'app' || kind === 'page' ? 'Try it' : '';
+};
 N.artifact = node => { for (const versions of gather()) { const at = versions.findIndex(v => v.node === node); if (at >= 0) return showVersion(versions, at); } };
 N.artifactLatest = () => { const all = gather(); if (all.length) { const versions = all[all.length - 1]; showVersion(versions, versions.length - 1); } };
 N.preview = options => { flush(); shown = { ...BLANK, title: options.lang === 'text' ? 'Text' : options.lang.toUpperCase() + ' from JARVIS', ...options, online: false }; drawPreview(); openPane('preview'); };
@@ -456,7 +472,7 @@ const termClear = textButton('', 'Clear', 'Wipe the text on screen. Nothing is u
 termHead.append(termClear, termStop);
 const terms = []; let activeTerm = null, libs = null, termCount = 0, sendQueue = Promise.resolve();
 const loadScript = src => new Promise((resolve, reject) => { const s = el('script', { src }); s.onload = resolve; s.onerror = () => reject(Error('Could not load the terminal.')); document.head.append(s); });
-function termTheme() { const light = document.documentElement.dataset.theme === 'light'; return light ? { background: '#eaeef7', foreground: '#1b1b22', cursor: '#2f4fd6', selectionBackground: '#2f4fd633', black: '#1b1b22', brightBlack: '#6b6b7a', white: '#55556a', brightWhite: '#1b1b22', yellow: '#946200', brightYellow: '#946200', green: '#1a7f4e', brightGreen: '#1a7f4e', cyan: '#0b7285', brightCyan: '#0b7285', blue: '#3b5bdb', brightBlue: '#3b5bdb', magenta: '#862e9c', brightMagenta: '#862e9c', red: '#c92a2a', brightRed: '#c92a2a' } : { background: '#0a0e1c', foreground: '#e6e9f5', cursor: '#8fb0ff', selectionBackground: '#8fb0ff44' }; }
+function termTheme() { const light = document.documentElement.dataset.theme === 'light'; return light ? { background: '#f6f6f5', foreground: '#161617', cursor: '#1f5fcf', selectionBackground: '#1f5fcf33', black: '#1b1b22', brightBlack: '#6b6b7a', white: '#55556a', brightWhite: '#1b1b22', yellow: '#946200', brightYellow: '#946200', green: '#1a7f4e', brightGreen: '#1a7f4e', cyan: '#0b7285', brightCyan: '#0b7285', blue: '#3b5bdb', brightBlue: '#3b5bdb', magenta: '#862e9c', brightMagenta: '#862e9c', red: '#c92a2a', brightRed: '#c92a2a' } : { background: '#101011', foreground: '#f3f3f2', cursor: '#7fb2ff', selectionBackground: '#7fb2ff44' }; }
 async function ensureLibs() {
   libs = libs || (async () => { document.head.append(el('link', { rel: 'stylesheet', href: '/vendor/xterm.css' })); await loadScript('/vendor/xterm.js'); await loadScript('/vendor/addon-fit.js'); })();
   await libs;

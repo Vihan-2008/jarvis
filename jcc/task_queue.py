@@ -3,6 +3,7 @@ import json
 import time
 from jcc import activity
 from jcc.lock import InstanceLock
+from jcc.privacy import withheld
 from jcc.vault import atomic_write,parse_frontmatter
 
 
@@ -17,7 +18,7 @@ def notes(cfg):
         try:activity.job_id(p.stem)
         except ValueError:continue
         fm,_=parse_frontmatter(p.read_text('utf-8'))
-        if fm.get('private'):continue
+        if withheld(fm):continue
         rows.append({**fm,'id':p.stem})
     return rows
 
