@@ -4,8 +4,9 @@ Auto or Bypass a finished change whose checks pass is kept without anyone pressi
 import json
 import os
 
-from jcc import assistant, config, job_control, review
-from jcc.vault import Vault, parse_frontmatter
+from jcc import assistant, config, job_control, learning, review, security_check
+from jcc.chats import Chats
+from jcc.vault import Vault, parse_frontmatter, render_note
 from tests.helpers import EngineTestCase
 from tests import test_projects
 from tests.test_projects import git, make_repo, overrides
@@ -80,6 +81,22 @@ class TheModeDecides(Case):
         cfg = self.keep_cfg("all")
         self.assertEqual(review.keep_by_itself(cfg), [])
         self.assertEqual(self.status(cfg, rid), "needs_approval")
+
+    def test_what_waits_for_its_owners_look_is_not_kept_in_auto_but_is_with_bypass(self):
+        for why in ("review before merge", "security fix"):
+            with self.subTest(why):
+                _, rid = self.waiting()
+                cfg = self.keep_cfg("sending")
+                note, chat = Vault(cfg.vault), Chats(cfg).create("x")["id"]
+                fm, body = parse_frontmatter(note.read(f"Jobs/{rid}.md"))
+                note.write(f"Jobs/{rid}.md", render_note({**fm, "chat_id": chat}, body))
+                learning.configure(cfg, {"review_before_merge": why == "review before merge"})
+                if why == "security fix":
+                    security_check.hold(cfg, chat)
+                self.assertEqual(review.keep_by_itself(cfg), [])
+                self.assertEqual(self.status(cfg, rid), "needs_approval")
+                assistant.configure(cfg, {"ask": "bypass"})
+                self.assertEqual(review.keep_by_itself(cfg), [{"job": rid, "did": "kept"}])
 
     def test_a_project_set_to_always_review_waits_in_every_mode(self):
         _, rid = self.waiting()

@@ -2,8 +2,9 @@
 # the system's own key store). Put your own values in config/local.toml: it is read after this file.
 
 [paths]
-# Your notes (an Obsidian vault). The installer and the first run set this in config/local.toml.
-vault = '~/Documents/JARVIS Vault'
+# Your notes. '' means JARVIS's own vault: a folder next to its data (state_dir), named like it with "-notes" added.
+# A path here uses that folder instead, such as an Obsidian vault (Settings, Chats & memory sets it for you).
+vault = ''
 # Tier 3 job working folders and branch copies (outside the vault, not synced)
 # (%LOCALAPPDATA% is this app's data folder on every system: AppData\Local on Windows,
 # ~/Library/Application Support on a Mac, ~/.local/share on Linux.)

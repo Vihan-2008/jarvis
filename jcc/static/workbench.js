@@ -109,7 +109,7 @@ window.mountHindsightSettings=()=>{
   +'<p class="small" id="hindsight-save-help">Saves a short record of each finished exchange. When off, JARVIS still saves things you ask it to remember.</p>'
   +'<label><input type="checkbox" id="hindsight-recall" checked> Use memory when answering</label>'
   +'<div class="settings-buttons"><button class="primary" type="submit" id="hindsight-connect">Connect</button><button class="plain hidden" type="button" id="hindsight-check">Check</button><button class="plain hidden" type="button" id="hindsight-disconnect">Disconnect</button></div>'
-  +'</form><p class="small">Nothing from your Private/ notes is sent. JARVIS removes keys and passwords it recognises before sending. Your API key is kept in this computer\'s key store and is not shown again. Any app that uses this bank can read what JARVIS saves there.</p>';
+  +'</form><p class="small">Notes in Private/ are left out, but a chat you save can hold what a command read there. JARVIS removes keys and passwords it recognises before sending. Your API key is kept in this computer\'s key store and is not shown again. Any app that uses this bank can read what JARVIS saves there.</p>';
  $('settings-body').append(box);
  for(const f of box.querySelectorAll('.hindsight-field'))Object.assign(f.style,{width:'100%',margin:'6px 0 10px',padding:'10px',background:'#0a2031',border:'1px solid #2b5266',borderRadius:'7px',color:'#bde8f2'});
  let current={};

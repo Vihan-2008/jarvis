@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jcc import agents, guard, receipts, workspace, models, efficiency
+from jcc import agents, guard, receipts, workspace, models, efficiency, profiles
 from jcc.lock import InstanceLock
 from jcc.config import ROOT, Config, ProjectCfg
 from jcc.redact import redact
@@ -40,11 +40,13 @@ _SECRET_ENV_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTI
 PLACES = ("JCC_VAULT", "JCC_STATE_DIR", "JCC_JOBS_ROOT", "JCC_PROJECTS_ROOT", "JCC_NO_CREDMAN", "JCC_NO_SCREEN", "JCC_NO_LOCAL_CONFIG")
 
 
-def scrub_env(env: dict[str, str]) -> dict[str, str]:
-    return {k: v for k, v in env.items()
+def scrub_env(env: dict[str, str], accounts: bool = True) -> dict[str, str]:
+    """What a program JARVIS starts may know: no keys. accounts: and which Claude and ChatGPT account counts now."""
+    clean = {k: v for k, v in env.items()
             if not any(m in k.upper() for m in _SECRET_ENV_MARKERS)
             and not (k.upper().startswith(("CODEX_", "CLAUDE_CODE_")) and k.upper() != "CODEX_HOME")
             and k.upper() != "CLAUDECODE"}
+    return {**clean, **profiles.environ()} if accounts else clean
 
 
 def is_inside(child: Path, parent: Path) -> bool:
@@ -161,12 +163,13 @@ class JobLauncher:
             u.close()
         if effort == "auto" and manual_model == "auto":
             effort = cfg.raw.get("routing_choices", {}).get(p.level, {}).get("effort", "auto")
+        accounts = profiles.snapshot()             # (the AI accounts it works with, also when it has to wait first)
         base_fm = {"id": rid, "kind": kind, "task": task, "project": proj.name if proj else "",
                    "level": p.level, "agents_planned": p.agents, "project_key": reference_project,
                    "image_ids":image_ids,"doc_ids":doc_ids,"chat_id": chat_id or "", "context": redact(supplied_context[:18000]),
                    "manual_model": manual_model, "effort": effort, "reference_project": reference_project,
                    "preferred_agent": agent or "auto",
-                   "receipt": f"[[{receipts.receipt_rel(rid).removesuffix('.md')}]]"}
+                   "receipt": f"[[{receipts.receipt_rel(rid).removesuffix('.md')}]]", **({"accounts": profiles.written(accounts)} if accounts else {})}
         if kind=='job':
             from jcc.evaluations import status as evaluation_status
             evaluation=evaluation_status(cfg)
@@ -220,7 +223,7 @@ class JobLauncher:
                 "level": p.level, "vault": str(self.vault.root), "chat_id": chat_id,
                 "image_ids":image_ids,"doc_ids":doc_ids,"context": redact(context), "reference_project": reference_project,
                 "manual_model": manual_model, "effort": effort,
-                "timeout_minutes": limits["timeout_minutes"], "max_attempts": limits["max_attempts"]}
+                "timeout_minutes": limits["timeout_minutes"], "max_attempts": limits["max_attempts"], **({"accounts": accounts} if accounts else {})}
         from jcc.delivery import criteria
         spec.update({'delivery_version':1,'acceptance':criteria(task),'context_source':redact(supplied_context[:18000])})
         (workdir / "job.json").write_text(json.dumps(spec, indent=2), "utf-8")
@@ -230,7 +233,7 @@ class JobLauncher:
             f"# Job {rid}\n\nRunning in {where}. Level **{p.level}**, agents in order: "
             f"{', '.join(p.agents)}.\n\n> {task}")
         runner = [sys.executable, "-m", "jcc.jobrunner", str(workdir)]
-        env = scrub_env(dict(os.environ))
+        env = scrub_env(dict(os.environ), accounts=False)      # (the job sets its own, from job.json: the next one it starts may have others)
         env["PYTHONPATH"] = str(ROOT)
         # The job's own process reads its settings afresh, and it has to mean the same places as the app that started
         # it: where the notes, the app's own files, the jobs and the projects are kept. Those are not secrets. Without

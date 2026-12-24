@@ -5,7 +5,7 @@
 Exits non-zero on the first failure, so CI can run it. What it does:
 
 1. Builds JARVIS-Setup.exe and JARVIS-windows.zip into the temporary folder.
-2. Unpacks the Setup.exe with its own "extract only" switch (/C), which installs nothing, and unpacks the zip inside.
+2. Unpacks the Setup.exe with its own "extract only" switch (/C), which installs nothing.
 3. Runs that install.ps1 with -Quiet, an install folder, a vault and a shortcut folder all in the temporary folder.
 4. Checks the files, ".python", the shortcut, config/local.toml, the vault's notes, and that the installed copy runs
    (`python -m jcc --help` and `python -m jcc usage`, which start nothing) with every app folder in the temporary
@@ -81,7 +81,7 @@ def main() -> int:
 
 
 def test(tmp: Path) -> None:
-    dist, unpacked, payload = tmp / "dist", tmp / "unpacked", tmp / "payload"
+    dist, payload = tmp / "dist", tmp / "payload"
     app, vault, links, state = tmp / "app", tmp / "vault", tmp / "links", tmp / "state"
     env = {**os.environ, "JCC_STATE_DIR": str(state), "JCC_VAULT": str(vault), "JCC_JOBS_ROOT": str(tmp / "jobs"),
            "JCC_PROJECTS_ROOT": str(tmp / "projects"), "JCC_VOICE_STATE": str(state),
@@ -99,11 +99,9 @@ def test(tmp: Path) -> None:
     check(b"asInvoker" in setup.read_bytes(), "JARVIS-Setup.exe asks for no administrator rights")
 
     print("Unpacking JARVIS-Setup.exe (extract only, nothing runs)")
-    unpacked.mkdir()
-    subprocess.run([str(setup), "/Q", "/C", f"/T:{unpacked}"], check=True, timeout=120)
-    check((unpacked / "setup.cmd").is_file() and (unpacked / "payload.zip").is_file(), "the Setup.exe holds setup.cmd and payload.zip")
-    with zipfile.ZipFile(unpacked / "payload.zip") as z:
-        z.extractall(payload)
+    subprocess.run([str(setup), "/C", f"/T:{payload}"], check=True, timeout=120)
+    inside = {p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file()}
+    check(inside == {n for n in names if not n.endswith("/")}, "the Setup.exe holds exactly the zip")
 
     # (No -Python: the package's own Python is used, as for anyone who has never installed Python.)
     install = POWERSHELL + ["-File", str(payload / "install.ps1"), "-Quiet", "-InstallDir", str(app), "-Vault", str(vault),
@@ -210,6 +208,25 @@ def test(tmp: Path) -> None:
     marker = (app / "runtime" / "python" / ".jarvis-runtime").read_text("utf-8").strip()
     check("is in use" in done.stdout or marker != "an older one", "it swapped in its Python, or kept the one in use, instead of failing")
     check(own.is_file() and (app / "jcc" / "__init__.py").is_file(), "JARVIS's own Python and the app are in place")
+
+    print("JARVIS-Setup.exe itself: over a JARVIS that is there, one that fails half-way, and a first install that fails")
+    def run_setup(app: Path, vault: Path) -> int:
+        options = f'-Quiet -NoObsidian -InstallDir "{app}" -Vault "{vault}" -ShortcutDir "{links}"'
+        return subprocess.run([str(setup), "/Q"], env={**env, "JARVIS_SETUP_ARGS": options}, timeout=600).returncode
+
+    before = (app / "VERSION").read_text("utf-8")
+    (app / "my own notes.txt").write_text("mine", "utf-8")
+    blocked = tmp / "a file"
+    blocked.write_text("x", "utf-8")
+    shutil.rmtree(app / "runtime" / "desktop" / "resources")                                   # (so that the window program is swapped too)
+    check(run_setup(app, blocked / "vault") == 1, "Setup says so when it fails")
+    check((app / "VERSION").read_text("utf-8") == before and program.is_file(), "the JARVIS that was there is back")
+    check(not (app / "runtime" / "desktop" / "resources").exists(), "with the window program it had")
+    check(not list((app / "runtime").glob("*.new*")) and not list((app / "runtime").glob("*.old*")), "and nothing half-done is left")
+    check(run_setup(app, vault) == 0, "Setup updates the JARVIS that is there")
+    check((app / "VERSION").read_text("utf-8").strip() == build.version(), "to the version it carries")
+    check((app / "my own notes.txt").read_text("utf-8") == "mine", "and the person's own file is still there")
+    check(run_setup(tmp / "second", blocked / "vault") == 1 and not (tmp / "second").exists(), "a first install that fails leaves nothing behind")
 
     print("Uninstalling")
     print(run(POWERSHELL + ["-File", str(app / "uninstall.ps1"), "-Quiet"], env))

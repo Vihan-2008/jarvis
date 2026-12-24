@@ -178,7 +178,7 @@
     if (now !== pondering) {
       pondering = now; body.classList.toggle('nv-pondering', now);
       if (now) {
-        since = performance.now(); if (!W) build(); findOrigin();
+        since = performance.now(); if (W !== Math.round(center.clientWidth) || H !== Math.round(center.clientHeight)) build(); findOrigin();
         if (calm()) still();                                                  // (one settled frame, drawn once)
         if (!calm()) { const s = from('#send'); if (s) wave(s.x, s.y, { v: 640, band: 110 }); nextWave = t + .9; nextSpark = t + .3; }
       } else if (!calm() && level > .05 && content) {
@@ -214,7 +214,9 @@
   new MutationObserver(() => { if (calm() && pondering) still(); else if (level > .004) draw(); }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
   const box = document.getElementById('messages');
   if (box) new MutationObserver(soon).observe(box, { childList: true, subtree: true, characterData: true });
-  new ResizeObserver(() => { build(); findOrigin(); if (!calm()) draw(); }).observe(center);
+  // Made again once the size has held for a moment, not on every step of the sidebar or a panel sliding in.
+  let settle = 0;
+  new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { build(); findOrigin(); if (!calm()) draw(); }, 120); }).observe(center);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
   reduced.addEventListener?.('change', sync);
   build(); sync();

@@ -76,6 +76,16 @@ LIMIT 15
 ![[System/Errors]]
 """
 
+OWN_DASHBOARD = """# Dashboard
+
+Your notes are plain text files on this computer. Type `/notes` in JARVIS to read, search and write them.
+
+- [[Priorities]]: what matters most right now
+- [[Tasks]]: what is still to do
+- [[Inbox]]: one line per request, and JARVIS does it
+- [[System/JARVIS Memory|JARVIS Memory]]: what you asked JARVIS to remember
+"""
+
 PRIORITIES = """# Priorities
 
 Tier 1 answers "what are my priorities" from this note (no AI).
@@ -92,6 +102,16 @@ and from any task tagged `#today` or containing today's date.
 """
 
 PRIVATE = """---
+private: true
+---
+# Private
+
+JARVIS's own search and note tools leave out what is in this folder. That is not a wall: commands and coding agents
+it runs can see any file you can.
+"""
+
+# What the note said until 1.2.0, which promised too much: setup puts the text above in its place where nobody changed it.
+PRIVATE_BEFORE = """---
 private: true
 ---
 # Private
@@ -114,7 +134,7 @@ Open a terminal (or the Terminal plugin) and run each line; paste the key when a
 
 - **gemini**: free key from https://aistudio.google.com/apikey (sign in with your Google account,
   "Create API key"). Do not enable billing. Free-tier prompts may be used by Google to improve its
-  products, so personal requests stay in tier 1 and `Private/` is never sent.
+  products, so personal requests stay in tier 1 and JARVIS's own tools leave `Private/` out.
 - **groq**: a **new, separate** free key from https://console.groq.com/keys.
 
 ## 2. Community plugins (Settings → Community plugins)
@@ -151,6 +171,8 @@ def setup(cfg: Config) -> list[str]:
     v = Vault(cfg.vault)
     v.ensure_structure()
     log = []
+    from jcc.vaults import is_own
+    own = is_own(cfg)                      # (JARVIS's own vault has no Obsidian plugins to set up or to draw tables)
 
     def create(rel: str, text: str) -> None:
         p = v.path(rel)
@@ -161,11 +183,16 @@ def setup(cfg: Config) -> list[str]:
         log.append(f"created  {rel}")
 
     create("Inbox.md", INBOX)
-    create("Dashboard.md", DASHBOARD.format(jcc=JCC))
+    create("Dashboard.md", OWN_DASHBOARD if own else DASHBOARD.format(jcc=JCC))
     create("Priorities.md", PRIORITIES)
     create("Tasks.md", TASKS)
+    readme = v.path("Private/README.md")
+    if readme.is_file() and readme.read_text("utf-8", errors="replace") == PRIVATE_BEFORE:
+        v.write("Private/README.md", PRIVATE)
+        log.append("updated  Private/README.md")
     create("Private/README.md", PRIVATE)
-    create("System/Setup Guide.md", GUIDE.format(jcc=JCC, root=str(ROOT)))
+    if not own:
+        create("System/Setup Guide.md", GUIDE.format(jcc=JCC, root=str(ROOT)))
     for folder, desc in FOLDER_NOTES.items():
         create(f"{folder}/_About {folder}.md", f"# {folder}\n\n{desc}\n")
     e = Engine(cfg)

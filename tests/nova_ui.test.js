@@ -9,11 +9,11 @@ function load() {
 const { rich } = load();
 
 const voice = fs.readFileSync(path.join(__dirname, '../jcc/static/nova-voice.js'), 'utf8');
-function modelBar(pick, api, save) {
+function modelBar(pick, api, save, talking = false, focused = []) {
   const events = {}, kept = { 'jcc-brain': pick }, N = { modelLabel() {} };
   const context = { N, api, options: {}, Promise, store: { get: k => kept[k], keep: (k, v) => { kept[k] = v; }, set: (k, v) => { kept[k] = v; return save?.(v); } },
     window: { addEventListener: (k, fn) => { events[k] = fn; } },
-    document: { hidden: false, addEventListener: (k, fn) => { events[k] = fn; }, getElementById: () => null } };
+    document: { hidden: false, addEventListener: (k, fn) => { events[k] = fn; }, getElementById: id => ({ focus: () => focused.push(id) }) }, voiceMode: talking };
   vm.createContext(context);
   vm.runInContext(voice.slice(voice.indexOf('const CLAUDE_PICKS'), voice.indexOf('// "/model"')) + '\nthis.bar = { refreshBrain, brainName, loadGptModels, setBrain, pick: () => brainPick };', context);
   return { ...context.bar, events, kept, N };
@@ -29,7 +29,7 @@ test('model pick refresh validates, updates cached prefs and listens across prof
   assert.equal(bar.pick(), 'haiku'); assert.equal(bar.kept['jcc-brain'], 'haiku');
   value = 'sonnet'; bar.events.visibilitychange(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(bar.pick(), 'sonnet');
-  assert.match(voice, /await Promise\.race\(\[refreshBrain\(\), new Promise\(resolve => setTimeout\(resolve, 400\)\)\]\)\.catch\(\(\) => \{\}\);\s+const model = brainPick/);
+  assert.match(voice, /const asked = [^;]*refreshBrain\(\);[^\n]*\s+await Promise\.race\(\[asked, new Promise\(resolve => setTimeout\(resolve, 400\)\)\]\)\.catch\(\(\) => \{\}\);\s+const model = brainPick/);
 });
 
 test('a pick just made is saved before the saved pick is read back', async () => {
@@ -40,6 +40,15 @@ test('a pick just made is saved before the saved pick is read back', async () =>
   await new Promise(resolve => setImmediate(resolve));
   landed(); await reading;
   assert.equal(bar.pick(), 'opus', 'the old saved pick must not come back');
+});
+
+test('after a pick the keyboard is in the message box, so typing cannot pick another AI', () => {
+  // (from any AI to any other, one on this computer to one on the internet included; in Talk the box is not typed in)
+  for (const [from, to] of [['own:gemma', 'own:gemma'], ['own:gemma', 'opus'], ['opus', 'own:gemma'], ['auto', 'chatgpt:default']]) {
+    const focused = [], bar = modelBar(from, async () => ({ prefs: {} }), undefined, false, focused);
+    bar.setBrain(to); assert.deepEqual(focused, ['message']); assert.equal(bar.pick(), to);
+  }
+  const focused = []; modelBar('own:gemma', async () => ({ prefs: {} }), undefined, true, focused).setBrain('own:gemma'); assert.deepEqual(focused, ['nv-model']);
 });
 
 test('ChatGPT pick preloads one shared list and has a readable fallback', async () => {
@@ -95,6 +104,11 @@ test('headings, lists, tables, quotes and inline styles', () => {
   assert.match(html, /<blockquote>quoted<\/blockquote>/);
   assert.match(html, /<table><thead><tr><th>A<\/th><th>B<\/th><\/tr><\/thead><tbody><tr><td>1<\/td><td>2<\/td><\/tr><\/tbody><\/table>/);
   assert.match(html, /<hr>/);
+});
+
+test('a numbered list keeps its own numbers, also when words stand between', () => {
+  const html = rich('3. **x = 7**\nso 3x = 21\n\n4. y\n\n1. a\n1. b\n2. c\n7. d');
+  assert.match(html, /<ol start="3"><li><strong>x = 7<\/strong><\/li><\/ol>/); assert.match(html, /<ol start="4"><li>y/); assert.match(html, /<ol><li>a<\/li><li>b<\/li><li>c<\/li><li value="7">d<\/li><\/ol>/);
 });
 
 test('links open safely and note links point at Obsidian', () => {
