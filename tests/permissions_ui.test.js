@@ -27,12 +27,14 @@ const REVIEW = { kind: 'review', id: '20261114-010102-abcd', question: 'Keep the
 const HELD = { kind: 'blocked', id: '20261114-010103-abcd', question: 'Go ahead with this?', detail: 'It mentions deploying.', can: true, title: 'Ship it', chat: 'chat-1' };
 const NEVER = { kind: 'blocked', id: '20261114-010104-abcd', question: 'A coding job may never do this', detail: 'It involves money.', can: false, title: 'Buy it', chat: 'chat-1' };
 
-function setup(states, { yes = true, open = 'chat-1' } = {}) {
+function setup(states, { yes = true, open = 'chat-1', talk = false } = {}) {
   const calls = [], said = [], opened = [], asked = [], items = [], timers = [], clicks = [];
-  let pop = null, at = 0;
+  let pop = null, at = 0, asks = null;
+  const wrap = new Node(); wrap.querySelector = () => asks; wrap.prepend = node => { asks = node; };
   const bar = new Node(); bar.children = [new Node(), new Node()];
-  const document = { visibilityState: 'visible', body: new Node(), querySelector: sel => sel === '.nv-bar' ? bar : sel === '.nv-pop' ? pop : null,
+  const document = { visibilityState: 'visible', body: new Node(), querySelector: sel => sel === '.nv-bar' ? bar : sel === '.nv-pop' ? pop : sel === '.composer-wrap' ? wrap : null,
     addEventListener: (name, fn) => { if (name === 'click') clicks.push(fn); }, getElementById: () => null };
+  if (talk) document.body.classList.add('nv-voice');
   const button = { node: null };
   const Nova = { icon: name => '<svg data-i="' + name + '"></svg>', el: (tag, attrs = {}, html = '') => { const n = new Node(html); n.tag = tag; n.cls = attrs.class || ''; return n; },
     notify: text => said.push(text), confirmBox: async what => { asked.push(what.title); return yes; },
@@ -63,12 +65,12 @@ function setup(states, { yes = true, open = 'chat-1' } = {}) {
     return node;
   };
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  return { calls, said, opened, asked, items, timers, bar, button: button.node, pop: () => pop, settle, Nova, card, actions: () => calls.map(c => c[1].action) };
+  return { calls, said, opened, asked, items, timers, bar, body: document.body, asks: () => asks, button: button.node, pop: () => pop, settle, Nova, card, actions: () => calls.map(c => c[1].action) };
 }
 const same = (a, b, why) => assert.equal(JSON.stringify(a), JSON.stringify(b), why);        // (values made in another context compare by what they hold)
 const inert = html => { assert.ok(!/<img|<script/i.test(html), html.slice(0, 400)); };
 
-test('the chip sits in the message bar and says the mode in force, as Claude Code does', async () => {
+test('the chip sits in the message bar and says the mode in force', async () => {
   const s = setup(STATE());
   await s.settle();
   assert.ok(s.button, 'it is put into the bar, after the options button');
@@ -216,4 +218,17 @@ test('switch or wait: its own two answers, and waiting is not asked about again'
   assert.equal(s.asked.length, 0, 'waiting is not a no that ends the job');
   same(s.calls[0], ['/api/permissions', { action: 'decide', kind: 'job', id: SWITCH.id, yes: false, text: '' }]);
   assert.ok(s.said.some(t => /^Waiting\./.test(t)));
+});
+
+test('while you talk, what a reply is held up by is asked above the message box, since the chat is out of sight', async () => {
+  const s = setup(STATE({ pending: [ASSISTANT, REVIEW, { ...ASSISTANT, id: 'other', chat: 'chat-2', question: 'Asked elsewhere?' }] }), { talk: true });
+  await s.settle(); await s.settle();
+  const shown = s.asks().text;
+  assert.match(shown, /Shall I send this email/); assert.match(shown, /data-yes/); assert.match(shown, /data-no/); inert(shown);
+  assert.ok(!/Keep these changes/.test(shown), 'a finished change waits in its chat'); assert.ok(!/Asked elsewhere/.test(shown), 'only the chat being talked in');
+});
+
+test('outside Talk nothing is asked above the message box', async () => {
+  const s = setup(STATE({ pending: [ASSISTANT] })); await s.settle(); await s.settle();
+  assert.equal(s.asks(), null);
 });

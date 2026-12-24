@@ -164,7 +164,7 @@ def keep_by_itself(cfg) -> list[dict]:
     project's newer work first, when there is any), and with Bypass a question from a job's agent is answered yes.
     Manual mode, a project set to "always review", files that never merge by themselves, a change still being looked at
     and a real check failure keep waiting for the owner."""
-    from jcc import job_control, permissions
+    from jcc import job_control, learning, permissions, security_check
     mode = permissions.mode(cfg)
     if mode in ('all', 'plan'):
         return []
@@ -189,6 +189,10 @@ def keep_by_itself(cfg) -> list[dict]:
             if not proj or not repo.is_dir() or not proj.auto_merge or getattr(proj, 'review', None) == 'always':
                 continue
             if projects.blocked_paths(projects.git(['diff', '--name-only', proj.base_branch + '...HEAD'], repo, check=False).splitlines(), proj.no_auto_merge):
+                continue
+            # What waits for its owner's own look is not kept for them, as when the job ended (jcc/jobrunner.py): the fix of a
+            # security check, and everything when they asked to review first.
+            if mode != 'bypass' and (learning.settings(cfg)['review_before_merge'] or security_check.held(cfg, fm.get('chat_id'))):
                 continue
             got = approve(cfg, rid, projects.git(['rev-parse', 'HEAD'], repo).strip())
             done.append({'job': rid, 'did': 'kept' if got.get('status') == 'done' else 'combining'})

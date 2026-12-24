@@ -1,6 +1,7 @@
 """Computer control, tested with a fake screen and a fake model. No real mouse, keyboard or network."""
 import json
 import struct
+import threading
 import time
 import unittest
 import zlib
@@ -78,6 +79,23 @@ class TestComputerControl(EngineTestCase):
         self.assertEqual(self.desktop.shots, 0)
         with self.assertRaises(ValueError):
             computer.configure(self.cfg, "yes", "ask")
+
+    def test_an_answer_given_at_once_is_not_lost(self):
+        computer.configure(self.cfg, True, "ask")
+        pc = self.make([{"action": "click", "x": 2, "y": 1, "reason": "Open the menu."}, {"action": "done", "reason": "Done."}])
+        shown_first = []
+
+        class Decision(threading.Event):
+            def clear(self):
+                shown_first.append(pc.proposal is not None)
+                super().clear()
+        pc.decision = Decision()
+        pc.start("Open Notepad and write a shopping list")
+        self.assertTrue(wait_until(lambda: pc.proposal))
+        pc.decide("approve")
+        self.assertTrue(wait_until(lambda: not pc.running))
+        self.assertTrue(shown_first)
+        self.assertNotIn(True, shown_first, "the old answer must be cleared before the step is shown")
 
     def test_ask_mode_waits_for_each_approval(self):
         computer.configure(self.cfg, True, "ask")

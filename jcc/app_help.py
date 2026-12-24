@@ -24,18 +24,26 @@ DATA_MAP: list[dict] = [
      "what": "Each message you send, the last 40 things JARVIS remembers about you, the names of your installed apps, a short "
              "summary of your screen, attached files (with passwords and keys blanked out), the last few chat messages, and "
              "what tools found: screenshots, files JARVIS read, the clipboard, mail and connected-account results.",
-     "when": "Every reply that Claude gives (the default brain).", "off": "Choose another brain in the model chip, or sign out of Claude.",
-     "hosts": ()},
+     "when": "Every reply that Claude gives (the default brain). While JARVIS waits for its first word, it also opens an empty connection to Claude's address and "
+             "closes it again, to see whether there is internet.", "off": "Choose another brain in the model chip, or sign out of Claude.",
+     "hosts": ("api.anthropic.com",)},
     {"key": "chatgpt", "name": "ChatGPT through Codex", "where": "OpenAI, including its live web search",
-     "what": "The same as the Claude brain, plus the last six exchanges.", "when": "When you choose ChatGPT, or when Claude is unavailable.",
+     "what": "The same as the Claude brain, plus the last six exchanges.", "when": "When you choose ChatGPT, or when Claude is unavailable. "
+             "The same empty connection, to ChatGPT's address, shows whether there is internet.",
      "off": "Choose another brain, or sign out of ChatGPT.", "hosts": ()},
     {"key": "providers", "name": "AI services you connect with a key", "where": "Only the services you connect: OpenAI, Gemini, xAI, "
      "Perplexity, Groq, DeepSeek, Mistral, OpenRouter, Together, Cerebras, Fireworks, Moonshot, Cohere, or an address you give",
      "what": "Your message, the conversation, and up to 1500 characters of what JARVIS remembers. Never screenshots. Perplexity "
-             "gets only the question and the date. Ollama and LM Studio run on this computer and send nothing.",
+             "gets only the question and the date. The AI on this computer, Ollama and LM Studio run here and send nothing.",
      "when": "Only after you connect that service.", "off": "Settings, AI services, Disconnect (the key is deleted).",
      "hosts": ("api.openai.com", "generativelanguage.googleapis.com", "api.x.ai", "api.perplexity.ai", "api.groq.com", "api.deepseek.com",
                "api.mistral.ai", "openrouter.ai", "api.together.xyz", "api.cerebras.ai", "api.fireworks.ai", "api.moonshot.ai", "api.cohere.ai")},
+    {"key": "tools", "name": "Tools JARVIS fetches by itself", "where": "GitHub (Git and the AI's program), nodejs.org (Node.js), PyPI (the skill scanner) "
+     "and Hugging Face (the AI's model)",
+     "what": "Nothing about you: each is an ordinary download of a fixed file, checked before it is used.",
+     "when": "Git once an AI that builds software is connected, Node.js when a project needs it (each only if this computer has none), the scanner when you add a skill, and the AI only when you press Download.",
+     "off": "Do not use what needs them. The AI is removed again in Settings, AI models.",
+     "hosts": ("github.com", "nodejs.org", "pypi.org", "files.pythonhosted.org", "huggingface.co")},
     {"key": "classifier", "name": "Sorting requests, quick answers and the Inbox watcher", "where": "Gemini and Groq",
      "what": "Up to 2000 characters of your request and the notes it links to. Private notes are refused, but a note marked "
              "cloud_sync: false is still sent.",
@@ -79,14 +87,23 @@ DATA_MAP: list[dict] = [
     {"key": "history", "name": "Browser history sync", "where": "Nowhere outside: the extension talks only to JARVIS on this computer",
      "what": "Pages you visit become vault notes. Those notes then reach cloud memory and the vault backup if those are on.",
      "when": "Only with the extension installed.", "off": "Remove the extension.", "hosts": ()},
-    {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; on Windows without an ElevenLabs key, Microsoft's "
-              "online voices (through a hidden Microsoft Edge); in a browser, its own speech service (often Microsoft or Google)",
+    {"key": "speech", "name": "Listening and speaking", "where": "Whisper at Groq or OpenAI; ElevenLabs; on Windows without an ElevenLabs key, when JARVIS's own voice is not in use, "
+              "Microsoft's online voices (through a hidden Microsoft Edge); in a browser, its own speech service (often Microsoft or Google); in the phone app, "
+              "Apple's or Google's speech service, which turns what you say there into text and may get the sound",
      "what": "Your voice, a hint made of names and words you added, and the words JARVIS says to you. The wake word and the end of your sentence are heard on "
-             "this computer only, and without a Groq or OpenAI key your words are written down here too. Those listening models "
-             "are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
-     "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, also choose one without 'natural' in its name "
-             "under Settings, Voice: Windows makes it on this computer.",
-     "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co")},
+             "this computer only, and without a Groq or OpenAI key your words are written down here too. JARVIS's own voice is made on this computer too. "
+             "Those models are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
+     "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, choose JARVIS's own under Settings, Voice, "
+             "or one from this computer without 'natural' in its name: both are made here.",
+     "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co", "github.com")},
+    {"key": "learned", "name": "What JARVIS learns from you", "where": "Kept only on this computer. The AI that answers sees a correction when your request looks like the one you corrected",
+     "what": "When you correct JARVIS, it keeps what you asked, your correction and what then worked. It also keeps shortcuts for words that led to "
+             "the same thing three times, and how each answer went (its kind, the model, the time it took and whether you corrected it; not its words). "
+             "This is one file, learned.sqlite3, in the learned folder of the JARVIS state folder. It is never copied to cloud memory, Hindsight, the vault, "
+             "its GitHub backup, your phone or a diagnostics file. At most two corrections go along with a request like the ones you corrected, inside that message.",
+     "when": "Learning happens as you use JARVIS, with no extra AI request. Nothing is learned from a phone, from talk that was not plainly said to JARVIS, or from attachments. "
+             "Deleting a chat deletes what was learned in it, and after 24 hours the chat itself with everything kept because of it. Reminders, timers and quick notes made in it stay unless you tick that they go too.",
+     "off": "Settings, Learning: switch off Learn from how I use JARVIS, forget one thing, or press Forget everything. /learned opens it.", "hosts": ()},
     {"key": "decider", "name": "Who JARVIS is talking to",
      "where": "The fastest AI you have connected, or the one chosen in Settings: Claude Haiku (your Claude sign-in), a small "
               "ChatGPT model (your ChatGPT sign-in, through Codex) or a fast model of a provider whose API key you added",
@@ -113,7 +130,11 @@ DATA_MAP: list[dict] = [
      "what": "What JARVIS reads there, and the changes you publish.", "when": "Only sites you connect. Publishing asks you first.",
      "off": "Remove the site.", "hosts": ("public-api.wordpress.com", "www.wixapis.com", "api.squarespace.com")},
     {"key": "updates", "name": "Updates", "where": "GitHub", "what": "Only what any web request carries: your IP address and the app's name.",
-     "when": "Every ten minutes by default.", "off": "Settings, Updates, Off.", "status": "updates", "hosts": ("github.com",)},
+     "when": "Every ten minutes by default, and when you ask why the Wi-Fi is slow (to see how fast the internet answers).", "off": "Settings, Updates, Off.", "status": "updates", "hosts": ("github.com",)},
+    {"key": "feedback", "name": "Feedback you send", "where": "The maker of JARVIS, by e-mail through Web3Forms (web3forms.com)",
+     "what": "Your message, what it is about, that it comes from the app, your e-mail address if you type it, and JARVIS's version and your system, which you can untick. "
+             "Never chats, notes, files or logs. Web3Forms sees your IP address.",
+     "when": "Only when you press Send in /feedback.", "off": "Don't send any.", "hosts": ("api.web3forms.com", "vihan-2008.github.io")},
     {"key": "own_browser", "name": "JARVIS's own hidden browser (a Mac without Chrome or Edge)", "where": "Google, which publishes it (Chrome for Testing)",
      "what": "Only what any web request carries: your IP address.", "when": "Once, when the Browser panel or the reviewer first needs it.",
      "off": "Install Chrome, Edge or Brave: that one is used instead, and nothing is fetched.", "hosts": ("storage.googleapis.com",)},
@@ -123,12 +144,18 @@ DATA_MAP: list[dict] = [
      "off": "Don't add skills; pages are sealed unless you allow the internet for one.",
      "hosts": ("cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com", "cdn.tailwindcss.com", "fonts.googleapis.com", "fonts.gstatic.com",
                "claude.ai", "chatgpt.com")},
-    {"key": "phone", "name": "The phone app", "where": "Your own Supabase project and your own Cloudflare account; with laptop-off "
+    {"key": "phone", "name": "The phone app", "where": "Your own phone, directly. To find each other, and when a network blocks a direct link, the "
+     "phone and the computer use the public servers of iroh (n0). The link's program comes from PyPI",
+     "what": "Your chats, messages and files, and on a phone that may use this computer your notes, routines and code jobs, encrypted end to end: a relay passes on data it cannot read. The servers see this computer's "
+             "and the phone's IP addresses and public keys. Private chats and notes are left out. AI keys you tick are copied to the phone. "
+             "Nothing goes to the JARVIS project.",
+     "when": "Only after you add a phone with /phone.", "off": "/phone, Remove.", "status": "phone_app", "hosts": ("files.pythonhosted.org",)},
+    {"key": "phone_page", "name": "The older phone page", "where": "Your own Supabase project and your own Cloudflare account; with laptop-off "
      "answers on, the AI services you switch on for it, and Whisper for voice notes",
      "what": "Messages, files and voice notes from your phone, and JARVIS's answers, sealed in your Supabase project for up to 7 "
              "days. Private notes are left out of the Phone chat. With laptop-off answers on, the chosen service reads the message "
              "and a short summary of what JARVIS remembers. Nothing goes to the JARVIS project.",
-     "when": "Only after you set it up with /phone.", "off": "/phone, Remove the phone app. A lost phone: Remove it there, or pause the "
+     "when": "Only if you set it up before the phone app came.", "off": "/phone, Manage it, Remove the phone app. A lost phone: Remove it there, or pause the "
      "project at supabase.com.", "status": "phone", "hosts": ("api.supabase.com", "api.cloudflare.com")},
 ]
 # Addresses in jcc/ that JARVIS never sends your data to by itself: links it opens in your browser when you ask (quick.py),
@@ -136,32 +163,51 @@ DATA_MAP: list[dict] = [
 LINKS_ONLY = frozenset({
     "aistudio.google.com", "console.groq.com", "console.x.ai", "console.mistral.ai", "dashboard.cohere.com", "platform.openai.com",
     "platform.deepseek.com", "platform.moonshot.ai", "cloud.cerebras.ai", "fireworks.ai", "www.perplexity.ai", "api.together.ai",
-    "ollama.com", "lmstudio.ai", "code.claude.com", "learn.chatgpt.com", "rait-09.github.io", "schemas.openxmlformats.org", "www.w3.org", "supabase.com", "dash.cloudflare.com",
+    "git-scm.com", "ollama.com", "lmstudio.ai", "code.claude.com", "learn.chatgpt.com", "rait-09.github.io", "schemas.openxmlformats.org", "www.w3.org", "supabase.com", "dash.cloudflare.com",
     "calendar.google.com", "discord.com", "docs.google.com", "drive.google.com", "en.wikipedia.org", "maps.google.com", "meet.google.com",
     "open.spotify.com", "outlook.live.com", "photos.google.com", "sheets.google.com", "stackoverflow.com", "translate.google.com",
     "web.telegram.org", "web.whatsapp.com", "www.amazon.in", "www.bing.com", "www.canva.com", "www.facebook.com", "www.flipkart.com",
     "www.hotstar.com", "www.imdb.com", "www.instagram.com", "www.linkedin.com", "www.netflix.com", "www.notion.so", "www.primevideo.com",
-    "www.reddit.com", "www.wikipedia.org", "x.com", "zoom.us"})
+    "www.reddit.com", "www.wikipedia.org", "x.com", "zoom.us",
+    # (each AI company's terms, linked from the list of accounts: jcc/profiles.py)
+    "www.anthropic.com", "openai.com", "developers.google.com", "www.cerebras.ai", "www.together.ai", "legal.mistral.ai", "cdn.deepseek.com",
+    "platform.kimi.ai", "spacexsi.com", "cohere.com"})
 
 PHONE_HELP = """\
 ## Set up the phone app
 
-Use JARVIS from your phone, from anywhere. About five minutes, free, in your own accounts. Type /phone on your computer.
+JARVIS for iPhone and Android. It works by itself, with your computer off, and connected to your computer it also has your
+chats there and can use the computer for you. Free, with no account to make.
 
-1. Relay: make an empty project at supabase.com, then make an access token (Account, Access Tokens) and paste it. JARVIS
-   creates the tables, the relay function and its secrets. The token is not kept.
-2. Phone page: make a free Cloudflare account, then an API token with only "Workers Scripts: Edit" and paste it. JARVIS
-   uploads the page and its security headers. A token that can do more is refused unless you let JARVIS use it once and
-   forget it.
-3. Laptop-off answers (optional): switch on "Use when my laptop is off" for each AI key you want the relay to use. Only
-   those keys are copied, with a daily limit. Subscriptions (Claude, ChatGPT) answer only while the laptop is on.
-4. Add a phone: scan the code on screen to open the page, add it to your Home Screen (iPhone: Share, Add to Home
-   Screen; Android: Install), open it from there, type the 8-letter code, then click "Yes, pair it" on the computer.
-   The phone can be anywhere; you can read the code out over a call. Needs iOS 17 or Chrome 137.
+1. Type /phone on your computer and choose Add a phone.
+2. Scan the code with your phone. If the app is not on it yet, the page that opens shows how to get it. Then, in the app,
+   press Connect my computer and scan the code again.
+3. Your computer asks "Pair this phone?" and shows a number. Check that your phone shows the same one, choose what the
+   phone may do, and choose Pair.
 
-The phone shares one chat called Phone. Private notes are left out of it. Anything that needs the computer itself
-(running commands, controlling apps), money, deleting or installing can only be approved on the computer.
-Lost phone: remove it in /phone, or pause the Supabase project from any browser.
+Chats only: ask and read from the phone. Chats and this computer: the phone can also have JARVIS open apps, find files and
+use the screen; commands ask first, on the phone or on the computer. It also shows your notes, your projects' files, your
+routines and your code jobs. Private chats and notes never reach the phone. Paying,
+deleting, installing and permissions can only be approved on the computer.
+With the computer off, the phone answers by itself with the AI keys you ticked for it, or with its own. Jobs for the
+computer wait on the phone until the computer is back.
+Change what a phone may do, or remove it, in /phone. A lost phone: remove it there, and replace the AI keys it was given.
+Needs a 64-bit Windows PC, a Mac with an Apple chip, or 64-bit Linux for pairing.
+"""
+
+SKILLS_HELP = """\
+## Skills: what comes with JARVIS, and making your own
+
+JARVIS comes with skills of its own: for essays, documents and other writing, planning, diagrams, game ideas, getting your
+details off people-search sites, and for coding jobs web pages, charts, 3D, games, security, speed and finding bugs. They
+are part of the app, updated with it, and used by themselves when a request calls for one. There is nothing to add or
+switch on, and a request that needs none costs nothing extra.
+
+Make a skill of your own: attach a document, or go to a chat where something was done the way you like it, and say "make a
+skill from this". JARVIS shows a draft. Read it, press Save skill, and use it later by typing / and its name. Change or
+remove it in Settings, Customize. It is kept on this computer only.
+
+Skills other people share are added in Settings, Skills. Each is scanned first and starts switched off.
 """
 
 _WORDS = re.compile(r"[a-z0-9]+")
@@ -184,6 +230,10 @@ def _live(cfg, which: str) -> str:
         if which == "updates":
             from jcc import updates
             return "On this computer: " + str(updates.settings(cfg).get("mode", "auto")) + "."
+        if which == "phone_app":
+            from jcc import phone_link
+            count = sum(1 for row in phone_link.phones(cfg).values() if not row.get("removed"))
+            return f"On this computer: {count} paired." if count else "On this computer: no phone paired."
         if which == "phone":
             from jcc import phone
             saved = phone.settings(cfg)
@@ -231,10 +281,13 @@ def sections(cfg) -> list[dict]:
         if path.is_file():
             found += _guide_sections(path.read_text(encoding="utf-8", errors="replace"), name)
     found += _guide_sections(PHONE_HELP, "phone")
+    found += _guide_sections(SKILLS_HELP, "skills")
     try:
         from jcc.providers import CATALOG
         for ident, item in CATALOG.items():
-            how = ("It runs on this computer: install it from " + item["get"] + ", then choose it in Settings, AI services."
+            how = ("Choose it in /setup or in Settings, AI models. JARVIS downloads it for you and says how large it is first."
+                   if item.get("own") else
+                   "It runs on this computer: install it from " + item["get"] + ", then choose it in Settings, AI services."
                    if item.get("local") else
                    ("Get a key at " + item["get"] + ", then paste it in Settings, AI services, Connect." if item.get("get") else
                     "Give its address and a key in Settings, AI services, Connect."))

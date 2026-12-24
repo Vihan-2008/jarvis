@@ -22,6 +22,10 @@ CATALOG = [
 
 
 class ModesTest(unittest.TestCase):
+    def test_claude_keeps_no_copy_of_a_turn(self):
+        for tools in (hq.AGENT_TOOLS, hq.LOOK_TOOLS, "Read"):
+            self.assertIn("--no-session-persistence", hq.claude_argv("claude", "You plan.", "sonnet", "", tools))
+
     def seats(self, mode, here=("claude", "codex"), **kw):
         return hq_modes.resolve(None, mode, catalog=CATALOG, here=list(here), **kw)
 
@@ -226,6 +230,9 @@ class RunTest(EngineTestCase):
                     with shared.lock:
                         shared.together += 1
                         shared.most = max(shared.most, shared.together)
+                    until = time.time() + 4                               # a busy computer can be slow to start the other one
+                    while shared.most < 2 and time.time() < until:
+                        time.sleep(0.01)
                 try:
                     return inner(system, prompt, seat, cwd, agent)
                 finally:

@@ -258,10 +258,20 @@ def _choose_with_outlook(said: str, outlook: list[str], connected: bool, preferr
     return found[0][0] if len(found) == 1 else "ask"
 
 
-def gmail_link(to: str, subject: str, body: str) -> str:
+def _copies(cc: str, bcc: str) -> str:
+    """The copies of a message, as the end of a link that opens a draft."""
+    return "".join(f"&{name}=" + quote(", ".join(recipients(value))) for name, value in (("cc", cc), ("bcc", bcc)) if value)
+
+
+def mailto(to: str, subject: str, body: str, cc: str = "", bcc: str = "") -> str:
+    """A link that opens this message as a draft in the owner's own mail app."""
+    return "mailto:" + quote(", ".join(recipients(to))) + "?subject=" + quote(str(subject)[:300]) + "&body=" + quote(str(body)[:6000]) + _copies(cc, bcc)
+
+
+def gmail_link(to: str, subject: str, body: str, cc: str = "", bcc: str = "") -> str:
     """Gmail's own address for a new message with everything filled in."""
     return ("https://mail.google.com/mail/?view=cm&fs=1&to=" + quote(", ".join(recipients(to))) + "&su=" + quote(str(subject)[:300]) +
-            "&body=" + quote(str(body)[:6000]))
+            "&body=" + quote(str(body)[:6000]) + _copies(cc, bcc))
 
 
 @dataclass
@@ -280,18 +290,19 @@ class Draft:
 _SIGNED_OUT = re.compile(r"sign in|google accounts|choose an account", re.I)
 
 
-def open_draft(kind: str, desktop, to: str, subject: str, body: str, opener=None, wait: float = 12.0, pause=time.sleep, label: str = "") -> Draft:
+def open_draft(kind: str, desktop, to: str, subject: str, body: str, opener=None, wait: float = 12.0, pause=time.sleep, label: str = "",
+               cc: str = "", bcc: str = "") -> Draft:
     """Show the message as a draft the owner can see: in Gmail in their browser, or in the PC's mail app. Nothing is sent."""
     where = Draft(kind, label=label).where
     before = desktop.window_title()
     if kind == "gmail":
-        link = gmail_link(to, subject, body)
+        link = gmail_link(to, subject, body, cc, bcc)
         if opener is None:
             import webbrowser
             opener = webbrowser.open
         looks = re.compile(r"gmail|compose|new message|mail\.google", re.I)
     else:
-        link = "mailto:" + quote(", ".join(recipients(to))) + "?subject=" + quote(str(subject)[:300]) + "&body=" + quote(str(body)[:6000])
+        link = mailto(to, subject, body, cc, bcc)
         if opener is None:
             from jcc import system
             opener = system.open_url      # a mailto link, opened by the owner's own mail app
@@ -314,27 +325,58 @@ def open_draft(kind: str, desktop, to: str, subject: str, body: str, opener=None
                                "Never call it sent.", label=label)
 
 
-def press_send(draft: Draft, desktop, uia, handle_of, to: str, pause=time.sleep) -> str:
-    """Send the draft that open_draft() showed. The owner has said yes to this exact message."""
+def another_message(uia, handle: int, to: str, subject: str, title: str, before: str) -> str:
+    """Why this window clearly holds another message than the one to `to` about `subject`, or "". Its Subject and To boxes are
+    read where the mail app lets them be; where it does not, its title (`before`: when the owner was asked) has to do."""
+    said = {}
+    for box, called in (("subject", r".*\bsubject\b"), ("to", r"to\b")):
+        try:
+            got = uia.call({"op": "now", "h": handle, "name": box.title(), "field": True}, timeout=5.0) or {}
+            if re.match(called, str((got.get("item") or {}).get("n") or "").strip(), re.I) and got.get("value"):
+                said[box] = " ".join(str(got["value"]).split()).lower()
+        except (TimeoutError, OSError, ValueError):
+            pass
+    if "subject" in said and said["subject"] != " ".join(str(subject).split()).lower():
+        return "its subject is no longer the one that was approved"
+    # (many apps show an address they know as a name: that says nothing either way)
+    written = set(re.findall(r"[^\s<>,;\"']+@[^\s<>,;\"']+", said.get("to", "")))
+    if written and written != {address.lower() for address in recipients(to)}:
+        return "it is no longer to the address that was approved"
+    return "its window shows something else now" if not said and title != before else ""
+
+
+def press_send(draft: Draft, desktop, uia, handle_of, to: str, pause=time.sleep, still=None, title_of=None) -> str:
+    """Send the draft that open_draft() showed. The owner has said yes to this exact message.
+
+    still: asked right before Send is pressed; why the window is no longer that message, or "". title_of: the title of the
+    draft's own window, by which it shows that the message went."""
     from jcc import system
-    title = draft.title
+    title, title_of = draft.title, title_of or desktop.window_title
+
+    def stopped() -> str:
+        why = still() if still else ""
+        return f"NOT sent. Send was not pressed in {draft.where}: {why}. The draft may still be open: tell the user to check it, and do not try again by yourself." if why else ""
     if draft.kind == "gmail":
         while time.monotonic() - draft.opened < 4.0:          # Gmail takes a moment to finish loading the message
             pause(0.5)
         now = desktop.window_title()
         if not re.search(r"gmail|compose|new message", now, re.I):
             return "The draft is open in Gmail, but another window came to the front, so Send was not pressed. NOT sent. Ask the user to press Send in Gmail."
-        title = now
+        if stopped_now := stopped():
+            return stopped_now
+        title = title_of() if still else now
         desktop.perform({"action": "key", "keys": system.shortcut("ctrl+enter")})    # Gmail's own shortcut for Send
         for _ in range(16):
             pause(0.5)
-            if desktop.window_title() != title:
+            if title_of() != title:
                 return f"Sent to {to} from {draft.where}."
         return (f"Send was pressed in {draft.where}, but the message window still seems to be open. It may NOT have been sent. Look at the screen to check "
                 "before telling the user it was sent.")
     looks = re.compile(r"mail|outlook|gmail|message|compose|thunderbird|" + re.escape(title[:16] or "\x00"), re.I)
     pause(1.2)   # let the draft finish loading
-    how = ""
+    if stopped_now := stopped():
+        return stopped_now
+    title, how = title_of() if still else title, ""
     try:
         found = (uia.call({"op": "find", "h": handle_of(), "name": "Send"}, timeout=6.0) or {}).get("item")
         if found and re.fullmatch(r"send( now| message| email| \(.{1,20}\))?", str(found.get("n", "")).strip(), re.I):
@@ -352,10 +394,12 @@ def press_send(draft: Draft, desktop, uia, handle_of, to: str, pause=time.sleep)
     if not how:
         if not looks.search(desktop.window_title()):
             return "The draft is open, but another window came to the front, so Send was not pressed. NOT sent. Ask the user to send it."
+        if stopped_now := stopped():
+            return stopped_now
         desktop.perform({"action": "key", "keys": system.shortcut("ctrl+enter")})
     for _ in range(12):
         pause(0.5)
-        if desktop.window_title() != title:
+        if title_of() != title:
             return f"Sent to {to} from {draft.where}."
     return (f"Send was pressed in {draft.where}, but the draft still seems to be open. It may NOT have been sent. Look at the screen to check "
             "before telling the user it was sent.")
@@ -471,7 +515,7 @@ def disconnect(cfg) -> dict:
     return status(cfg)
 
 
-def send(cfg, to: str, subject: str, body: str, factory=None) -> str:
+def send(cfg, to: str, subject: str, body: str, factory=None, cc: str = "", bcc: str = "") -> str:
     """Send through the connected account. Raises ValueError with a plain reason when it fails."""
     saved, password = settings(cfg), secrets.get("mail")
     if not saved.get("address") or not password:
@@ -480,6 +524,8 @@ def send(cfg, to: str, subject: str, body: str, factory=None) -> str:
     message = EmailMessage()
     message["From"] = f'{saved["name"]} <{saved["address"]}>' if saved.get("name") else saved["address"]
     message["To"] = ", ".join(targets)
+    if cc:
+        message["Cc"] = ", ".join(recipients(cc))
     message["Subject"] = " ".join(str(subject).split())[:300] or "(no subject)"
     message["Date"] = formatdate(localtime=True)
     message["Message-ID"] = make_msgid(domain=saved["address"].rsplit("@", 1)[1])
@@ -488,7 +534,8 @@ def send(cfg, to: str, subject: str, body: str, factory=None) -> str:
         server = _open(saved["host"], int(saved.get("port") or 587), factory)
         try:
             server.login(saved["address"], password)
-            refused = server.send_message(message)
+            refused = server.send_message(message, to_addrs=[*targets, *(recipients(cc) if cc else []), *(recipients(bcc) if bcc else [])]) if cc or bcc else \
+                server.send_message(message)      # (who gets a hidden copy is told to the mail server and never written in the message)
         finally:
             try:
                 server.quit()

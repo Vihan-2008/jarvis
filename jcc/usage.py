@@ -7,6 +7,7 @@ import time
 from datetime import date
 from pathlib import Path
 
+from jcc import profiles
 from jcc.config import Cap
 
 
@@ -81,12 +82,15 @@ class Usage:
 
     # ------------------------------------------------------------ coding agents
     def set_cooldown(self, agent: str, until: float) -> None:
+        """Noted for the account that counts now, when there are several of that AI (jcc/profiles.py)."""
         self.db.execute("insert into cooldowns values (?,?) on conflict(agent) do update set"
-                        " until = excluded.until", (agent, until))
+                        " until = excluded.until", (profiles.scoped(agent), until))
         self.db.commit()
 
-    def cooldowns(self) -> dict[str, float]:
-        return {a: u for a, u in self.db.execute("select agent, until from cooldowns")}
+    def cooldowns(self, every: bool = False) -> dict[str, float]:
+        """Until when each AI rests, for the accounts that count now. every: those of all accounts, under their own names."""
+        noted = {a: u for a, u in self.db.execute("select agent, until from cooldowns")}
+        return noted if every else profiles.of_now(noted)
 
     def record_agent_run(self, agent: str, level: str, outcome: str, seconds: float) -> None:
         self.db.execute("insert into agent_runs values (?,?,?,?,?,?)",

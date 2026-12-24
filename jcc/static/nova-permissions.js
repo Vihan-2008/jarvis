@@ -46,7 +46,7 @@ function label() {
   button.dataset.tip = (n ? n + (n === 1 ? ' thing is' : ' things are') + ' waiting for your answer. ' : '') + 'Mode: ' + name + '. Click to change it (Shift+Tab in the message box).';
 }
 
-// The menu: the modes, numbered as in Claude Code, and what waits in other chats.
+// The menu: the modes, numbered, and what waits in other chats.
 function fill(p) {
   p.innerHTML = ''; p.classList.add('nv-perm-pop');
   p.append(el('h5', {}, 'Mode'));
@@ -120,7 +120,7 @@ function changeSummary(d) {
     return esc(line);
   });
   const files = (d.files || []).length;
-  // Each file with its own diff and its own count, as Claude desktop lists them (one long diff when it cannot be split).
+  // Each file with its own diff and its own count (one long diff when it cannot be split).
   const parts = []; let part = null;
   text.split('\n').forEach((line, i) => {
     const named = line.startsWith('diff --git ') ? (line.match(/ b\/(.+)$/) || [])[1] : line.startsWith('New file: ') ? line.slice(10).trim() : null;
@@ -157,6 +157,14 @@ function planCard() {
   return { kind: 'plan', id: last.receipt, chat: c.id, question: 'Go ahead with this plan?', detail: '', why: 'Yes switches to Auto and JARVIS starts. Or keep planning: say what to change.' };
 }
 
+// While you talk the chat is out of sight, so what a reply is held up by is asked just above the message box instead.
+const inTalk = () => !!document.body?.classList.contains('nv-voice') && !document.body.classList.contains('nv-mini');
+function talkHost() {
+  const wrap = document.querySelector('.composer-wrap'); if (!wrap) return null;
+  let spot = wrap.querySelector(':scope > .nv-asks');
+  if (!spot) { spot = el('div', { class: 'nv-asks', role: 'region', 'aria-live': 'polite', 'aria-label': 'Waiting for your answer' }); wrap.prepend(spot); }
+  return spot;
+}
 function host() {
   const box = document.getElementById ? document.getElementById('messages') : null;
   if (!box || !box.querySelector('.nv-thread')) return null;
@@ -170,8 +178,11 @@ function drawCards(force) {
   const here = openChatId(), kids = new Set((() => { try { return (state?.chats || []).filter(c => c.parent === here).map(c => c.id); } catch { return []; } })());
   const mine = info.pending.filter(r => r.chat && (r.chat === here || kids.has(r.chat))), plan = planCard();
   if (plan) mine.push(plan);
-  const spot = host(); if (!spot) { drawnCards = ''; return; }
-  const sig = here + JSON.stringify(mine.map(r => [r.kind, r.id, r.mark || '', r.question, r.detail]));
+  const talk = inTalk(), other = document.querySelector((talk ? '#messages' : '.composer-wrap') + ' > .nv-asks');
+  if (other) other.innerHTML = '';                              // (a question stands in one place at a time)
+  if (talk) mine.splice(0, mine.length, ...mine.filter(r => r.kind === 'assistant'));
+  const spot = talk ? talkHost() : host(); if (!spot) { drawnCards = ''; return; }
+  const sig = talk + here + JSON.stringify(mine.map(r => [r.kind, r.id, r.mark || '', r.question, r.detail]));
   if (!force && sig === drawnCards && spot.childElementCount === mine.length) return;
   const typed = {};
   for (const old of spot.querySelectorAll('.nv-next')) { const field = old.querySelector('input'); if (field && field.value) typed[old.dataset.id] = field.value; }
@@ -181,7 +192,7 @@ function drawCards(force) {
     if (card.dataset.kind === 'review') fillChanges(card);
   }
   const fresh = sig !== drawnCards && mine.length; drawnCards = sig;
-  if (fresh) { const box = document.getElementById('messages'); box.scrollTo?.({ top: box.scrollHeight, behavior: 'smooth' }); }
+  if (fresh && !talk) { const box = document.getElementById('messages'); box.scrollTo?.({ top: box.scrollHeight, behavior: 'smooth' }); }
 }
 // Cards shown somewhere other than the end of their chat (/work lists everything that waits, in the chat on screen).
 function showHere(rows) { return rows.map(cardHtml).join(''); }
@@ -221,10 +232,16 @@ document.addEventListener('click', event => {
   if (b.dataset.yes !== undefined || b.dataset.no !== undefined) answer(card, b.dataset.yes !== undefined).catch(error => toast(error.message));
 });
 
+// Which chats to mark in the list: a piece of work marks the chat it was started from too.
+function mark() {
+  const ids = new Set(info.pending.map(r => r.chat).filter(Boolean));
+  try { for (const c of state?.chats || []) if (c.parent && ids.has(c.id)) ids.add(c.parent); } catch {}
+  N.askingIn?.([...ids]);
+}
 async function reread(redraw) {
   try { info = await api('/api/permissions', { action: 'state' }); failed = false; }
   catch { failed = true; }
-  label();
+  label(); mark();
   const p = isOpen() ? document.querySelector('.nv-pop') : null;
   if (p && (redraw || signature() !== drawn)) fill(p);
   try { drawCards(redraw); } catch {}
@@ -237,11 +254,11 @@ async function tick() {
 }
 
 button.onclick = () => { openPop(button, fill, { up: true }); if (isOpen()) reread(false); };
-// 1 to 5 choose a mode while the menu is open; Shift+Tab in the message box goes to the next one (as in Claude Code), except
+// 1 to 5 choose a mode while the menu is open; Shift+Tab in the message box goes to the next one, except
 // while the Getting started card is open: there it goes back to the card, as on any page.
 document.addEventListener('keydown', event => {
   if (isOpen() && /^[1-5]$/.test(event.key || '')) { event.preventDefault(); setMode(ORDER[Number(event.key) - 1]).catch(error => toast(error.message)); return; }
-  if (event.key === 'Tab' && event.shiftKey && event.target?.id === 'message' && !document.querySelector('.nv-slash:not(.hidden), .nv-start-card')) { event.preventDefault(); cycle(); }
+  if (event.key === 'Tab' && event.shiftKey && event.target?.id === 'message' && !document.querySelector('.nv-slash:not(.hidden)')) { event.preventDefault(); cycle(); }
 });
 // When another chat is opened, its cards are drawn at once.
 if (typeof renderChat === 'function') {

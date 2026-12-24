@@ -427,7 +427,7 @@ class TestWhatAPhoneTurnMayDo(unittest.TestCase):
         self.assertEqual(self.rule("connector", {"tool": "mcp__filesystem__read_text_file", "input": {}})[0], "deny")
         self.assertIsNone(self.rule("connector", {"tool": "mcp__weather__forecast", "input": {}}))
         self.assertEqual(self.rule("find_files", {"name": "x"})[0], "deny", "find_files takes a name, and searches the whole computer")
-        self.assertEqual(self.rule("open_file", {"path": "C:/Users/someone/Downloads/setup.exe"})[0], "computer")
+        self.assertEqual(self.rule("open_file", {"path": str(Path(tempfile.gettempdir()) / "setup.exe")})[0], "computer")
 
     def test_the_never_approve_list_needs_the_computer(self):
         self.assertEqual(self.rule("run_command", {"command": "dir"})[0], "computer")
