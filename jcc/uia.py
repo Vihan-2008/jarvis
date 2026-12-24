@@ -68,7 +68,15 @@ def choose(items: list[dict], name: str, fields_only: bool = False) -> int:
 
     An exact name beats a name that starts with the words, which beats a name that contains them; said loosely
     ("brooklyn nine nine") counts a little less than written exactly. Among equals, something that can be pressed wins,
-    and a control of the page wins over the program's own button of the same name."""
+    and a control of the page wins over the program's own button of the same name.
+
+    A name given with its kind in front, as the lists of controls write it ("Edit: Search the shop"), means the control
+    of that kind with that name: an AI often hands a line of the list back whole."""
+    kind, _, rest = str(name).partition(": ")
+    if rest.strip() and kind in {item["t"] for item in items}:
+        found = choose([item if item["t"] == kind else {**item, "on": False} for item in items], rest, fields_only)
+        if found >= 0:
+            return found
     low, loose, best, score = " ".join(str(name).lower().split()), plain(name), -1, 0
     for index, item in enumerate(items):
         if not item["on"] or (fields_only and item["t"] not in ("Edit", "ComboBox", "Document")):
@@ -292,6 +300,32 @@ class _Session:
         _method(element, 3)(element)   # put the cursor there; the caller types
         return "focus"
 
+    def _now(self, element, kind: str) -> dict:
+        """How a control stands this moment, for putting it back later (jcc/undo.py): the text a box holds ("value") and
+        whether a tick box is ticked ("ticked"). Each None where the control has no such thing."""
+        out = {"value": None, "ticked": None}
+        pattern = None if kind == "Document" else self._pattern(element, "value")
+        if pattern:
+            try:
+                text = ctypes.c_void_p()
+                if _method(pattern, 4, ctypes.POINTER(ctypes.c_void_p))(pattern, ctypes.byref(text)) == 0:
+                    try:
+                        out["value"] = ctypes.wstring_at(text.value) if text.value else ""
+                    finally:
+                        if text.value:
+                            self.oleaut.SysFreeString(text)
+            finally:
+                _release(pattern)
+        pattern = self._pattern(element, "toggle") if kind == "CheckBox" else None
+        if pattern:
+            try:
+                state = ctypes.c_int()
+                if _method(pattern, 4, ctypes.POINTER(ctypes.c_int))(pattern, ctypes.byref(state)) == 0 and state.value in (0, 1):
+                    out["ticked"] = bool(state.value)
+            finally:
+                _release(pattern)
+        return out
+
     def _texts(self, handle: int, most: int) -> tuple[str, str, bool, bool]:
         """(window title, the text the window shows, was it cut short): every piece of text, link and heading, in reading
         order, whether or not it is scrolled into view. In a browser that is the page (what comes after the browser's own
@@ -353,15 +387,17 @@ class _Session:
             finally:
                 for pointer in (parent, walker, element):
                     _release(pointer)
-        if op in ("find", "press", "set"):
+        if op in ("find", "press", "set", "now"):
             _, items, elements = self._controls(int(payload["h"]), 800)
             try:
-                index = self._choose(items, str(payload.get("name", "")), op == "set")
+                index = self._choose(items, str(payload.get("name", "")), op == "set" or payload.get("field") is True)
                 if index < 0:
                     return {"item": None}
                 item = items[index]
                 if op == "find":
                     return {"item": item}
+                if op == "now":                 # (never what a password box holds)
+                    return {"item": item, **({"value": None, "ticked": None} if item["secret"] else self._now(elements[index], item["t"]))}
                 if op == "press":
                     return {"item": item, "how": self._press(elements[index], item["t"])}
                 if item["secret"]:

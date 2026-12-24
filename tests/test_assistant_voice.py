@@ -36,6 +36,8 @@ class FakeClaude:
                 self.lines.put(ev({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "name": name}}))
                 self.lines.put(ev({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": json.dumps(args)}}))
                 self.lines.put(ev({"type": "content_block_stop", "index": 1}))
+            elif kind == "end":                      # the end of the words, a moment before the end of the turn
+                self.lines.put(ev({"type": "content_block_stop", "index": 0}))
             elif kind == "hang":
                 return
         self.lines.put(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "final"}) + "\n")
@@ -112,6 +114,29 @@ class TestOneWindow(AssistantCase):
         self.assertTrue(agent.app_window_open(), "its own window counts as the app window")
         agent.own_window -= 60
         self.assertFalse(agent.poll(0, window="old", kind="main")["own_window"], "it has closed")
+
+
+class TestSpokenAtOnce(AssistantCase):
+    """A reply of one sentence was spoken only once the turn had been filed away; the window is now told when its words are complete."""
+
+    def kinds(self, script, **how):
+        agent = self.make([script])
+        started = agent.say("what is the time in Lisbon", spoken=True, model="haiku", **how)
+        return [e["k"] for e in self.finish(agent, ident=started["id"]) if e["k"] in ("text", "said", "step", "done")]
+
+    def test_the_window_is_told_when_the_words_are_complete(self):
+        self.assertEqual(self.kinds([("text", "It is five "), ("text", "past four."), ("end", 0)]), ["text", "text", "said", "done"])
+
+    def test_not_for_words_that_must_not_be_said(self):
+        self.assertNotIn("said", self.kinds([("text", "You've hit your limit"), ("end", 0)]))
+        self.assertNotIn("said", self.kinds([("end", 0), ("text", "Hello.")]), "nothing was written yet")
+
+    def test_not_for_the_mark_that_it_was_someone_else(self):
+        agent = self.make([[("text", "[not for me]"), ("end", 0)]])
+        started = agent.say("open the window a bit", spoken=True, heard=True)
+        if started["id"]:
+            events = self.finish(agent, ident=started["id"])
+            self.assertFalse([e for e in events if e["k"] in ("said", "text")])
 
 
 class TestFollowingTheConversation(AssistantCase):
@@ -388,8 +413,41 @@ class TestAssistant(AssistantCase):
         self.assertEqual(len(self.procs), 1, "the request goes to the assistant, which explains")
         self.finish(agent, ident=None)
 
+    def spares(self, agent):
+        deadline = time.time() + 4
+        while not (agent.spare and agent.spare_up) and time.time() < deadline:
+            time.sleep(0.05)
+        return agent.spare, agent.spare_up
+
+    def test_the_stronger_model_is_ready_too_where_there_is_memory_for_it(self):
+        agent = self.make([[("text", "Hi.")]], [[("text", "Sent.")]])
+        agent._roomy = lambda: True
+        agent.start()
+        agent.poll(0)
+        quick_one, strong = self.spares(agent)
+        self.assertEqual((quick_one.key, strong.key), ("claude:haiku", "claude:sonnet"))
+        info = agent.say("send an email to Mira saying hi")
+        self.assertIs(agent.sessions[info["chat"]], strong, "a bigger request does not start from cold")
+        self.assertIs(agent.spare, quick_one, "and the quick one stays ready")
+        self.assertTrue(quick_one.alive())
+        self.finish(agent, ident=info["id"])
+        agent.close()
+        self.assertFalse(quick_one.alive() or strong.alive(), "none is left running")
+
+    def test_a_model_picked_by_the_owner_needs_only_one(self):
+        agent = self.make([])
+        agent._roomy = lambda: True
+        assistant.configure(self.cfg, {"model": "opus"})
+        agent.start()
+        agent.poll(0)
+        deadline = time.time() + 4
+        while (not agent.spare or agent.warming) and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual((agent.spare.key, agent.spare_up), ("claude:opus", None))
+
     def test_a_spare_session_is_kept_ready_and_used_for_the_next_new_chat(self):
         agent = self.make([[("text", "Hi.")]])
+        agent._roomy = lambda: False
         agent.start()
         agent.poll(0)
         deadline = time.time() + 4
@@ -570,6 +628,70 @@ class TestTools(unittest.TestCase):
         reply = voice_tools.handle(self.box, {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "more", "arguments": {"tool": name, "arguments": arguments}}})
         return reply["result"]
 
+    # ---- a yes counts for what was on the screen when it was asked for
+    def asked(self, meanwhile):
+        """The next question waits a while, and `meanwhile` happens before its owner says yes."""
+        asks = self.box.service
+
+        def slowly(op, payload):
+            answer = asks(op, payload)
+            if op == "gate":
+                meanwhile()
+            return answer
+        self.box.service = slowly
+        self.addCleanup(setattr, voice_tools, "ASKED_SECONDS", voice_tools.ASKED_SECONDS)
+        voice_tools.ASKED_SECONDS = 0
+
+    ACTS = (("click", {"x": 10, "y": 20}), ("click_control", {"name": "Bold"}), ("type_text", {"text": "hello", "press_enter": True}),
+            ("press_keys", {"keys": "enter"}), ("type_into", {"text": "hello", "name": "To", "press_enter": True}))
+
+    def test_nothing_is_done_on_a_page_that_came_while_the_question_waited(self):
+        for tool, args in self.ACTS:
+            with self.subTest(tool):
+                kept = self.box.service
+                self.desktop.title, self.desktop.done, self.controls.calls = "Chat with Asha - Chrome", [], []
+                self.asked(lambda: setattr(self.desktop, "title", "Settings - Chrome"))
+                said = self.text(tool, **args)
+                self.assertIn("so nothing was done", said)
+                self.assertIn("Settings", said)
+                self.assertEqual(self.desktop.done, [])
+                self.assertFalse([c for c in self.controls.calls if c["op"] in ("press", "set")])
+                self.box.service = kept
+
+    def test_an_unread_counter_or_an_unsaved_mark_is_the_same_page(self):
+        for tool, args in self.ACTS:
+            with self.subTest(tool):
+                kept, self.desktop.title = self.box.service, "Chat with Asha - Chrome"
+                self.asked(lambda: setattr(self.desktop, "title", "(3) Chat with Asha - Chrome"))
+                self.assertNotIn("nothing was", self.text(tool, **args))
+                self.box.service = kept
+        same = voice_tools._same_page
+        self.assertEqual(same("\u25cf notes.txt - Editor"), same("notes.txt - Editor"))
+        self.assertEqual(same("*Untitled - Notepad"), same("Untitled - Notepad"))
+        self.assertNotEqual(same("Invoice 12 - Books"), same("Invoice 13 - Books"))
+
+    def test_a_click_is_only_for_the_control_that_was_under_it(self):
+        self.controls.under = {"t": "Button", "n": "Save draft"}
+        self.asked(lambda: setattr(self.controls, "under", {"t": "Button", "n": "Delete everything"}))
+        said = self.text("click", x=10, y=20)
+        self.assertIn("something else came to that spot", said)
+        self.assertEqual(self.desktop.done, [])
+
+    def test_a_control_that_moved_or_went_while_the_question_waited_is_not_pressed(self):
+        bold = next(i for i in self.controls.items if i["n"] == "Bold")
+
+        def moves(by):
+            place = self.controls.items.index(next(i for i in self.controls.items if i["n"] == "Bold"))
+            self.controls.items[place] = {**bold, "y": bold["y"] + by}
+        kept = self.box.service
+        self.asked(lambda: moves(120))
+        self.assertIn("moved or went away", self.text("click_control", name="Bold"))
+        self.assertFalse([c for c in self.controls.calls if c["op"] == "press"])
+        self.box.service = kept
+        moves(0)
+        self.asked(lambda: moves(3))                   # (a page that settles by a few points is still that page)
+        self.assertIn('Pressed "Bold"', self.text("click_control", name="Bold"))
+
     def test_protocol(self):
         hello = voice_tools.handle(self.box, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
         self.assertEqual(hello["result"]["serverInfo"]["name"], "jarvis")
@@ -743,7 +865,7 @@ class TestTools(unittest.TestCase):
         text = self.text("open_app", name="Calculator")
         self.assertIn("Opened Calculator", text)
         self.assertEqual(len(self.done), before + 1, "an app that is not open is started")
-        self.assertLessEqual(len(slept), 4, "once a new window appears it is not waited for any longer")
+        self.assertLessEqual(sum(slept), 1.8, "once a new window appears it is not waited for any longer")
         voice_tools.time.sleep = real_sleep
         self.assertIn("new blank one", self.text("open_app", name="Outlook"), "an app already open may hold a document too")
 
