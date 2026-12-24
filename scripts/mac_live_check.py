@@ -581,11 +581,45 @@ def main() -> int:
         return f"a sentence of {len(plain) / 48000:.1f} s, and {len(slow) / 48000:.1f} s when slower (written to a file, not played)"
     run("the Mac's own voice for chosen speakers", own_voice)
 
+    def jarvis_voice():
+        import tempfile
+        from types import SimpleNamespace
+        from jcc import ownvoice, voicemodels
+        with tempfile.TemporaryDirectory() as folder:
+            said, voice = [], ownvoice.OwnVoice(SimpleNamespace(state_dir=Path(folder)))
+            for size in ("large", "small"):
+                voice.size = lambda size=size: size
+                voicemodels.fetch(voice.cfg, voice.pack())
+                if not wait_for(voice.ready, 240, 1):
+                    raise OSError(f"the {size} engine was not fetched: {voice.status()}")
+                try:
+                    voice.warm()
+                    started, first, sound = time.monotonic(), 0.0, 0
+                    for piece in voice.say("Hello, this is JARVIS, and this is how I sound."):
+                        first = first or time.monotonic() - started
+                        sound += len(piece)
+                    took = time.monotonic() - started
+                finally:
+                    voice.close()
+                if sound < 48000:
+                    raise OSError(f"the {size} engine made only {sound} bytes of sound")
+                said.append(f"{size}: first sound after {first:.2f} s, {sound / 48000:.1f} s of speech made in {took:.1f} s")
+        return "; ".join(said) + " (not played)"
+    run("JARVIS's own voice", jarvis_voice)
+
     def media_keys():
         if not trusted:
             raise Skip("Accessibility is not allowed for this process")
+        music = lambda: subprocess.run(["pgrep", "-x", "Music"], capture_output=True).returncode == 0
+        before = music()
         for name in ("next", "previous", "play_pause", "play_pause"):
             m.media_key(name)
+        for _ in range(0 if before else 16):                  # (with nothing playing, macOS answers the play key by opening Music: closed again)
+            time.sleep(0.5)
+            if music():
+                time.sleep(2)
+                subprocess.run(["pkill", "-x", "Music"])
+                break
         return "next, previous and play/pause were made and sent (nothing was playing, so what an app does with them is not seen)"
     run("the media keys", media_keys)
 

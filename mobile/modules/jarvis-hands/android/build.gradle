@@ -1,0 +1,19 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.jarvis.hands.link'
+version = '1.0.0'
+
+android {
+  namespace "app.jarvis.hands.link"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+  buildFeatures { aidl true }
+  // (what the two apps say to each other is written once, in the small app)
+  sourceSets { main { aidl { srcDirs = ['../../../hands/src/main/aidl'] } } }
+}

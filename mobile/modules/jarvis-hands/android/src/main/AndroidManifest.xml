@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Declared by JARVIS Hands (mobile/hands). Without that app this is a name and allows nothing. -->
+  <uses-permission android:name="app.jarvis.hands.USE" />
+  <queries><package android:name="app.jarvis.hands" /></queries>
+  <application>
+    <!-- Hands holds on to this during a task, so that the phone does not put JARVIS to sleep behind the app it works in. It does nothing else. -->
+    <service android:name="app.jarvis.hands.link.Awake" android:exported="true" android:permission="app.jarvis.hands.USE" />
+  </application>
+</manifest>

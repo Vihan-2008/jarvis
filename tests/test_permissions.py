@@ -28,7 +28,7 @@ class TestPermissions(GuiTestCase):
     def held(self, question="Shall I send this email to a@b.com?", detail="Subject: Hi", kind="send", chat="chat-1"):
         """The assistant, in the middle of a reply, holds something for a yes: the real waiting, on a thread of its own."""
         agent = self.state.assistant
-        turn = types.SimpleNamespace(chat=chat, id="turn-" + chat, stopping=False)
+        turn = types.SimpleNamespace(chat=chat, id="turn-" + chat, stopping=False, phone="")
         with agent.lock:
             agent.turns[chat] = turn
         got = {}
