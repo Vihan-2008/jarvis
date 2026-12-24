@@ -6,20 +6,18 @@ The zip holds the app's files (exactly those git lists, less tests, installers, 
 owner's deployment tool) with install.ps1 and uninstall.ps1 at the top, for people who prefer to unpack it and run
 install.ps1 themselves.
 
-JARVIS-Setup.exe is the same zip wrapped by IExpress, the packager built into Windows, with a tiny setup.cmd that
-unpacks it into a temporary folder and runs install.ps1. IExpress is used because it needs nothing downloaded; the
-price is a plain look and an unsigned file (see docs/INSTALL.md). IExpress only exists on Windows, so the zip can be
-built anywhere and the Setup.exe only on Windows.
+JARVIS-Setup.exe is the same zip inside a small program (setup.cs) that shows a window while it unpacks it and runs its
+install.ps1. It is compiled with the C# compiler every Windows has, so nothing is downloaded to build it, and it is not
+signed (see docs/INSTALL.md). The zip can be built anywhere and the Setup.exe only on Windows.
 """
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
+import struct
 import subprocess
 import sys
 import tempfile
-import time
 import zipfile
 from pathlib import Path
 
@@ -55,82 +53,52 @@ def build_zip(out: Path, repo: Path = REPO, with_python: bool = True) -> Path:
                 runtime.add_to_zip(rt, runtime.fetch("windows"), "")
             z.writestr("runtime/python.zip", inner.getvalue(), compress_type=zipfile.ZIP_STORED)
             z.writestr("runtime/VERSION", runtime.VERSION + "+" + runtime.RELEASE + "\n")
-            z.write(desktop_runtime.pack("windows"), "runtime/desktop.tar.xz", compress_type=zipfile.ZIP_STORED)
+            z.write(desktop_runtime.pack("windows"), "runtime/desktop.pack", compress_type=zipfile.ZIP_STORED)
+            z.write(HERE.parent / "unpack.py", "runtime/unpack.py")
+            sys.path.insert(0, str(REPO))
+            from jcc.tray import icon_bytes
+            z.writestr("runtime/jarvis.ico", icon_bytes(48))              # (drawing it on each computer took seconds)
             z.writestr("runtime/DESKTOP", desktop_runtime.marker() + "\n")
     fits(target)
     return target
 
 
-# (The quiet commands are the same as AppLaunched, for Setup started with /Q. ".\\setup.cmd", not "setup.cmd": where
-# NoDefaultCurrentDirectoryInExePath is set, cmd does not look in the current folder for a bare name.)
-SED = """[Version]
-Class=IEXPRESS
-SEDVersion=3
-[Options]
-PackagePurpose=InstallApp
-ShowInstallProgramWindow=0
-HideExtractAnimation=1
-UseLongFileName=1
-InsideCompressed=0
-CAB_FixedSize=0
-CAB_ResvCodeSigning=0
-RebootMode=N
-InstallPrompt=%InstallPrompt%
-DisplayLicense=%DisplayLicense%
-FinishMessage=%FinishMessage%
-TargetName=%TargetName%
-FriendlyName=%FriendlyName%
-AppLaunched=%AppLaunched%
-PostInstallCmd=%PostInstallCmd%
-AdminQuietInstCmd=%AdminQuietInstCmd%
-UserQuietInstCmd=%UserQuietInstCmd%
-SourceFiles=SourceFiles
-[Strings]
-InstallPrompt=
-DisplayLicense=
-FinishMessage=
-TargetName={target}
-FriendlyName=JARVIS {version} Setup
-AppLaunched=cmd /c .\\setup.cmd
-PostInstallCmd=<None>
-AdminQuietInstCmd=cmd /c .\\setup.cmd
-UserQuietInstCmd=cmd /c .\\setup.cmd
-FILE0="setup.cmd"
-FILE1="payload.zip"
-[SourceFiles]
-SourceFiles0={stage}\\
-[SourceFiles0]
-%FILE0%=
-%FILE1%=
-"""
+def compiler() -> Path:
+    """The C# compiler that is part of every Windows 10 and 11 (.NET Framework 4)."""
+    found = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+    if not found.is_file():
+        raise SystemExit("The C# compiler of the .NET Framework was not found; JARVIS-Setup.exe can only be built on Windows.")
+    return found
 
 
 def build_setup(out: Path, zip_path: Path, repo: Path = REPO) -> Path:
-    """dist/JARVIS-Setup.exe, made by IExpress from the zip and setup.cmd."""
-    iexpress = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "iexpress.exe"
-    if not iexpress.is_file():
-        raise SystemExit("IExpress (iexpress.exe) was not found; JARVIS-Setup.exe can only be built on Windows.")
+    """dist/JARVIS-Setup.exe: setup.cs, with the package and the hologram inside it."""
+    csc = compiler()
     target = (out / "JARVIS-Setup.exe").resolve()
     target.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory(prefix="jarvis-iexpress-") as work:
+    sys.path.insert(0, str(REPO))
+    from jcc.icon import ico
+    with tempfile.TemporaryDirectory(prefix="jarvis-setup-") as work:
         stage = Path(work)
-        shutil.copyfile(zip_path, stage / "payload.zip")
-        (stage / "setup.cmd").write_bytes(crlf(HERE / "setup.cmd"))
-        sed = stage / "jarvis.sed"
-        sed.write_text(SED.format(target=target, version=version(repo), stage=stage), "ascii")
-        subprocess.run([str(iexpress), "/N", "/Q", str(sed)], check=True)
-        # IExpress can hand back before the file is fully written; wait for it to settle (it compresses the package a
-        # little, so it can end up a little smaller than the zip: what counts is that it stops growing).
-        last, steady = -1, 0
-        for _ in range(600):
-            size = target.stat().st_size if target.is_file() else -1
-            steady = steady + 1 if size == last and size > zip_path.stat().st_size * 0.8 else 0
-            if steady >= 4:
-                break
-            last = size
-            time.sleep(0.5)
-    if not target.is_file():
-        raise SystemExit("IExpress did not make JARVIS-Setup.exe.")
+        pictures = desktop_runtime._icons(ico)
+        head, at = struct.pack("<HHH", 0, 1, len(pictures)), 6 + 16 * len(pictures)
+        for size, data in pictures:
+            head += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), at)
+            at += len(data)
+        (stage / "jarvis.ico").write_bytes(head + b"".join(data for _, data in pictures))
+        now = version(repo)
+        (stage / "about.cs").write_text("".join(f'[assembly: System.Reflection.{what}("{text}")]\n' for what, text in (
+            ("AssemblyTitle", "JARVIS Setup"), ("AssemblyProduct", "JARVIS"), ("AssemblyCompany", "JARVIS (open source)"),
+            ("AssemblyVersion", now + ".0"), ("AssemblyInformationalVersion", now))), "utf-8")
+        wpf = csc.parent / "WPF"
+        done = subprocess.run([str(csc), "/nologo", "/optimize+", "/target:winexe", "/platform:anycpu", f"/out:{target}",
+                               f"/win32icon:{stage / 'jarvis.ico'}", f"/win32manifest:{HERE / 'setup.manifest'}",
+                               f"/resource:{zip_path},package.zip", f"/resource:{HERE.parent / 'hologram.png'},hologram.png",
+                               *(f"/reference:{wpf / name}.dll" for name in ("PresentationFramework", "PresentationCore", "WindowsBase", "UIAutomationTypes", "UIAutomationProvider")),
+                               *(f"/reference:{name}.dll" for name in ("System", "System.Core", "System.Xaml", "System.IO.Compression")),
+                               str(HERE / "setup.cs"), str(stage / "about.cs")], capture_output=True, text=True, errors="replace")
+    if done.returncode or not target.is_file():
+        raise SystemExit("JARVIS-Setup.exe could not be compiled:\n" + done.stdout + done.stderr)
     fits(target)
     return target
 

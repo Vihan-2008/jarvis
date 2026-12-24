@@ -34,9 +34,9 @@ def _ago(when) -> str:
 
 
 def _agent(cfg, name: str, label: str, about: str, needed: bool, how: str) -> dict:
-    from jcc import agents
+    from jcc import agents, profiles
     agent = cfg.agents.get(name)
-    reading = read_json(cfg.state_dir / f"quota-{name}.json", {})
+    reading = read_json(profiles.quota_file(cfg.state_dir, name), {})
     if not agent or not agent.enabled:
         return _item(name, "brain", label, about, "off", "Switched off in JARVIS's settings", how=how)
     if not agents.available(agent):
@@ -90,7 +90,7 @@ def overview(cfg) -> list[dict]:
     chosen = speech.settings(cfg)
     items.append(_item("elevenlabs", "voice", "ElevenLabs voice", "A natural, human-sounding voice for JARVIS. Paid plan.",
                        "ok" if keys["elevenlabs"] else "off", ("Connected" + (" · " + chosen["voice_name"] if chosen.get("voice_name") else "")) if keys["elevenlabs"] else "Not connected",
-                       detail="" if keys["elevenlabs"] else system.words("Without it JARVIS speaks with the voice built into Windows."), key="elevenlabs",
+                       detail="" if keys["elevenlabs"] else system.words("Without it JARVIS speaks with its own voice, or one built into Windows."), key="elevenlabs",
                        check=keys["elevenlabs"], remove=keys["elevenlabs"],
                        how="Choose a plan at elevenlabs.io, create a key under Developers, API Keys, and paste it here."))
     from jcc import sound

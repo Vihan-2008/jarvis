@@ -1,0 +1,75 @@
+/* Make it yours (nova-custom.js): its page in Settings, and what the choices on it change in the window. The colour and the
+   size of the text are put on by nova-tones.js. Everything is drawn from the variables of nova.css. */
+
+/* ---------- the page ---------- */
+.nv-own-top{position:sticky;top:-4px;z-index:3;background:var(--surface);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 0 8px}
+.nv-own-top .nv-segrow{justify-self:start}
+.nv-set-body p.nv-own-news{position:sticky;top:46px;z-index:2;margin:0;padding:2px 0 10px;background:var(--surface);font-size:13.5px;color:var(--ink-2)}
+.nv-own-news.on{color:var(--ink)}.nv-own-news button{margin-left:6px;padding:4px 6px!important}
+.nv-settings .nv-own-row{grid-template-columns:minmax(0,1fr) auto}
+.nv-own-do{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
+.nv-own-do select,.nv-own-do input[type=text]{width:clamp(180px,24vw,280px)}
+.nv-own-back{flex:none;width:32px;height:32px;color:var(--ink-2)}.nv-own-back svg.i{width:16px;height:16px}
+.nv-segrow button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.nv-set-body p.nv-own-wrong{margin:8px 0 0;color:var(--bad);font-size:13.5px}
+
+.nv-own-colour{border-bottom:1px solid var(--line)}.nv-own-colour .nv-field{border-bottom:0}
+.nv-own-dots{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.nv-own-dots button{position:relative;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.nv-own-dots button::before{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--dot);transition:inset var(--fast) var(--ease)}
+.nv-own-dots button.any::before{background:conic-gradient(#e88,#dc7,#8d8,#6cd,#99e,#d8c,#e88)}
+.nv-own-dots button:hover::before{inset:3px}
+.nv-own-dots button[aria-checked=true]{box-shadow:inset 0 0 0 2px var(--ink)}.nv-own-dots button[aria-checked=true]::before{inset:5px}
+.nv-own-dots button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:50%}
+.nv-own-hue{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:16px;padding:0 0 16px;font-size:14px;color:var(--ink-2)}
+.nv-own-hue input{width:100%;height:28px;margin:0;appearance:none;background:none;cursor:pointer}
+.nv-own-hue input::-webkit-slider-runnable-track{height:10px;border-radius:10px;background:linear-gradient(90deg,#e58aa5,#e8906f,#d2a04c,#a8b050,#66bd7e,#39bfb4,#4bb4e2,#84a2f0,#b591e6,#d887c8,#e58aa5)}
+.nv-own-hue input::-webkit-slider-thumb{appearance:none;width:22px;height:22px;margin-top:-6px;border:3px solid var(--surface);border-radius:50%;background:var(--h-idle);box-shadow:0 0 0 2px var(--ink)}
+
+.nv-own-make{display:flex;align-items:center;gap:14px;width:100%;margin:0 0 18px;padding:14px 16px;border:1px dashed var(--line-2);border-radius:var(--r-sm);background:none;color:var(--ink);text-align:left}
+.nv-own-make:hover{background:var(--surface-2)}.nv-own-make b{display:block;font-weight:500;font-size:14.5px}.nv-own-make small{color:var(--ink-2);font-size:13px}
+
+.nv-own-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;min-height:32px;margin:26px 0 8px}
+.nv-own-head b{display:block;font:600 15.5px var(--font-d);color:var(--ink)}.nv-own-head small{display:block;margin-top:4px;font-size:13.5px;line-height:1.45;color:var(--ink-2)}
+.nv-own-list,.nv-own-keys{list-style:none;margin:0;padding:0}
+.nv-own-list li,.nv-own-keys li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;border-bottom:1px solid var(--line);font-size:14.5px;color:var(--ink)}
+.nv-own-list label{display:flex;align-items:center;gap:12px;flex:1;min-height:44px;margin:0;cursor:pointer;font-size:14.5px}.nv-own-list li.fixed label{cursor:default}
+.nv-own-list li:not(.on) label{color:var(--ink-2)}
+.nv-own-list small,.nv-own-keys small{display:block;font-size:13px;color:var(--ink-2)}
+.nv-own-moves{display:flex;gap:2px}.nv-own-moves .nv-icon{width:34px;height:34px}.nv-own-moves .down svg{transform:rotate(180deg)}
+.nv-own-moves .nv-icon:disabled{opacity:.3}
+.nv-own-key{min-height:34px;padding:3px;border:0;border-radius:var(--r-xs);background:none;cursor:pointer}
+.nv-own-keys kbd{display:inline-block;padding:5px 10px;border:1px solid var(--line-2);border-radius:var(--r-xs);background:var(--surface-2);color:var(--ink);font:500 12.5px var(--mono);white-space:nowrap}
+.nv-own-key:hover kbd{background:var(--surface-3)}.nv-own-key.asks kbd{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);color:var(--accent)}
+.nv-own-keys small.nv-own-why{padding:4px 0 8px;color:var(--bad)}.nv-own-keys small.nv-own-why[hidden]{display:none}
+.nv-own-keys li.fixed kbd{border-color:transparent;background:none;color:var(--ink-2)}
+.nv-own-any{display:flex;align-items:center;gap:8px;margin:0;font-size:14px;color:var(--ink-2);white-space:nowrap}.nv-own-any select{width:auto;min-width:88px}
+@media (max-width:760px){
+  .nv-own-top,.nv-set-body p.nv-own-news{position:static}.nv-own-top .nv-segrow{flex-wrap:wrap}
+  .nv-settings .nv-own-row{grid-template-columns:minmax(0,1fr);gap:12px}.nv-own-do{justify-content:flex-start}.nv-own-back{order:2}
+  .nv-own-dots{justify-content:flex-start}.nv-own-do select,.nv-own-do input[type=text]{width:100%}
+}
+@media (max-width:420px){.nv-own-do .nv-segrow{flex-wrap:wrap}.nv-segrow button{padding:6px 11px}}
+
+/* ---------- what the choices change ---------- */
+.nv-modes button[hidden]{display:none}
+.nv-suggest p.nv-greets{font-size:17px;color:var(--ink)}
+:root{--text-size:1}
+:root[style*="--text-size"] body{--col:calc(760px*var(--text-size))}
+:root[style*="--text-size"]{--side-w:calc(272px*var(--text-size))}
+:root.nv-tinted :is(#nv-stage canvas,#nv-stage.nv-nogl,#nv-stage.nv-getting,.nv-avatar canvas){filter:hue-rotate(var(--holo-turn,0deg))}
+
+:root[data-spacing=compact]{
+  .nv-thread{gap:13px}.nv-msg .content{line-height:1.55}
+  .nv-nav{min-height:30px;padding-block:4px}
+  .nav-item{min-height:28px;padding-block:3px}
+  .nv-settings .nv-field{padding-block:9px}.nv-own-list li,.nv-own-list label,.nv-own-keys li{min-height:36px}.nv-own-head{margin-top:18px}
+  .nv-pop button.nv-item{min-height:30px;padding-block:5px}
+}
+:root[data-spacing=roomy]{
+  .nv-thread{gap:32px}.nv-msg .content{line-height:1.85}
+  .nv-nav{min-height:44px;padding-block:11px}
+  .nav-item{min-height:42px;padding-block:10px}
+  .nv-settings .nv-field{padding-block:22px}.nv-own-list li,.nv-own-list label,.nv-own-keys li{min-height:54px}.nv-own-head{margin-top:36px}
+  .nv-pop button.nv-item{min-height:42px;padding-block:11px}
+}

@@ -1,0 +1,58 @@
+# The update from 1.2.0 with a new window program, also interrupted; and what asks for the local network. A trial: never part of a release.
+name: installers trial
+on:
+  push:
+    branches: ["test/installers*"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: ${{ matrix.what }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+        what: [update]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Build the package
+        if: ${{ matrix.what != 'alone-1.2.0' }}
+        run: |
+          bash installer/mac/build_helper.sh "$RUNNER_TEMP/helper"
+          mkdir -p dist && cp "$RUNNER_TEMP/helper/jarvis-menu" "$RUNNER_TEMP/helper/jarvis-marks" "$RUNNER_TEMP/helper/jarvis-sound-level" "$RUNNER_TEMP/helper/jarvis-launcher" dist/
+          cp -R "$RUNNER_TEMP/helper/Install JARVIS.app" dist/
+          python installer/mac/build.py --out "$RUNNER_TEMP/package"
+      - name: Watch the screen
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          nohup bash -c 'for i in $(seq 1 400); do screencapture -x -t jpg "$0/$(date -u +%H%M%S).jpg"; sleep 5; done' "$RUNNER_TEMP/shots" >/dev/null 2>&1 &
+      - name: Update from 1.2.0
+        if: ${{ matrix.what == 'update' }}
+        run: python scripts/update_from_release_check.py --package "$RUNNER_TEMP/package/JARVIS-mac.zip" --shots "$RUNNER_TEMP/shots"
+      - name: One version alone, installed and opened from its icon, for four minutes
+        if: ${{ matrix.what != 'update' }}
+        run: |
+          zip="$RUNNER_TEMP/package/JARVIS-mac.zip"
+          if [ "${{ matrix.what }}" = alone-1.2.0 ]; then zip="$RUNNER_TEMP/old.zip"; curl -fsSL -o "$zip" https://github.com/Vihan-2008/jarvis/releases/download/v1.2.0/JARVIS-mac.zip; fi
+          ditto -x -k "$zip" "$RUNNER_TEMP/un"
+          script="$(find "$RUNNER_TEMP/un" -name install.sh | head -n 1)"
+          bash "$script" --quiet --no-obsidian --no-wake-word --no-login --install-dir "$RUNNER_TEMP/JARVIS" --bundle-dir "$RUNNER_TEMP/Apps" --vault "$RUNNER_TEMP/Vault" | tail -5
+          date -u; open "$RUNNER_TEMP/Apps/JARVIS.app"; sleep 240; date -u
+      - name: What macOS wrote down about the local network
+        if: ${{ always() }}
+        run: |
+          ps -axo pid,ppid,command | grep -i "python\|jarvis" | grep -v grep | cut -c1-220 || true
+          log show --last 25m --style compact --info --predicate 'eventMessage CONTAINS[c] "local network" OR eventMessage CONTAINS[c] "LocalNetwork"' > "$RUNNER_TEMP/shots/local-network.log" 2>&1 || true
+          wc -l "$RUNNER_TEMP/shots/local-network.log"; cut -c1-300 "$RUNNER_TEMP/shots/local-network.log" | head -60
+      - name: Who asked macOS for what
+        if: ${{ always() }}
+        run: |
+          log show --last 20m --style compact --info --debug --predicate 'subsystem == "com.apple.TCC" AND (eventMessage CONTAINS "kTCCServiceMicrophone" OR eventMessage CONTAINS "kTCCServiceCamera")' > "$RUNNER_TEMP/shots/tcc.log" 2>&1 || true
+          grep -i "jarvis" "$RUNNER_TEMP/shots/tcc.log" | cut -c1-420 | head -40
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with: {name: "pictures-${{ matrix.what }}-${{ matrix.os }}", path: "${{ runner.temp }}/shots", if-no-files-found: ignore}

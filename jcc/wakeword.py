@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import collections
 import importlib.util
+import sys
 import threading
 import time
 from pathlib import Path
@@ -23,8 +24,19 @@ SURE, MAYBE = 0.75, 0.3        # a score this high is the name for certain; from
 FILES = {"mel": "melspectrogram.onnx", "embed": "embedding_model.onnx", "wake": "hey_jarvis_v0.1.onnx"}
 
 
+def packages(root: Path | None = None) -> Path | None:
+    """The Python environment the Mac installer makes for the wake word (.venv), if it is there. The installer fills it
+    after JARVIS has opened, so JARVIS may have to pick it up while it runs."""
+    folder = (root or Path(__file__).resolve().parent.parent) / ".venv" / "lib" / f"python{sys.version_info[0]}.{sys.version_info[1]}" / "site-packages"
+    return folder if folder.is_dir() else None
+
+
 def parts(cfg=None) -> dict | None:
     """Where the model's three files are, or None if this PC cannot run it (then Windows' own recogniser is used)."""
+    beside = packages()
+    if beside and str(beside) not in sys.path:
+        sys.path.append(str(beside))
+        importlib.invalidate_caches()
     try:
         if not importlib.util.find_spec("numpy") or not importlib.util.find_spec("onnxruntime"):
             return None

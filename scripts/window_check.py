@@ -149,7 +149,18 @@ def main(argv=None) -> int:
         print("JARVIS's own window did not open. What its program shows:", json.dumps(its_windows()))
         return 1
     print(f"JARVIS opened in a window of its own: {found[0]['width']} x {found[0]['height']}" + (f", \"{found[0]['title']}\"" if found[0]["title"] else ""))
-    if not can_be_moved():
+    good = can_be_moved()
+    if MAC:
+        from jcc import macax
+        print("windows on the screen:", [(r.get("app"), r.get("name"), r["box"]) for r in macax.mac().rows()], flush=True)
+        print("TRIAL with whatever was on the screen: the window can be moved:", good, flush=True)
+        for n in range(2):
+            print("closing the question:", subprocess.run(["killall", "UserNotificationCenter"], capture_output=True, text=True).stderr.strip() or "closed", flush=True)
+            time.sleep(3)
+            if args.shot:
+                subprocess.run(["screencapture", "-x", args.shot.replace(".png", f"-closed-{n}.png")], timeout=30)
+            print("TRIAL with the question closed: the window can be moved:", can_be_moved(), flush=True)
+    if not good:
         print("JARVIS's window could not be moved by dragging the top of it.")
         return 1
     return 0

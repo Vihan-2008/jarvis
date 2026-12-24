@@ -21,12 +21,14 @@
   }
   const tell = data => api('/api/window', data).catch(() => {});
 
-  /* ---- the face: the hologram's head, in a 48px circle ---- */
+  /* ---- the face: the hologram, in a 48px circle ---- */
   const core = window.NovaCore;
+  const flat = () => { const at = $('face').parentNode; if (core) at.style.backgroundImage = 'url("' + core.picture(core.id, document.documentElement.dataset.theme === 'light') + '")'; at.classList.add('flat'); };
+  $('face').addEventListener('nohologram', flat);
   if (core && core.mount($('face'))) {
     core.set({ badge: true, light: document.documentElement.dataset.theme === 'light' });
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) core.still(true);
-  } else $('face').parentNode.classList.add('flat');
+  } else flat();
   function mood(state) {
     body.dataset.holo = state;
     core?.set({ state });
@@ -83,6 +85,8 @@
     }
   }
   function handle(event) {
+    if (event.k === 'holograms') { core?.keep(event.made); return; }                        // (one its owner made was saved or deleted)
+    if (event.k === 'customise') { window.NovaTones?.apply(event.values, true); return; }      // (the colour its owner chose: nova-tones.js)
     if (!event.id && event.k !== 'confirm') return;
     if (event.k === 'confirm' && event.chat && event.chat === chat) { mood('idle'); show('JARVIS needs your OK for that. Open it in JARVIS to answer.'); asking = false; return; }
     const turn = turns.get(event.id) || { id: event.id, text: '' };
