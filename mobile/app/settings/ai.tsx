@@ -8,6 +8,7 @@ import { dropKey, keys, setKey, setSetting, settings } from '../../src/data.ts';
 import { useStore } from '../../src/store.ts';
 import { Button, Group, Notice, Page, Row, Words } from '../../src/ui/bits.tsx';
 import { marked, mono, useTheme } from '../../src/ui/theme.ts';
+import { DEVICE } from '../../src/device.ts';
 
 export default function Ai() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -20,8 +21,8 @@ function All() {
   const first = have.some(k => k.id === chosen) ? chosen : have[0]?.id;
   const go = (id: string) => router.push(`/settings/ai?id=${id}`);
   return (
-    <Page title="AI on this phone">
-      <Words tone="soft">With a key here, JARVIS answers on this phone with your computer off. Your questions go straight from the phone to the service you pick.</Words>
+    <Page title={`AI on this ${DEVICE}`}>
+      <Words tone="soft">With a key here, JARVIS answers on this {DEVICE} with your computer off. Your questions go straight from the {DEVICE} to the service you pick.</Words>
       {mine.length > 1 ? <Group title="Ask first" note="If it has reached its limit, the next one answers.">{mine.map((s, i) => <Row key={s.id} title={s.name} chosen={s.id === first} onPress={() => setSetting({ ai: s.id })} last={i === mine.length - 1} />)}</Group> : null}
       {mine.length ? <Group title="Ready">{mine.map((s, i) => <Row key={s.id} title={s.name} detail={have.find(k => k.id === s.id)?.own ? 'Your key' : 'Key from your computer'} onPress={() => go(s.id)} last={i === mine.length - 1} />)}</Group> : null}
       <Group title="Add" note="Claude and ChatGPT plans cannot be used by other apps on a phone. Chats on your computer still use them.">{rest.map((s, i) => <Row key={s.id} title={s.name} detail={s.about} onPress={() => go(s.id)} last={i === rest.length - 1} />)}</Group>
@@ -61,7 +62,7 @@ function One({ id }: { id: string }) {
         <Words kind="small" style={{ fontWeight: '600' }}>Paste the key</Words>
         <TextInput {...marked(t)} value={key} onChangeText={setText} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false} accessibilityLabel={`${of.name} key`} returnKeyType="done" onSubmitEditing={() => { if (key.trim()) save(); }}
           style={{ minHeight: 52, borderRadius: 12, borderWidth: 1, borderColor: problem ? t.bad : t.edge, backgroundColor: t.surface, color: t.ink, paddingHorizontal: 14, fontSize: 16, fontFamily: mono }} />
-        {problem ? <Words kind="small" tone="bad" accessibilityLiveRegion="polite">{problem}</Words> : <Words kind="small" tone="faint">It is kept in this phone’s secure storage and sent only to {of.name}.</Words>}
+        {problem ? <Words kind="small" tone="bad" accessibilityLiveRegion="polite">{problem}</Words> : <Words kind="small" tone="faint">It is kept in this {DEVICE}’s secure storage and sent only to {of.name}.</Words>}
       </View>
     </Page>
   );

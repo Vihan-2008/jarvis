@@ -10,6 +10,7 @@ import { setSetting, settings } from '../src/data.ts';
 import { useStore } from '../src/store.ts';
 import { Button, Icon, Notice, Page, tap, Words } from '../src/ui/bits.tsx';
 import { useTheme } from '../src/ui/theme.ts';
+import { DEVICE } from '../src/device.ts';
 
 /** Joining this phone and a computer: scan, look at the same number on both, and say yes on the computer. */
 export default function Pair() {
@@ -38,7 +39,7 @@ export default function Pair() {
     if (busy || done || (!typed && text === seen.current)) return;
     seen.current = text;
     const code = readPairCode(text);
-    if (code) { tap(); start(code); } else setProblem(typed ? 'There is no JARVIS code in what you copied. Press Copy link on your computer and send it to this phone.' : 'That is not a JARVIS code.');
+    if (code) { tap(); start(code); } else setProblem(typed ? `There is no JARVIS code in what you copied. Press Copy link on your computer and send it to this ${DEVICE}.` : 'That is not a JARVIS code.');
   };
 
   if (used) return null;
@@ -65,14 +66,14 @@ export default function Pair() {
     <Page title="Connect" close foot={<><Button title="Connect" onPress={() => start(found)} /><Button kind="plain" title="Not now" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} /></>}>
       <Words kind="title">Connect to this computer?</Words>
       <Words tone="soft">Only go on if you opened this link from the JARVIS window on your own computer. Messages you send there are read and answered by that computer.</Words>
-      {paired ? <Notice>{`This phone is connected to ${paired.name} now. Connecting another computer removes that one from this phone.`}</Notice> : null}
+      {paired ? <Notice>{`This ${DEVICE} is connected to ${paired.name} now. Connecting another computer removes that one from this ${DEVICE}.`}</Notice> : null}
     </Page>
   );
   return (
     <Page title="Connect your computer" close>
       <View style={{ gap: 6 }}>
-        <Words>On your computer, open JARVIS, type <Words style={{ fontWeight: '700' }}>/phone</Words> and choose Add a phone. Then point this phone at the code.</Words>
-        {paired ? <Words kind="small" tone="soft">{`Connecting another computer removes ${paired.name} from this phone.`}</Words> : null}
+        <Words>On your computer, open JARVIS, type <Words style={{ fontWeight: '700' }}>/phone</Words> and choose Add a phone. Then point this {DEVICE} at the code.</Words>
+        {paired ? <Words kind="small" tone="soft">{`Connecting another computer removes ${paired.name} from this ${DEVICE}.`}</Words> : null}
       </View>
       <View style={{ width: '100%', maxWidth: 380, alignSelf: 'center', aspectRatio: 1, borderRadius: 16, overflow: 'hidden', backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center', padding: access?.granted ? 0 : 24, gap: 14 }}>
         {access?.granted ? <CameraView accessibilityLabel="Camera, looking for the code" style={{ width: '100%', height: '100%' }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={e => read(e.data)} />

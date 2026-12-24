@@ -90,6 +90,10 @@ def windows() -> list[dict]:
     return rows
 
 
+def minimised(handle: int) -> bool:
+    return bool(handle) and os.name == "nt" and bool(ctypes.windll.user32.IsIconic(ctypes.c_void_p(handle)))
+
+
 def exists(handle: int) -> bool:
     if _mac():
         return _mac().exists(handle)
@@ -181,9 +185,9 @@ def _share(box, on_top) -> float:
     return sum(1 for x, y in spots if on_top(x, y)) / len(spots)
 
 
-def in_view(title, least: float = 0.25) -> bool:
+def in_view(title, least: float = 0.25, held=()) -> bool:
     """Can a good part of the window with this title (a pattern) be seen, or do other windows lie over it? One that is
-    minimised, or on another desktop, is not in view."""
+    minimised, or on another desktop, is not in view. held: windows that lie over it as a part of it (jcc/apppanels.py)."""
     if os.environ.get("JCC_NO_WINDOW_FIND"):
         return True
     if _mac():
@@ -208,7 +212,7 @@ def in_view(title, least: float = 0.25) -> bool:
     with screens.physical():
         if not ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(row["handle"]), ctypes.byref(box)):
             return False
-    return _share((box.left, box.top, box.right, box.bottom), lambda x, y: window_at(int(x), int(y)) == row["handle"]) >= least
+    return _share((box.left, box.top, box.right, box.bottom), lambda x, y: window_at(int(x), int(y)) in (row["handle"], *held)) >= least
 
 
 def idle_seconds() -> float | None:

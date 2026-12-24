@@ -91,7 +91,7 @@ window.NovaCustom = (() => {
   }
   function hsv(r, g, b) { const most = Math.max(r, g, b), d = most - Math.min(r, g, b); return [Math.PI / 3 * (!d ? 0 : most === r ? (g - b) / d : most === g ? 2 + (b - r) / d : 4 + (r - g) / d), most ? d / most : 0, most / 255]; }
   async function tint() {
-    const core = window.NovaCore, wanted = values.tint === 'match' && values.colour !== 'standard';
+    const core = window.NovaCore, wanted = values.tint === 'match' && values.colour !== 'standard' && !core?.id.startsWith('own-') && !window.NovaMaker?.on;      // (one its owner made has the colours it was given)
     if (!wanted || !core) { root.style.removeProperty('--holo-turn'); root.classList.remove('nv-tinted'); return; }
     const own = await hueIn(core.picture(core.id, root.dataset.theme === 'light')), light = getComputedStyle(root).getPropertyValue('--h-idle').trim(), m = /^#(..)(..)(..)$/.exec(light);
     if (own === null || !m || values.tint !== 'match' || values.colour === 'standard') return;
@@ -236,7 +236,7 @@ window.NovaCustom = (() => {
       if (part === 'look') {
         const place = pane.querySelector('.nv-holos'); if (grid) place.replaceWith(grid); else extra.holograms(place);      // (kept: its pictures are not fetched again)
         const maker = api.holoMaker, slot = pane.querySelector('#nv-holo-maker');
-        if (maker) { slot.innerHTML = '<button type="button" class="nv-own-make" data-f="make">' + icon('plus') + '<span><b>' + esc(maker.title || 'Make your own') + '</b><small>' + esc(maker.line || '') + '</small></span></button>'; slot.firstChild.onclick = () => maker.open(extra); }
+        if (maker) { slot.innerHTML = '<button type="button" class="nv-own-make" data-f="make">' + icon('plus') + '<span><b>' + esc(maker.title || 'Make your own') + '</b><small>' + esc(maker.line || '') + '</small></span></button>'; slot.firstChild.onclick = () => maker.open(extra); maker.under?.(slot, pane.querySelector('.nv-holos'), extra); }
       }
       wire(); if (page) drawNews(); pane.scrollTop = scroll;
       if (at) (pane.querySelector('[data-f="' + CSS.escape(at) + '"]:not([disabled])') || pane.querySelector('[data-part][tabindex="0"]')).focus({ preventScroll: true });      // (what was pressed may have had its use)

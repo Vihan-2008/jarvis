@@ -130,6 +130,27 @@ def ring_box(box, pad: float, least: float) -> tuple[int, int, int, int]:
     return round(left - grow_w), round(top - grow_h), round(wide + 2 * grow_w), round(high + 2 * grow_h)
 
 
+def eye_place(area, wide: int, high: int, scale: float, own=()) -> tuple[int, int]:
+    """Where live mode's sign goes on a screen: top centre. When one of JARVIS's own windows is under that spot (its top
+    buttons are there when the window sits at the top of the screen), the sign goes to the bottom centre instead, clear
+    of the taskbar. own: the boxes of JARVIS's windows, as (left, top, right, bottom)."""
+    x, y = round((area[0] + area[2] - wide) / 2), round(area[1] + 10 * scale)
+    for left, top, right, bottom in own or ():
+        if left < x + wide and right > x and top < y + high + 6 * scale and bottom > y:
+            return x, round(area[3] - high - 64 * scale)
+    return x, y
+
+
+def own_boxes() -> list:
+    """Where JARVIS's own windows are (the app's window, or the page in a browser), for eye_place. [] when that cannot be told."""
+    try:
+        from jcc import screens, winctl
+        rows = [row for row in winctl.windows() if str(row.get("title") or "").startswith("JARVIS \u00b7 Workspace")]
+        return [box for box in (screens.window_box(row["handle"]) for row in rows[:4]) if box]
+    except Exception:  # noqa: BLE001 - the sign is shown wherever it can be
+        return []
+
+
 def note_place(ring, size, area, gap: float, avoid=()) -> tuple[int, int]:
     """Where a note goes beside its ring: under it, else over it, else to its right, else to its left. It is always wholly
     on the screen (`area`: left, top, right, bottom), beside what it points at and not on it whenever there is room, and
@@ -872,7 +893,8 @@ class _Stage:
         x = 1 + pad + dot * 2 + 8 * scale
         sprite.text(name, x, middle - name_h / 2, size, INK, True)
         sprite.text(words, x + name_w + 8 * scale, middle - words_h / 2, size, MUTED)
-        self.eye = {"sprite": sprite, "x": round((area[0] + area[2] - sprite.wide) / 2), "y": round(area[1] + 10 * scale), "born": time.monotonic(), "put": 0.0}
+        x, y = eye_place(area, sprite.wide, sprite.high, scale, own_boxes())
+        self.eye = {"sprite": sprite, "x": x, "y": y, "born": time.monotonic(), "put": 0.0}
 
     # ---- making the pictures
     def _line(self, text: str, kind: str = "work", at=None) -> None:
@@ -1058,7 +1080,7 @@ class _Stage:
                 if eye and not self.hidden and now - eye["put"] > 1.0:      # (put again now and then: after being hidden for a picture)
                     if now - eye["born"] > 1.0:            # ...and on the screen its owner is working on, when there are two
                         area, scale = self.win.screen_at(*self.win.front_point())
-                        eye["x"], eye["y"] = round((area[0] + area[2] - eye["sprite"].wide) / 2), round(area[1] + 10 * scale)
+                        eye["x"], eye["y"] = eye_place(area, eye["sprite"].wide, eye["sprite"].high, scale, own_boxes())
                     eye["sprite"].put(eye["x"], eye["y"], min(1.0, (now - eye["born"]) / 0.2 + 0.05))
                     eye["put"] = now if now - eye["born"] > 0.25 else 0.0
                 if self.line or self.marks or self.taps or self.working:

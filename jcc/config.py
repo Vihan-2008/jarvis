@@ -206,6 +206,8 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
             order = data["tier3"].setdefault("levels", {}).get(level, ["claude", "codex"])
             data["tier3"]["levels"][level] = [provider] + [p for p in order if p != provider]
             data["agents"][provider].setdefault("models", {})[level] = model
+    from jcc import profiles
+    profiles.activate(_expand(state))
     return Config(
         vault=_vault(os.environ.get("JCC_VAULT") or named, usual["state_dir"], _expand(state)),
         state_dir=_expand(state),

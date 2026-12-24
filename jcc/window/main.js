@@ -376,7 +376,7 @@ function again() {
   setTimeout(() => app.exit(0), 300);                                     // (a half-written message is on the disk by then)
 }
 const report = () => ({
-  main: alive(windows.main) ? { open: true, focused: inUse(windows.main), shown: windows.main.isVisible() && !windows.main.isMinimized(), full: windows.main.isFullScreen(), ...geometry() } : { open: false },
+  main: alive(windows.main) ? { open: true, focused: inUse(windows.main), shown: windows.main.isVisible() && !windows.main.isMinimized(), full: windows.main.isFullScreen(), ...(WINDOWS && { window: windows.main.getNativeWindowHandle().readUInt32LE(0) }), ...geometry() } : { open: false },
   mini: small('mini'), bar: small('bar'), gap });
 const small = kind => ({ alive: alive(windows[kind]) && ready[kind], shown: alive(windows[kind]) && windows[kind].isVisible(), focused: alive(windows[kind]) && windows[kind].isFocused() });
 function geometry() {

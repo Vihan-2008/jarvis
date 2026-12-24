@@ -293,14 +293,20 @@ class Watch:
 
 
 # ---------------------------------------------------------------------------------------------------- this computer
-def _front():
-    """The window in front that is not JARVIS's own: (handle, title, app). Windows and a Mac; None elsewhere."""
+def _front(meant=None):
+    """The window in front that is not JARVIS's own: (handle, title, app). Windows and a Mac; None elsewhere. meant(): which
+    window is meant while JARVIS is in front with other apps in its panels (AppPanels.meant); None too when it cannot tell."""
     from jcc import winctl
     rows = [row for row in winctl.windows() if not policy.OWN_WINDOW.search(row["title"])]
     if not rows:
         return None
     front = winctl.foreground()
-    row = next((r for r in rows if r["handle"] == front), rows[0])
+    row = next((r for r in rows if r["handle"] == front), None)
+    if row is None:
+        said = meant() if meant else {}
+        if said.get("ask"):
+            return None
+        row = next((r for r in rows if r["handle"] == said.get("window")), rows[0])
     return row["handle"], " ".join(str(row["title"]).split()), _app(row["handle"])
 
 

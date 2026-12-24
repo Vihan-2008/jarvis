@@ -320,6 +320,7 @@ class HaikuBackend:
         self.cfg, self.exe, self.popen, self.timeout = cfg, exe, popen or subprocess.Popen, timeout
         self.session: HaikuSession | None = None
         self.model_index, self.lock = 0, threading.Lock()
+        self.account = ""                         # which Claude account its session belongs to (jcc/profiles.py)
         self.off_until = 0.0                      # no Claude sign-in, or Claude cannot start: not tried again for a while
 
     def _argv(self, exe: str) -> list[str]:
@@ -329,6 +330,11 @@ class HaikuBackend:
 
     def _session(self) -> HaikuSession:
         with self.lock:
+            from jcc import profiles
+            if self.account != profiles.mark("claude"):       # (another Claude account counts now: neither its talk nor its trouble carries over)
+                if self.session:
+                    self.session.close()
+                self.session, self.off_until, self.account = None, 0.0, profiles.mark("claude")
             if self.session and (not self.session.alive() or self.session.asked >= HAIKU_ROUNDS):
                 self.session.close()
                 self.session = None
@@ -387,8 +393,9 @@ class HaikuBackend:
                     self.session = None
                     self.off_until = time.time() + 120     # (not signed in, most likely: not started again at every word)
             raise
+        from jcc import profiles
         if session.asked >= HAIKU_ROUNDS:            # its replacement starts now, so the next line does not wait for it
-            threading.Thread(target=self.warm, daemon=True, name="decider-warm").start()
+            threading.Thread(target=profiles.keep(self.warm), daemon=True, name="decider-warm").start()
         answers = read_answers(questions, data)
         if set(answers) != set(questions):
             raise Unavailable("haiku gave no usable answer")
@@ -533,9 +540,9 @@ class ApiBackend:
     def model(self) -> str:
         from jcc import providers
         with providers._lock:
-            offered = list((providers._models.get(self.ident) or (0, []))[1])
+            offered = list((providers._models.get(providers.held(self.ident)) or (0, []))[1])
         if not offered:
-            offered = (providers._remembered(self.cfg).get(self.ident) or (0, []))[1]
+            offered = (providers._remembered(self.cfg).get(providers.held(self.ident)) or (0, []))[1]
         for pattern in FAST.get(self.ident, []):
             for name in offered:
                 if re.search(pattern, name, re.I):

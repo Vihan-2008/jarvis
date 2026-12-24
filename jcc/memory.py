@@ -23,6 +23,7 @@ NOTES_NOTE = "Notes/Quick notes.md"
 KEPT_MEMORY = "System/JARVIS Memory (this computer).md"
 KEPT_NOTES = "Notes/Quick notes (this computer).md"
 ORIGINS = "memory-origins.json"     # in the data folder: which chat each fact came from, both as numbers
+NOTE_ORIGINS = "note-origins.json"   # ...and each line of the quick notes
 MAX_FACTS = 400            # kept; the newest of them are told to the AI (prompt_block), all of them are found by recall
 _WEATHER = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle",
             55: "heavy drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain", 71: "light snow",
@@ -93,6 +94,47 @@ def forget_origins(cfg, chats) -> None:
         atomic_write(cfg.state_dir / ORIGINS, json.dumps(kept))
 
 
+def _note_lines(cfg, note: str) -> list[str]:
+    return [line[2:].strip() for line in (Vault(cfg.vault).read(note) or "").splitlines() if line.startswith("- ")]
+
+
+def note_from(cfg, line: str, chat: str) -> None:
+    """Which chat a line of the quick notes was written in, so that its owner can have it deleted with that chat."""
+    if not chat:
+        return
+    there = {origin_key(one) for note in (NOTES_NOTE, KEPT_NOTES) for one in _note_lines(cfg, note)}
+    known = read_json(cfg.state_dir / NOTE_ORIGINS, {})
+    rows = {key: cid for key, cid in known.items() if key in there} if isinstance(known, dict) else {}
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write(cfg.state_dir / NOTE_ORIGINS, json.dumps({**rows, origin_key(line): chat}))
+
+
+def notes_of(cfg, chats, there: bool = True) -> set:
+    """The lines of the quick notes (by their key) that were written in these chats. there: only those that are still in a
+    note; one its owner has changed since is no longer among them."""
+    known = read_json(cfg.state_dir / NOTE_ORIGINS, {})
+    wanted = {key for key, cid in known.items() if cid in chats} if isinstance(known, dict) else set()
+    if not there:
+        return wanted
+    return wanted & {origin_key(one) for note in (NOTES_NOTE, KEPT_NOTES) for one in _note_lines(cfg, note)} if wanted else set()
+
+
+def drop_notes(cfg, keys) -> None:
+    vault = Vault(cfg.vault)
+    for note in (NOTES_NOTE, KEPT_NOTES) if keys else ():
+        text = vault.read(note) or ""
+        kept = "".join(line for line in text.splitlines(keepends=True) if not (line.startswith("- ") and origin_key(line[2:]) in keys))
+        if kept != text:
+            vault.write(note, kept)
+
+
+def forget_note_origins(cfg, chats) -> None:
+    known = read_json(cfg.state_dir / NOTE_ORIGINS, {})
+    kept = {key: cid for key, cid in known.items() if cid not in chats} if isinstance(known, dict) else {}
+    if kept != known:
+        atomic_write(cfg.state_dir / NOTE_ORIGINS, json.dumps(kept))
+
+
 def remember(cfg, fact: str, chat: str = "", kept: bool = False) -> str:
     """kept: only on this computer. A fact is in one list: what is remembered openly is no secret in the other."""
     fact = _clean(fact, 300)
@@ -152,16 +194,19 @@ def prompt_block(cfg) -> str:
 MORE = "- (More is remembered in a list that stays on the computer. When something you are not told here may be in it, look with recall_memory before you say you do not know. A request from a phone gets nothing from it.)"
 
 
-def add_note(cfg, text: str, kept: bool = False) -> str:
+def add_note(cfg, text: str, kept: bool = False, chat: str = "") -> str:
+    """Add a line to the quick notes, and return that line as it stands there."""
     text = _clean(text, 1000)
     if len(text) < 2:
         raise ValueError("Tell me what to note down.")
     vault, note = Vault(cfg.vault), KEPT_NOTES if kept else NOTES_NOTE
     body = vault.read(note) or ("# Quick notes on this computer only\n\nNotes you asked JARVIS to take in chats that used a note that stays on this computer.\n" if kept else
                                 "# Quick notes\n\nNotes you asked JARVIS to take.\n")
-    body = body.rstrip("\n") + "\n- " + datetime.now().strftime("%Y-%m-%d %H:%M") + " — " + text + "\n"
+    line = datetime.now().strftime("%Y-%m-%d %H:%M") + " — " + text
+    body = body.rstrip("\n") + "\n- " + line + "\n"
     vault.write(note, privacy.keep_here(body) if kept else body)
-    return text
+    note_from(cfg, line, chat)
+    return line
 
 
 def _get(url: str, fetch=None) -> dict:

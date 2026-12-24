@@ -1108,7 +1108,13 @@ function askConfirm(event) {
     let told;
     confirmOpen = { dataset: { id: event.id }, own, chat: event.chat, seen: () => told?.(), close() { told?.(); } };          // (answered, here or in the capsule: no longer announced)
     N.permissionsChanged?.();
-    if (event.chat && event.chat !== current) told = notify('JARVIS asks you something in another chat: ' + event.question, 'Open', () => openChat(event.chat).catch(error => toast(error.message)));
+    // (It stays until it is answered, opened or dismissed. During the first setup it waits until that is done.)
+    const asks = confirmOpen, tell = () => {
+      if (confirmOpen !== asks || !event.chat || event.chat === current) return;
+      if (body.classList.contains('nv-setup')) return void setTimeout(tell, 1500);
+      told = notify('JARVIS asks you something in another chat: ' + event.question, 'Open', () => openChat(event.chat).catch(error => toast(error.message)), { stay: true });
+    };
+    tell();
     chime('notice');
     const turn = [...turns.values()].find(t => t.chat === event.chat);
     if (shouldSpeak(turn)) {
@@ -1192,31 +1198,82 @@ setInterval(() => { carefulChip.classList.toggle('hidden', !(current && (chat?.i
 const clockTime = when => new Date(when * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const brainChip = el('button', { class: 'nv-careful nv-brain hidden', type: 'button' }, icon('spark') + '<span></span>');
 document.querySelector('.topbar')?.append(brainChip);
-let brain = {};
+let brain = null, waitingWas = '';
+// One waiting request as it stands now, for its card in the chat: null when it does not wait (any more).
+// (ahead: how many requests of the same chat are answered before it)
+const aheadOf = w => { const rows = (brain?.waiting || []).filter(x => x.chat === w.chat); return Math.max(0, rows.findIndex(x => x.id === w.id)); };
+N.waitingOf = rid => { if (!brain) return undefined; const w = (brain.waiting || []).find(x => x.id === rid); return w ? { until: w.until, sure: w.sure !== false, behind: !!w.behind, ahead: aheadOf(w), auto: brain.auto !== false, who: w.who || '' } : null; };
+N.waitingIn = chatId => (brain?.waiting || []).filter(w => w.chat === chatId).length;
+N.behindLine = n => n > 1 ? 'Waits behind ' + n + ' earlier requests in its chat' : 'Next, after the earlier request in its chat';
+const waitLine = w => w.behind ? N.behindLine(aheadOf(w)) : brain.auto === false ? 'Paused until you continue it' + (w.sure === false ? '' : ' (its limit resets at ' + N.whenText(w.until) + ')') : (w.sure === false ? 'Tries again at about ' : 'Carries on at ') + N.whenText(w.until);
+let waitingBox = null;         // the open list of waiting requests: kept true to what waits while it is open
 function showBrain(now) {
   brain = now || {};
-  const waiting = (brain.waiting || []).length, out = brain.until && brain.until * 1000 > Date.now();
-  brainChip.classList.toggle('hidden', !waiting && !out);
-  if (!waiting && !out) return;
-  brainChip.querySelector('span').textContent = waiting ? waiting + (waiting === 1 ? ' request waiting' : ' requests waiting') : 'Stand-in until ' + clockTime(brain.until);
-  brainChip.dataset.tip = out ? brain.out + ' has reached its limit until ' + clockTime(brain.until) + '. Click for details.' : 'Click for details.';
+  const waiting = (brain.waiting || []).length, was = waitingWas;
+  waitingWas = JSON.stringify([brain.waiting || [], brain.auto]);
+  if (was && was !== waitingWas) N.redrawChat?.();
+  if (was !== waitingWas && waitingBox?.isConnected && waitingBox.open) { if (waiting) drawWaiting(waitingBox); else waitingBox.close(); }
+  brainChip.classList.toggle('hidden', !waiting);
+  if (!waiting) return;
+  brainChip.querySelector('span').textContent = waiting + (waiting === 1 ? ' request waiting' : ' requests waiting');
+  brainChip.dataset.count = waiting;
+  brainChip.dataset.tip = 'Waiting for a usage limit to reset. Click for details.';
 }
-brainChip.onclick = () => {
-  const waiting = brain.waiting || [], out = brain.until && brain.until * 1000 > Date.now();
-  const d = dialog('<h2>' + (out ? esc(brain.out) + ' is resting until ' + esc(clockTime(brain.until)) : 'Waiting requests') + '</h2>' +
-    (out ? '<p>Its usage allowance is used up for now. Until it is back, JARVIS answers with another AI you have connected. You can connect more under <b>AI models</b>.</p>' : '') +
-    (waiting.length ? '<p>These could not be answered by anything just now. JARVIS carries on with them by itself:</p><ul class="nv-waiting">' +
-      waiting.map(w => '<li><span>' + esc(w.text) + '<small>at about ' + esc(clockTime(w.until)) + '</small></span><button class="plain" data-unwait="' + esc(w.id) + '">Do not</button></li>').join('') + '</ul>' : '') +
-    '<div class="actions"><button class="plain" data-models>AI models</button>' + (waiting.length ? '<button class="plain" data-now>Try now</button>' : '') + '<button class="primary" data-ok>Got it</button></div>');
+async function tryNow(chatId) {
+  const got = await api('/api/voice', { action: 'resume', chat: chatId || '' });
+  notify(got.taken ? 'Carrying on now.' : 'Its limit has not reset yet.' + (brain?.auto === false ? '' : ' JARVIS carries on as soon as it has.'));
+}
+brainChip.onclick = () => { waitingBox = dialog('<div data-waiting></div>'); drawWaiting(waitingBox); waitingBox.querySelector('[data-ok]')?.focus(); };
+// What waits, as it stands this moment. Drawn again whenever that changes, so the list never shows a request that has been
+// answered or cancelled meanwhile. (The keyboard starts on Done, not on a Cancel.)
+function drawWaiting(d) {
+  const waiting = brain?.waiting || [], inside = d.contains(document.activeElement), on = document.activeElement?.dataset || {};
+  const set = html => { d.querySelector('[data-waiting]').innerHTML = html; return d; };
+  set('<h2>' + (waiting.length === 1 ? 'One request is waiting' : waiting.length + ' requests are waiting') + '</h2><p>' + (brain.auto === false
+    ? 'Carrying on by itself is switched off in Settings, so these wait for you.' : 'JARVIS carries on with these by itself, in the order you sent them, also after a restart.') + '</p><ul class="nv-waiting">' +
+    waiting.map(w => '<li><span>' + esc(w.text) + '<small>' + esc((w.who ? w.who + ' reached its limit. ' : '') + waitLine(w)) + '</small></span><button class="plain" data-unwait="' + esc(w.id) + '" aria-label="' + esc('Cancel: ' + w.text) + '">Cancel</button></li>').join('') +
+    '</ul><div class="actions"><button class="plain" data-models>AI settings</button><button class="plain" data-now>' + (brain.auto === false ? 'Continue' : 'Try now') + '</button><button class="primary" data-ok>Done</button></div>');
+  if (inside) (d.querySelector(on.unwait ? '[data-unwait="' + CSS.escape(on.unwait) + '"]' : on.now !== undefined ? '[data-now]' : on.models !== undefined ? '[data-models]' : '[data-ok]') || d.querySelector('[data-ok]')).focus();
   d.querySelector('[data-ok]').onclick = () => d.close();
   d.querySelector('[data-models]').onclick = () => { d.close(); openSettings('models'); };
-  const now = d.querySelector('[data-now]');
-  if (now) now.onclick = async () => { try { const got = await api('/api/voice', { action: 'resume' }); notify(got.taken ? 'Carrying on now.' : 'Nothing can answer yet. JARVIS will carry on as soon as something can.'); } catch (error) { toast(error.message); } d.close(); };
-  d.querySelectorAll('[data-unwait]').forEach(b => b.onclick = async () => { try { await api('/api/voice', { action: 'unwait', id: b.dataset.unwait }); b.closest('li').remove(); if (current) openChat(current).catch(() => {}); } catch (error) { toast(error.message); } });
-};
+  d.querySelector('[data-now]').onclick = async () => { try { await tryNow(); } catch (error) { toast(error.message); } d.close(); };
+  d.querySelectorAll('[data-unwait]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const row = b.closest('li'), near = (row.nextElementSibling || row.previousElementSibling)?.querySelector('button')?.dataset.unwait;
+      await api('/api/voice', { action: 'unwait', id: b.dataset.unwait });
+      // (the list is drawn again when the service says what waits now; the keyboard goes to the row beside it)
+      setTimeout(() => { if (d.open) (near && d.querySelector('[data-unwait="' + CSS.escape(near) + '"]') || d.querySelector('[data-ok]'))?.focus(); }, 400);
+      if (current) openChat(current).catch(() => {});
+    } catch (error) { b.disabled = false; toast(error.message); }
+  });
+}
+/* Another AI takes over what waits in this chat, now. Only other AIs are offered: never a second account of the one that is
+   at its limit (jcc/profiles.py says why). */
+async function anotherAI(chatId) {
+  const count = (brain?.waiting || []).filter(w => w.chat === chatId).length || 1;
+  const d = dialog('<h2>Use another AI now</h2><div data-list aria-live="polite"><p class="small nv-set-wait"><i class="nv-spin"></i>Looking for one that can answer…</p></div><div class="actions"><button class="plain" data-models>AI settings</button><button class="primary" data-ok>Keep waiting</button></div>');
+  d.querySelector('[data-ok]').onclick = () => d.close();
+  d.querySelector('[data-models]').onclick = () => { d.close(); openSettings('models'); };
+  const list = d.querySelector('[data-list]'); let items = [];
+  try { items = (await api('/api/voice', { action: 'waiting_ais', chat: chatId })).items || []; }
+  catch (error) { list.innerHTML = '<p role="alert">' + esc(error.message) + '</p>'; return; }
+  if (!d.isConnected) return;
+  if (!items.length) { list.innerHTML = '<p>No other AI you have connected can answer right now. Connect one in AI settings, or keep waiting.</p>'; return; }
+  list.innerHTML = '<p>It answers ' + (count === 1 ? 'the waiting request' : 'the ' + count + ' waiting requests, in order,') + ' and is sent what was said in this chat.</p><div class="nv-picks">' +
+    items.map(x => '<button class="plain" type="button" data-choice="' + esc(x.choice) + '"><b>' + esc(x.name) + '</b>' + (x.weaker ? '<small>Less capable, so the result may not be as good</small>' : '') + '</button>').join('') + '</div>';
+  list.querySelector('button').focus();
+  list.querySelectorAll('[data-choice]').forEach(b => b.onclick = async () => {
+    list.querySelectorAll('button').forEach(x => { x.disabled = true; });
+    try { const got = await api('/api/voice', { action: 'switch_waiting', chat: chatId, choice: b.dataset.choice }); d.close(); notify(got.name + ' is carrying on.'); if (current) openChat(current).catch(() => {}); }
+    catch (error) { list.querySelectorAll('button').forEach(x => { x.disabled = false; }); toast(error.message); }
+  });
+}
 N.waitingAction = async (action, id) => {      // the buttons on a reply that is waiting
+  const chatId = (brain?.waiting || []).find(w => w.id === id)?.chat || current;
   try {
-    if (action === 'now') { const got = await api('/api/voice', { action: 'resume' }); notify(got.taken ? 'Carrying on now.' : 'Nothing can answer yet. JARVIS will carry on as soon as something can.'); }
+    if (action === 'now') await tryNow(chatId);
+    else if (action === 'other') await anotherAI(chatId);
     else { await api('/api/voice', { action: 'unwait', id }); if (current) openChat(current).catch(() => {}); }
   } catch (error) { toast(error.message); }
 };
@@ -1277,7 +1334,8 @@ function brainName(value) {
 function modelTitle(id) { return String(id || '').split('/').pop().replace(/[-_]+/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase()); }
 const usualBrain = () => String(options.assistant?.model || options.model || 'auto');
 N.brainLabel = () => {
-  const label = brainPick !== 'auto' ? brainName(brainPick) : usualBrain() !== 'auto' ? 'Auto · ' + brainName(usualBrain()) : 'Auto';
+  const value = brainPick !== 'auto' ? brainPick : usualBrain(), account = N.accountTag?.(value === 'auto' || CLAUDE_PICKS.includes(value) ? 'claude' : value.split(':')[0]) || '';
+  const label = (brainPick !== 'auto' ? brainName(brainPick) : usualBrain() !== 'auto' ? 'Auto · ' + brainName(usualBrain()) : 'Auto') + (account ? ' · ' + account : '');
   // ("Auto model": the mode chip beside it also says "Auto". Read out, it stays "Model: Auto".)
   return { label: label === 'Auto' ? 'Auto model' : label, aria: 'Model: ' + label + '. Change model' };
 };
@@ -1349,7 +1407,8 @@ N.brainMenu = p => {
   const filters = {};
   let focusAfter = '';      // a list just unfolded: once it is there, the keyboard goes to its filter, or its first model
   if (chatgpt && gptModels === null) loadGptModels().then(() => { if (p.isConnected) draw(); });
-  api('/api/providers', { action: 'resting' }).then(got => { resting = got.resting || {}; if (p.isConnected) draw(); }, () => {});
+  N.accountRows?.(p, services, draw);
+  api('/api/providers', { action: 'resting', chat: current || '' }).then(got => { resting = got.resting || {}; if (p.isConnected) draw(); }, () => {});
   function draw() {
     const was = document.activeElement?.dataset?.brain;
     let moved = false;
@@ -1367,6 +1426,7 @@ N.brainMenu = p => {
     const waiting = parent => { parent.setAttribute('aria-busy', 'true'); link(parent, 'Loading models\u2026', '', () => {}, true).disabled = true; };
     const usual = usualBrain();
     row(group('Automatic', 'auto'), 'auto', 'Automatic', 'Uses your default: ' + brainName(usual) + '.' + (usual === 'auto' ? ' JARVIS picks a model for each request.' : ''));
+    N.accountGroups?.(group, services);          // (only for someone with several accounts of one AI)
     // What can answer comes first: Claude signed out is one line, after the others.
     const noClaude = claudeOff && !CLAUDE_PICKS.includes(brainPick);
     if (!noClaude) { const claude = group('Claude', 'claude'); for (const id of CLAUDE_PICKS) row(claude, id, titled(id), MENU_NOTES[id]); }
@@ -1441,6 +1501,7 @@ function handle(event) {
   N.capsule?.hear(event);                     // (the small window's own view of what JARVIS is doing: nova-capsule.js)
   if (k === 'card') { N.cards?.hear(event); return; }      // (an answer or an email draft, on its card: nova-cards.js)
   if (k === 'camera') { N.camera?.hear(event); return; }
+  if (k === 'app') { N.apps?.hear(event); return; }        // (another app of this PC in a panel: nova-apps.js)
   N.pullup?.hear(event);                      // (the panels it pulls up in Talk: nova-pullup.js)
   // Another window is holding a spoken conversation and this one began a second: it steps back, saying nothing.
   if (k === 'yield') { if (event.w === WINDOW && voiceMode) { dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; leave(); } return; }
@@ -1484,7 +1545,8 @@ function handle(event) {
     if (MINI && document.hidden) { if (options.speak && event.say !== false && event.ask) speaker.say(event.text); return; }   // out of sight: said, and Windows shows it
     if (event.ask) api('/api/voice', { action: 'took', id: event.ask }).catch(() => {});   // tell the app it was shown here, so Windows need not show it too
     const due = event.kind === 'reminder' || event.kind === 'timer';
-    chime('notice'); if (due && N.dueToast) N.dueToast(event.text); else notify(event.text);      // (each timer and reminder stays until it is dismissed: its owner may be looking elsewhere)
+    const seen = event.kind === 'waiting' && event.chat && event.chat === current && !document.hidden && !document.body.classList.contains('nv-voice');      // (the open chat says the same words itself: a second copy would cover them)
+    chime('notice'); if (due && N.dueToast) N.dueToast(event.text); else if (!seen) notify(event.text);      // (each timer and reminder stays until it is dismissed: its owner may be looking elsewhere)
     if (due) N.hook?.('reminder');
     if (options.speak && (event.say === undefined ? (voiceMode || speech.settings.wake) : (event.say && voiceMode))) speaker.say(event.text);
     if (event.kind === 'switch' || event.kind === 'waiting' || event.kind === 'resumed') N.aiChanged?.();
@@ -1499,6 +1561,7 @@ function handle(event) {
   }
   else if (k === 'update') upLoad();   // the app found news about an update (jcc/updates.py)
   else if (k === 'vault') N.vaultChanged?.();                       // the notes were brought over, or are kept somewhere else
+  else if (k === 'holograms') window.NovaMaker?.heard(event);
   else if (k === 'customise') { options.assistant = { ...options.assistant, name: event.values.name }; window.NovaCustom?.heard(event); }   // how JARVIS looks and talks was changed
   else if (k === 'open_chat') { if (!MINI && event.chat) openChat(event.chat).catch(() => {}); }   // a click on JARVIS's Windows notification
   else if (k === 'done') {
@@ -1510,6 +1573,8 @@ function handle(event) {
       endJudging(true);                       // (a weighed reply that said nothing: what it was saying carries on)
       lastTurnAt = Date.now();
       if (event.status === 'done') N.hook?.('answer');
+      // (what took a while ends with a small sign of life: the hologram flares and the stars ripple)
+      if (event.status === 'done' && event.seconds >= 5) { window.NovaCore?.pulse(); window.NovaSpace?.wave(); }
       askedSomething = /\?\s*$/.test((event.text || '').trim());
       if (event.status === 'done') noteNames(speakable(event.text || ''));
       focus = null; capMe.textContent = speakable(event.text).slice(-320); hint(''); body.classList.remove('nv-working');
@@ -1604,7 +1669,9 @@ const dictateB = el('button', { class: 'nv-icon', id: 'nv-dictate', type: 'butto
 const voiceB = el('button', { class: 'nv-icon', id: 'nv-voice-toggle', type: 'button', 'aria-label': 'Voice chat with JARVIS', data: { tip: 'Talk with JARVIS out loud', key: 'Ctrl+Space' } }, icon('pulse'));
 N.micButton?.replaceWith(dictateB); dictateB.after(voiceB);
 dictateB.onclick = () => startDictation().catch(error => { endDictation(); notify(error.message); });
-voiceB.onclick = () => setVoice(!voiceMode);
+// (Stop was here a moment ago, and a second click was still meant for it.)
+let stopWent = 0; new MutationObserver(() => { const on = body.classList.contains('nv-working'); if (!on && stopWent < 0) stopWent = Date.now(); else if (on) stopWent = -1; }).observe(body, { attributes: true, attributeFilter: ['class'] });
+voiceB.onclick = e => { if (e.isTrusted && e.detail && Date.now() - stopWent < 600) return; setVoice(!voiceMode); };
 talkB.onclick = () => { if (muted) muteB.click(); else toggleTalk(); };
 muteB.onclick = () => { setMuted(!muted); if (muted) { stopCapture(); setPhase('idle'); } else listen('command'); };
 holdB.onclick = () => { N.assistantStop().catch(() => {}); rest(); };
@@ -2306,18 +2373,18 @@ async function openSettings(tab = 'assistant', within = '') {
     let rows = [];
     try { rows = (await api('/api/accounts', { action: 'status', fresh: !!fresh })).accounts; } catch (error) { spot.innerHTML = '<p class="small">' + esc(error.message) + '</p>'; return; }
     if (!spot.isConnected) return;
-    spot.innerHTML = rows.map(a => '<div class="nv-field nv-account" data-account="' + esc(a.id) + '"><span>' + esc(a.name) + '<small>' + esc(a.about) + '</small>' +
+    spot.innerHTML = rows.map(a => '<div class="nv-field nv-account" data-account="' + esc(a.id) + '"><span>' + esc(a.name + (a.account_name ? ' · ' + a.account_name : '')) + '<small>' + esc(a.about) + '</small>' +
       '<small class="nv-account-state ' + (a.signed_in && !a.note ? 'ok' : '') + '">' + (a.signed_in ? 'Signed in' + (a.how ? ' ' + esc(a.how) : '') + (a.plan ? ' · ' + esc(a.plan[0].toUpperCase() + a.plan.slice(1)) + ' plan, as of your last sign-in' : '') : a.installed ? 'Not signed in' : a.can_install ? 'Not installed yet' : esc(a.install)) + '</small>' +
       (a.note ? '<small class="nv-account-note">' + esc(a.note) + '</small>' : '') +
       (a.plan && !a.note ? '<small>Changed your plan since? Sign out and sign in again so ' + (a.id === 'claude' ? 'Claude Code' : 'Codex') + ' picks it up.</small>' : '') + '</span>' +
       '<div class="nv-account-do">' + (!a.installed ? (a.can_install ? '<button class="primary" type="button" data-install>Install and sign in</button>' : '') : a.signed_in ? '<button class="plain" type="button" data-sign-out>Sign out</button>' : '<button class="primary" type="button" data-sign-in>Sign in</button>') +
       (a.installed ? '<button class="plain" type="button" data-recheck>Check</button>' : '') + '</div></div>').join('');
     for (const line of spot.querySelectorAll('[data-account]')) {
-      const id = line.dataset.account, name = rows.find(a => a.id === id)?.name || id;
+      const id = line.dataset.account, found = rows.find(a => a.id === id), name = (found?.name || id) + (found?.account_name ? ' “' + found.account_name + '”' : ''), account = found?.account || '';
       const inB = line.querySelector('[data-sign-in]'), outB = line.querySelector('[data-sign-out]'), again = line.querySelector('[data-recheck]'), getB = line.querySelector('[data-install]');
       // Shown here once the sign-in has ended, however long it took (N.watchSignIn, nova-start.js).
       const arrived = async button => {
-        const end = await N.watchSignIn?.(id, () => spot.isConnected && button.isConnected); if (!end) return;
+        const end = await N.watchSignIn?.(id, () => spot.isConnected && button.isConnected, null, account); if (!end) return;
         if (end.state === 'done') { drawAccounts(spot, false); loadServices(false); return; }
         if (end.why) toast(end.why);
         button.textContent = 'Try again';
@@ -2325,7 +2392,7 @@ async function openSettings(tab = 'assistant', within = '') {
       if (getB) getB.onclick = async () => {
         getB.disabled = true;
         try {
-          await api('/api/accounts', { action: 'install', id });
+          await api('/api/accounts', { action: 'install', id, account });
           notify('Installing ' + (id === 'claude' ? 'Claude Code' : 'Codex') + ' from its maker’s own site. Then sign in to ' + name + ' on the page that opens in your browser.');
           arrived(getB); getB.disabled = false; getB.textContent = 'Start again';
         } catch (error) { toast(error.message); getB.disabled = false; }
@@ -2333,7 +2400,7 @@ async function openSettings(tab = 'assistant', within = '') {
       if (inB) inB.onclick = async () => {
         inB.disabled = true;
         try {
-          await api('/api/accounts', { action: 'sign_in', id });
+          await api('/api/accounts', { action: 'sign_in', id, account });
           notify('Sign in to ' + name + ' on the page that opens in your browser. This shows it once it is done.');
           arrived(inB); inB.disabled = false; inB.textContent = 'Start again';
         } catch (error) { toast(error.message); inB.disabled = false; }
@@ -2341,7 +2408,7 @@ async function openSettings(tab = 'assistant', within = '') {
       if (outB) outB.onclick = async () => {
         if (!(await N.confirmBox({ title: 'Sign out of ' + name + '?', text: 'JARVIS (and the ' + (id === 'claude' ? 'Claude Code' : 'Codex') + ' app itself) can no longer use your ' + name + ' subscription until you sign in again.', ok: 'Sign out', danger: true }))) return;
         outB.disabled = true;
-        try { await api('/api/accounts', { action: 'sign_out', id }); notify('Signed out of ' + name + '.'); } catch (error) { toast(error.message); }
+        try { await api('/api/accounts', { action: 'sign_out', id, account }); notify('Signed out of ' + name + '.'); } catch (error) { toast(error.message); }
         drawAccounts(spot, true);
       };
       if (again) again.onclick = () => { again.disabled = true; drawAccounts(spot, true); };
@@ -2358,16 +2425,16 @@ async function openSettings(tab = 'assistant', within = '') {
       (s.get && !s.connected ? '<a class="plain" href="' + esc(s.get) + '" target="_blank" rel="noopener">' + (s.local ? 'Get it' : 'Get a key') + '</a>' : '') + '</div></div>';
     const keyed = services.filter(s => s.id !== 'own'), on = keyed.filter(s => s.connected), rest = keyed.filter(s => !s.connected);
     pane.innerHTML = '<h3>Accounts</h3><p class="small">Sign in with your own subscription: no key needed. Each one signs in on its own page, in your browser.</p><div class="nv-accounts" data-accounts><p class="small nv-set-wait"><i class="nv-spin"></i>Asking each one whether it is signed in…</p></div>' +
-      '<h3>On this computer</h3><div data-own></div>' +
+      '<h3>Several accounts of one AI</h3><div data-several></div><h3>On this computer</h3><div data-own></div>' +
       '<h3>Who answers</h3>' + row('JARVIS’s brain', pick('mo-model', brainChoices()), 'For talking, quick questions and controlling the PC. Building software has its own choice, next to the message box.') +
       check('mo-standin', 'When that AI reaches its usage limit, carry on with another one', 'The same request simply continues with the next AI you connected with a key. Your Claude and ChatGPT sign-ins are always tried first. It switches back by itself when the limit is over.') +
       '<h3>Model for each kind of task</h3><div class="nv-task-models-here" data-task-models></div>' +
-      check('mo-resume', 'If nothing can answer, carry on by itself as soon as something can', 'The request waits, and is picked up where it stopped. You are told when it happens.') +
+      check('mo-resume', 'Carry on by itself after a usage limit', 'A request that has to wait, and anything you send in that chat meanwhile, is answered in order once the limit resets, also after a restart. Sending, deleting or paying is asked about again.') +
       '<h3>API keys: connected</h3>' + (on.length ? on.map(one).join('') : '<p class="small">None yet. Connect at least one so that JARVIS can keep going when Claude’s allowance runs out. Groq and Gemini have free keys.</p>') +
       '<h3>API keys: more AI services</h3>' + (looking ? '<p class="small nv-set-wait"><i class="nv-spin"></i>Looking for models running on this PC…</p>' : '') + rest.map(one).join('') +
       '<p class="small">A key is kept in Windows Credential Manager on this PC and sent only to the service it belongs to. JARVIS never buys anything: paid services charge your own account with them.</p>';
     bind('mo-model', options.model, 'model', setAssistant); bind('mo-standin', options.standin !== false, 'standin', setAssistant); bind('mo-resume', options.resume !== false, 'resume', setAssistant);
-    drawAccounts(pane.querySelector('[data-accounts]')); drawOwn(pane.querySelector('[data-own]'), N.ownAI);
+    drawAccounts(pane.querySelector('[data-accounts]')); N.severalAccounts?.(pane.querySelector('[data-several]'), services, () => drawAccounts(pane.querySelector('[data-accounts]'))); drawOwn(pane.querySelector('[data-own]'), N.ownAI);
     const taskSpot = pane.querySelector('[data-task-models]'); if (taskSpot && N.taskModelsInto) N.taskModelsInto(taskSpot);
     // (The AI on this computer has a row of its own, with its own buttons: drawOwn. Only those with an id are services.)
     for (const line of pane.querySelectorAll('.nv-ai[data-id]')) {
@@ -2678,15 +2745,18 @@ async function openSettings(tab = 'assistant', within = '') {
   function holograms(grid) {
     const core = window.NovaCore, face = document.querySelector('#nv-stage canvas'), light = () => document.documentElement.dataset.theme === 'light';
     if (!core) return;
-    grid.innerHTML = core.LIST.map(one => '<button type="button" role="radio" data-holo-id="' + one.id + '"><img src="' + esc(core.picture(one.id, light())) + '" width="112" height="112" loading="lazy" alt=""><span>' + esc(one.name) + '</span><small></small></button>').join('');
+    grid.innerHTML = core.all.map(one => '<button type="button" role="radio" data-holo-id="' + one.id + '"><img src="' + esc(core.picture(one.id, light())) + '" width="112" height="112" loading="lazy" alt=""><span>' + esc(one.name) + '</span><small></small></button>').join('');
     const buttons = [...grid.children], theme = new MutationObserver(() => { for (const b of buttons) b.querySelector('img').src = core.picture(b.dataset.holoId, light()); });
+    const over = () => { theme.disconnect(); face?.removeEventListener('hologram', draw); face?.removeEventListener('nohologram', draw); removeEventListener('nv-holograms', anew); };
+    const anew = () => { over(); if (grid.isConnected) holograms(grid); };      // (one its owner made was saved or deleted)
     const draw = () => {
-      if (!grid.isConnected) { theme.disconnect(); face?.removeEventListener('hologram', draw); face?.removeEventListener('nohologram', draw); return; }
+      if (!grid.isConnected) return over();
       for (const b of buttons) {
         const on = b.dataset.holoId === core.id, waits = on && core.ok && core.shown !== core.id;
         b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('waits', waits);
-        b.querySelector('small').textContent = waits ? 'Getting it ready…' : on && !core.ok ? 'Shown as a picture on this computer' : core.LIST.find(one => one.id === b.dataset.holoId).line;
+        b.querySelector('small').textContent = waits ? 'Getting it ready…' : on && !core.ok ? 'Shown as a picture on this computer' : core.all.find(one => one.id === b.dataset.holoId)?.line || '';
       }
+      grid.dispatchEvent(new Event('drawn'));
     };
     const pick = b => { if (b.dataset.holoId !== core.id) { N.store.set('nv-hologram', b.dataset.holoId); core.choose(b.dataset.holoId); saved(); } draw(); };
     buttons.forEach((b, i) => {
@@ -2697,7 +2767,7 @@ async function openSettings(tab = 'assistant', within = '') {
       };
     });
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    face?.addEventListener('hologram', draw); face?.addEventListener('nohologram', draw); draw();
+    face?.addEventListener('hologram', draw); face?.addEventListener('nohologram', draw); addEventListener('nv-holograms', anew); draw();
   }
   // Make it yours: how JARVIS looks, talks and is laid out (nova-custom.js).
   const appearanceTab = () => window.NovaCustom.open(pane, { holograms, go: show, dialog: d, part: within });
@@ -2774,11 +2844,14 @@ async function openSettings(tab = 'assistant', within = '') {
   d.querySelector('[data-keys]').onclick = () => show('models');         // (keys are added there, under the accounts)
   // Search: the sections whose name or settings match what is typed; Enter opens the first of them.
   const search = d.querySelector('.nv-set-search input');
+  let found = 0;
   search.oninput = () => {
     const q = search.value.trim().toLowerCase();
     d.querySelectorAll('.nv-set-tabs button').forEach(b => { const [id, label] = SECTIONS.flat().find(([x]) => x === b.dataset.tab); b.classList.toggle('hidden', !!q && !q.split(/\s+/).every(word => (label + ' ' + (FINDS[id] || '')).toLowerCase().includes(word))); });      // (every word, in any order)
     d.querySelectorAll('.nv-set-tabs hr').forEach(hr => hr.classList.toggle('hidden', !!q));
-    d.querySelector('.nv-set-none').hidden = !!d.querySelector('.nv-set-tabs button:not(.hidden)');
+    const first = d.querySelector('.nv-set-tabs button:not(.hidden)'); d.querySelector('.nv-set-none').hidden = !!first;
+    // (what was found is on screen as soon as typing rests)
+    clearTimeout(found); if (q && first && !first.classList.contains('on')) found = setTimeout(() => { if (d.open && search.value.trim().toLowerCase() === q) show(first.dataset.tab); }, 180);
   };
   search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('.nv-set-tabs button:not(.hidden)')?.click(); } };
   show(tabs[tab] ? tab : tab === 'usage' ? 'usage' : 'assistant');

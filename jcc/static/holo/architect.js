@@ -1,36 +1,50 @@
-/* The Architect: small glass blocks that keep building themselves into impossible structures. */
-NovaCore.add({ id: 'architect', tilt: 0.38, spin: 0.16, turn: 0.5, glow: 0.26,
+/* The Architect: blocks of clear glass and brushed gold that keep building themselves into another structure. At rest a cube
+   of four dimensions, turning; a shell that moves with your voice; a sponge of cubes whose layers turn while it thinks;
+   a twisting tower that speaks. The glass bends the light that passes through each block. */
+NovaCore.add({ id: 'architect', tilt: 0.34, spin: 0.16, turn: 0.5, glow: 0.07, halo: 0, scale: 0.9, zoom: 1.06,
   make(g) {
-    const N = 1200, build = () => { const A = [], shell = [], frac = [], tower = [], tri = []; const G = 2.399963;
-      /* hypercube corners and edges at rest */ for (let i = 0; i < N; i++) { const ring = i % 3, k = Math.floor(i / 3), a = k / (N / 3) * 6.28319; const r = 1.12 + ring * 0.09, t = [0.35, -0.5, 1.2][ring], y0 = Math.sin(a) * r, x = Math.cos(a) * r; A.push(x, y0 * Math.sin(t) * 0.5, y0 * Math.cos(t), 0.024); }
-      for (let i = 0; i < N; i++) { const y = 1 - (i + 0.5) / N * 2, r = Math.sqrt(1 - y * y); shell.push(r * Math.cos(i * G) * 1.02, y * 1.02, r * Math.sin(i * G) * 1.02, 0.046); }
-      const cells = []; const men = (x, y, z, s, d) => { if (!d) return cells.push([x, y, z, s]); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (let c = -1; c < 2; c++) if ((a === 0) + (b === 0) + (c === 0) < 2) men(x + a * s / 3, y + b * s / 3, z + c * s / 3, s / 3, d - 1); }; men(0, 0, 0, 1.42, 2);
-      for (let i = 0; i < N; i++) { if (i < cells.length) { const c = cells[i]; frac.push(c[0], c[1], c[2], c[3] * 0.44); } else { const m = i - cells.length, a = m * 0.11, r = 1.16 + 0.05 * Math.sin(m); frac.push(Math.cos(a) * r, Math.sin(m * 7.7) * 0.5 * Math.sin(a * 0.37), Math.sin(a) * r, 0.011 + 0.008 * (m % 3)); } }
-      for (let i = 0; i < N; i++) { const L = 24, l = i % L, k = Math.floor(i / L), y = (l / (L - 1) * 2 - 1) * 1.05, r = 0.3 + 0.42 * Math.abs(Math.sin(l * 0.42 + 0.5)), a = k / (N / L) * 6.28319 + l * 0.13; tower.push(Math.cos(a) * r, y, Math.sin(a) * r, 0.034); }
-      /* three square bars at right angles; seen along the diagonal their ends seem to meet */
-      const n = 13, w = 3, u = 1.62 / n, pts = []; for (let b = 0; b < 3; b++) for (let i = 0; i < n; i++) for (let p = 0; p < w; p++) for (let q = 0; q < w; q++) { const c = [p - 1, q - 1, 0], f = i - 0; pts.push(b === 0 ? [f, p - 1, q - 1] : b === 1 ? [n - 1 + (p - 1) * 1, f, q - 1] : [n - 1 + (p - 1), n - 1 + (q - 1), f]); }
-      const mid = (n - 1) / 2; for (let i = 0; i < N; i++) { const p = pts[i % pts.length], x = i < pts.length; tri.push((p[0] - mid - 2) * u * 0.62, (p[1] - mid) * u * 0.62, (p[2] - mid + 2) * u * 0.62, x ? u * 0.62 * 0.47 : 0); }
-      return [A, shell, frac, tower, tri].map(x => new Float32Array(x)); };
-    const S = build(), cube = []; for (const [n, a, b] of [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]], [[0, 1, 0], [0, 0, 1], [1, 0, 0]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]]]) for (const [s, t] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) cube.push(...n.map((x, i) => x + a[i] * s + b[i] * t), ...n, s, t);
-    const C = new Float32Array(cube), P = new Float32Array(108), NN = new Float32Array(108), Q = new Float32Array(72); for (let i = 0; i < 36; i++) { P.set(C.subarray(i * 8, i * 8 + 3), i * 3); NN.set(C.subarray(i * 8 + 3, i * 8 + 6), i * 3); Q.set(C.subarray(i * 8 + 6, i * 8 + 8), i * 2); }
-    const blocks = g.vao([[P, 3], [NN, 3], [Q, 2], ...S.map(s => [s, 4, 1])]);
-    const glass = g.mesh(`layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aQ; layout(location=3) in vec4 a0; layout(location=4) in vec4 a1; layout(location=5) in vec4 a2; layout(location=6) in vec4 a3; layout(location=7) in vec4 a4; out vec3 vN,vV; out vec2 vQ; out vec3 vI;
-      float snap(float x){x=clamp(x,0.0,1.0);return x<1.0?1.0-pow(1.0-x,3.0)*cos(x*7.0):1.0;}
-      void main(){ float i=float(gl_InstanceID),h=h1(i),w1=snap(uListen*1.5-h*0.45),w2=snap(uThink*1.6-h*0.55),w3=snap(uSpeak*1.5-h*0.45),w4=snap(uDo*1.8-h*0.75); float ws=w1+w2+w3+w4,w0=max(0.0,1.0-ws); vec4 t=(a0*w0+a1*w1+a2*w2+a3*w3+a4*w4)/max(1.0,ws);
-        /* between two buildings the blocks fly free */
-        float go=4.0*max(max(uListen*(1.0-uListen),uThink*(1.0-uThink)),max(uSpeak*(1.0-uSpeak),uDo*(1.0-uDo))); go=max(go,1.0-uBorn); vec3 fly=ball(i)*(0.2+0.5*h)*go; vec3 p=t.xyz+fly; float r=length(p);
-        p+=normalize(p+0.001)*(uListen*uVoice*0.16*sin(p.y*7.0-uT*9.0)); float lvl=floor((p.y+1.1)*11.0); p.xz*=rot(uSpeak*(1.0-uDo)*sin(lvl*1.7+uT*0.5)*0.5); p.xz*=1.0+uSpeak*uVoice*0.5*sin(p.y*5.0-uT*10.0); p.xz*=rot((1.0-ws*0.999)*w0*uT*0.12);
-        /* a few are always being taken out and put back */ float loose=step(0.93,h1(i+floor(uT*0.35+h)*7.0))*sin(fract(uT*0.35+h)*PI)*(1.0-uDo); p+=normalize(p+0.001)*loose*0.35;
-        float a=go*(h*6.0+uT)+loose*3.0; vec3 v=aP*t.w*(0.96); vec3 n=aN; v.xy*=rot(a); n.xy*=rot(a); v.yz*=rot(a*0.7); n.yz*=rot(a*0.7);
-        /* the impossible triangle only works from one side, so it turns to face you */
-        mat3 iso=mat3(0.7071,-0.4082,0.5774, 0.0,0.8165,0.5774, -0.7071,-0.4082,0.5774); float f=up(0.25,0.9,uDo); vec3 wp=uRot*(p+v),wn=uRot*n; vec3 ip=iso*(p+v)*vec3(1.0,1.0,0.25); wp=mix(wp,ip*1.75,f); wn=normalize(mix(wn,iso*n,f)); vN=wn; vV=normalize(vec3(0.0,0.0,CAM)-wp); vQ=aQ; vI=vec3(h,length(t.xyz),i); gl_Position=projR(wp*uBorn); }`,
-      `in vec3 vN,vV; in vec2 vQ; in vec3 vI; out vec4 o; void main(){ vec3 n=normalize(vN),v=normalize(vV); float ndv=abs(dot(n,v)),e=max(abs(vQ.x),abs(vQ.y)),w=fwidth(e)*1.4,edge=up(1.0-0.09-w,1.0-0.03,e); vec3 gold=vec3(1.0,0.8,0.5),ice=vec3(0.86,0.94,1.0); float key=pow(max(0.0,dot(reflect(-v,n),normalize(vec3(-0.45,0.7,0.55)))),18.0),fr=pow(1.0-ndv,3.0); float isGold=step(0.72,vI.x);
-        float wave=pow(0.5+0.5*sin(vI.y*8.0-uT*3.0),8.0)*0.5+uSpeak*uVoice*0.5; vec3 body=mix(ice*0.10,vec3(0.34,0.24,0.12),isGold)*(0.55+0.45*n.y)+ice*(key*0.9+fr*0.22); vec3 c=mix(body,mix(ice*0.55,gold*1.0,isGold)*(0.7+wave*0.7),edge); c+=gold*uDo*0.1; float a=mix(0.3,0.75,edge)+0.3*uDo; o=vec4(c,min(a,0.92)*0.75)*uBorn; o.rgb*=mix(0.8,1.0,uDo)*(1.0-0.3*uSpeak*(1.0-uDo)); }`, 'glass');
-    /* hypercubes: 16 corners in four dimensions, turned, then thrown down into three */
-    const cubes = g.ribbons(`vec4 corner(int m){return vec4(float(m&1),float((m>>1)&1),float((m>>2)&1),float((m>>3)&1))*2.0-1.0;}
-      vec3 down(vec4 q,float s){float a=uPh*0.42*s,b=uPh*0.3; q.xw*=rot(a); q.yz*=rot(b*s); q.zw*=rot(a*0.6+1.0); return q.xyz*1.05/(2.55-q.w);}
-      vec3 curve(float k,int id){int c=id/32,e=id%32,ax=e/8,m=e%8; int lo=(m&((1<<ax)-1))|((m>>ax)<<(ax+1)); vec4 A=corner(lo),B=corner(lo|(1<<ax)); float s=c==0?1.0:c==1?-0.7:0.5; float z=(c==0?1.0:c==1?0.56:0.3)*(1.0+0.06*uVoice)*mix(1.0,0.62,max(uThink,uSpeak*0.9)); return down(mix(A,B,k),s)*z*uBorn;}
-      void look(float k,int id,out vec4 c,out float px){int q=id/32; float run=exp(-pow((fract(uPh*0.25+h1(float(id)))*1.6-0.3-k)*7.0,2.0)); vec3 col=q==1?vec3(1.0,0.78,0.45):vec3(0.8,0.92,1.0); float hide=1.0-0.95*uDo; c=vec4(col*(0.6+1.0*run)*hide*(1.0-0.45*uThink)*(q==0?0.8:0.65)*uBorn,0.0); px=q==0?6.0:4.0;}`, 'hypercubes');
-    const plans = g.mesh(`out vec2 vW; void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*2.0-1.0; vW=p*1.75; gl_Position=proj(vec3(p.x*1.75,-0.92,p.y*1.75)); }`, `in vec2 vW; out vec4 o; float ln(float d,float w){float f=fwidth(d);return dn(w,w+f*1.5,abs(d));} void main(){float r=length(vW),a=atan(vW.y,vW.x); vec2 g=abs(fract(vW*5.0-0.5)-0.5); float l=max(dn(0.0,fwidth(vW.x*5.0)*1.4,g.x),dn(0.0,fwidth(vW.y*5.0)*1.4,g.y))*0.14; l+=ln(r-0.55,0.002)*0.5+ln(r-1.05,0.002)*0.6+ln(r-1.42,0.002)*0.4; float tick=step(0.86,fract(a*36.0/TAU*2.0+uT*0.2))*step(1.05,r)*step(r,1.12); l+=tick*0.5; l+=ln(vW.x*0.866-vW.y*0.5,0.0015)*step(r,1.42)*0.25+ln(vW.x*0.866+vW.y*0.5,0.0015)*step(r,1.42)*0.25+ln(vW.y,0.0015)*step(r,1.42)*0.25; float sq=max(abs((rot(uT*0.1)*vW).x),abs((rot(uT*0.1)*vW).y)); l+=ln(sq-0.74,0.002)*0.5; o=vec4(vec3(0.62,0.78,1.0)*l*dn(0.7,1.7,r)*0.55*uBorn*(1.0-uDo),0.0);}`, 'plans');
-    return u => { plans(4, 1, null, null, g.gl.TRIANGLE_STRIP); cubes(96, 1); g.solid(u.uDo > 0.5 || u.uThink > 0.6); glass(36, N, null, blocks); g.solid(false); };
+    const N = 480, M = HoloMatter(g), shell = [], sponge = [];
+    /* the shell: rows of blocks round a ball, as many in each as fit */
+    const rows = 16, girth = [...Array(rows)].map((_, i) => Math.sin((i + 0.5) / rows * Math.PI)), all = girth.reduce((a, b) => a + b), many = girth.map(s => Math.max(3, Math.round(s / all * N)));
+    many[rows >> 1] += N - many.reduce((a, b) => a + b);
+    many.forEach((n, i) => { for (let k = 0; k < n; k++) shell.push((i + 0.5) / rows * Math.PI, (k + (i % 2) * 0.5) / n * 2 * Math.PI, Math.PI * girth[i] / n * 0.93, 0); });
+    const cells = (x, y, z, s, d) => { if (!d) return sponge.push(x, y, z, s * 0.468); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (let c = -1; c < 2; c++) if (!a + !b + !c < 2) cells(x + a * s / 3, y + b * s / 3, z + c * s / 3, s / 3, d - 1); };
+    cells(0, 0, 0, 1.56, 2); while (sponge.length < N * 4) sponge.push(0, 0, 0, 0);
+    const [corner, face] = M.block(), blocks = g.vao([[corner, 3], [face, 3], [new Float32Array(shell), 4, 1], [new Float32Array(sponge), 4, 1]]);
+    const block = M.solid(`layout(location=0) in vec3 aS; layout(location=1) in vec3 aN; layout(location=2) in vec4 aShell; layout(location=3) in vec4 aCell;
+out vec3 vL; flat out vec3 vX,vY,vH; flat out vec4 vI;
+float snap(float x){x=clamp(x,0.0,1.0);return 1.0-pow(1.0-x,3.0)*cos(x*5.0);}
+vec3 four(int m){vec4 q=vec4(float(m&1),float((m>>1)&1),float((m>>2)&1),float((m>>3)&1))*2.0-1.0; float a=uPh*0.36,b=uPh*0.24; q.xw*=rot(a); q.yz*=rot(b); q.zw*=rot(a*0.6+1.0); return q.xyz*1.06/(2.55-q.w);}
+void turn(inout vec3 p,int k,float a){ if(k==0) p.yz*=rot(a); else if(k==1) p.zx*=rot(a); else p.xy*=rot(a); }
+void main(){ int id=gl_InstanceID; float i=float(id),h=h1(i);
+  float w1=snap(uListen*1.5-h*0.5),w2=snap(uThink*1.5-h*0.5),w3=snap(uSpeak*1.5-h*0.5),ws=max(1.0,w1+w2+w3),w0=max(0.0,1.0-w1-w2-w3); w0/=max(ws,1.0);w1/=ws;w2/=ws;w3/=ws;
+  /* the cube of four dimensions: 32 edges of 15 blocks */
+  int e=id%32,ax=e/8,m=e%8,lo=(m&((1<<ax)-1))|((m>>ax)<<(ax+1)),j=id/32; vec3 A=four(lo),B=four(lo|(1<<ax)); float k=(float(j)+0.5)/15.0,len=length(B-A),fat=0.021+0.017*length(mix(A,B,k));
+  vec3 p=mix(A,B,k)*w0,x=(B-A)/len*w0,y=normalize(mix(A,B,k)+0.001)*w0,s=vec3(len/15.0*0.43,fat,fat)*w0;
+  /* the shell */
+  vec3 n=vec3(sin(aShell.x)*cos(aShell.y),cos(aShell.x),sin(aShell.x)*sin(aShell.y)); float wave=uVoice*(0.55*sin(n.y*6.0-uT*8.0)+0.45*sin(dot(n,vec3(0.6,0.3,0.74))*9.0+uT*6.0)),off=0.03*sin(uT*0.8+h*TAU)+0.17*wave;
+  p+=n*(1.05+off)*w1; x+=vec3(-sin(aShell.y),0.0,cos(aShell.y))*w1; y+=n*w1; s+=vec3(aShell.z,0.05,PI/16.0*0.5*0.93)*w1;
+  /* the sponge: one of its nine layers turns all the way round, then another */
+  float beat=uT*0.42,b=floor(beat),f=fract(beat); f=f*f*f*(f*(f*6.0-15.0)+10.0); int k3=int(mod(b,3.0)),layer=int(floor(h1(b+3.0)*2.999))-1; vec3 c=aCell.xyz,cx=vec3(1.0,0.0,0.0),cy=vec3(0.0,1.0,0.0); if(int(floor(c[k3]/0.52+0.5))==layer){ turn(c,k3,f*TAU); turn(cx,k3,f*TAU); turn(cy,k3,f*TAU); }
+  p+=c*w2; x+=cx*w2; y+=cy*w2; s+=vec3(aCell.w)*w2;
+  /* the tower: 24 floors of 20 */
+  float l=floor(i/20.0),u=l/23.0,a=(mod(i,20.0)+0.5*mod(l,2.0))/20.0*TAU+u*1.5+0.35*sin(uT*0.5+u*3.0),yy=u*2.0-1.0; float r=(0.25+0.40*pow(1.0-u,1.7)+0.035*sin(u*12.0))*(1.0+uVoice*0.42*sin(u*7.0-uT*9.0)); vec3 out_=vec3(cos(a),0.0,sin(a));
+  p+=vec3(out_.x*r,yy*1.16,out_.z*r)*w3; x+=vec3(-out_.z,0.0,out_.x)*w3; y+=vec3(0.0,1.0,0.0)*w3; s+=vec3(PI*r/20.0*0.9,0.041,0.055+0.05*h)*w3;
+  /* between two structures the blocks fly free, turning */
+  float go=max(max(4.0*w1*(1.0-w1),4.0*w2*(1.0-w2)),max(4.0*w3*(1.0-w3),1.0-uBorn)); go=clamp(go,0.0,1.0); p+=ball(i)*go*(0.10+0.32*h);
+  x=normalize(x+0.0001); x=normalize(x+cross(ball(i+9.0),x)*go*1.4); vec3 z=normalize(cross(x,y+vec3(0.0003,0.0007,0.0001))); y=cross(z,x); mat3 T=mat3(x,y,z); s*=uBorn;
+  float bevel=min(0.0085,min(s.x,min(s.y,s.z))*0.3); vec3 q=aS*(s-bevel*(1.0-abs(aN))); vL=q; vH=s; vX=uRot*x; vY=uRot*y; vI=vec4(h,h1(i+77.0),length(p),w0);
+  put(uRot*(T*q+p),uRot*(T*aN)); }`,
+      `in vec3 vL; flat in vec3 vX,vY,vH; flat in vec4 vI;
+void main(){ vec3 n=normalize(vN),v=normalize(vec3(0.0,0.0,CAM)-vW); float lit=shade(vW,n),gold=step(0.76,vI.x),open=mix(0.75,1.0,vI.w)*(0.55+0.45*up(0.2,1.1,length(vW))); vec3 c; mat3 T=mat3(vX,vY,cross(vX,vY));
+  float pulse=pow(0.5+0.5*sin(vI.z*7.0-uT*2.6+vI.y),10.0);
+  if(gold>0.5){ vec3 l=vL*vec3(1.0,140.0,140.0); float grain=n3(l*vec3(9.0,1.0,1.0)+vI.y*50.0)-0.5; c=skin(normalize(n+(T*vec3(0.0,0.6,0.8))*grain*0.07),v,vec3(1.0,0.70,0.36),1.0,0.27+0.12*grain,open,lit); }
+  else { /* glass: into the block, off its far walls, and out again */
+    float nv=max(dot(n,v),0.0),F=0.04+0.96*pow(1.0-nv,5.0); vec3 q=vL,d=refract(-v,n,0.67)*T,through=vec3(1.0),seen=vec3(0.0),tint=vec3(2.1,1.15,0.85); float far=0.0;
+    for(int i=0;i<3;i++){ vec3 t=(sign(d)*vH-q)/(d+vec3(equal(d,vec3(0.0)))*1e-5); float s=min(t.x,min(t.y,t.z)); vec3 m=-sign(d)*vec3(equal(t,vec3(s))); q+=d*s; far+=s; vec3 w=refract(d,m,1.5); float f=dot(w,w)<0.01?1.0:0.04+0.96*pow(1.0-abs(dot(w,m)),5.0);
+      if(f<0.999) seen+=through*(1.0-f)*(sky(T*w,i==0?0.06:0.36)+SUNLIGHT()*sun(T*w,0.10)*lit*0.6); through*=f; if(f<0.05) break; d=reflect(d,m); }
+    seen+=through*sky(T*d,0.5)*0.6; if(uDay<0.5) seen*=0.07+0.72*dot(seen,vec3(0.3,0.5,0.2)); vec3 deep=exp(-far*tint*1.7); vec3 r=reflect(-v,n);
+    c=seen*deep*(1.0-F)*mix(0.45,1.0,open)+(sky(r,0.03)*open+SUNLIGHT()*sun(r,0.07)*lit)*F*1.15+vec3(0.55,0.80,1.0)*deep*(pulse*0.09*(1.0-uDay)+uSpeak*uVoice*pulse*0.24); }
+  o=vec4(finish(c),1.0)*up(0.0,0.3,uBorn); }`, 'blocks');
+    return () => { M.dark(); block.cast(132, N, null, blocks); M.lit(); block.draw(132, N, null, blocks); g.solid(false); };
   } });

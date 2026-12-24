@@ -1,15 +1,15 @@
-/* JARVIS website. The colours, radii and type are the app's own "Hologram 2300" layer (jcc/static/nova.css): a dark room,
-   lit by one person made of light. Every part of the page is tinted by --holo, the colour of the app's state it is about. */
+/* JARVIS website. The colours, radii and type are the app's own ("THE LOOK" in jcc/static/nova.css): charcoal and off-white,
+   one blue, and nothing that glows but the hologram, which hangs in space at the top of the first page. The blue is for what
+   is chosen, what can be pressed in a sentence, and where the keyboard is. */
 :root{
-  --bg:#05070f;--bg-2:#090c19;--surface:#0c1022;--surface-2:#121830;--surface-3:#1a2242;
-  --line:rgba(160,185,255,.12);--line-2:rgba(160,185,255,.24);
-  --ink:#eaf0ff;--ink-2:#a5b2d2;--ink-3:#8491b0;
-  --idle:#8fb0ff;--listening:#45e3c3;--thinking:#ab90ff;--speaking:#d6e4ff;--code:#5df0b0;--projects:#f1b765;
-  --holo:var(--idle);
-  --r-lg:20px;--r:14px;--r-sm:10px;
+  --bg:#101011;--bg-2:#161617;--surface:#1b1b1d;--surface-2:#262628;--surface-3:#343437;--sky:#060608;
+  --line:rgba(255,255,255,.08);--line-2:rgba(255,255,255,.16);
+  --ink:#f3f3f2;--ink-2:#b4b4b3;--ink-3:#8d8d8c;
+  --holo:#7fb2ff;
+  --r-lg:16px;--r:12px;--r-sm:8px;
   --ease:cubic-bezier(.22,1,.36,1);--fast:.16s;--mid:.32s;--slow:.7s;
   --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
-  --font-d:"Bahnschrift","DIN Alternate","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --font-d:"Segoe UI Variable Display","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono:"Cascadia Code","Cascadia Mono",Consolas,ui-monospace,monospace;
   --wide:1200px;--gap:clamp(88px,12vw,168px);
   color-scheme:dark;
@@ -17,10 +17,10 @@
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:88px}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 var(--font);-webkit-font-smoothing:antialiased;overflow-x:clip}
-h1,h2,h3{font-family:var(--font-d);font-weight:400;letter-spacing:-.005em;line-height:1.12;margin:0;text-wrap:balance}
+h1,h2,h3{font-family:var(--font-d);font-weight:600;letter-spacing:-.022em;line-height:1.1;margin:0;text-wrap:balance}
 h1{font-size:clamp(38px,5vw,66px)}
 h2{font-size:clamp(30px,3.7vw,48px)}
-h3{font-size:20px;line-height:1.3}
+h3{font-size:20px;line-height:1.3;letter-spacing:-.01em}
 p{margin:0;text-wrap:pretty}
 ul,ol,dl,dd,figure{margin:0;padding:0}
 ul{list-style:none}
@@ -43,11 +43,12 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .btn:hover{background:var(--surface-3)}
 .btn:active{transform:scale(.98)}
 .btn.primary{border-color:transparent;background:var(--ink);color:var(--bg)}
-.btn.primary:hover{background:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--holo) 26%,transparent),0 14px 40px -12px var(--holo)}
+.btn.primary:hover{background:#fff}
 .actions{display:flex;flex-wrap:wrap;gap:12px}
 
 /* ---------- header ---------- */
 .head{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 82%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+body:has(.hero) .head{background:color-mix(in srgb,var(--sky) 76%,transparent)}
 .head .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:68px}
 .brand{display:inline-flex;align-items:center;gap:10px;min-height:44px;font:600 16px var(--font-d);letter-spacing:.14em;text-decoration:none}
 .head ul{display:flex;gap:4px;margin-right:-14px}
@@ -56,22 +57,23 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .head li a[aria-current]{color:var(--ink);background:var(--surface-3)}
 
 /* ---------- hero: the hologram itself, running ---------- */
-.hero{position:relative;isolation:isolate;overflow:clip;background:var(--bg)}
-.hero::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse 44% 46% at 74% 56%,color-mix(in srgb,var(--holo) 17%,transparent),transparent 72%);transition:background var(--slow)}
+.hero{position:relative;isolation:isolate;overflow:clip;margin-top:-68px;padding-top:68px;background:var(--sky)}
+.hero::after{content:"";position:absolute;inset:auto 0 0;z-index:-1;height:34%;background:linear-gradient(transparent,var(--bg))}
 .hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:24px;min-height:min(calc(100svh - 68px),860px);padding-block:24px 40px}
 .hero h1{margin-bottom:22px}
 .hero .lede{max-width:33em;margin-bottom:32px}
 .holo{display:flex;flex-direction:column;align-items:center;min-width:0}
 .figure{position:relative;width:min(100%,560px,62svh);aspect-ratio:1}
+/* the app's own sky, taken with this hologram in the middle of it: its light is bent round exactly this circle */
+.figure::before{content:"";position:absolute;z-index:-1;left:-139.7%;top:-43.5%;width:379.4%;height:217.4%;background:url(space.webp) center/100% 100% no-repeat;-webkit-mask:linear-gradient(90deg,transparent,#000 16% 84%,transparent) intersect,linear-gradient(transparent,#000 10% 72%,transparent);mask:linear-gradient(90deg,transparent,#000 16% 84%,transparent) intersect,linear-gradient(transparent,#000 10% 72%,transparent);pointer-events:none}
 .figure canvas,.figure img{position:absolute;inset:0;width:100%;height:100%}
 .figure img{object-fit:contain}
 .figure.live img{visibility:hidden}
-.figure::after{content:"";position:absolute;left:18%;right:18%;bottom:4%;height:9%;border-radius:50%;background:radial-gradient(ellipse,color-mix(in srgb,var(--holo) 30%,transparent),transparent 68%);transition:background var(--slow)}
 .said{min-height:88px;margin-top:6px;text-align:center}
-.said .who{color:var(--holo);font:400 22px/1.3 var(--font-d);transition:color var(--slow)}
-.said .words{margin-top:4px;font-size:18px}
+.said .who{font:600 20px/1.3 var(--font-d);letter-spacing:-.01em}
+.said .words{margin-top:4px;color:var(--ink-2);font-size:18px}
 .states{position:relative;display:grid;grid-template-columns:repeat(3,1fr);width:min(100%,380px);padding:4px;border:1px solid var(--line);border-radius:99px;background:color-mix(in srgb,var(--surface) 80%,transparent)}
-.states::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:99px;background:var(--surface-3);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--holo) 55%,transparent),0 6px 18px -8px var(--holo);transition:translate var(--mid) var(--ease),box-shadow var(--slow)}
+.states::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:99px;background:var(--surface-3);transition:translate var(--mid) var(--ease)}
 .states[data-at="1"]::before{translate:100%}.states[data-at="2"]::before{translate:200%}
 .states button{position:relative;min-height:44px;border:0;border-radius:99px;background:none;color:var(--ink-2);font:500 15px var(--font);cursor:pointer;transition:color var(--fast)}
 .states button:hover,.states [aria-pressed=true]{color:var(--ink)}
@@ -79,15 +81,10 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .look select{max-width:min(100%,300px);min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:99px;background:var(--surface);color:var(--ink);font:500 15px var(--font);cursor:pointer}
 .no-js .states,.no-js .look{display:none}
 .states[hidden],.look[hidden]{display:none}
-[data-holo=listening]{--holo:var(--listening)}[data-holo=thinking]{--holo:var(--thinking)}[data-holo=speaking]{--holo:var(--speaking)}
-[data-holo=code]{--holo:var(--code)}[data-holo=projects]{--holo:var(--projects)}
-
 /* ---------- sections ---------- */
 .part{position:relative;isolation:isolate;padding-block:calc(var(--gap)/2)}
-/* the light of the state a part is about, falling into the room from the right */
-.part[data-holo]::before{content:"";position:absolute;inset:-12% 0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 46% 50% at 82% 34%,color-mix(in srgb,var(--holo) 9%,transparent),transparent 74%)}
 .first{padding-top:var(--gap)}
-.window{display:block;border:1px solid var(--line-2);border-radius:var(--r);overflow:hidden;background:var(--bg);box-shadow:0 40px 120px -50px color-mix(in srgb,var(--holo) 55%,transparent)}
+.window{display:block;border:1px solid var(--line-2);border-radius:var(--r);overflow:hidden;background:var(--bg);box-shadow:0 30px 80px -30px rgba(0,0,0,.7)}
 .beside{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(28px,5vw,72px);align-items:center}
 .beside .copy{display:grid;gap:20px}
 .beside .copy p{color:var(--ink-2)}
@@ -95,11 +92,11 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .over p{color:var(--ink-2)}
 
 /* On your screen: a made-up settings window, with the app's marks drawn over it. */
-.desk{position:relative;height:476px;border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;background:linear-gradient(160deg,#24345c,#111a36 58%,#1c2a4c)}
+.desk{position:relative;height:476px;border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;background:linear-gradient(160deg,#3a3a3e,#1f1f21 58%,#2b2b2e)}
 .asks{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px}
 .asks button{min-height:46px;padding:10px 18px;border:1px solid var(--line-2);border-radius:99px;background:none;color:var(--ink);font:500 16px var(--font);cursor:pointer;transition:background var(--fast),border-color var(--fast)}
 .asks button:hover{background:var(--surface-2)}
-.asks [aria-pressed=true]{border-color:var(--holo);background:var(--surface-3)}
+.asks [aria-pressed=true]{border-color:transparent;background:var(--surface-3)}
 .no-js .asks{display:none}
 .sheet{--p:#f4f6fb;--pi:#1a2033;--pm:#5a6580;--pl:#d9deea;position:absolute;left:50%;top:44px;width:min(620px,calc(100% - 32px));translate:-50%;border-radius:12px;background:var(--p);color:var(--pi);box-shadow:0 30px 80px rgba(0,0,10,.45);transition:background var(--mid),color var(--mid)}
 .sheet.dark{--p:#1d2130;--pi:#eef1fa;--pm:#a3adc6;--pl:#343a50}
@@ -130,7 +127,7 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 /* Voice: what is said, and what happens. */
 .talk{border-top:1px solid var(--line-2)}
 .talk>div{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:8px clamp(28px,5vw,72px);align-items:baseline;padding:26px 0;border-bottom:1px solid var(--line)}
-.talk dt{font:400 clamp(22px,2.5vw,32px)/1.25 var(--font-d)}
+.talk dt{font:600 clamp(21px,2.3vw,29px)/1.25 var(--font-d);letter-spacing:-.015em}
 .talk dd{color:var(--ink-2)}
 .talk .aside dt{color:var(--ink-3)}
 
@@ -144,7 +141,7 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .news li+li{margin-top:8px}
 .more{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(28px,5vw,72px);border-top:1px solid var(--line-2)}
 .more a{display:grid;grid-template-columns:1fr auto;gap:2px 16px;height:100%;padding:20px 0;border-bottom:1px solid var(--line);text-decoration:none}
-.more strong{font:400 21px/1.3 var(--font-d);transition:color var(--fast)}
+.more strong{font:600 19px/1.3 var(--font-d);letter-spacing:-.01em;transition:color var(--fast)}
 .more span{grid-column:1;color:var(--ink-2);font-size:16px}
 .more .i{grid-column:2;grid-row:1;align-self:center;color:var(--ink-3);transition:translate var(--fast) var(--ease),color var(--fast)}
 .more a:hover strong,.more a:hover .i{color:var(--holo)}
@@ -155,7 +152,7 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 .two li b{color:var(--ink);font-weight:600}
 .note{margin-top:36px;padding:18px 22px;border-radius:var(--r);background:var(--surface);color:var(--ink-2)}
 .note b{color:var(--ink)}
-.end{padding-block:var(--gap);text-align:center;background:radial-gradient(ellipse 50% 70% at 50% 100%,color-mix(in srgb,var(--holo) 16%,transparent),transparent 72%)}
+.end{padding-block:var(--gap);text-align:center;background:var(--bg-2)}
 .end .lede{max-width:34em;margin:18px auto 30px}
 .end .actions{justify-content:center}
 .fine{margin-top:18px;color:var(--ink-3);font-size:15px}
@@ -235,7 +232,6 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 @media (max-width:900px){
   .hero .wrap{grid-template-columns:minmax(0,1fr);gap:8px;min-height:0;padding-block:8px 24px}
   .hero .holo{order:-1}
-  .hero::before{background:radial-gradient(ellipse 90% 40% at 50% 26%,color-mix(in srgb,var(--holo) 17%,transparent),transparent 72%)}
   .figure{width:min(74vw,38svh)}
   .said{min-height:62px;margin-top:0}
   .said .who{font-size:19px}.said .words{margin-top:0;font-size:16px}

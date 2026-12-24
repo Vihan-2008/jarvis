@@ -11,6 +11,7 @@ import { language } from '../voice.ts';
 import { Icon, IconButton, tap, Words } from './bits.tsx';
 import { whose } from './Chat.tsx';
 import { marked, useTheme } from './theme.ts';
+import { DEVICE } from '../device.ts';
 
 const MOST = 25_000_000;
 
@@ -34,7 +35,7 @@ export function Composer({ onSend, onStop, running, hint, about, onDropReply }: 
   const from = {
     photos: async () => pictures(await Picker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 10, quality: 0.8 })),
     camera: async () => {
-      if (!(await Picker.requestCameraPermissionsAsync()).granted) return Alert.alert('The camera is off for JARVIS', 'Turn it on in your phone’s settings to take a picture.');
+      if (!(await Picker.requestCameraPermissionsAsync()).granted) return Alert.alert('The camera is off for JARVIS', `Turn it on in your ${DEVICE}’s settings to take a picture.`);
       pictures(await Picker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 }));
     },
     files: async () => { const got = await getDocumentAsync({ multiple: true, copyToCacheDirectory: true }); if (!got.canceled) add(got.assets.map(a => ({ uri: a.uri, name: a.name, mime: a.mimeType || 'application/octet-stream' }))); },
@@ -46,7 +47,7 @@ export function Composer({ onSend, onStop, running, hint, about, onDropReply }: 
   };
   const dictate = async () => {
     if (ears) return Ears.stop();
-    if (!(await Ears.requestPermissionsAsync()).granted) return Alert.alert('The microphone is off for JARVIS', 'Turn on the microphone and speech recognition in your phone’s settings to dictate.');
+    if (!(await Ears.requestPermissionsAsync()).granted) return Alert.alert('The microphone is off for JARVIS', `Turn on the microphone and speech recognition in your ${DEVICE}’s settings to dictate.`);
     before.current = text.trim(); tap(); setEars(true);
     Ears.start({ lang: language(), interimResults: true, addsPunctuation: true, continuous: Platform.OS === 'ios' });
   };

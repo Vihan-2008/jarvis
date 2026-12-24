@@ -189,7 +189,7 @@ def halt(assistant, key: str) -> None:
     use this computer. Called after that is saved, so a request that slips in behind this is refused by still()."""
     for chat_id, turn in list(assistant.turns.items()):
         if getattr(turn, "phone_key", "") == key:
-            assistant.stop(chat_id)
+            assistant.stop(chat_id, queue=False)       # (what its owner sent from the computer still waits for its turn)
     for entry in list(assistant.waiting):
         if entry.get("phone_key") == key:
             assistant.unwait(entry["id"], NO_LONGER)
@@ -314,6 +314,8 @@ def _only_here(tool: str, args: dict, decision) -> str:
         return "deleting or paying"
     if short == "camera":
         return "the camera"
+    if policy.opens_app(short, args):
+        return "apps in a panel"
     if re.search(r"\binstall", question, re.I) or short in ("pair", "permissions"):
         return "installs and permissions"
     return ""

@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from jcc import receipts
+from jcc import profiles, receipts
 from jcc.config import Config
 from jcc.lock import InstanceLock
 from jcc.redact import redact
@@ -485,7 +485,7 @@ class Chats:
         index.keep(current)
         return sorted(out, key=lambda c: c.get("updated") or 0, reverse=True)
 
-    def update(self, cid: str, *, project=None, title=None, message=None, archived=None, careful=None, summary=None, kept_from=None) -> dict:
+    def update(self, cid: str, *, project=None, title=None, message=None, archived=None, careful=None, summary=None, accounts=None, kept_from=None) -> dict:
         lock = InstanceLock(self.cfg.state_dir / f"chat-{cid}.lock")
         if not CHAT_ID.fullmatch(cid):
             raise ValueError("Invalid chat.")
@@ -523,6 +523,10 @@ class Chats:
                     raise ValueError("Archive must be true or false.")
                 chat["archived"] = archived
                 chat["pinned"] = not archived
+            if isinstance(accounts, dict):
+                chat["accounts"] = profiles.written(accounts)
+            if message and message.get("role") == "user" and profiles.with_several():
+                chat["accounts"] = profiles.written(profiles.of_chat(chat))      # (it keeps the AI accounts it began with: jcc/profiles.py)
             if message:
                 message = dict(message)
                 message.setdefault("at", time.time())
@@ -558,9 +562,9 @@ class Chats:
                 pass
         return chat
 
-    def forget(self, cid: str, receipt: str) -> bool:
+    def forget(self, cid: str, receipt: str, keep_chat: bool = False) -> bool:
         """Take one exchange out of a chat again (something overheard that was not meant for JARVIS).
-        A chat that was only just created for it, and is empty without it, is removed altogether. Returns whether the chat is gone."""
+        A chat that was only just created for it, and is empty without it, is removed altogether (unless keep_chat). Returns whether the chat is gone."""
         lock = InstanceLock(self.cfg.state_dir / f"chat-{cid}.lock")
         if not CHAT_ID.fullmatch(cid) or not receipt:
             raise ValueError("Invalid chat.")
@@ -575,7 +579,7 @@ class Chats:
             kept = [m for m in chat["messages"] if m.get("receipt") != receipt]
             if len(kept) == len(chat["messages"]):
                 return False
-            if not kept and not chat.get("source"):
+            if not kept and not chat.get("source") and not keep_chat:
                 self.vault.path(f"Conversations/{cid}.md").unlink(missing_ok=True)
                 return True
             for m in kept:                     # (nor does a reply to it keep its words)

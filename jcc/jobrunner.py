@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from jcc import agents, projects, receipts, efficiency, sessions, job_control, learning, activity, resilience, budgets
-from jcc import live, system, permissions, toolbox
+from jcc import live, system, permissions, toolbox, profiles
 
 NO_LIMIT = 7 * 24 * 3600
 RETRY_PAUSE_S = 5                 # before an agent that stopped with an error tries once more
@@ -590,7 +590,11 @@ def run_job(cfg: Config, spec: dict[str, Any], workdir: Path,
                 return res
             if not res.attempts or all(a["limit"] for a in res.attempts):
                 res.status = "queued"
-                res.log = "Every available agent reported a usage limit; re-run the job later."
+                res.log = "Every available agent reported a usage limit."
+                from jcc.assistant import clock
+                resting = [until for until in (usage.cooldowns().get(each, 0) for each in dict.fromkeys(a["agent"] for a in res.attempts)) if until > time.time()]
+                res.merge_note = ("Every coding agent that can do this has reached its usage limit. The work so far is kept, and the job carries on by itself "
+                                  + (f"at about {clock(min(resting))}." if resting else "when one is available again."))
             else:
                 res.status = "failed"
                 res.log = "No agent finished the task.\n\n" + res.log
@@ -716,7 +720,7 @@ SANDBOX_SAID = {
 def _sandbox_log_tail(lines: int = 4) -> str:
     """The last lines of Codex's own sandbox log, for a job's record when its sandbox could not start. Only the log:
     never anything from the folder where Codex keeps its sandbox's secrets."""
-    folder = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / ".sandbox"
+    folder = profiles.codex_home() / ".sandbox"
     try:
         logs = sorted(folder.glob("sandbox*.log"), key=lambda p: p.stat().st_mtime)
         if not logs:
@@ -933,6 +937,7 @@ def main(workdir_arg: str) -> int:
     workdir = Path(workdir_arg)
     spec = json.loads((workdir / "job.json").read_text("utf-8"))
     cfg = load()
+    profiles.only(spec.get("accounts") or {})              # (the AI accounts it was started with, whatever new chats use by now)
     lock = InstanceLock(workdir / "job.lock")
     if not lock.acquire():
         return 0

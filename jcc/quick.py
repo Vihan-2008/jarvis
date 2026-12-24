@@ -142,7 +142,10 @@ class Result:
     ui: str = ""            # an instruction for the window itself, such as "pane:files" or "new-chat"
     private: bool = False
     fact: str = ""          # what it remembered, so that it is known which chat it came from
+    note: str = ""          # ...the line it added to the quick notes
+    reminder: str = ""      # ...and the timer or reminder it set (its id)
     panel: tuple = ()       # what the window pulls up beside it in Talk: (kind, {arguments}), see jcc/static/nova-pullup.js
+    held: str = ""          # the app that is opening as a panel: the chat is put right if it cannot be held (jcc/apppanels.py)
     kept: bool = False      # it repeats something that stays on this computer (Assistant.used_kept)
 
 
@@ -434,7 +437,7 @@ def _probe_act(kind: str, value=None):
 
 class _ProbeReminders:
     def add(self, *args, **kwargs):
-        return None
+        return {"id": ""}
 
     def cancel(self, *args, **kwargs):
         return 0
@@ -452,6 +455,8 @@ class Quick:
         self.panels: dict | None = None   # the panels up in Talk, as the window said with this request: {"open": [...], "gone": [...]}; None outside Talk
         self.ready = None                 # "Get everything ready" (jcc/ready.py), given by the assistant
         self.camera = None                # the camera panel (jcc/camera.py), given by the assistant
+        self.typed = False                # typed in JARVIS's own window, given with each request
+        self.held = None                  # other apps as panels (jcc/apppanels.py), given by the assistant
         self.at_work = None               # whether these words were said in a chat about something being built, given by the assistant
         self.customised = None            # tells the windows how JARVIS looks and talks now (jcc/customise.py), given by the assistant
         self.cards, self.chat = None, ""  # the card on screen (jcc/cards.py), given by the assistant; the chat these words were said in
@@ -494,6 +499,8 @@ class Quick:
         windows, seen = system.kind() == "windows", system.kind() != "linux"      # (seen: other apps' windows can be worked with)
         if kind == "camera":
             {"open": self.camera.begin, "close": self.camera.close}[value]() if isinstance(value, str) else self.camera.unmark(*value)
+        elif kind == "panel":                     # an app of this PC as a panel in Talk: "" or why it is simply open
+            return self.held.open(value)
         elif kind == "card":
             card = self.cards.writing(self.chat)
             if card and value == "show":
@@ -553,7 +560,7 @@ class Quick:
             from jcc.voice_tools import BROWSER
             rows = [row for row in winctl.windows() if not OWN_WINDOW.search(row["title"])]
             front = winctl.foreground()
-            target = next((row for row in rows if row["handle"] == front), rows[0] if rows else None)
+            target = next((row for row in rows if row["handle"] == front), None) or self._meant(rows)
             if not target or PRIVATE_WINDOW.search(target["title"]) or (value[1] and not BROWSER.search(target["title"])):
                 return None
             if winctl.foreground() != target["handle"] and not winctl.focus(target["handle"]):
@@ -582,7 +589,7 @@ class Quick:
             found = screens.screens()
             if len(found) < 2:
                 raise ValueError("Only one screen is connected, so there is nowhere to move it.")
-            row = winctl.find_window(title) if title else next((r for r in winctl.windows() if not OWN_WINDOW.search(r["title"])), None)
+            row = winctl.find_window(title) if title else self._meant([r for r in winctl.windows() if not OWN_WINDOW.search(r["title"])], ask=True)
             if not row or OWN_WINDOW.search(row["title"]):
                 return None
             here = screens.of_window(row["handle"], found)
@@ -599,7 +606,10 @@ class Quick:
             from jcc.voice_tools import _Windows
             if not seen:
                 raise ValueError(arrange.NOT_HERE)
-            return arrange.place_named(value[0], value[1], _Windows())
+            if value[0] or not self.held:
+                return arrange.place_named(value[0], value[1], _Windows())
+            row = self._meant([one for one in arrange.listed(_Windows()) if not one["own"]], ask=True)     # ("this window")
+            return arrange.place_named("", value[1], type("Meant", (_Windows,), {"all": lambda _self: [row] if row else []})())
         elif kind == "wifi":
             from jcc import wifi
             return wifi.check()
@@ -619,9 +629,20 @@ class Quick:
             return str(target)
         return None
 
+    def _meant(self, rows: list, ask: bool = False) -> dict | None:
+        """The window its owner means while JARVIS is in front: the first of `rows`, or with apps in its panels the one used
+        last. Not known: None, or with ask a question."""
+        said = self.held.meant() if self.held else {}
+        if said.get("ask"):
+            if ask:
+                from jcc import apppanels
+                raise ValueError(apppanels.which(said["ask"]) + ". Which one do you mean?")
+            return None
+        return next((row for row in rows if row["handle"] == said.get("window")), rows[0] if rows else None)
+
     # ------------------------------------------------------------------ recognising
     def _steps(self, allow_pc: bool) -> tuple:
-        acting = (self._get_ready, self._sound, self._levels, self._window, self._live, self._page, self._open, self._search) if allow_pc else ()
+        acting = (self._app_panel, self._get_ready, self._sound, self._levels, self._window, self._live, self._page, self._open, self._search) if allow_pc else ()
         return (self._custom, self._card, self._time, self._timers, *((self._camera,) if allow_pc else ()), self._panels, *acting, self._weather, self._wifi, self._sums, self._notes, self._ui)
 
     def handle(self, text: str, allow_pc: bool = True, asked: bool = False, saying=None) -> Result | None:
@@ -691,8 +712,8 @@ class Quick:
             if re.fullmatch(r"(?:0|zero|no|-\d+|minus \S+) (?:seconds?|minutes?|hours?)", match.group(1)):
                 return Result("A timer needs at least one second.")
             if seconds:
-                self.reminders.add(label[:1].upper() + label[1:] if label else "Timer", time.time() + seconds, "timer", self._keeps())
-                return Result(f"Timer set for {rem.spoken_span(seconds)}.", ["Set a timer"])
+                made = self.reminders.add(label[:1].upper() + label[1:] if label else "Timer", time.time() + seconds, "timer", self._keeps())
+                return Result(f"Timer set for {rem.spoken_span(seconds)}.", ["Set a timer"], reminder=made["id"])
             return None
         match = re.fullmatch(r"remind me (?:to |about |that )?(.+?) (in .+|at .+|tomorrow.*)", self.cased, re.I) or \
             re.fullmatch(r"remind me (in .+?|at .+?|tomorrow(?: at [\d:apm. ]+)?) (?:to |about |that )(.+)", self.cased, re.I)
@@ -706,10 +727,10 @@ class Quick:
             else:
                 due = rem.pure_clock(when, self.now())
             if due:
-                self.reminders.add(what, due, "reminder", self._keeps())
+                made = self.reminders.add(what, due, "reminder", self._keeps())
                 at = datetime.fromtimestamp(due)
                 day = "" if at.date() == today else " tomorrow" if (at.date() - today).days == 1 else at.strftime(" on %A")
-                return Result(f"I'll remind you to {what} at {at.strftime('%I:%M %p').lstrip('0')}{day}.", ["Set a reminder"])
+                return Result(f"I'll remind you to {what} at {at.strftime('%I:%M %p').lstrip('0')}{day}.", ["Set a reminder"], reminder=made["id"])
             return None
         if re.fullmatch(r"(?:what|which|list|show|tell me)(?: are| me)?(?: my| the)? (?:timers|reminders)(?: do i have| are set| are running| are on| i have)?", said):
             rows = self.reminders.listing()
@@ -958,6 +979,10 @@ class Quick:
             if re.fullmatch(r"(?:put|take|send|clear) (?:(?:it|them|that) all|everything|all of (?:it|them|that|those)|all (?:the |those |these )?panels|(?:the|those|these) panels)(?: away)?|"
                             r"(?:close|hide) (?:all (?:of )?(?:the |those |these )?panels|the panels|them all)|clear the panels", said):
                 return Result("", ui="pull:clear")
+            match = re.fullmatch(r"(?:give|let) (?:me )?(.+?) (?:back|go|out)(?: to me)?|let go of (.+)|(?:take|get) (.+?) out(?: of (?:the|its|that) panel)?", said)
+            apps = [one for one in up if str(one).startswith("app ")]
+            if match and apps:
+                return order("free", match.group(1) or match.group(2) or match.group(3), apps)
             match = re.fullmatch(r"make (.+?) (?:a (?:bit|little) |much |even )?(?:bigger|larger|big|full ?screen)|(?:enlarge|expand|blow up|zoom in on) (.+)|(bigger|larger)", said)
             if match:
                 return order("bigger", match.group(1) or match.group(2), up)
@@ -973,6 +998,34 @@ class Quick:
                 return order("back", match.group(1) or match.group(2) or match.group(3), gone)
         match = re.fullmatch(r"(?:pull up|bring up|show me|show|put up|let me see) (?:the |my |today'?s )?(.{2,60}?)(?: panel)?(?: for me)?", said)
         return self._pulled(match.group(1)) if match else None
+
+    def _app_panel(self, said: str) -> Result | None:
+        """"Open Spotify as a panel", and in Talk or typed "pull up Notepad": an app of this PC, held in a panel (jcc/apppanels.py).
+        "Open Spotify" alone opens it as always."""
+        if not self.held:
+            return None
+        said = re.sub(r"[^\w)+#]+$", "", said)            # ("... as a panel!! 🎵")
+        match = re.fullmatch(r"(?:please )?(?:open|pull up|bring up|show(?: me)?|put(?: up)?|launch|start|run|hold|get)(?: up)? (?:the |my )?(.{2,60}?)(?: app| application| program| window)?(?: up)? "
+                             r"(?:as|in|into|on) (?:a |the |another |its own )?(?:side )?panel(?: (?:here|in here|beside you|next to you|for me))?(?: please)?", said)
+        name = match.group(1) if match else ""
+        if match and self.panels is not None:
+            own = self._pulled(name)               # (the weather, the day: JARVIS has panels of its own for those)
+            if own:
+                return own
+        if not match:
+            match = re.fullmatch(r"(?:please )?pull (?:up (?:the |my )?(.+?)(?: app| application| program)?|(?:the |my )?(.+?)(?: app| application| program)? up)(?: for me)?(?: please)?", said) if self.panels is not None or self.typed and self.held.host_can() else None
+            name = (match.group(1) or match.group(2)) if match else ""
+            site = name in SITES and (self.apps.find(name) or ("",))[0] != ALIASES.get(name, name)       # (as with "open Spotify": the app when it is here)
+            if not name or site or re.search(r"\b(?:and|then|after|with|in|on|to|for|from|into|which|that|it|this|file|folder|project|chat|panel|tab|window)\b|,", name) or \
+                    re.fullmatch(r"(?:today'?s )?(?:weather|forecast|calendar|schedule|agenda|day|reminders|mail|email|emails|inbox|news|time|date|camera|webcam)(?: today| for today)?", name):
+                return None
+        if name in ("it", "that", "this") or self._told_about(name):
+            return None
+        app = self.held.known(name)
+        if not app:
+            return None                            # (the assistant knows what else may be meant, or asks)
+        instead = self.act("panel", name)
+        return Result(instead or f"Opening {app[0]}.", [f"Opened {app[0]}" if instead else f"Opening {app[0]} as a panel"], held="" if instead else app[0])
 
     def _pulled(self, what: str) -> Result | None:
         from jcc import pull
@@ -1163,9 +1216,8 @@ class Quick:
         if match:
             from jcc import memory
             kept = self._keeps()
-            if not self._probing:
-                memory.add_note(self.cfg, match.group(1), kept)
-            return Result("Noted, on this computer only." if kept else "Noted.", ["Added a note"])
+            line = "" if self._probing else memory.add_note(self.cfg, match.group(1), kept)
+            return Result("Noted, on this computer only." if kept else "Noted.", ["Added a note"], note=line)
         match = re.fullmatch(r"remember (?:that )?(.+)", self.cased, re.I)
         if match and not re.match(r"(to|when|how|what|where|who|the time|our|last|that time)\b", match.group(1), re.I):
             from jcc import memory

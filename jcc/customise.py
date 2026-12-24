@@ -266,7 +266,7 @@ def words(done: dict, undone: bool = False) -> str:
     if "call_me" in before:
         return f"I'll call you {now['call_me']}." if now["call_me"] else "I won't use a name for you any more."
     if "colour" in before:
-        return "The usual colour is back." if now["colour"] == "standard" else "That is your own colour now." if now["colour"].isdigit() else f"Everything is in {now['colour']} now."
+        return "The usual colour is back." if now["colour"] == "standard" else "That is your own colour now." if now["colour"].isdigit() else f"Everything is in {now['colour']} now." if not str(now.get("hologram") or "").startswith("own-") else f"Everything but your own hologram is in {now['colour']} now."
     for one, where in (("buttons", "at the top right"), ("modes", "at the top left"), ("starters", "under the message box")):
         if one in before:
             return f"The buttons {where} are changed."

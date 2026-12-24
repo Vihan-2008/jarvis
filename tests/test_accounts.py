@@ -29,7 +29,7 @@ class TestWhatTheToolsSay(unittest.TestCase):
         cfg = types.SimpleNamespace(agents={})
         ran = []
         with mock.patch.object(accounts, "_program", lambda cfg, ident: "C:/tools/claude.exe" if ident == "claude" else ""), \
-                mock.patch.object(accounts, "_run", lambda argv, seconds=20: (ran.append(argv), (0, '{"loggedIn": true, "authMethod": "claude.ai"}'))[1]):
+                mock.patch.object(accounts, "_run", lambda argv, seconds=20, env=None: (ran.append(argv), (0, '{"loggedIn": true, "authMethod": "claude.ai"}'))[1]):
             accounts._CACHE.clear()
             rows = {r["id"]: r for r in accounts.status(cfg, fresh=True)}
         self.assertEqual((rows["claude"]["installed"], rows["claude"]["signed_in"]), (True, True))
@@ -40,7 +40,7 @@ class TestWhatTheToolsSay(unittest.TestCase):
     def test_only_the_account_being_waited_for_is_asked(self):
         ran, answers = [], ["Not logged in", "Logged in using ChatGPT"]
         with mock.patch.object(accounts, "_program", lambda cfg, ident: ident + ".exe"), \
-                mock.patch.object(accounts, "_run", lambda argv, seconds=20: (ran.append(argv[0]), (0, answers.pop(0)))[1]):
+                mock.patch.object(accounts, "_run", lambda argv, seconds=20, env=None: (ran.append(argv[0]), (0, answers.pop(0)))[1]):
             seen = [accounts.status(types.SimpleNamespace(agents={}), fresh=True, only="codex") for _ in range(2)]
         self.assertEqual([[(r["id"], r["signed_in"]) for r in rows] for rows in seen], [[("codex", False)], [("codex", True)]])
         self.assertEqual(ran, ["codex.exe", "codex.exe"], "Claude is not started each time")
@@ -66,7 +66,7 @@ class TestWhatTheToolsSay(unittest.TestCase):
         def program(cfg, ident):
             return "C:/tools/codex.exe" if there["yes"] else ""
         for patch in (mock.patch.object(accounts, "_program", program), mock.patch.object(accounts.subprocess, "Popen", start),
-                      mock.patch.object(accounts, "_run", lambda argv, seconds=20: (0, "Logged in using ChatGPT") if signed_in else (1, "Not logged in"))):
+                      mock.patch.object(accounts, "_run", lambda argv, seconds=20, env=None: (0, "Logged in using ChatGPT") if signed_in else (1, "Not logged in"))):
             patch.start()
             self.addCleanup(patch.stop)
         accounts._SIGNING.clear()

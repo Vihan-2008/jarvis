@@ -4,6 +4,7 @@ import socket
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from jcc import config
@@ -200,6 +201,39 @@ class TestWatcherLock(EngineTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSeveralAccounts(GuiTestCase):
+    def test_accounts_of_one_ai_are_added_chosen_renamed_and_removed(self):
+        from jcc import accounts
+        with mock.patch.object(accounts, "_program", lambda cfg, ident: ""):          # (no tool is asked, so nothing signs in or out)
+            status, row = self.req("POST", "/api/ai-accounts", {"action": "add", "id": "claude", "name": "Work"})
+            self.assertEqual((status, row["name"]), (200, "Work"))
+            self.assertEqual(self.req("POST", "/api/ai-accounts", {"action": "use", "id": "claude", "account": row["id"]})[0], 200)
+            self.assertEqual(self.req("POST", "/api/ai-accounts", {"action": "rename", "id": "claude", "account": row["id"], "name": "Office"})[0], 200)
+            claude = self.req("POST", "/api/ai-accounts", {"action": "list"})[1]["ais"]["claude"]
+            self.assertEqual([(a["name"], a["in_use"]) for a in claude["accounts"]], [("Main account", False), ("Office", True)])
+            self.assertTrue(claude["link"].startswith("https://www.anthropic.com/"))
+            self.assertEqual(self.req("POST", "/api/ai-accounts", {"action": "remove", "id": "claude", "account": row["id"]})[0], 200)
+            claude = self.req("POST", "/api/ai-accounts", {"action": "list"})[1]["ais"]["claude"]
+            self.assertEqual([(a["name"], a["in_use"]) for a in claude["accounts"]], [("Main account", True)])
+
+    def test_a_chat_whose_only_other_account_was_removed_is_still_offered_the_one_that_is_left(self):
+        from jcc import accounts
+        with mock.patch.object(accounts, "_program", lambda cfg, ident: ""):
+            row = self.req("POST", "/api/ai-accounts", {"action": "add", "id": "claude", "name": "Work"})[1]
+            with mock.patch.object(self.state.assistant, "accounts_of", lambda chat: {"claude": row["id"]}):
+                self.req("POST", "/api/ai-accounts", {"action": "remove", "id": "claude", "account": row["id"]})
+                ais = self.req("POST", "/api/ai-accounts", {"action": "chat", "chat": "x"})[1]["ais"]
+        self.assertEqual([(a["id"], a["name"], a["here"], [b["name"] for b in a["accounts"]]) for a in ais], [("claude", "Work", False, ["Main account"])])
+
+    def test_what_cannot_be_done_is_refused_in_words_and_never_without_the_window_s_token(self):
+        self.assertEqual(self.req("POST", "/api/ai-accounts", {"action": "list"}, token=False)[0], 401)
+        for body in ({"action": "add", "id": "openrouter", "name": "Two"}, {"action": "add", "id": "claude", "name": " "}, {"action": "use", "id": "claude", "account": "../x"},
+                     {"action": "remove", "id": "claude", "account": ""}, {"action": "nonsense"}):
+            status, said = self.req("POST", "/api/ai-accounts", body)
+            self.assertEqual(status, 400, body)
+            self.assertTrue(said["error"], body)
 
 
 class TestABusyMoment(unittest.TestCase):

@@ -159,7 +159,8 @@ def _settings(python: str | None = None, instructions: Path | None = None) -> li
 def own_servers(home: Path | None = None) -> list[str] | None:
     """The tool servers named in the owner's own Codex settings (not JARVIS's). None when they cannot be read or one has
     a name that cannot be switched off from a command line: then no Codex is kept open."""
-    home = home or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    from jcc import profiles
+    home = home or profiles.codex_home()
     path = home / "config.toml"
     if not path.exists():
         return []
@@ -516,7 +517,8 @@ class _Open:
         self.knows = 0                 # how many exchanges of the talk it has itself
         self.counted: dict = {}        # the tokens it had used when the last request ended
         self.why = ""
-        threading.Thread(target=self._start, daemon=True, name="codex-open").start()
+        from jcc import profiles
+        threading.Thread(target=profiles.keep(self._start), daemon=True, name="codex-open").start()
 
     def ready(self) -> bool:
         """Wait (a moment at most) for it to be ready. False: it is not to be used."""
@@ -623,14 +625,25 @@ class _Open:
 # "The 'x' model is not supported when using Codex with a ChatGPT account.", and the like: that one model, not all of ChatGPT.
 REFUSED_MODEL = re.compile(r"\bmodel\b.{0,80}\b(?:is not supported|not supported|not found|does not exist|is not available|no access)\b", re.I)
 _listed: tuple[float, list[dict]] | None = None
+_others: dict[str, tuple[float, list[dict]]] = {}          # ... of each added ChatGPT account (jcc/profiles.py): plans differ
+
+
+def listed() -> list[dict]:
+    """The models already read for the ChatGPT account that counts now (none is read)."""
+    from jcc import profiles
+    kept = _others.get(profiles.mark("codex")) if profiles.mark("codex") else _listed
+    return list(kept[1]) if kept else []
 
 
 def models(refresh: bool = False) -> list[dict]:
     """The models the owner's ChatGPT plan offers through Codex, best first, as [{"id", "name"}]: Codex's own list of the
     ones it shows (kept for six hours). [] when it cannot be read: then only the plan's default is offered."""
     global _listed
-    if _listed and not refresh and time.time() - _listed[0] < 21600:
-        return list(_listed[1])
+    from jcc import profiles
+    mark = profiles.mark("codex")
+    kept = _others.get(mark) if mark else _listed
+    if kept and not refresh and time.time() - kept[0] < 21600:
+        return list(kept[1])
     from jcc.agents import resolve_command
     from jcc.jobs import scrub_env
     exe, out = resolve_command("codex"), []
@@ -644,14 +657,16 @@ def models(refresh: bool = False) -> list[dict]:
                    for r in rows if r.get("visibility") == "list" and re.fullmatch(r"[\w.\-]{1,80}", str(r.get("slug") or ""))]
         except (OSError, subprocess.SubprocessError, ValueError, AttributeError, TypeError):
             out = []
-    if out:
+    if out and mark:
+        _others[mark] = (time.time(), out)
+    elif out:
         _listed = (time.time(), out)
     return out
 
 
 def models_known() -> list[str]:
     """The models already read (none is read now): for ordering the brains, which must not wait."""
-    return [row["id"] for row in (_listed[1] if _listed else [])]
+    return [row["id"] for row in listed()]
 
 
 def _plain(problem: str) -> str:

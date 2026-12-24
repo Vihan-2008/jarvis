@@ -13,6 +13,7 @@ import { Button, Group, Icon, IconButton, Notice, Row, tap, Words, type IconName
 import { Sheet, type Leave } from './Sheet.tsx';
 import { marked, useTheme, useWide } from './theme.ts';
 import { Touch, TouchRow } from './touch.tsx';
+import { DEVICE } from '../device.ts';
 
 const LINE = { minHeight: 46, marginHorizontal: 8, paddingHorizontal: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 12 } as const;
 
@@ -25,7 +26,7 @@ function About({ chat, onClose }: { chat: Chat; onClose: () => void }) {
   const t = useTheme(), [name, setName] = useState<string | null>(null), [problem, setProblem] = useState('');
   const far = chat.home === 'computer' && !!chat.remote, on = useStore(computer, c => c.status === 'on'), where = useStore(computer, c => c.paired?.name ?? 'your computer');
   const make = async (to: Parameters<typeof change>[1], leave: Leave) => { setProblem(''); try { await change(chat, to); leave(); } catch (e) { setProblem(e instanceof Error && e.message ? e.message : 'That did not work. Try again.'); } };
-  const drop = (leave: Leave) => Alert.alert('Delete this chat?', chat.remote ? `“${chat.title}” goes from this phone. The copy on your computer stays.` : `“${chat.title}” cannot be brought back.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => leave(() => { stopPhone(chat.id); if (here.now.chat === chat.id) open(null); chats.remove(chat.id); }) }]);
+  const drop = (leave: Leave) => Alert.alert('Delete this chat?', chat.remote ? `“${chat.title}” goes from this ${DEVICE}. The copy on your computer stays.` : `“${chat.title}” cannot be brought back.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => leave(() => { stopPhone(chat.id); if (here.now.chat === chat.id) open(null); chats.remove(chat.id); }) }]);
   return (
     <Sheet title={name !== null ? 'Rename chat' : chat.title} onClose={onClose}>{leave => name !== null ? (
       <>

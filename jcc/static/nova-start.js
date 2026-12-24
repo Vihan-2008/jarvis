@@ -35,12 +35,12 @@ const rest = ms => new Promise(done => setTimeout(done, ms));
 
 /* Wait for a sign-in to end: the service is asked how it goes, one look at a time. Settings uses it too. `alive` says
    whether anyone is still waiting, `each` hears every answer. Returns the last answer, or null when it was given up. */
-N.watchSignIn = async (id, alive, each) => {
+N.watchSignIn = async (id, alive, each, account) => {
   while (alive()) {
     await new Promise(done => setTimeout(done, EVERY));
     if (!alive()) return null;
     try {
-      const now = await api('/api/accounts', { action: 'progress', id }); if (!alive()) return null;
+      const now = await api('/api/accounts', { action: 'progress', id, ...(account === undefined ? {} : { account }) }); if (!alive()) return null;
       each?.(now);
       if (!['installing', 'opening', 'waiting'].includes(now.state)) return now;
     } catch {}
@@ -109,9 +109,11 @@ function aiRows() {
   return AIS.filter(([id]) => id !== 'own' || own?.can).sort((a, b) => ready(b[0]) - ready(a[0])).map(line).join('');
 }
 const aiNote = () => own?.why_not ? '<p class="nv-setup-note">' + esc(own.why_not) + '</p>' : '';
-const aiEnd = () => acts(hasAI() ? act('ai-on', 'Continue', 'go') : act('ai-skip', 'Go on without an AI', 'txt'));
+// (Somebody who has JARVIS on another computer brings everything over first; then only the sign-ins are left.)
+const aiEnd = () => acts(hasAI() ? act('ai-on', 'Continue', 'go') : act('ai-skip', 'Go on without an AI', 'txt'), only || moved() ? '' : act('move', 'I’m moving from another computer', 'txt'));
+const moved = () => { try { return sessionStorage.getItem('nv-moved') === '1'; } catch { return false; } };
 function chooseAI() {
-  const here = show('ai', 'Who should answer you?', unanswered() ? 'What you asked needs an AI. Choose one, and I can answer it.' : 'I think with an AI you choose. You can add more later.',
+  const here = show('ai', 'Who should answer you?', unanswered() ? 'What you asked needs an AI. Choose one, and I can answer it.' : moved() ? 'Your things are here. Sign-ins stay on the computer they were made on, so sign in again here.' : 'I think with an AI you choose. You can add more later.',
     '<ul class="nv-setup-list">' + aiRows() + '</ul><div data-end>' + aiNote() + aiEnd() + '</div>');
   const was = ask.querySelector('ul').innerHTML;
   loaded = readAIs(); loaded.then(() => {
@@ -285,7 +287,7 @@ const DO = {
   'key-page': () => api('/api/window', { open: gemini?.get || 'https://aistudio.google.com/apikey' }).catch(error => notify(error.message)),
   mic: button => hear(button), 'mic-settings': () => api('/api/connections', { action: 'mic_settings' }).catch(error => notify(error.message)), 'talk-skip': () => { mark('talk'); next('talk'); }, 'talk-on': () => next('talk'),
   'mac-settings': () => api('/api/connections', { action: 'mac_settings', which: 'accessibility' }).catch(error => notify(error.message)), 'control-skip': () => next('control'),
-  start: () => finish(),
+  start: () => finish(), move: () => N.move('in'),
 };
 async function pickAgain() { const id = ask.dataset.id; await readAIs(); if (layer && screen === 'sign') { if (ready(id)) return next('ai'); const a = accounts.find(x => x.id === id); a && !a.installed && !a.can_install ? failed(id, a.install) : signIn(id, !!a && !a.installed); } }
 // Leaving a sign-in ends it, so no program is left waiting for a page nobody will finish.

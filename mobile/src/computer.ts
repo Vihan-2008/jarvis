@@ -6,6 +6,7 @@ import { service } from './core/ai.ts';
 import type { PairCode } from './core/pair.ts';
 import { chats, dropKey, forgetComputer, jobs, keys, messages, projects, secret, setKey, setSetting, settings, told, type Chat, type Job } from './data.ts';
 import { Store } from './store.ts';
+import { DEVICE } from './device.ts';
 
 /** The paired computer. Kept in the phone's secure store: its key is where it is, and this phone's own key is who asks. */
 export type Paired = { computer: string; name: string; where: string; level: string };
@@ -30,12 +31,12 @@ function me(): Uint8Array {
   if (!mine) {
     const key = secret.get('phone-key');
     if (key && /^[0-9a-f]{64}$/.test(key)) mine = key;
-    else if (computer.now.paired) throw new Error('This phone could not read its own key. Unlock it and try again.');
+    else if (computer.now.paired) throw new Error(`This ${DEVICE} could not read its own key. Unlock it and try again.`);
     else { mine = hex(getRandomBytes(32)); secret.set('phone-key', mine); }
   }
   return bytes(mine);
 }
-export const phoneName = () => (Device.default.deviceName || (Platform.OS === 'ios' ? 'iPhone' : 'Android phone')).slice(0, 60);
+export const phoneName = () => (Device.default.deviceName || (Platform.OS === 'ios' ? (DEVICE === 'phone' ? 'iPhone' : DEVICE) : `Android ${DEVICE}`)).slice(0, 60);
 
 // ------------------------------------------------------------------ one request, answered line by line
 let count = 0;

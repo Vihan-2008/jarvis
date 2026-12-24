@@ -54,8 +54,11 @@ void main(){
     /* a soft key light from above and to the left, so the brow, nose, lips and jaw read on the face, not only the outline */
     // The head is lit from above so brows, eyes, nose and lips read; upright face slices (kind 1.25) are kept faint.
     float key=max(dot(n,normalize(vec3(-0.2,0.8,0.45))),0.0);float hd=smoothstep(-0.2,0.0,aPos.y-uFace);float shade=smoothstep(-0.45,0.55,n.y)*smoothstep(0.0,0.5,n.z);float up=step(1.1,kind);
-    a*=(kind<0.5?mix(0.5,1.1,hd):mix(1.25,0.8,hd))*(mix(0.42,0.1,hd)+1.0*rim+mix(0.75*key*key,1.25*shade*shade,hd))*facing*(1.0+uSpeak*0.35+uVoice*0.5);a*=1.0-up*0.65;
-    col=mix(uColA,uColB,rim*0.75);
+    /* one sun from above and to the left, the same as every other hologram has, and the far side is hidden by the near one */
+    float sun=max(dot(n,normalize(vec3(-0.5,0.64,0.58))),0.0),front=smoothstep(-0.02,0.16,n.z);
+    float lit=mix(0.10+0.95*sun*sun+0.35*shade*shade*hd+0.75*rim*rim,0.22+0.95*(1.0-sun)*(1.0-sun)+0.45*rim,uLight);
+    a*=(kind<0.5?mix(0.8,1.1,hd):mix(1.05,0.8,hd))*lit*front*(1.0+uSpeak*0.12+uVoice*0.25);a*=1.0-up*0.65;
+    col=mix(uColA,uColB,max(rim*0.75,sun*sun*0.8*(1.0-uLight)));
     col=mix(col,n.x>0.0?uFrA:uFrB,rim*rim*0.55*smoothstep(0.15,0.6,abs(n.x)));
     /* coding: the slices are written as dashed lines of text */
     float ang=atan(aPos.x,aPos.z),slice=floor(aPos.y/0.03);
@@ -76,13 +79,13 @@ void main(){
     float r=length(aPos.xz),ang=atan(aPos.z,aPos.x)+t*(0.25+h*0.2)*(hash(r)>0.5?1.0:-1.0)*live;
     p=vec3(cos(ang)*r,-1.24,sin(ang)*r);
     float arc=step(0.3,fract(ang*1.2732+r*9.0));
-    a=0.55*arc*(0.6+0.4*uPulse)*(1.0-uOff*0.6); col=mix(uColA,uColB,0.35); size=0.8;
+    a=0.0;   /* (it floats in space now: there is no floor to stand a projector on) */ col=mix(uColA,uColB,0.35); size=0.8;
   } else if(kind<3.5){
     /* ---- motes rising in the beam ---- */
     float f=fract(aPos.y+t*(0.04+h*0.06)*(1.0+uThink*2.5)*(0.4+0.6*live));
     float r=length(aPos.xz)*mix(1.0,0.55,f),ang=atan(aPos.z,aPos.x)+t*0.15;
     p=vec3(cos(ang)*r,-1.24+f*2.3,sin(ang)*r);
-    a=0.5*sin(f*3.14159)*(1.0-uOff); col=uColB; size=0.6+h*0.6;
+    a=0.0; col=uColB; size=0.6+h*0.6;
   } else {
     /* ---- state rings: closing in while listening, orbiting while thinking, spreading from the mouth while speaking ---- */
     float ang=aPos.x,idx=aPos.y,jit=aPos.z;
@@ -110,7 +113,7 @@ void main(){
   float z=4.2-p.z;   /* the viewer stands on the +z side, where the face looks */
   gl_Position=vec4(p.x*3.25/z/uAspect,p.y*3.25/z,0.0,1.0);
   float depth=clamp((p.z+1.2)/2.4,0.0,1.0);
-  float ps=uSize*size*(0.75+0.6*fract(seed*91.0)+uVoice*0.35)*(0.7+depth*0.5)*mix(1.0,2.6,uZoom);
+  float ps=uSize*size*(0.75+0.6*fract(seed*91.0)+uVoice*0.12)*(0.7+depth*0.5)*mix(1.0,2.6,uZoom);
   /* a point is never smaller than the grid can show: it is held at 1.5 pixels and dimmed by the area it gained */
   gl_PointSize=max(ps,1.5); a*=min(1.0,ps*ps/2.25);
   col=mix(col,vec3(dot(col,vec3(0.3,0.5,0.2)))*vec3(0.8,0.86,1.0),uOff*0.85);
@@ -305,7 +308,7 @@ void main(){
     for (let i = 0; i < 3; i++) { v.a[i] += (look.a[i] - v.a[i]) * ease(3); v.b[i] += (look.b[i] - v.b[i]) * ease(3); }
     v.code += (to.code - v.code) * ease(3.4); v.zoom += (to.zoom - v.zoom) * ease(4); v.calm += (to.calm - v.calm) * ease(3);
     v.voice += (to.voice - v.voice) * ease(22); v.tx += (to.tx - v.tx) * ease(3); v.ty += (to.ty - v.ty) * ease(3);
-    v.reveal = still ? 1 : Math.min(1, (now - revealAt) / 1100); v.reveal = 1 - Math.pow(1 - v.reveal, 2.2);
+    v.reveal = still ? 1 : Math.min(1, (now - revealAt) / 500); v.reveal = 1 - Math.pow(1 - v.reveal, 2.2);
     const pulse = still ? 0 : Math.max(0, 1 - (now - pulseAt) / 900);
     /* small, rare disturbances: a slice slips (every 7 to 14 s, 90 ms) and the light dips (at most twice a second) */
     let glitch = 0;

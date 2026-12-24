@@ -26,9 +26,10 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from jcc import receipts
+from jcc import memory, receipts
 from jcc.chats import CHAT_ID, Chats, mark_of, write_mark
 from jcc.lock import InstanceLock
+from jcc.reminders import Reminders
 from jcc.vault import Vault, atomic_write, parse_frontmatter, read_json, render_note
 
 UNDO = 24 * 3600                          # seconds in which a deleted chat can be brought back
@@ -93,8 +94,16 @@ def _in_the_way(cfg, cids) -> str:
     return ""
 
 
-def delete(cfg, cid: str, assistant=None, now: float | None = None) -> dict:
-    """Its owner deletes a chat. Until `until` it can be brought back."""
+def made_in(cfg, cid: str) -> dict:
+    """How many reminders, timers and quick notes were made in a chat. They stay when it is deleted, unless its owner says otherwise."""
+    cids = [cid, *_pieces(cfg).get(cid, [])]
+    kinds = [row.get("kind") for row in Reminders(cfg).of_chats(cids) if not row.get("held")]
+    return {"reminders": sum(kind != "timer" for kind in kinds), "timers": kinds.count("timer"), "notes": len(memory.notes_of(cfg, cids))}
+
+
+def delete(cfg, cid: str, assistant=None, now: float | None = None, also: bool = False) -> dict:
+    """Its owner deletes a chat. Until `until` it can be brought back. also: with the reminders, timers and quick notes made in
+    it. Those reminders are silent from now on; the notes go when the chat goes for good."""
     chats = Chats(cfg)
     chats.get(cid)
     cids = [cid, *_pieces(cfg).get(cid, [])]
@@ -106,7 +115,9 @@ def delete(cfg, cid: str, assistant=None, now: float | None = None) -> dict:
     until = (time.time() if now is None else now) + UNDO
     for one in cids:
         chats.set_deleted(one, True)
-        write_mark(cfg, one, {"state": "undo", "until": until, "vault": str(cfg.vault), **({"with": cid} if one != cid else {})})
+        write_mark(cfg, one, {"state": "undo", "until": until, "vault": str(cfg.vault), **({"with": cid} if one != cid else {}), **({"also": True} if also else {})})
+    if also:
+        Reminders(cfg).hold(cids, True)
     return {"id": cid, "deleted": True, "until": until}
 
 
@@ -116,9 +127,10 @@ def restore(cfg, cid: str) -> dict:
     if (mark_of(cfg, cid) or {}).get("state") in ("erasing", "erased"):
         raise ValueError("This chat has been deleted for good, so it cannot be brought back.")
     with _busy:
-        for one in chats.deleted_ids():
-            if one == cid or (mark_of(cfg, one) or {}).get("with") == cid:
-                chats.set_deleted(one, False)
+        back = [one for one in chats.deleted_ids() if one == cid or (mark_of(cfg, one) or {}).get("with") == cid]
+        for one in back:
+            chats.set_deleted(one, False)
+        Reminders(cfg).hold(back, False)
     return {"id": cid, "deleted": False}
 
 
@@ -201,6 +213,7 @@ def _erase_all(cfg, cids: list[str], assistant) -> dict:
                     if stopped:
                         waiting, why = waiting + 1, stopped
                         continue
+                    work["also"] = bool(mark.get("also"))
                     mark = {"state": "erasing", "vault": str(cfg.vault), "work": work}
                     for one in group[1:]:
                         write_mark(cfg, one, {"state": "erasing", "with": cid, "vault": str(cfg.vault)})
@@ -332,7 +345,8 @@ def _erase(cfg, work: dict, used: set) -> list[str]:
         bin_.take(jobs_root / "chat-sessions" / cid, jobs_root)
         bin_.take(state / "sessions" / f"chat-{cid}.json", state)
     bin_.do(_transcripts, cfg, work, bin_)
-    bin_.do(_facts, cfg, cids, set(jobs))
+    bin_.do(_facts, cfg, cids, set(jobs), bool(work.get("also")))
+    bin_.do(_reminders, cfg, cids, bool(work.get("also")))
     bin_.do(_forget_hindsight, cfg, cids)
     for rid in jobs:
         bin_.do(_forget_job, cfg, rid, bin_)
@@ -424,11 +438,18 @@ def _logs(state: Path, work: dict) -> None:
         _rows(state / name, did)
 
 
-def _facts(cfg, cids: set, jobs: set) -> None:
-    """What was remembered in these chats, and the lines about their jobs, also in the earlier versions that are kept of those notes."""
-    from jcc import memory
+def _reminders(cfg, cids: set, also: bool) -> None:
+    Reminders(cfg).chat_gone(cids, also)
+
+
+def _facts(cfg, cids: set, jobs: set, also: bool) -> None:
+    """What was remembered in these chats (and also: what was noted in them), and the lines about their jobs, also in the
+    earlier versions that are kept of those notes."""
     lost = memory.from_chats(cfg, cids)
     memory.forget_keys(cfg, lost)
+    noted = memory.notes_of(cfg, cids, there=False) if also else set()
+    memory.drop_notes(cfg, noted)
+    lost |= noted
     vault = Vault(cfg.vault)
     for path in (cfg.vault / "Projects").glob("*/Recent work.md") if jobs else []:
         text = path.read_text("utf-8")
@@ -436,7 +457,7 @@ def _facts(cfg, cids: set, jobs: set) -> None:
         if kept != text:
             vault.write(path.relative_to(cfg.vault).as_posix(), kept)
     if not lost and not jobs:
-        return
+        return memory.forget_note_origins(cfg, cids)
     folder = cfg.state_dir / "memory-versions"
     for path in folder.glob("*-*.json") if folder.is_dir() else []:
         version = read_json(path, {})
@@ -444,6 +465,7 @@ def _facts(cfg, cids: set, jobs: set) -> None:
         kept = [line for line in lines if not any(rid in line for rid in jobs) and memory.origin_key(line.strip().removeprefix("- ")) not in lost]
         if len(kept) != len(lines):
             atomic_write(path, json.dumps({**version, "body": "".join(kept)}))
+    memory.forget_note_origins(cfg, cids)
     memory.forget_origins(cfg, cids)                 # (last: they are what names the facts, should this have to be done again)
 
 
@@ -470,8 +492,14 @@ def _forget_job(cfg, rid: str, bin_: _Bin) -> None:
         bin_.take(cfg.vault / "Jobs" / (rid + ".md"), cfg.vault)
 
 
-def homes() -> list[tuple[str, Path]]:
-    """Where Claude Code and Codex keep their own records of the work JARVIS gave them. (Tests name a folder of their own.)"""
+def homes(cfg) -> list[tuple[str, Path]]:
+    """Where Claude Code and Codex keep their own records of the work JARVIS gave them. (Tests name a folder of their own.)
+    Each account added in JARVIS has a folder of its own in JARVIS's data, with its records in it."""
+    more = cfg.state_dir / "ai-accounts"
+    return [*_usual_homes(), *(("Claude Code local", one / "projects") for one in more.glob("claude/*")), *(("Codex local", one / "sessions") for one in more.glob("codex/*"))]
+
+
+def _usual_homes() -> list[tuple[str, Path]]:
     if os.environ.get("JCC_AGENT_HOMES"):
         root = Path(os.environ["JCC_AGENT_HOMES"])
         return [("Claude Code local", root / "claude" / "projects"), ("Codex local", root / "codex" / "sessions")]
@@ -509,14 +537,13 @@ def _transcripts(cfg, work: dict, bin_: _Bin) -> None:
         at = os.path.normcase(os.path.abspath(cwd)) if cwd else ""
         return bool(at) and any(at == place or at.startswith(place + os.sep) for place in places)
 
-    (claude, projects), (codex, days) = homes()
-    found = []
-    if projects.is_dir():
+    found, all_homes = [], homes(cfg)
+    for claude, projects in [home for home in all_homes if home[0] == "Claude Code local" and home[1].is_dir()]:
         names = tuple(re.sub(r"[^A-Za-z0-9]", "-", str(p)).lower() for p in mine)
         for folder in projects.iterdir():
             if folder.is_dir() and folder.name.lower().startswith(names):
                 found += [(claude, path, projects) for path in folder.glob("*.jsonl") if ours(path)]
-    if days.is_dir():
+    for codex, days in [home for home in all_homes if home[0] == "Codex local" and home[1].is_dir()]:
         wanted = set()
         for at in {rid[:8] for rid in work["jobs"]} | {datetime.fromtimestamp(end).strftime("%Y%m%d") for _, end in work["times"]}:
             try:

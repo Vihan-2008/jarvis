@@ -38,6 +38,7 @@ FILES = set(".png .jpg .jpeg .gif .webp .svg .bmp .avif .heic .pdf .mp3 .wav .m4
 LARGEST = 200_000_000                       # a single file: larger ones (films) stay where they are
 LARGEST_NOTE = 64_000_000
 WAITING = ("queued", "running", "paused", "needs_approval")
+FINISHED = ("done", "failed", "cancelled")
 WORKERS = 8
 GOING = ("looking", "copying", "waiting", "finishing")
 
@@ -203,6 +204,16 @@ class Stopped(Exception):
     pass
 
 
+class Carried:
+    """Notes that came from the owner's other computer (jcc/moving.py), waiting in a folder of JARVIS's own. What may be
+    private in them was asked and sorted out before they got there. They go into the vault in use. Nothing in it is ever
+    taken out or written over because of them, whoever made the file they came in."""
+    suffix = " (from your other computer)"
+
+    def __init__(self, target: Path, key: str):
+        self.target, self.key = Path(target), key
+
+
 class Run:
     """The import that is going on, if any. There is one at a time."""
 
@@ -320,9 +331,36 @@ def _write(path: Path, data: bytes, stamp: int) -> None:
         raise
 
 
-def _aside(rel: str) -> str:
+def _aside(rel: str, suffix: str = FROM) -> str:
     stem, dot, end = rel.rpartition(".")
-    return stem + FROM + dot + end
+    return stem + suffix + dot + end
+
+
+def _unfinished(rel: str, text: str, carried) -> bool:
+    """Whether a note is a piece of work that JARVIS would start here. The whole header is read, however long it is, and
+    the folder's name counts however it is written: that is how the queue finds them (jcc/task_queue.py)."""
+    if not rel.casefold().startswith(("jobs/", "requests/")):
+        return False
+    status = parse_frontmatter(text)[0].get("status")
+    return status not in FINISHED if carried else status in WAITING
+
+
+def _closed(text: str) -> bool:
+    """Whether a note's own header keeps it from being read or from leaving this computer."""
+    header = parse_frontmatter(text)[0]
+    return privacy.withheld(header) or privacy.stays_here(header)
+
+
+def _goes_on(mine: str, theirs: str) -> str:
+    """How two saved chats with the same id belong together: "same" (theirs has nothing new), "longer" (theirs is mine and
+    what was said after it), or "" (they went different ways)."""
+    def said(text):
+        rows = parse_frontmatter(text)[0].get("messages")
+        return [(m.get("role"), m.get("content")) for m in rows if isinstance(m, dict)] if isinstance(rows, list) else None
+    ours, other = said(mine), said(theirs)
+    if ours is None or other is None or _closed(mine) != _closed(theirs):
+        return ""
+    return "same" if ours[:len(other)] == other else "longer" if other[:len(ours)] == ours else ""
 
 
 def _marks(text: str) -> dict[str, str]:
@@ -345,6 +383,19 @@ def _merge(mine: str, theirs: str, before: set[str]) -> tuple[str, set[str]]:
     return mine, {_print(line.lower().encode())[:12] for line in new}
 
 
+def brought(cfg, key: str) -> dict:
+    """What came in under this name earlier (see Carried)."""
+    every = read_json(Path(cfg.state_dir) / "moved-notes.json", {})
+    return every[key] if isinstance(every.get(key), dict) else {}
+
+
+def made_here(rel: str, text: str) -> bool:
+    """A note JARVIS makes by itself in every vault, so it is not taken from one to another."""
+    from jcc import setup_vault
+    return rel.lower() in MADE_HERE or rel == "Dashboard.md" and _old_dashboard(text) or bool(re.search(r"(^|/)_About [^/]+\.md$", rel)) \
+        or text.replace("\r\n", "\n").strip() == {"inbox.md": setup_vault.INBOX, "private/readme.md": setup_vault.PRIVATE}.get(rel.lower(), "\0").strip()
+
+
 def _untouched(rel: str, data: bytes) -> bool:
     """Whether a note in JARVIS's vault is still the empty one JARVIS put there."""
     from jcc import setup_vault
@@ -365,6 +416,16 @@ def _old_dashboard(text: str) -> bool:
     return plain(text) in (plain(setup_vault.DASHBOARD), plain(setup_vault.OWN_DASHBOARD), "# Dashboard")
 
 
+def _other_chat(rel: str, text: str, target: Path) -> tuple[bytes, str]:
+    """A second version of a chat, as a chat of its own: its id is made from what is in it, so it is the same one each time."""
+    from jcc.vault import render_note
+    fm, body = parse_frontmatter(text)
+    old = rel.rsplit("/", 1)[-1][:-3]
+    fm["id"] = old[:-4] + _print(text.encode())[:4]
+    fm["title"] = str(fm.get("title") or "Chat")[:70] + Carried.suffix
+    return render_note(fm, body).encode(), "Conversations/" + fm["id"] + ".md"
+
+
 def _hide(text: str) -> str:
     """The same note, marked private."""
     if text.lstrip("\ufeff").startswith("---"):
@@ -373,12 +434,13 @@ def _hide(text: str) -> str:
     return "---\nprivate: true\n---\n" + text
 
 
-def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> dict:
+def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event, carried: Carried | None = None) -> dict:
     """One pass: every note and file of `source` that JARVIS's vault does not have yet, or has as it was before."""
-    source, target = Path(source), own(cfg)
-    record_path = target / RECORD
+    source, target = Path(source), carried.target if carried else own(cfg)
+    record_path = Path(cfg.state_dir) / "moved-notes.json" if carried else target / RECORD
     everything = read_json(record_path, {})
-    key = os.path.normcase(os.path.realpath(source))
+    key = carried.key if carried else os.path.normcase(os.path.realpath(source))
+    suffix = carried.suffix if carried else FROM
     record = everything.get(key) if isinstance(everything.get(key), dict) else {}
     every = scan(source, suffix="")
     notes = {rel: at for rel, at in every.items() if rel.lower().endswith(".md")}
@@ -421,7 +483,7 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
 
     def free(rel, dest):
         """A name for a note that cannot have its own, because another note has it."""
-        stem, dot, end = _aside(rel).rpartition(".")
+        stem, dot, end = _aside(rel, suffix).rpartition(".")
         with lock:
             tries = [dest] if dest != rel else []
             tries += [stem + dot + end] + [f"{stem} {n}{dot}{end}" for n in range(2, 1000)]
@@ -436,7 +498,7 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
             return                                             # (deleted for good in JARVIS: a copy does not bring it back)
         if kind == "note" and Path(rel).stem in gone:
             return                                             # (what was asked in such a chat, or the note of its job)
-        dest = (entry or {}).get("to") or (_aside(rel) if rel.lower() == "inbox.md" else rel)       # (Inbox.md is what JARVIS does: never someone's own list)
+        dest = (entry or {}).get("to") or (_aside(rel, suffix) if rel.lower() == "inbox.md" else rel)       # (Inbox.md is what JARVIS does: never someone's own list)
         path, mark = target / dest, _print(data)
         if entry:
             if not path.is_file():
@@ -450,6 +512,9 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
         else:
             current = path.read_bytes() if path.is_file() else None
             if current is not None and _print(current) == mark:
+                add("same")
+            elif carried and dest == rel and (target / _aside(rel, suffix)).is_file() and _print((target / _aside(rel, suffix)).read_bytes()) == mark:
+                dest = _aside(rel, suffix)                     # (put aside before the app was closed in the middle of it)
                 add("same")
             else:
                 if current is not None and not _untouched(rel, current):
@@ -468,7 +533,7 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
                     open_links.update(entry.get("links") or ())
                 add("same")
                 return
-            if not privacy.safe_path(path, source):
+            if not carried and not privacy.safe_path(path, source):
                 add("private")
                 try:
                     text = path.read_text("utf-8", errors="replace") if at[1] < LARGEST_NOTE else ""
@@ -484,25 +549,39 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
                 return
             data = path.read_bytes()
             text = data.decode("utf-8-sig")
-            if not privacy.importable(path, source, text):
+            if not carried and not privacy.importable(path, source, text):
                 add("private")
                 with lock:
                     private_links.update(_linked(text))
                 if entry:
                     withdraw(rel, entry)
                 return
-            if rel.lower() in MADE_HERE or rel == "Dashboard.md" and _old_dashboard(text) or re.search(r"(^|/)_About [^/]+\.md$", rel):
+            if made_here(rel, text):
                 add("left")
                 return
-            if rel.startswith(("Jobs/", "Requests/")) and not moving and parse_frontmatter(text[:20000])[0].get("status") in WAITING:
+            if not moving and _unfinished(rel, text, carried):
                 add("left")                                    # (unfinished work of another vault would be started again here)
                 return
             links = _linked(text) if not rel.startswith(("Conversations/", "Requests/")) else set()
             with lock:
                 open_links.update(links)
-            if rel in MERGED:
+            if carried and rel.startswith("Conversations/") and not entry and (target / rel).is_file():
+                how = _goes_on((target / rel).read_text("utf-8"), text)
+                if how:
+                    if how == "longer":
+                        _write(target / rel, data, at[0])
+                    add("updated" if how == "longer" else "same")
+                    record[rel] = {"at": list(at), "to": rel, "print": _print((target / rel).read_bytes())}
+                    return
+                data, rel_new = _other_chat(rel, text, target)     # (the same chat carried on differently on each: both are kept)
+                place(rel_new, data, at, None, "note")
+                add("both")
+                record[rel] = {**record.pop(rel_new), "at": list(at)}
+                return
+            mine = (target / rel).read_text("utf-8") if rel in MERGED and (target / rel).is_file() else ""
+            # (A list that is private or stays on its computer is never poured into one that is not.)
+            if rel in MERGED and (not mine or _closed(mine) or not _closed(text)):
                 dest = target / rel
-                mine = dest.read_text("utf-8") if dest.is_file() else ""
                 before = set((entry or {}).get("lines") or ())
                 joined, new = _merge(mine, text, before) if mine or entry else (text, set(_marks(text)))
                 if joined != mine:
@@ -526,7 +605,7 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
         at, path = others[rel], source / rel
         try:
             name = rel.rsplit("/", 1)[-1].lower()
-            if not privacy.safe_path(path, source) or name in private_links and name not in open_links:
+            if not carried and (not privacy.safe_path(path, source) or name in private_links and name not in open_links):
                 add("private_files")
                 if record.get(rel):
                     withdraw(rel, record[rel])
@@ -548,7 +627,7 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
             list(pool.map(note, notes))
             list(pool.map(file, others))
         # A note that was brought over and has since been put in a Private folder is not where it was: its copy goes too.
-        hidden = {rel.rsplit("/", 1)[-1].lower() for rel in notes if not privacy.safe_path(source / rel, source)}
+        hidden = set() if carried else {rel.rsplit("/", 1)[-1].lower() for rel in notes if not privacy.safe_path(source / rel, source)}
         for rel in [r for r in record if r not in notes and r not in others and r.rsplit("/", 1)[-1].lower() in hidden]:
             withdraw(rel, record[rel])
     finally:

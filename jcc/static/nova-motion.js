@@ -42,5 +42,27 @@ window.NovaMotion = (() => {
   }
   addEventListener('pointerdown', press, { capture: true, passive: true });
   for (const what of ['pointerup', 'pointercancel', 'dragstart', 'blur']) addEventListener(what, letGo, { capture: true, passive: true });
+
+  /* ---- practice ---- */
+  // Each kind of gradient is drawn once while nothing else is going on, one after the other and too faint to see (see
+  // .nv-practice in nova.css), so that the first message does not wait for the graphics card.
+  const PIECES = [
+    '<div class="box"></div>',
+    '<details class="nv-work live nv-pending" open><summary><i class="nv-core"><svg viewBox="0 0 22 22"><circle class="r1" cx="11" cy="11" r="9.2"/><circle class="r2" cx="11" cy="11" r="5.3"/><circle class="d" cx="11" cy="11" r="2"/></svg></i><b>Thinking</b><i class="nv-trace"></i></summary></details>',
+    '<div class="nt-veil" style="opacity:1;position:absolute;inset:0"></div>',
+    '<div class="nt-sheet" style="opacity:1;position:absolute;inset:0"></div><div class="nt-edge" style="opacity:1;position:absolute;inset:0"></div>',
+    '<div class="words"><p>Words <b>in</b> <code>every</code> weight</p><p>that come in lit</p><table><tr><th>One</th><td>Two</td></tr></table></div>',
+  ];
+  let typed = 0;
+  function practise(left) {
+    const body = document.body;
+    if (!left.length || body.classList.contains('nv-working') || motion.calm()) return;
+    if (document.hidden || performance.now() - typed < 1500) { setTimeout(practise, 1000, left); return; }     // (never while somebody types)
+    const stage = document.createElement('div');
+    stage.className = 'nv-practice'; stage.setAttribute('aria-hidden', 'true'); stage.inert = true; stage.innerHTML = left[0]; body.append(stage);
+    setTimeout(() => { stage.remove(); setTimeout(practise, 150, left.slice(1)); }, 350);
+  }
+  addEventListener('keydown', () => { typed = performance.now(); }, { capture: true, passive: true });
+  addEventListener('load', () => setTimeout(practise, 2000, PIECES));
   return motion;
 })();

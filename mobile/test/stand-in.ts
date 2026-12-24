@@ -7,7 +7,7 @@ const parts: Record<string, string> = {
   'expo-secure-store': `const kept = new Map(); export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1; export const getItem = k => kept.get(k) ?? null, setItem = (k, v) => { kept.set(k, v); }, deleteItemAsync = async k => { kept.delete(k); };`,
   'expo-constants': `export default { deviceName: 'Test phone' };`,
   'expo': `export class NativeModule {} export const requireOptionalNativeModule = () => globalThis.link;`,
-  'react-native': `export const AppState = { currentState: 'active', addEventListener() {} }, Platform = { OS: 'ios' };`,
+  'react-native': `export const AppState = { currentState: 'active', addEventListener() {} }, Platform = { OS: 'ios' }, Dimensions = { get: () => ({ width: 400, height: 800 }) };`,
   'expo-sqlite': `
     import { DatabaseSync } from 'node:sqlite';
     export function openDatabaseSync() {

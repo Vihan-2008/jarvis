@@ -87,9 +87,9 @@ TOOLS = [
           {"screen": _S, "title": _S, "place": {"type": "string", "enum": ["left", "right", "full", "behind"]}}),
     _tool("pull_up", "While the user is talking to you, show them a panel beside you, or change one that is up. what: weather (name: the town), day (their "
           "calendar and reminders), job (the coding job), made (something you made; name: words from its title) or shape (name: a 3D shape such as cube, "
-          "ring or knot). do: open (the default), bigger, smaller, close, close_all or back; name then says which one, empty for the last used. "
+          "ring or knot), or app (name: an app on this PC such as Spotify, held in a panel in JARVIS's window; only when they ask for a panel or to pull it up, else open_app). do: open (the default), bigger, smaller, close, close_all or back; name then says which one, empty for the last used. "
           "You only learn that it was shown, not what is in it.",
-          {"what": {"type": "string", "enum": ["weather", "day", "job", "made", "shape"]}, "name": _S,
+          {"what": {"type": "string", "enum": ["weather", "day", "job", "made", "shape", "app"]}, "name": _S,
            "do": {"type": "string", "enum": ["open", "bigger", "smaller", "close", "close_all", "back"]}}),
     _tool("customise", "Change how JARVIS itself looks and talks, when the user asks for it. setting and its values: theme (system, light, dark); colour (standard, teal, "
           "green, gold, amber, coral, pink, violet, or a hue from 0 to 359); text (bigger, smaller, standard, larger, largest); spacing (compact, standard, "
@@ -232,7 +232,7 @@ BRIEF = {"find_files": "find_files(name): find files on this PC by part of their
          "read_clipboard": "read_clipboard(): the text the user has copied", "write_clipboard": "write_clipboard(text): put text on the clipboard",
          "set_brightness": "set_brightness(level?): screen brightness 0 to 100, or read it", "lock_pc": "lock_pc(): lock the computer",
          "move_window": "move_window(screen?, title?, place?: left|right|full|behind): move a window to another screen (its number, or other, main, left, right, above, below) or place it on one",
-         "pull_up": "pull_up(what: weather|day|job|made|shape, name?, do?: open|bigger|smaller|close|close_all|back): in a spoken conversation, show a panel beside you or change one",
+         "pull_up": "pull_up(what: weather|day|job|made|shape|app, name?, do?: open|bigger|smaller|close|close_all|back): in a spoken conversation, show a panel beside you or change one",
          "customise": "customise(setting?: theme|colour|text|spacing|movement|manner|name|call_me|greeting|greeting_text|sounds|volume|show_button|hide_button, value?, do?: set|undo|reset): "
                       "change how JARVIS looks and talks (text: bigger or smaller; manner: brief, friendly, formal, playful, patient; colour: green, gold, pink...)",
          "draft_email": "draft_email(to?, subject?, body?, cc?, bcc?, using?, do?: write|read|send|discard): write an email on a card for the user to check, change and send",
@@ -475,6 +475,7 @@ class Toolbox:
         self.win = windows or (_OneWindow(self, handle) if handle else _Windows() if system.kind() in ("windows", "mac") else _NoWindows())
         # The window being worked in during this request: the last one the assistant opened, switched to or clicked in.
         self.working, self._turn, self._turn_at = 0, "", 0.0
+        self.meant: dict = {}            # with apps in JARVIS's panels: which one its owner used last (AppPanels.meant)
         # What is drawn on the screen while JARVIS works, and whether its owner's hand is on the mouse (jcc/overlay.py).
         # Nothing is drawn and nothing is waited for unless the helper itself switches them on (main, below): a test
         # never draws on the screen it runs on.
@@ -577,7 +578,9 @@ class Toolbox:
             return
         self._turn_at = now
         try:
-            turn = str(self.service("turn", {}).get("turn") or "")
+            told = self.service("turn", {})
+            turn, meant = str(told.get("turn") or ""), told.get("meant")
+            self.meant = meant if isinstance(meant, dict) else {}
         except Exception:  # noqa: BLE001 - if the app cannot say, carry on with the window in hand
             return
         if turn != self._turn:
@@ -588,13 +591,20 @@ class Toolbox:
 
         It is the window the assistant last opened, switched to or clicked in during this request; before that, the window
         in front. Never JARVIS's own window: when that is in front (its owner looked at it, or answered a question in it),
-        the window just behind it is meant."""
+        the window just behind it is meant; with apps in its panels, the one its owner used last (jcc/apppanels.py), and
+        when that cannot be told, none: the user is asked."""
         self._new_request()
         win = self.win
         if self.working and win.exists(self.working) and not self._own(win.title(self.working)):
             return self.working, win.title(self.working)
         front = win.foreground()
-        handle = front if front and not self._own(win.title(front)) else next((row["handle"] for row in win.all() if not self._own(row["title"])), 0)
+        in_front = front if front and not self._own(win.title(front)) else 0
+        if not in_front and self.meant.get("ask"):
+            from jcc.apppanels import which
+            raise Refused(which(self.meant["ask"]) + ", and JARVIS cannot tell which one the user means. Nothing was done. If the request "
+                          "names one, call focus_window with its name first; otherwise ask the user which.")
+        asked = self.meant.get("window") or 0
+        handle = in_front or (asked if asked and win.exists(asked) and not self._own(win.title(asked)) else 0) or next((row["handle"] for row in win.all() if not self._own(row["title"])), 0)
         if not handle:
             raise Refused("No app window is open to work in. Use open_app or open_website first.")
         self.working = handle

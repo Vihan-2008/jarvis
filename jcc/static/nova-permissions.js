@@ -232,10 +232,16 @@ document.addEventListener('click', event => {
   if (b.dataset.yes !== undefined || b.dataset.no !== undefined) answer(card, b.dataset.yes !== undefined).catch(error => toast(error.message));
 });
 
+// Which chats to mark in the list: a piece of work marks the chat it was started from too.
+function mark() {
+  const ids = new Set(info.pending.map(r => r.chat).filter(Boolean));
+  try { for (const c of state?.chats || []) if (c.parent && ids.has(c.id)) ids.add(c.parent); } catch {}
+  N.askingIn?.([...ids]);
+}
 async function reread(redraw) {
   try { info = await api('/api/permissions', { action: 'state' }); failed = false; }
   catch { failed = true; }
-  label();
+  label(); mark();
   const p = isOpen() ? document.querySelector('.nv-pop') : null;
   if (p && (redraw || signature() !== drawn)) fill(p);
   try { drawCards(redraw); } catch {}

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -12,6 +13,7 @@ from unittest import mock
 
 from jcc import artifacts, assistant, config, decide, erase, hindsight, history, improve, library, memory, memory_search, receipts, restorepoints, vaults
 from jcc.chats import Chats, erased, mark_of
+from jcc.reminders import Reminders
 from jcc.vault import Vault, render_note
 from tests.helpers import EngineTestCase
 from tests.test_assistant_voice import AssistantCase, FakeClaude
@@ -375,6 +377,90 @@ class TestStaysGone(EraseCase):
             self.assertEqual(len(asked), 3, "an exchange still waiting to be saved is not sent any more")
 
 
+class TestWhatWasMadeInIt(EraseCase):
+    """Reminders, timers and quick notes stay when their chat goes, unless its owner says that they go too."""
+
+    def made(self, cid, word=SECRET):
+        clock = Reminders(self.cfg)
+        clock.add(word + " call", time.time() + 90_000, "reminder", False, cid)
+        clock.add(word + " tea", time.time() + 90_000, "timer", True, cid)
+        memory.add_note(self.cfg, word + " open", False, cid)
+        memory.add_note(self.cfg, word + " kept", True, cid)
+        return clock
+
+    def test_what_is_remembered_on_this_computer_only_goes_with_its_chat(self):
+        cid, other = self.chat(), self.chat("Holiday")
+        memory.remember(self.cfg, f"The {SECRET} is private", cid, kept=True)
+        memory.remember(self.cfg, "The sea is private", other, kept=True)
+        erase.delete(self.cfg, cid)
+        erase.now(self.cfg, [cid])
+        self.assertEqual(memory.facts(self.cfg, kept=True), ["The sea is private"])
+        self.assertEqual(self.left(), [])
+
+    def test_they_stay_and_lose_the_number_of_the_chat(self):
+        cid = self.chat("Plans")
+        clock = self.made(cid, "dentist")
+        self.assertEqual(erase.made_in(self.cfg, cid), {"reminders": 1, "timers": 1, "notes": 2})
+        erase.delete(self.cfg, cid)
+        self.assertEqual(len(clock.listing()), 2, "they still ring while the chat can be brought back")
+        erase.now(self.cfg, [cid])
+        self.assertEqual([("chat" in r, "held" in r) for r in clock.listing()], [(False, False)] * 2)
+        self.assertIn("dentist open", self.notes.read(memory.NOTES_NOTE)); self.assertIn("dentist kept", self.notes.read(memory.KEPT_NOTES))
+        self.assertNotIn(cid, (self.state / memory.NOTE_ORIGINS).read_text("utf-8"))
+
+    def test_with_one_choice_they_go_too_and_come_back_with_the_chat(self):
+        cid, other = self.chat(), self.chat("Holiday")
+        clock = self.made(cid)
+        self.made(other, "seaside")
+        erase.delete(self.cfg, cid, also=True)
+        self.assertEqual(sorted(r["text"] for r in clock.listing()), ["seaside call", "seaside tea"])
+        self.assertEqual(clock.cancel(), 2, "what cannot be seen is not counted either")
+        erase.restore(self.cfg, cid)
+        self.assertEqual(sorted(r["text"] for r in clock.listing()), [SECRET + " call", SECRET + " tea"])
+        erase.delete(self.cfg, cid, also=True)
+        with mock.patch("jcc.reminders.time.time", lambda now=time.time() + 100_000: now):
+            self.assertEqual(clock.due_now(), [], "one of a deleted chat does not ring")
+        self.assertEqual(erase.sweep(self.cfg, clock=lambda: time.time() + erase.UNDO + 5)["erased"], 1)
+        self.assertEqual(clock.of_chats([cid]), [])
+        self.assertEqual(self.left(), [])
+        self.assertIn("seaside open", self.notes.read(memory.NOTES_NOTE)); self.assertIn("seaside kept", self.notes.read(memory.KEPT_NOTES))
+
+    def test_brought_back_late_a_timer_stays_quiet_and_a_reminder_is_still_told(self):
+        cid = self.chat("Plans")
+        clock = self.made(cid, "dentist")
+        erase.delete(self.cfg, cid, also=True)
+        with mock.patch("jcc.reminders.time.time", lambda now=time.time() + 100_000: now):
+            erase.restore(self.cfg, cid)
+            self.assertEqual([r["text"] for r in clock.due_now()], ["dentist call"])
+
+    def test_a_note_its_owner_changed_since_is_theirs(self):
+        cid = self.chat("Plans")
+        memory.add_note(self.cfg, "buy milk", False, cid)
+        self.notes.write(memory.NOTES_NOTE, self.notes.read(memory.NOTES_NOTE).replace("buy milk", "buy oat milk"))
+        self.assertEqual(erase.made_in(self.cfg, cid)["notes"], 0)
+        erase.delete(self.cfg, cid, also=True); erase.now(self.cfg, [cid])
+        self.assertIn("buy oat milk", self.notes.read(memory.NOTES_NOTE))
+
+    def test_the_records_of_an_added_account_go_too(self):
+        cid = self.chat()
+        place = self.jobs_root / "chat-sessions" / cid
+        name = re.sub(r"[^A-Za-z0-9]", "-", str(place))
+        mine = self.file(self.state / "ai-accounts" / "claude" / "0a1b2c3d" / "projects" / name / "s.jsonl", json.dumps({"cwd": str(place), "text": SECRET}) + "\n")
+        signed = self.file(self.state / "ai-accounts" / "claude" / "0a1b2c3d" / ".credentials.json", "{}")
+        erase.delete(self.cfg, cid); erase.now(self.cfg, [cid])
+        self.assertFalse(mine.exists()); self.assertTrue(signed.exists())
+
+
+class TestMadeWithoutAnAI(AssistantCase):
+    def test_what_jarvis_did_by_itself_is_known_by_its_chat_also_a_new_one(self):
+        agent = assistant.Assistant(self.cfg, 1234, lambda argv, **kw: FakeClaude([]), exe="claude", act=lambda *a: None)
+        self.agents.append(agent)
+        cid = agent.say("make a note that the paint is blue")["chat"]
+        agent.say("set a timer for ten minutes", cid)
+        agent.say("remind me to water the plants in two hours", cid)
+        self.assertEqual(erase.made_in(self.cfg, cid), {"reminders": 1, "timers": 1, "notes": 1})
+
+
 class TestARealConversation(GuiTestCase):
     """Nothing is put in place by hand here: JARVIS itself writes down what it writes down."""
 
@@ -484,7 +570,9 @@ class TestWhileItAnswers(AssistantCase):
             erase.delete(self.cfg, chat, agent)
             self.assertEqual(erase.now(self.cfg, [chat], agent)["erased"], 1)
             held[0] = False
-            time.sleep(1)
+            until = time.monotonic() + 30
+            while agent.unsaved and time.monotonic() < until:
+                time.sleep(0.05)
         self.assertEqual(agent.unsaved, {})
         self.assertEqual(self.left(SECRET), [])
 

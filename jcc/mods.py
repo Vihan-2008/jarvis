@@ -29,6 +29,7 @@ BUILTIN = (("work", "What is running, waiting for you and finished, here in the 
            ("projects", "Your projects: pick one, open its folder or delete it"),
            ("folder", "Open file location: the project's folder"),
            ("notes", "Your notes: read, search and write them, or import from Obsidian"),
+           ("move", "Take JARVIS to another computer in one protected file, or bring it over"),
            ("undo", "Undo the last change made in this chat"),
            ("stop", "Stop what is running in this chat"),
            ("status", "The mode, the AI and what is left of each allowance"),

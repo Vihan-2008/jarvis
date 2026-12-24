@@ -267,15 +267,21 @@ PLAN_FIRST = ("Plan mode is on: the owner wants a plan before anything is change
               "you need, then write the plan as a short numbered list and end by asking whether to go ahead.")
 
 
+def opens_app(tool: str, args) -> bool:
+    """pull_up starts a program when what it pulls up is one: the same as open_app then, and not only something shown."""
+    return tool == "pull_up" and isinstance(args, dict) and args.get("what") == "app" and args.get("do") in (None, "", "open")
+
+
 def decide(tool: str, args: dict, ctx: Context) -> Decision:
     """The single place where an assistant action is allowed, held for a yes, or refused."""
     decision = _decide(tool, args, ctx)
-    looks = tool in QUIET_TOOLS or tool in PLAN_LOOKS or tool == "use_outlook" or (tool == "use_accounts" and not (args or {}).get("change"))
+    starts = opens_app(tool, args)
+    looks = tool in QUIET_TOOLS and not starts or tool in PLAN_LOOKS or tool == "use_outlook" or (tool == "use_accounts" and not (args or {}).get("change"))
     if ctx.level == "plan" and decision.verdict != DENY and not looks:
         return _deny(PLAN_FIRST)
-    if ctx.level == "all" and decision.verdict == ALLOW and tool not in QUIET_TOOLS:
+    if ctx.level == "all" and decision.verdict == ALLOW and (tool not in QUIET_TOOLS or starts):
         given = args if isinstance(args, dict) else {}
-        what = {"open_app": "open " + str(given.get("name", "that app"))[:40], "open_website": "open that web page", "open_file": "open that file",
+        what = {**dict.fromkeys(("open_app", "pull_up"), "open " + str(given.get("name", "that app"))[:40]), "open_website": "open that web page", "open_file": "open that file",
                 "click": "click there", "click_control": "press “" + (ctx.control or str(given.get("name", "")))[:40] + "”",
                 "type_text": "type that", "type_into": "type that", "press_keys": "press " + str(given.get("keys", "that key"))[:30],
                 "run_command": "run that command", "write_file": "write that file", "play_music": "play that", "play_show": "put that on",

@@ -8,7 +8,7 @@ is sent, deleted or paid for. Use the AI you already have: ChatGPT, Claude, Gemi
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/home-light.png">
-  <img src="docs/images/home.png" alt="JARVIS's window: a message box under the hologram, and the window's own buttons">
+  <img src="docs/images/home.png" alt="JARVIS's window: a message box under the hologram, which hangs in space">
 </picture>
 
 ## Quickstart: from download to your first command
@@ -58,6 +58,10 @@ Your notes are kept unless you choose to delete them.
   Undo, and there is no time limit. In Manual mode a change waits for you to keep it.
 - **Sign in with your own account:** Settings, AI models & accounts signs in to Claude (Claude Code)
   and ChatGPT (Codex) with your subscriptions. API keys for other services are still there.
+  Connect more than one account of the same AI, such as work and personal, and choose which one each chat uses.
+- **It carries on after a usage limit.** The chat says when the limit resets, keeps what you asked in order, and continues
+  by itself then, also after a restart. You can cancel, or use another AI now. JARVIS does not switch between accounts of
+  the same AI to get around a limit: the companies' terms forbid it, or do not say it is allowed.
 - **Everything else is a /command, answered in the chat.** Type `/` for two lists: Features (`/work`, `/mode`,
   `/status`, `/projects`, `/undo`, `/folder`, `/dryrun`, `/checklist`, `/context`, `/compare`, `/court`, `/pair`,
   `/security`, `/routines`, `/agents`, `/setup`, `/advisor`...) and Skills, plugins & mods. `/advisor` works as in

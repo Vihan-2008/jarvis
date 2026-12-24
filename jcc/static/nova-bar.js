@@ -85,6 +85,7 @@
     }
   }
   function handle(event) {
+    if (event.k === 'holograms') { core?.keep(event.made); return; }                        // (one its owner made was saved or deleted)
     if (event.k === 'customise') { window.NovaTones?.apply(event.values, true); return; }      // (the colour its owner chose: nova-tones.js)
     if (!event.id && event.k !== 'confirm') return;
     if (event.k === 'confirm' && event.chat && event.chat === chat) { mood('idle'); show('JARVIS needs your OK for that. Open it in JARVIS to answer.'); asking = false; return; }

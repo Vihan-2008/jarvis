@@ -34,9 +34,9 @@ def _ago(when) -> str:
 
 
 def _agent(cfg, name: str, label: str, about: str, needed: bool, how: str) -> dict:
-    from jcc import agents
+    from jcc import agents, profiles
     agent = cfg.agents.get(name)
-    reading = read_json(cfg.state_dir / f"quota-{name}.json", {})
+    reading = read_json(profiles.quota_file(cfg.state_dir, name), {})
     if not agent or not agent.enabled:
         return _item(name, "brain", label, about, "off", "Switched off in JARVIS's settings", how=how)
     if not agents.available(agent):

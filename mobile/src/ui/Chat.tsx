@@ -1,10 +1,11 @@
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { memo, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, View } from 'react-native';
-import { writing, dropOffer, offers } from '../brain.ts';
+import { ActivityIndicator, FlatList, Linking, Pressable, View } from 'react-native';
+import { writing, dropOffer, dropWay, offers, ways } from '../brain.ts';
 import { computer, load, tryAgain } from '../computer.ts';
 import { plainWords } from '../core/blocks.ts';
+import type { Way } from '../core/links.ts';
 import { changes, chats, jobs, keys, messages, type About, type Attached, type Job, type Message } from '../data.ts';
 import { useStore } from '../store.ts';
 import { answerAgain, answerOnPhone, isAway, open, replyTo, send } from '../talk.ts';
@@ -12,6 +13,7 @@ import { Answer } from './Answer.tsx';
 import { Arrive } from './touch.tsx';
 import { Button, Icon, IconButton, Notice, tap, Words } from './bits.tsx';
 import { COLUMN, useTheme } from './theme.ts';
+import { DEVICE } from '../device.ts';
 
 function Files({ files }: { files: Attached[] }) {
   const t = useTheme();
@@ -80,7 +82,7 @@ function Waiting({ job, name, off }: { job: Job; name: string; off: boolean }) {
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 18, justifyContent: 'flex-end' }}>
         {job.problem ? <Link title="Try again" onPress={() => tryAgain(job)} /> : null}
-        {(off || job.problem) && hasKey ? <Link title="Answer on this phone instead" onPress={() => answerOnPhone(job)} /> : null}
+        {(off || job.problem) && hasKey ? <Link title={`Answer on this ${DEVICE} instead`} onPress={() => answerOnPhone(job)} /> : null}
         {off || job.problem ? <Link title="Remove" onPress={() => jobs.done(job)} /> : null}
       </View>
     </Mine>
@@ -88,7 +90,7 @@ function Waiting({ job, name, off }: { job: Job; name: string; off: boolean }) {
 }
 const Link = ({ title, onPress }: { title: string; onPress: () => void }) => <Pressable accessibilityRole="button" onPress={onPress} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ minHeight: 32, justifyContent: 'center' }}><Words kind="small" tone="accent" style={{ fontWeight: '600' }}>{title}</Words></Pressable>;
 
-type Item = { key: string; m?: Message; job?: Job; live?: { text: string; step: string }; offer?: string; away?: boolean };
+type Item = { key: string; m?: Message; job?: Job; live?: { text: string; step: string }; offer?: string; way?: Way; away?: boolean };
 
 /** One chat, newest at the bottom: what was said, the answer being written, and what still waits for the computer. */
 export function Chat({ id }: { id: string }) {
@@ -99,13 +101,13 @@ export function Chat({ id }: { id: string }) {
   const remote = chat?.home === 'computer' ? chat.remote : '';
   const status = useStore(computer, c => c.status), name = useStore(computer, c => c.paired?.name ?? 'your computer');
   const far = useStore(computer, c => (remote ? c.live[remote] : undefined)), busy = useStore(computer, c => !!remote && c.busy.includes(remote));
-  const near = useStore(writing, w => w.live[id]), offer = useStore(offers, o => o.of[id]);
+  const near = useStore(writing, w => w.live[id]), offer = useStore(offers, o => o.of[id]), to = useStore(ways, o => o.of[id]);
   const [older, setOlder] = useState(false), [problem, setProblem] = useState('');
   useEffect(() => { setProblem(''); if (remote && status === 'on') load(id).catch(e => setProblem(e instanceof Error ? e.message : '')); }, [id, remote, status]);
 
   const live = near ?? far ?? (busy ? { text: '', step: '' } : undefined);
   const items: Item[] = [
-    ...all.flatMap((m, i) => [...(isAway(m.n) && !isAway(all[i - 1]?.n ?? 0) ? [{ key: 'away', away: true }] : []), { key: `m${m.n}`, m }]), ...(live ? [{ key: 'live', live }] : []), ...(offer && !live ? [{ key: 'offer', offer }] : []), ...waits.map(job => ({ key: job.id, job })),
+    ...all.flatMap((m, i) => [...(isAway(m.n) && !isAway(all[i - 1]?.n ?? 0) ? [{ key: 'away', away: true }] : []), { key: `m${m.n}`, m }]), ...(live ? [{ key: 'live', live }] : []), ...(offer && !live ? [{ key: 'offer', offer }] : []), ...(to && !live ? [{ key: 'way', way: to }] : []), ...waits.map(job => ({ key: job.id, job })),
   ].reverse();
   const lastN = all[all.length - 1]?.n;
   // What was there when the chat was opened does not move, nor does an answer that was already being read while it was written.
@@ -125,8 +127,12 @@ export function Chat({ id }: { id: string }) {
       renderItem={({ item }) => (
         <View style={column}><Arrive still={still(item)}>
           {item.m ? <One m={item.m} last={item.m.n === lastN && !live} />
-            : item.away ? <Words kind="small" tone="faint" style={{ textAlign: 'center' }}>{status === 'on' ? `Adding this to the chat on ${name}` : `Answered on this phone. Added to the chat on ${name} once it is on.`}</Words>
+            : item.away ? <Words kind="small" tone="faint" style={{ textAlign: 'center' }}>{status === 'on' ? `Adding this to the chat on ${name}` : `Answered on this ${DEVICE}. Added to the chat on ${name} once it is on.`}</Words>
             : item.job ? <Waiting job={item.job} name={name} off={status !== 'on'} />
+              : item.way ? <View style={{ gap: 10, backgroundColor: t.surface, borderRadius: 16, padding: 14 }}>
+                <View style={{ gap: 4 }}><Words kind="head">{item.way.title}</Words>{item.way.lines.map((l, i) => <Words key={i}>{l}</Words>)}</View>
+                <View style={{ flexDirection: 'row', gap: 10 }}><Button kind="plain" title="Not now" onPress={() => dropWay(id)} style={{ flex: 1 }} /><Button title={item.way.button} icon="open" onPress={() => { const { url } = item.way!; Linking.openURL(url).then(() => dropWay(id), () => setProblem(`There is no app on this ${DEVICE} that opens this.`)); }} style={{ flex: 1.4 }} /></View>
+              </View>
               : item.offer ? <View style={{ gap: 10, backgroundColor: t.surface, borderRadius: 16, padding: 14 }}>
                 <Words kind="small" tone="soft">{`JARVIS on ${name} can do this${status === 'on' ? '' : ' once it is on'}:`}</Words><Words>{item.offer}</Words>
                 <View style={{ flexDirection: 'row', gap: 10 }}><Button kind="plain" title="Not now" onPress={() => dropOffer(id)} style={{ flex: 1 }} /><Button title="Hand it over" onPress={() => { dropOffer(id); hand(item.offer!); }} style={{ flex: 1 }} /></View>

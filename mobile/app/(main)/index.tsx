@@ -15,6 +15,7 @@ import { Composer } from '../../src/ui/Composer.tsx';
 import { Orb } from '../../src/ui/Orb.tsx';
 import { useComputerLine } from '../../src/ui/Side.tsx';
 import { COLUMN, useTheme, useWide } from '../../src/ui/theme.ts';
+import { DEVICE } from '../../src/device.ts';
 
 /** Which of the two answers a new chat. */
 function Where({ at }: { at: Place }) {
@@ -23,7 +24,7 @@ function Where({ at }: { at: Place }) {
     <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', alignSelf: 'center', backgroundColor: t.surface, borderRadius: 12, padding: 4, maxWidth: '100%' }}>
       {(['computer', 'phone'] as const).map(p => (
         <Pressable key={p} accessibilityRole="radio" accessibilityState={{ checked: at === p }} onPress={() => { tap(); setSetting({ place: p }); }} style={{ flexDirection: 'row', gap: 7, alignItems: 'center', minHeight: 40, paddingHorizontal: 14, borderRadius: 8, flexShrink: 1, backgroundColor: at === p ? t.high : 'transparent' }}>
-          <Icon name={p} size={17} color={at === p ? t.ink : t.soft} /><Words kind="small" tone={at === p ? 'ink' : 'soft'} numberOfLines={1} style={{ flexShrink: 1, fontWeight: at === p ? '600' : '400' }}>{p === 'computer' ? name : 'This phone'}</Words>
+          <Icon name={p} size={17} color={at === p ? t.ink : t.soft} /><Words kind="small" tone={at === p ? 'ink' : 'soft'} numberOfLines={1} style={{ flexShrink: 1, fontWeight: at === p ? '600' : '400' }}>{p === 'computer' ? name : `This ${DEVICE}`}</Words>
         </Pressable>
       ))}
     </View>
@@ -39,8 +40,8 @@ function Empty() {
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: low ? 10 : 24, gap: low ? 10 : 22 }}>
       <Orb size={low ? 72 : ready ? 148 : 168} />
-      {removed ? <Notice>{`${removed} removed this phone. Its chats and keys are gone from here. You can connect it again.`}</Notice> : null}
-      {ready ? <><Words kind="title" accessibilityRole="header" style={{ textAlign: 'center', fontWeight: '600' }}>What can I do for you?</Words>{paired && hasKey ? <Where at={place} /> : null}{paired && off && (place === 'computer' || !hasKey) ? <Words kind="small" tone="soft" style={{ textAlign: 'center', maxWidth: 340 }}>{hasKey ? `${paired.name} is off or away. Messages for it wait here, or choose This phone for an answer now.` : `${paired.name} is off or away. Messages for it wait here until it is back.`}</Words> : null}</> : (
+      {removed ? <Notice>{`${removed} removed this ${DEVICE}. Its chats and keys are gone from here. You can connect it again.`}</Notice> : null}
+      {ready ? <><Words kind="title" accessibilityRole="header" style={{ textAlign: 'center', fontWeight: '600' }}>What can I do for you?</Words>{paired && hasKey ? <Where at={place} /> : null}{paired && off && (place === 'computer' || !hasKey) ? <Words kind="small" tone="soft" style={{ textAlign: 'center', maxWidth: 340 }}>{hasKey ? `${paired.name} is off or away. Messages for it wait here, or choose This ${DEVICE} for an answer now.` : `${paired.name} is off or away. Messages for it wait here until it is back.`}</Words> : null}</> : (
         <View style={{ gap: 14, width: '100%', maxWidth: 420 }}>
           <Words kind="title" accessibilityRole="header" style={{ textAlign: 'center' }}>Hello, I’m JARVIS</Words>
           <Words tone="soft" style={{ textAlign: 'center' }}>Connect your computer to use everything JARVIS can do there. Add a free key, and I also answer here with the computer off.</Words>
@@ -74,7 +75,7 @@ export default function Home() {
         <View style={{ flex: 1, alignItems: 'center' }}>
           <Words kind="head" numberOfLines={1} accessibilityRole="header">{chat?.title ?? (project ? projects.name(project) : 'JARVIS')}</Words>
           {!chat && project ? <Words kind="small" tone="soft" style={{ fontSize: 12.5, lineHeight: 16 }}>New chat in this project</Words> : null}
-          {chat ? <Words kind="small" tone="soft" numberOfLines={1} style={{ fontSize: 12.5, lineHeight: 16 }}>{[chat.project ? projects.name(chat.project) : '', chat.home === 'phone' ? 'On this phone' : line].filter(Boolean).join(' · ')}</Words> : null}
+          {chat ? <Words kind="small" tone="soft" numberOfLines={1} style={{ fontSize: 12.5, lineHeight: 16 }}>{[chat.project ? projects.name(chat.project) : '', chat.home === 'phone' ? `On this ${DEVICE}` : line].filter(Boolean).join(' · ')}</Words> : null}
         </View>
         <IconButton name="compose" label="New chat" disabled={!chat && !project} onPress={() => open(null)} />
       </View>

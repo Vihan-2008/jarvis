@@ -16,13 +16,20 @@
 window.NovaCore = (() => {
   const LIST = [
     ['singularity', 'Singularity', 'A living black hole'], ['mercury', 'Mercury', 'Liquid metal'], ['architect', 'The Architect', 'Glass blocks that build themselves'],
-    ['neural-eclipse', 'Neural Eclipse', 'A sphere of firing neurons'], ['seraph', 'Seraph', 'Six mechanical wings'], ['leviathan', 'The Leviathan', 'A dragon of black scales'],
-    ['event-horizon', 'Event Horizon', 'An opening with machinery behind it'], ['chronos', 'Chronos', 'An astronomical clockwork'], ['spectre', 'Spectre', 'A faceless figure of light'],
-    ['symphony', 'Symphony', 'Threads of living sound'], ['classic', 'Classic', 'The figure made of points'],
+    ['neural-eclipse', 'Neural Eclipse', 'A sphere of firing neurons'], ['seraph', 'Seraph', 'Six wings of feathers and gold'], ['leviathan', 'The Leviathan', 'A dragon that guards its fire'],
+    ['event-horizon', 'Event Horizon', 'Clockwork around a black hole'], ['chronos', 'Chronos', 'An astronomical clockwork'], ['spectre', 'Spectre', 'A faceless figure of dark glass'],
+    ['symphony', 'Symphony', 'Silk threads that move with sound'], ['classic', 'Classic', 'The figure made of points'],
   ].map(([id, name, line]) => ({ id, name, line }));
-  const known = id => LIST.some(one => one.id === id), FIRST = 'singularity';
+  /* The ones its owner made (jcc/holomaker.py): [{id: 'own-…', name, stamp, settings}]. All of them are drawn by holo/own.js, from their settings. */
+  let own = (typeof PREFS === 'object' && PREFS && Array.isArray(PREFS.made) && PREFS.made) || [], trying = null;
+  const PLAIN = { shape: 0, made: 0, around: 0, move: 0, hue: 250, hue2: 300, vivid: 60, glow: 40, ripple: 0, twist: 0, speed: 40 };
+  const isOwn = id => id.startsWith('own-');
+  const known = id => LIST.some(one => one.id === id) || own.some(one => one.id === id), FIRST = 'singularity';
   const HOME = (document.currentScript?.src || '').replace(/[^/]*$/, '') + 'holo/';
-  const NEEDS = { classic: ['classic-figure.js', 'classic.js'], spectre: ['spectre-figure.js', 'spectre.js'] };
+  const NEEDS = { classic: ['classic-figure.js', 'classic.js'], spectre: ['matter.js', 'spectre-figure.js', 'spectre.js'],
+    mercury: ['matter.js', 'mercury.js'], architect: ['matter.js', 'architect.js'], chronos: ['matter.js', 'chronos.js'],
+    'neural-eclipse': ['matter.js', 'neural-eclipse.js'], seraph: ['matter.js', 'seraph.js'],
+    leviathan: ['matter.js', 'leviathan.js'], 'event-horizon': ['matter.js', 'event-horizon.js'] };                       // (matter.js: the light and materials they share)
 
   /* ---------- what the drawings are written with ---------- */
   const CAM = 6, LENS = CAM / 1.55, ideas = new Map();
@@ -185,7 +192,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   /* ---------- time, state and the frame ---------- */
   const zero = () => ({ listen: 0, think: 0, speak: 0, do: 0, do2: 0, sleep: 0, wake: 1 });
   const TO = { idle: {}, listening: { listen: 1 }, thinking: { think: 1 }, speaking: { speak: 1 }, offline: {} };
-  const REST_GAP = 110, REST_AFTER = 60000, SHARP = [1, 0.8, 0.62, 0.48];
+  const REST_GAP = 110, REST_AFTER = 60000, SHARP = [1, 0.8, 0.62, 0.48, 0.36];
   let state = 'idle', light = false, lite = false, frozen = false, fixed = null, docked = false, badge = false, still = false;
   let to = zero(), at = zero(), T = 0, Ph = 0, born = 1, revealAt = 0, voice = 0, heard = 0, extra = { dim: 0, code: 0, calm: 0 }, want = { dim: 0, code: 0, calm: 0 }, look = [0, 0], lookAt = [0, 0], pulseAt = -1e9;
   let live = null, classic = null, chosen = FIRST, raf = 0, last = 0, due = false, away = 0, slow = 0, sharp = 0, seen = 0, seenAt = 0, fitted = 0;
@@ -220,7 +227,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
     box.b.forEach((b, i) => { pass(post.down, b, [from], { a: 0, px: [1 / from.w, 1 / from.h], k: i ? 0 : 1 }); from = b; });
     for (let i = 3; i >= 0; i--) { pass(post.up, box.c[i], [from, box.b[i]], { a: 0, b: 1, px: [1 / from.w, 1 / from.h] }); from = box.c[i]; }
     const flash = still ? 0 : Math.max(0, 1 - (now - pulseAt) / 900);
-    pass(post.show, null, [box.a, from], { a: 0, b: 1, day: light ? 1 : 0, glow: (s.glow ?? 0.3) * (small ? 0.7 : 1), dim: extra.dim, code: extra.code, flash: flash * flash });
+    pass(post.show, null, [box.a, from], { a: 0, b: 1, day: light ? 1 : 0, glow: ((light ? s.halo : null) ?? s.glow ?? 0.3) * (small ? 0.7 : 1), dim: extra.dim, code: extra.code, flash: flash * flash });
   }
   function frame(now) {
     raf = 0;
@@ -230,12 +237,12 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
     const gap = resting ? REST_GAP : lite || (away && amp) ? 32 : 0;
     if (gap && !due && last && now - last < gap - 2) { raf = requestAnimationFrame(frame); return; }
     due = false;
-    const dt = Math.min(0.05, (now - (last || now)) / 1000); last = now;
+    const took = (now - (last || now)) / 1000, dt = Math.min(0.05, took); last = now;
     still = frozen || fixed !== null || software();
     const ease = (v, x, rate) => still ? x : v + (x - v) * (1 - Math.exp(-dt * rate));
     if (!still) {
-      // A slow computer gets a softer picture, not a jerky one.
-      if (dt > (gap ? gap / 1000 + 0.014 : 0.024)) { if (++slow > 30 && sharp < SHARP.length - 1) { sharp++; slow = 0; } } else if (slow > 0) slow--;
+      // A slow computer gets a softer picture, not a jerky one, and the slower it is the sooner.
+      if (dt > (gap ? gap / 1000 + 0.014 : 0.024)) { if ((slow += Math.min(10, Math.ceil((took - gap / 1000) / 0.024))) > 30 && sharp < SHARP.length - 1) { sharp++; slow = 0; } } else if (slow > 0) slow--;
       T += dt * (1 - 0.5 * extra.calm);
     }
     for (const k in at) at[k] = ease(at[k], to[k], k === 'sleep' ? 2.1 : 2.8);
@@ -274,15 +281,16 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   async function start(id) {
     const mine = ++turn;
     try {
-      for (const file of NEEDS[id] || [id + '.js']) await load(file);
+      for (const file of isOwn(id) ? ['matter.js', 'own.js'] : NEEDS[id] || [id + '.js']) await load(file);
       if (mine !== turn || !gl) return;
+      if (isOwn(id) && live && isOwn(live.id)) { live.id = id; said(); wake(); return; }       // (the same drawing: only its settings differ)
       if (id !== 'classic' && software()) throw Error('this computer has no graphics driver for it');   // (its still picture stands there)
       if (id === 'classic') {
         leave(); classic = window.HoloClassic;
         classic.mount(canvas, gl, { state, light, badge, docked, code: !!want.code, calm: want.calm, lite, frozen });
         played = false; said(); if (tune) follow(); return;
       }
-      const idea = ideas.get(id), t = tools(), next = { id, idea, tools: t, draw: idea.make(t) };
+      const idea = ideas.get(isOwn(id) ? 'own' : id), t = tools(), next = { id, idea, tools: t, draw: idea.make(t) };
       post = post || makePost();
       const all = [...t.programs, ...Object.values(post)], began = performance.now();
       while (!all.every(ready) && performance.now() - began < 20000) { await new Promise(done => setTimeout(done, 16)); if (mine !== turn || gl.isContextLost()) { t.made.forEach(undo => undo()); return; } }
@@ -300,12 +308,36 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
     if (classic) { classic.leave(); classic = null; fitted = 0; }
   }
   const kept = () => { let id = ''; try { id = (typeof PREFS === 'object' && PREFS && PREFS['nv-hologram']) || localStorage.getItem('nv-hologram') || ''; } catch {} return known(id) ? id : FIRST; };
+  const still_at = (id, day) => { const mine = own.find(one => one.id === id); return HOME + id + (day ? '-day' : '') + '.webp' + (mine ? '?' + mine.stamp : ''); };
   const pictureOf = new Map();
-  const still_ = (id, day) => { const name = id + (day ? '-day' : '') + '.webp'; if (!pictureOf.has(name)) pictureOf.set(name, new Promise((yes, no) => { const i = new Image(); i.onload = () => yes(i); i.onerror = no; i.src = HOME + name; })); return pictureOf.get(name); };
+  const still_ = (id, day) => { const name = still_at(id, day); if (!pictureOf.has(name)) pictureOf.set(name, new Promise((yes, no) => { const i = new Image(); i.onload = () => yes(i); i.onerror = no; i.src = still_at(id, day); })); return pictureOf.get(name); };
   chosen = kept();
 
   return {
-    LIST, add: idea => ideas.set(idea.id, idea), get id() { return chosen; }, picture: (id, day) => HOME + id + (day ? '-day' : '') + '.webp',
+    LIST, add: idea => ideas.set(idea.id, idea), get id() { return chosen; }, picture: still_at,
+    get all() { return [...LIST, ...own.map(one => ({ id: one.id, name: one.name, line: 'Made by you', own: true }))]; }, get own() { return own; },
+    /* What holo/own.js draws now: the settings being tried out, or those of the chosen one. */
+    get recipe() { return trying || own.find(one => one.id === chosen)?.settings || PLAIN; },
+    /* Settings to look at while they are being chosen (nova-maker.js); null: back to the chosen hologram. Nothing is kept. */
+    try(settings) {
+      const before = !!trying; trying = settings ? { ...PLAIN, ...settings } : null; if (!gl) return;
+      if (!!trying !== before) start(trying ? 'own-new' : chosen);
+      due = true; wake();
+    },
+    /* The holograms its owner has now (after one was saved, renamed or deleted, in this window or another). */
+    keep(list) {
+      const was = own.find(one => one.id === chosen)?.stamp; own = Array.isArray(list) ? list : []; let now = ''; try { now = localStorage.getItem('nv-hologram') || ''; } catch {}
+      if (known(now)) this.choose(now); else if (!known(chosen)) this.choose(FIRST);
+      if (gl && !trying && was !== own.find(one => one.id === chosen)?.stamp) said();              // (the same one, changed: its still pictures are new)
+      due = true; wake();
+    },
+    /* Its picture as it stands there now, by night and by day, for the places that show a still one. */
+    photo(size = 360) {
+      if (!live) return null; const kept = [T, state, born, light, at, voice, extra, pulseAt], out = {};
+      at = zero(); born = 1; voice = 0; extra = { dim: 0, code: 0, calm: 0 }; pulseAt = -1e9;
+      for (const day of [false, true]) { light = day; draw(performance.now()); const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(canvas, 0, 0, size, size); out[day ? 'day' : 'night'] = c.toDataURL('image/webp', 0.86); }
+      [T, state, born, light, at, voice, extra, pulseAt] = kept; draw(performance.now()); return out;
+    },
     /* The first use of the graphics driver can take a second, and holds up whoever asks. A worker asks first, so the page does not wait. */
     warm() {
       return new Promise(done => {
@@ -340,7 +372,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
       return true;
     },
     /* Another hologram, at once and in this window; the caller keeps the choice. */
-    choose(id) { if (!known(id) || id === chosen) return; chosen = id; if (gl) start(id); },
+    choose(id) { if (!known(id) || id === chosen) return; chosen = id; if (gl && !trying) start(id); },
     set(options) {
       if (options.state !== undefined) { state = TO[options.state] ? options.state : 'idle'; to = { ...zero(), ...TO[state] }; want.dim = state === 'offline' ? 1 : 0; }
       if (options.light !== undefined) light = !!options.light;
@@ -365,6 +397,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
         const i = await still_(id, day); if (id !== chosen || day !== light) return;
         const wide = target.getBoundingClientRect().width || target.width / 2, S = Math.round(wide * Math.max(1, Math.min(window.devicePixelRatio || 1, 2)));
         target.width = target.height = S; const g = target.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, S, S);
+        target.style.filter = id === 'spectre' && !day ? 'brightness(2.4)' : '';       // (dark glass: as small as a coin it is lost on a dark page)
       } catch {}
     },
     /* How strongly it bends the light behind it: the radius of its Einstein ring, in halves of its picture (nova-space.js). */

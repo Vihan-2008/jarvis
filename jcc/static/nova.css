@@ -153,8 +153,14 @@ body.nv-home .sidebar{box-shadow:var(--shadow)}
 .sidebar .brand .mark,.sidebar .brand small{display:none}
 /* Which AI is answering: the chip in the top bar, a reply that waits, and the list of AI services. */
 .nv-brain{border-color:color-mix(in srgb,var(--holo) 40%,transparent)}
+@media (max-width:620px){.topbar .nv-brain{flex:none;width:auto;padding:0 8px;gap:4px;justify-content:center}.topbar .nv-brain span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .topbar .nv-brain::after{content:attr(data-count);font-size:12.5px;font-weight:600}}   /* (its icon and how many; the words stay for a screen reader) */
+/* In a very narrow window the top bar has no room for it: it sits just under the bar instead, so no button of the bar is covered. */
+@media (max-width:480px){.topbar .nv-brain{position:fixed;top:50px;right:10px;z-index:5;min-height:26px;box-shadow:0 2px 10px rgba(0,0,0,.25)}}
 .nv-waits{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--holo) 8%,transparent);font-size:.92em}
 .nv-waits svg{flex:none;width:16px;height:16px;opacity:.8}.nv-waits span{flex:1 1 220px}
+.nv-waits b{font-weight:600}.nv-waits small{display:block;color:var(--ink-2)}.nv-waits-do{display:flex;flex-wrap:wrap;gap:6px}
+.nv-picks{display:grid;gap:8px;margin:12px 0}.nv-picks button{display:grid;gap:2px;text-align:left;justify-items:start;justify-content:start!important;width:100%;min-height:44px}.nv-picks small{color:var(--ink-2);font-weight:400}
 .nv-waiting{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
 .nv-waiting li{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
 .nv-waiting li span{flex:1;min-width:0;overflow-wrap:anywhere}.nv-waiting small{display:block;opacity:.7}
@@ -218,7 +224,10 @@ body.nv-home .sidebar .brand .nv-mark{display:inline-block}
 .nv-row-more{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:26px;height:26px;display:grid;place-items:center;border:0;border-radius:7px;background:none;color:var(--ink-2);opacity:0;transition:opacity var(--fast),background var(--fast)}
 .nv-row:hover .nv-row-more,.nv-row:focus-within .nv-row-more,.nv-row-more[aria-expanded=true]{opacity:1}
 .nv-row-more:hover{background:var(--surface-3);color:var(--ink)}
-.nv-row .nv-star{position:absolute;left:-2px;top:50%;width:4px;height:14px;border-radius:3px;transform:translateY(-50%);background:var(--accent-3)}
+.nv-row .nv-star{position:absolute;right:11px;top:50%;width:12px;height:12px;transform:translateY(-50%);background:var(--ink-3);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m12 2.6 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m12 2.6 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z'/%3E%3C/svg%3E") center/contain no-repeat;transition:opacity var(--fast)}
+.nv-row:is(:hover,:focus-within,:has([aria-expanded=true])) .nv-star{opacity:0}
+.nv-row .nv-asking{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warn);margin-right:8px}.nv-row:has(.nv-asking) .nav-item{font-weight:600}
+#nv-side-toggle.nv-asked::after{content:"";position:absolute;right:3px;top:3px;width:8px;height:8px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--bg)}body.nv-side #nv-side-toggle.nv-asked::after{display:none}
 .nv-row .nv-unread{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-right:8px}
 .nv-row:has(.nv-unread) .nav-item{font-weight:600}
 .nv-row .nv-live{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent-2);margin-right:8px;animation:nv-blink 1.2s ease-in-out infinite}
@@ -365,7 +374,7 @@ body.large-text .nv-msg .content,body.large-text .nv-bubble{font-size:18px}
 #send:hover:not(:disabled){transform:scale(1.07)}
 .composer.nv-nodraft #send{opacity:.35}
 #nv-stop{width:36px;height:36px;border-radius:50%;border:1px solid var(--line-2);background:var(--surface-2);color:var(--ink);display:none;place-items:center;flex:none}
-body.nv-working #nv-stop{display:grid}
+body.nv-working #nv-stop{display:grid}body.nv-working .composer.nv-nodraft #send{display:none}   /* (Stop stands where Send is: when it goes, nothing else slides under the mouse) */
 #nv-stop svg{fill:currentColor;stroke:none;width:14px;height:14px}
 .attachment-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px}.attachment-chips:not(:empty){padding-bottom:6px}
 .attachment-chips button{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--line-2);border-radius:99px;background:var(--surface-2);font-size:13px;color:var(--ink);animation:nv-rise .25s var(--ease)}
@@ -415,7 +424,7 @@ body.nv-home .nv-jump{display:none}
 .nv-pop button.nv-item.nv-resting small{color:var(--warn);opacity:.85}
 .nv-brain-filter{display:block;width:calc(100% - 12px);margin:4px 6px 6px;height:32px;padding:0 10px;font-size:13.5px;color:var(--ink);background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r-xs)}
 .nv-brain-filter:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-#nv-model-name{display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+#nv-model-name{display:inline-block;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .nv-seg{display:flex;gap:3px;padding:3px;margin:4px 6px 8px;border-radius:10px;background:var(--surface)}
 .nv-seg button{flex:1;border:0;background:none;border-radius:8px;padding:7px 4px;font-size:13px;color:var(--ink-2);transition:background var(--fast),color var(--fast)}
 .nv-seg button.on{background:var(--surface-3);color:var(--ink);font-weight:600}
@@ -563,7 +572,7 @@ body.nv-lite #nv-stage{transition-duration:.45s}
 
 /* ---------- voice chat screen ---------- */
 #nv-captions .state{display:inline-flex;align-items:center;gap:9px;margin:0 auto 10px;padding:5px 14px 5px 11px;min-height:30px;border-radius:99px;background:var(--surface-2);border:1px solid var(--line);font-size:13.5px;color:var(--ink-2)}
-#nv-captions .state>i:first-child{width:8px;height:8px;border-radius:50%;background:var(--ink-3);transition:background var(--mid)}
+#nv-captions .state>i:first-child{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ink-3);transition:background var(--mid)}
 #nv-captions[data-phase=listening] .state{color:var(--ink)}
 #nv-captions[data-phase=listening] .state>i:first-child{background:var(--ok);animation:nv-beat 1.2s ease-in-out infinite}
 #nv-captions[data-phase=thinking] .state>i:first-child{background:var(--accent);animation:nv-beat .7s ease-in-out infinite}
@@ -1091,7 +1100,7 @@ body:not(.nv-coding) .nv-secure{display:none}
 .nv-bar .nv-research:not(.active),.nv-bar .nv-ultra:not(.on){display:none}
 body.nv-coding .nv-perm .nv-perm-name{display:inline}
 @media (max-width:1180px){.nv-perm .nv-perm-name{display:inline}}
-@media (max-width:620px){.nv-perm .nv-perm-name,.nv-project-chip span{display:none}}
+@media (max-width:620px){.nv-perm .nv-perm-name,body.nv-coding .nv-perm .nv-perm-name,.nv-project-chip span{display:none}}
 .nv-perm[data-mode=bypass]{color:var(--bad)}.nv-perm[data-mode=plan]{color:var(--accent-2)}.nv-perm[data-mode=edits]{color:var(--accent)}
 .nv-perm.waiting .nv-perm-n{display:inline-block}
 
@@ -1199,7 +1208,7 @@ body.nv-lite .nv-set-body.nv-swap,body.orb-still .nv-set-body.nv-swap{animation:
 .nv-settings .assistant-check input[type=checkbox]:checked::after{transform:translateX(17px);background:#fff}
 .nv-settings .assistant-check input[type=checkbox]:disabled{opacity:.45;cursor:default}
 @media (max-width:760px){.nv-set-main{grid-template-columns:1fr}.nv-set-side{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}
-  .nv-settings .nv-set-tabs{flex-direction:row}.nv-settings .nv-set-tabs hr,.nv-set-search,.nv-set-none{display:none}.nv-settings .nv-set-tabs button.hidden{display:flex!important}.nv-settings .nv-field{grid-template-columns:1fr}}
+  .nv-settings .nv-set-tabs{flex-direction:row}.nv-settings .nv-set-tabs hr{display:none}.nv-set-search{flex:0 0 132px;position:sticky;left:-16px;z-index:2}.nv-settings .nv-field{grid-template-columns:1fr}}
 
 /* The command menu in two: Features | Skills, plugins & mods (a switch at the top), every command, scrolled. */
 .nv-slash{gap:6px;max-height:min(56vh,520px);overflow:hidden}
@@ -1288,6 +1297,12 @@ body.nv-coding.nv-grouped #projects{display:none}
 /* Accounts (Settings, AI models & accounts): signed in with your own subscription. */
 .nv-account .nv-account-state{color:var(--ink-3)}.nv-account .nv-account-state.ok{color:var(--ok)}.nv-account .nv-account-note{color:var(--warn,var(--ink-2));margin-top:2px}
 .nv-account-do{display:flex;justify-content:flex-end;gap:8px}
+/* several accounts of one AI (nova-accounts.js) */
+.nv-accts{border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:4px 14px 10px;min-width:0}.nv-accts legend{font-weight:600;font-size:14px;padding:0 6px;margin-left:-6px}
+.nv-accts ul{list-style:none;margin:0;padding:0}.nv-acct{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.nv-accts .nv-acct-pick{margin:0;display:flex;align-items:center;gap:10px;flex:1 1 200px;min-width:0;min-height:36px;cursor:pointer}.nv-acct-pick input{flex:none;width:17px!important;height:17px;min-width:0;margin:0;accent-color:var(--accent)}.nv-acct-pick span{min-width:0;overflow-wrap:anywhere}
+.nv-acct-pick b{display:block;font-size:14px;font-weight:600}.nv-acct-pick small{color:var(--ink-3);font-size:13px}.nv-acct-pick small.ok{color:var(--ok)}
+.nv-acct-do{display:flex;flex-wrap:wrap;gap:6px}.nv-acct-do button{padding:6px 12px;font-size:13.5px}[data-key-row][hidden]{display:none!important}.nv-acct-bad{color:var(--bad)}.nv-acct-bad:empty{display:none}.nv-acct-gone{padding:4px 12px;color:var(--warn)}
 
 /* A check chosen in the options menu, done when the message is sent (press it to take it off). */
 .nv-bar .nv-armed{color:var(--accent);background:var(--accent-soft)}
@@ -1479,7 +1494,7 @@ body[data-holo="offline"] #nv-stage.nv-nogl{filter:grayscale(.85);opacity:.55}
 #nv-captions .state{background:none;border:0;padding:0;min-height:40px;font:300 28px/1.2 var(--font-d);letter-spacing:.02em;color:var(--ink);gap:12px}
 #nv-captions .state>i:first-child{width:8px;height:8px;background:var(--holo)!important}
 #nv-captions[data-phase=idle] .state{font-size:17px;color:var(--ink-2);font-family:var(--font)}
-#nv-captions .state::after{content:"";position:absolute;left:50%;bottom:-8px;width:200px;height:2px;margin-left:-100px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--holo),transparent);opacity:.7;transition:background var(--holo-t)}
+#nv-captions .state::after{content:"";position:absolute;left:50%;bottom:-8px;width:200px;height:2px;margin-left:-100px;background:var(--holo);clip-path:polygon(0 50%,50% 0,100% 50%,50% 100%);opacity:.7;transition:background var(--holo-t)}
 #nv-captions .state{position:relative;margin-bottom:22px}
 #nv-captions[data-phase=idle] .state::after{opacity:.25}
 #nv-captions .nv-hint{color:var(--ink-3)}
@@ -1508,7 +1523,7 @@ body.nv-mini::after{border-color:color-mix(in srgb,var(--holo) 34%,transparent);
 body.nv-mini #nv-captions{left:128px;right:34px;top:10px;bottom:12px;gap:4px}
 body.nv-mini #nv-captions .state{font:400 17px/1.2 var(--font-d);letter-spacing:.02em;color:var(--holo);margin:0 0 6px;min-height:0;padding:0;gap:0;transition:color var(--holo-t)}
 body.nv-mini #nv-captions .state>i:first-child{display:none}
-body.nv-mini #nv-captions .state::after{left:0;margin-left:0;width:100%;bottom:-5px;background:linear-gradient(90deg,var(--holo),transparent)}
+body.nv-mini #nv-captions .state::after{left:0;margin-left:0;width:100%;bottom:-5px;clip-path:none;background:linear-gradient(90deg,var(--holo),transparent)}
 body.nv-mini #nv-captions .me{font:400 13.5px/1.4 var(--font-b,inherit);color:var(--ink)}
 
 /* ================= THE THOUGHT FIELD (jcc/static/nova-think.js) =================
@@ -1539,7 +1554,7 @@ body.nv-pondering .nt-edge{opacity:1}
 body.nv-chat.nv-working .composer-wrap::before{opacity:0;transition-delay:0s}
 /* the message box: a point of light runs round its edge */
 @property --nt-a{syntax:"<angle>";inherits:false;initial-value:0deg}
-body.nv-chat.nv-pondering:not(.nv-voice) .composer{
+body.nv-chat.nv-pondering:not(.nv-voice) .composer,.nv-practice .box{
   background:linear-gradient(var(--bg-2),var(--bg-2)) padding-box,
     conic-gradient(from var(--nt-a),color-mix(in srgb,var(--holo) 34%,var(--line)) 0deg,var(--holo) 40deg,color-mix(in srgb,var(--holo) 60%,var(--ink)) 62deg,var(--holo) 84deg,color-mix(in srgb,var(--holo) 34%,var(--line)) 140deg,color-mix(in srgb,var(--holo) 34%,var(--line)) 360deg) border-box;
   box-shadow:0 22px 60px -24px var(--holo),0 0 0 3px color-mix(in srgb,var(--holo) 10%,transparent);
@@ -1561,6 +1576,19 @@ body.nv-chat.nv-pondering:not(.nv-voice) .composer{
 .nv-trace{position:relative;flex:1;display:block;height:1px;overflow:hidden;background:linear-gradient(90deg,color-mix(in srgb,var(--holo) 45%,transparent),transparent)}
 .nv-trace::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 40%,var(--holo) 50%,transparent 60%);animation:nt-trace 1.8s cubic-bezier(.45,0,.55,1) infinite}
 @keyframes nt-trace{from{transform:translateX(-60%)}to{transform:translateX(60%)}}
+/* a tick that draws itself */
+.nv-tick{display:inline-flex;color:var(--ok);animation:nv-tick-in var(--mid) var(--pop)}
+.nv-tick path{stroke-dasharray:26;animation:nv-tick-draw .3s .06s var(--ease-io) backwards}
+@keyframes nv-tick-in{from{scale:.5}}
+@keyframes nv-tick-draw{from{stroke-dashoffset:26}}
+@media (prefers-reduced-motion:reduce){.nv-tick,.nv-tick path{animation:none}}
+body.quiet :is(.nv-tick,.nv-tick path){animation:none}
+/* practice (nova-motion.js): what the first message needs is drawn once beforehand, too faint to see, because the graphics
+   card builds the program for each kind of gradient the first time it meets it: on a new computer that held the picture
+   for one to two seconds, just as somebody sent their first message */
+.nv-practice{position:fixed;left:0;bottom:0;width:220px;height:90px;overflow:hidden;opacity:.004;pointer-events:none;z-index:1;contain:strict}
+.nv-practice .words{will-change:transform}.nv-practice .words p+p{color:color-mix(in srgb,var(--holo) 45%,transparent)}
+.nv-practice .box{position:absolute;inset:4px;border:1px solid transparent;border-radius:16px}
 /* calm: reduced motion, and JARVIS's quiet and lite settings */
 body.nv-lite .nt-sheet,body.quiet .nt-sheet,body.orb-still .nt-sheet{display:none}
 body.nv-lite .nv-core *,body.orb-still .nv-core *,body.quiet .nv-core *,body.nv-lite .nv-trace::after,body.orb-still .nv-trace::after,body.quiet .nv-trace::after,
@@ -1800,7 +1828,12 @@ dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([ty
 #send:hover:not(:disabled){transform:none;filter:brightness(1.1)}
 /* The page of everything made has no live figure, so the head stays by the name there. */
 /* A reply that failed says so, and offers another try, without being pointed at. */
-.nv-msg .nv-actions:has(.status.failed){opacity:1}
+.nv-msg .nv-actions:has(.status.failed,.status.cancelled){opacity:1}
+.nv-work.nv-said{display:none}
+.nv-msg:not(:has(.nv-actions)) .nv-caret{margin-bottom:38px}      /* (room for the buttons that come when the reply is whole: the words stay where they are) */
+.toast.nv-stays.nv-under{visibility:hidden}
+@media (max-width:900px){body.nv-side .toast.nv-stays{visibility:hidden}}      /* (the list lies there, and marks the chat itself) */
+@media (max-width:1400px){body.nv-panel.nv-side .nv-bar :is(.nv-perm-name,.nv-project-chip span){display:none}}
 body.nv-gallery-on .sidebar .brand{padding-left:10px}
 body.nv-gallery-on .sidebar .brand .nv-mark{display:inline-block}
 #chats>.nav-empty{padding-left:10px}
@@ -1980,6 +2013,7 @@ dialog.nv-pa .nv-pa-keys label{padding:4px 0}
 .nv-pa-actions{display:flex;gap:8px;margin:10px 0}
 /* What JARVIS has learned (Settings, Learning): plain rows, and its numbers a little apart from the switch above them. */
 .nv-reach{margin:14px 0 0;font-size:13.5px;color:var(--ink-2)}.nv-reach>summary{cursor:pointer;width:fit-content;border-radius:6px;color:var(--ink-2)}.nv-reach>summary:hover{color:var(--ink)}
+.nv-also{display:flex;gap:10px;align-items:flex-start}.nv-also>input{flex:none;margin:3px 0 0}.nv-also small{display:block;margin-top:2px;font-size:13px;line-height:1.45;color:var(--ink-2)}
 .nv-reach ul{margin:8px 0 0;padding-left:20px}.nv-reach li{font-size:13.5px;line-height:1.55;margin:5px 0}
 .nv-deleted h2:focus{outline:none}.nv-deleted-rows{margin-top:10px}.nv-deleted .nv-link-do{flex-wrap:nowrap;max-width:none}
 .nv-learned{margin-top:14px;align-items:start}.nv-learned small{display:block;margin-top:2px;color:var(--ink-2);font-size:13px}
@@ -2052,7 +2086,9 @@ body.nv-voice.nv-home:not(.nv-mini):has(.composer-wrap > .nv-asks:not(:empty)) {
 .nv-feedback iframe{display:block;outline:0;width:100%;height:560px;border:0}.nv-feedback-more{margin:10px 4px 0;font-size:13.5px}
 
 /* The first time it is opened, the questions stand in the same space as Home: the scene is lifted over the page behind. */
-body.nv-setup.nv-home #nv-space{z-index:70}body.nv-setup.nv-home .nv-setup-layer{background:none}
+body.nv-setup.nv-home #nv-space{z-index:70;background:var(--space)}
+/* (Its own floor goes only once the scene is all there: the page behind never shows through.) */
+body.nv-setup.nv-home:has(#nv-space.on) .nv-setup-layer{background:none;transition:background-color 0s var(--slow)}
 
 /* Corners that run into their sides without a seam (where the browser can draw them). Round things stay round. */
 @supports (corner-shape:squircle){

@@ -84,7 +84,7 @@
   if(button.dataset.easyVoice){closeEasy();window.Nova?.voiceSettings?.(button.dataset.easyVoice)}
   if(button.dataset.easyOpenChat){closeEasy();await showTool('chat');await openChat(button.dataset.easyOpenChat)}
   if(button.dataset.easyProject){closeEasy();selectProject(button.dataset.easyProject);$('mode').value='auto';updateSummary();await showTool('chat');$('message').focus()}
-  if(button.dataset.easyStart){const action=button.dataset.easyStart;closeEasy();if(action==='create'){$('project-dialog').showModal();$('project-name').focus()}else if(action==='ask'){await showTool('chat');$('mode').value='chat';updateSummary();$('message').focus()}else{$('easy-project-list').innerHTML=(state?.projects||[]).map(p=>'<button class="easy-chat-row" data-easy-project="'+esc(p.key)+'">'+esc(p.name)+'</button>').join('')||'<p>No projects yet. Start with Create something.</p>';projectChooser.showModal()}}
+  if(button.dataset.easyStart){const action=button.dataset.easyStart;closeEasy();if(action==='create'){$('project-dialog').showModal();$('project-name').focus()}else if(action==='ask'){await showTool('chat');$('mode').value='chat';updateSummary();$('message').focus()}else if(!state?.projects?.length&&document.querySelector('.nv-modes [data-mode=projects]')){document.querySelector('.nv-modes [data-mode=projects]').click()}else{$('easy-project-list').innerHTML=(state?.projects||[]).map(p=>'<button class="easy-chat-row" data-easy-project="'+esc(p.key)+'">'+esc(p.name)+'</button>').join('')||'<p>No projects yet. Start with Create something.</p>';projectChooser.showModal()}}
  }catch(error){showError(error)}});
  toggle.onclick=()=>setMode(simple);
  $('workspace-tab').textContent='Recent chats';$('history-tab').firstChild.textContent='Older chats ';

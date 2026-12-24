@@ -320,13 +320,13 @@ class TestTheLiveView(HubCase):
 class TestWhatAPhoneMayDo(HubCase):
     """It goes by who asked and what that phone may do, in every chat, not by which chat it is in."""
 
-    def running(self, level):
+    def running(self, level, words="open notepad"):
         self.pair(level=level)
         self.agent = self.make(*[[[("text", "Working"), ("hang", None)]]] * 9)
         self.hub.assistant = self.agent
         self.chat = Chats(self.cfg).create("An ordinary chat")["id"]
         with mock.patch.object(self.agent.quick, "handle", side_effect=AssertionError("instant actions never run for a phone")):
-            self.one(ME, "say", id="msg" + self.chat[-4:] + "0009", text="open notepad", chat=self.chat)
+            self.one(ME, "say", id="msg" + self.chat[-4:] + "0009", text=words, chat=self.chat)
         time.sleep(0.2)
         return self.agent.turns[self.chat].session.id
 
@@ -661,7 +661,7 @@ class TestWhatAPhoneMayDo(HubCase):
 
     def refused_here(self, level):
         sid = self.running(level)
-        for tool, args in (("camera", {"do": "open"}), ("camera", {"do": "look"}), ("get_ready", {"action": "run"}), ("pull_up", {"what": "weather"}),
+        for tool, args in (("camera", {"do": "open"}), ("camera", {"do": "look"}), ("get_ready", {"action": "run"}), ("pull_up", {"what": "weather"}), ("pull_up", {"what": "app", "name": "Spotify"}),
                            ("draft_email", {"do": "write"}), ("draft_email", {"do": "send"}), ("show_answer", {"answer": "4"})):
             self.assertFalse(self.agent.gate(sid, tool, args)["ok"], (level, tool))
             self.assertFalse(self.agent.pending, "refused, and not even asked about")
@@ -673,6 +673,15 @@ class TestWhatAPhoneMayDo(HubCase):
         self.refused_here("computer")
         opening = policy.Decision(policy.CONFIRM, "careful", "Shall I turn your camera on?", core=True)
         self.assertFalse(phone_link.may_approve("camera", {"do": "open"}, opening), "asked for here, a yes from a phone does not turn it on")
+        self.assertFalse(phone_link.may_approve("pull_up", {"what": "app", "name": "Spotify"}, policy.Decision(policy.CONFIRM, "careful", "Shall I open Spotify?", core=True)), "nor open an app over there")
+
+    def test_words_for_an_app_in_a_panel_go_to_the_ai_from_a_phone_that_only_chats(self):
+        self.running("chat", "open spotify as a panel")          # (running: an instant action would fail the test)
+        self.assertEqual(self.agent.turns[self.chat].text, "open spotify as a panel")
+
+    def test_and_from_one_that_may_use_the_computer(self):
+        self.running("computer", "pull up spotify")
+        self.assertEqual(self.agent.turns[self.chat].text, "pull up spotify")
 
     def test_a_yes_is_never_given_from_a_phone_to_deleting_paying_or_words_it_cannot_show(self):
         sid = self.running("computer")
@@ -767,7 +776,7 @@ class TestTheCard(HubCase):
             phone_link.window(self.cfg, self.agent, {"action": "app_change", "phone": ME, "keys": []})
             stop.assert_not_called()
             phone_link.window(self.cfg, self.agent, {"action": "app_change", "phone": ME, "level": "chat"})
-            stop.assert_called_once_with("mine")
+            stop.assert_called_once_with("mine", queue=False)
             phone_link.window(self.cfg, self.agent, {"action": "app_remove", "phone": OTHER})
             self.assertEqual([c.args[0] for c in stop.call_args_list], ["mine", "theirs"])
 
@@ -828,7 +837,7 @@ class TestTheCard(HubCase):
             return {"chat": "c", "id": "t"}
         with mock.patch.object(self.agent, "say", slow), mock.patch.object(self.agent, "stop") as stop:
             self.one(ME, "say", id="msg00009", text="open Notepad")
-            stop.assert_called_once_with("c")
+            stop.assert_called_once_with("c", queue=False)
         self.agent.turns.clear()
 
 

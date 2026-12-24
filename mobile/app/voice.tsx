@@ -13,6 +13,7 @@ import { Button, IconButton, Words } from '../src/ui/bits.tsx';
 import { Orb } from '../src/ui/Orb.tsx';
 import { useTheme } from '../src/ui/theme.ts';
 import { language, Speaker } from '../src/voice.ts';
+import { DEVICE } from '../src/device.ts';
 
 type Now = 'listening' | 'thinking' | 'speaking' | 'muted' | 'waiting';
 const SAYS: Record<Now, string> = { listening: 'Listening', thinking: 'Thinking', speaking: 'Tap to stop me', muted: 'Tap to talk', waiting: 'Waits for your computer' };
@@ -30,7 +31,7 @@ export default function Voice() {
   const listen = async () => {
     if (state.gone) return;
     quiet();
-    if (!(await Ears.requestPermissionsAsync()).granted) { setProblem('Turn on the microphone and speech recognition for JARVIS in your phone’s settings.'); return go('muted'); }
+    if (!(await Ears.requestPermissionsAsync()).granted) { setProblem(`Turn on the microphone and speech recognition for JARVIS in your ${DEVICE}’s settings.`); return go('muted'); }
     if (state.gone) return;
     state.heard = ''; setHeard(''); setProblem(''); go('listening');
     Ears.start({ lang: language(), interimResults: true, addsPunctuation: true, continuous: false, volumeChangeEventOptions: { enabled: true, intervalMillis: 120 },
@@ -72,7 +73,7 @@ export default function Voice() {
   });
   useSpeechRecognitionEvent('error', e => {
     if (state.now !== 'listening' || e.error === 'no-speech' || e.error === 'aborted' || e.error === 'speech-timeout') return;
-    setProblem(e.error === 'network' ? 'Your phone needs the internet to understand speech.' : e.message || 'Speech recognition is not available right now.'); go('muted');
+    setProblem(e.error === 'network' ? `Your ${DEVICE} needs the internet to understand speech.` : e.message || 'Speech recognition is not available right now.'); go('muted');
   });
   useEffect(() => {
     if (ready) listen();

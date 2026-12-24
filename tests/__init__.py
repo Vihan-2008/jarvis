@@ -3,6 +3,7 @@ import os
 
 os.environ.setdefault("JCC_NO_LOCAL_CONFIG", "1")
 os.environ["JCC_NO_CREDMAN"] = "1"                 # never the PC's real saved keys, also in what a test clears up after itself
+os.environ.setdefault("JCC_NO_LOCAL_AI", "1")     # never ask the real Ollama or LM Studio of this computer
 os.environ.setdefault("JCC_NO_DUCKING", "1")      # never turn the PC's real sound down
 os.environ.setdefault("JCC_NO_WINDOW_FIND", "1")  # never look for, or bring forward, the real app's window
 

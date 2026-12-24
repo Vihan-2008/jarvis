@@ -99,7 +99,7 @@ DATA_MAP: list[dict] = [
              "This is one file, learned.sqlite3, in the learned folder of the JARVIS state folder. It is never copied to cloud memory, Hindsight, the vault, "
              "its GitHub backup, your phone or a diagnostics file. At most two corrections go along with a request like the ones you corrected, inside that message.",
      "when": "Learning happens as you use JARVIS, with no extra AI request. Nothing is learned from a phone, from talk that was not plainly said to JARVIS, or from attachments. "
-             "Deleting a chat deletes what was learned in it, and after 24 hours the chat itself with everything kept because of it.",
+             "Deleting a chat deletes what was learned in it, and after 24 hours the chat itself with everything kept because of it. Reminders, timers and quick notes made in it stay unless you tick that they go too.",
      "off": "Settings, Learning: switch off Learn from how I use JARVIS, forget one thing, or press Forget everything. /learned opens it.", "hosts": ()},
     {"key": "decider", "name": "Who JARVIS is talking to",
      "where": "The fastest AI you have connected, or the one chosen in Settings: Claude Haiku (your Claude sign-in), a small "
@@ -165,7 +165,10 @@ LINKS_ONLY = frozenset({
     "open.spotify.com", "outlook.live.com", "photos.google.com", "sheets.google.com", "stackoverflow.com", "translate.google.com",
     "web.telegram.org", "web.whatsapp.com", "www.amazon.in", "www.bing.com", "www.canva.com", "www.facebook.com", "www.flipkart.com",
     "www.hotstar.com", "www.imdb.com", "www.instagram.com", "www.linkedin.com", "www.netflix.com", "www.notion.so", "www.primevideo.com",
-    "www.reddit.com", "www.wikipedia.org", "x.com", "zoom.us"})
+    "www.reddit.com", "www.wikipedia.org", "x.com", "zoom.us",
+    # (each AI company's terms, linked from the list of accounts: jcc/profiles.py)
+    "www.anthropic.com", "openai.com", "developers.google.com", "www.cerebras.ai", "www.together.ai", "legal.mistral.ai", "cdn.deepseek.com",
+    "platform.kimi.ai", "spacexsi.com", "cohere.com"})
 
 PHONE_HELP = """\
 ## Set up the phone app

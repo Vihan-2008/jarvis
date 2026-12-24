@@ -92,6 +92,7 @@ class Cards:
         self.shown_at = 0.0                      # when the card came up, for the capsule (jcc/glance.py)
         self.perform = None                      # the app's own way to carry out send_email (jcc/gui.py), given by it
         self.showing = lambda: None              # told when a card comes up (the capsule may have to)
+        self.leaving = lambda chat, fields: None   # told as an email starts to go out, so that it is never sent twice (jcc/carry.py)
         self.pressing = lambda: None             # told before a mail program is pressed in (the capsule steps aside)
         self._toolbox, self._titles = toolbox, titles
 
@@ -251,7 +252,8 @@ class Cards:
             card["state"], card["note"] = SENDING, ""
             frozen = {name: card[name] for name in (*FIELDS, "way", "id")}
             frozen["label"] = next(row["label"] for row in card["ways"] if row["way"] == card["way"])
-            shown = self._tell()
+            shown, chat = self._tell(), card["chat"]
+        self.leaving(chat, {name: frozen[name] for name in FIELDS})
         if wait:
             self._go(frozen)
             return self.view() or shown

@@ -35,6 +35,12 @@ Settings, Make it yours, changes how JARVIS looks, talks and is laid out. It has
 - **Buttons**: which buttons show at the top and under the message box, and in what order.
 - **Shortcuts**: the keys for this window and, on Windows, the ones that work from anywhere.
 
+Under the holograms, **Make your own** opens the hologram maker. Describe one, such as "a slow glass ring in teal,
+with moons", or choose a shape, what it is made of, what goes around it, its colours, glow, surface and movement, with
+the hologram beside it changing as you choose. The buttons under it show how it looks while JARVIS listens, thinks or
+speaks. Yours are listed with the others, and Change and Delete are under the list when one of them is chosen. There
+is room for 30. Each is a name, eleven numbers and two small pictures in the data folder, never code.
+
 A change shows at once, and Undo is next to it. "Back to standard" puts everything on that page back, and that can be
 undone too. Any colour stays readable, because only its hue is chosen and JARVIS keeps how light and dark things are.
 A new name works for calling the assistant as well, and "Jarvis" goes on working.
@@ -58,6 +64,10 @@ later by itself. Only the numbers of the chat and its requests are kept, so an i
 takes its copy away too, with the files, the next time it connects. What you wrote there that this computer never got stays on the phone
 as a chat of its own.
 
+Reminders, timers and quick notes made in the chat stay. If there are any, the question says how many, and one tick deletes
+them with it: the reminders are silent from that moment, the notes go when the chat goes for good, and bringing the chat back
+brings them back. Skills and commands you saved from a chat are yours and stay too (Customize).
+
 A chat with coding work that is still going on, or with changes you have not kept or thrown away, cannot be deleted until you decide.
 
 Chats deleted before this version, and chats that went with a deleted project, stay until you say so: Deleted chats offers to
@@ -66,8 +76,10 @@ clear them all out with one button.
 What JARVIS cannot delete:
 
 - What was sent to an AI company. How long it is kept there is up to them.
+- A file you saved for moving to another computer: delete that file yourself.
 - Copies outside JARVIS: OneDrive and its earlier versions, Obsidian's own file recovery, the Git backup of your vault, an
   export file you brought in, and chats you saved as a file.
+- Reminders, timers and quick notes made before version 1.3.0: it was not noted which chat they came from.
 - Work already put into a project (its Git history may name the request), and things in the library you changed yourself.
 - Your own sessions in other apps: a chat JARVIS brought in from Claude Code or Codex is erased here, not there.
 - Chats that were started on the phone and are kept there: delete them on the phone.
@@ -239,6 +251,18 @@ agents instead, as before.
   on. Claude and ChatGPT plans work only through the computer. Remove a phone under `/phone` and it can do nothing more here;
   it also erases its copies of this computer's chats and keys the next time it connects. Macs with an Intel processor cannot
   pair a phone.
+- **Other apps on the phone**: in a chat answered on the phone, ask for a message, a call, an email, a route, a ride, music, a
+  video or a search, and JARVIS puts a button under its answer that opens the right app with things filled in. You press send or
+  call yourself. This works on iPhone, iPad and Android, also with the computer off.
+- **JARVIS Hands** (Android phones and tablets only; `mobile/hands/`): a small separate app that lets JARVIS tap and type in
+  your other apps, also with the computer off. Install `JARVIS-Hands.apk`, open it, read what it asks for, and turn it on yourself.
+  It uses Android's accessibility service, which could read and press anything, so its rules are built into that app and not left
+  to the AI: it asks before it uses an app and before anything is sent, posted or called; it never pays, deletes, installs, signs
+  in or fills in passwords; banking, payment and password apps and the phone's settings are off limits; and a Stop button is on
+  the screen the whole time. The words on the screen of an app you said yes to go to the AI that answers on the phone. Only the
+  JARVIS phone app, signed with the same key, can use it. Play Protect may offer to scan it first. If your phone does not allow
+  it, leave it: everything else works without it. If a payment app does not open while it is on, turn it off in JARVIS under
+  Settings, Apps on this phone, or in JARVIS Hands itself. An iPhone or iPad does not let one app work another.
 - **What a phone never gets**: notes under `Private/`, and notes with `private: true` or `cloud_sync: false` in their header.
   A chat in which JARVIS used such a note is shown on the phone only up to that answer, and what is saved from it (facts, quick
   notes, reminders, timers, Markdown files) stays on this computer too: facts and notes go to `System/JARVIS Memory (this
@@ -273,6 +297,32 @@ Screens the assistant looks at are sent to Anthropic through your Claude subscri
 other message. Speech goes to Groq (or OpenAI) to be transcribed and replies go to ElevenLabs to
 be spoken, when those are in use. The older step-by-step control panel (Gemini) remains under the
 expert tools.
+
+### When an AI reaches its usage limit
+
+- The chat says so and when the limit resets, and keeps what you asked. Anything you send meanwhile waits behind it, in the
+  order you sent it. At the reset JARVIS carries on by itself, also after JARVIS was closed or the computer slept: then it
+  carries on when both are back.
+- **Try now** tries at once, **Cancel** drops what waits, and **Use another AI** moves the chat to one that is ready now.
+- What was already done is not done again. A step that sends, deletes, buys or pays is never repeated by itself, and a yes you
+  gave before the limit does not count after it: JARVIS asks again.
+- To keep it from starting by itself, turn off **Carry on by itself after a usage limit** in Settings, AI models & accounts.
+  JARVIS then says when the AI is available again and you press **Try again**; what already waited has a **Continue** button.
+  Coding jobs always wait for the reset and keep the work done so far.
+
+### Several accounts of one AI
+
+Settings, AI models & accounts, **Several accounts of one AI** connects more than one account of the same company, such as a
+work and a personal Claude account. You choose which one new chats use, and the model menu moves a single chat to another.
+
+- **JARVIS never changes account by itself when one reaches its limit.** The companies' terms forbid using accounts to get
+  around a limit, or do not say that it is allowed, and an account used that way can be closed. Each company's rule is linked
+  beside its accounts. At a limit the chat waits for the reset, or another company's AI answers. OpenRouter and Cohere allow
+  one account for each person, so only one can be connected.
+- A chat stays with the account it began with, and the chat says so when you move it. Each account has its own limits.
+- Claude and ChatGPT accounts are signed in by Claude Code and Codex themselves, each in a folder of its own on this computer.
+  Keys go to the system's key store. JARVIS's own notes and memory are yours and are the same for every account.
+- Removing an account signs out of it, or deletes its key, on this computer. Its chats stay, and can be moved to another account.
 
 ### What the assistant may do
 
@@ -378,6 +428,28 @@ and goes back to the middle when the last one is put away.
 - Four fit at once. A fifth takes the place of the oldest, but never of a coding job that is still
   running or, while there is another, of a panel you moved. In a narrow window they are in one column.
 - They are put away when you leave Talk. Outside Talk the same things open in the side panel or the chat.
+
+### Any app as a panel (Windows)
+
+Say or type "open Spotify as a panel", or "pull up Notepad". JARVIS opens the app, or takes the window
+that is already open, and holds it in a panel. It is the app's real window: click, type and scroll in it as
+always. "Open Spotify" without "as a panel" still opens it normally.
+
+- **Changing it**: "make it bigger", "smaller", "put it away" and "bring it back", as with the other panels. Made
+  big in a wide window, the app gets the whole height and JARVIS stands beside it.
+- **Getting the window back**: press **Give window back** or say "give Spotify back". Putting the panel away, leaving
+  Talk or quitting JARVIS gives it back too, at its own place and size. JARVIS never closes the app. If JARVIS
+  stops unexpectedly, the window stays open with everything in it, and JARVIS puts it back in its place at once or the
+  next time it starts.
+- **When you do not see it**: the app goes behind JARVIS while something of JARVIS's needs the room, such as a
+  question or Settings, and while you drag its panel. Of two panels that overlap, only the one on top shows its app.
+- **Closing the app** with its own X works as always, with its own question about saving. The panel then goes away.
+- **What cannot be held**: an app that runs as administrator, one that cannot be made small enough, and one whose
+  window does not appear in time. It then opens in its own window and JARVIS says why.
+- It needs JARVIS's own window, and it cannot be asked for from the phone. On a Mac the app opens beside JARVIS.
+
+**Which app "this" is.** When you click JARVIS and say "press Save" or "what does this window say", it means the app
+you used last, whichever lies on top. If JARVIS cannot tell which of two apps you mean, it asks and does nothing.
 
 ### The camera
 
@@ -562,6 +634,25 @@ Claude's normal tool permission rules and Codex workspace-write are retained. Co
 isolate all file reads. Environment credentials and parent agent-session tool connections are
 removed from coding jobs. No bypass-permission flags are used. Agent skill/plugin installation
 is forbidden inside unattended job prompts.
+
+## Moving to another computer
+
+1. On the computer you use now: Settings, Chats & memory, **Save a file to move** (or type `/move`). Choose a USB drive or a
+   folder of your own cloud storage. JARVIS saves one protected file there, reads it back to be sure it is whole, and shows a code.
+2. On the other computer: install JARVIS and choose **I'm moving from another computer** on the first screen (or `/move` later).
+   Pick the file and type the code. JARVIS shows what is in the file, and brings it in when you say so.
+
+It works between Windows and Mac. Your chats, notes, what JARVIS remembers and learned, projects' chats, settings, look, skills, the holograms you made,
+commands, reminders, routines, and the pages and pictures it made come along. Nothing changes on the old computer, and nothing on
+the new one is replaced: a note that is different on both is kept twice. Bringing in the same file again adds nothing twice.
+
+- **The code** is the only way into the file. JARVIS does not keep it. If you lose it, save a new file from the old computer.
+- **Private notes**, notes kept on their computer, and chats that used them stay behind unless you tick that box, on both computers.
+- **Never in the file:** sign-ins, keys, your learned voice, paired phones. The new computer lists what to sign in to again.
+- **Not carried:** the project folders themselves (copy those over yourself, then add them again) and files over 200 MB.
+- **What JARVIS may do** is not carried either: routines arrive paused, automatic steps and skills switched off, and how much it asks
+  stays as it is on the new computer.
+- Only bring in a file you made yourself. It cannot run anything, but JARVIS would remember what is in it.
 
 ## Usage display
 

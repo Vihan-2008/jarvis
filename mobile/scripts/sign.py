@@ -1,4 +1,5 @@
-"""Signs the Android app that GitHub built, with the owner's own key. python sign.py <built.apk> <JARVIS-phone.apk>
+"""Signs an Android app that GitHub built, with the owner's own key. python sign.py <built.apk> <JARVIS-phone.apk>
+JARVIS Hands is signed the same way (JARVIS-Hands-test.apk, JARVIS-Hands.apk). It has to be the same key: the two apps know each other by it.
 
 The key lives outside every repository (JARVIS_PHONE_SIGNING, or the folder JARVIS-phone-signing in the home folder:
 jarvis-phone.p12 and password.txt). Every update has to be signed with the same one, or phones refuse it.

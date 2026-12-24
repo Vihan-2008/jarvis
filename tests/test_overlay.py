@@ -456,6 +456,21 @@ class TestTheOwnersChoices(EngineTestCase):
                 assistant.configure(cfg, bad)
 
 
+class TestWhereTheLiveSignGoes(unittest.TestCase):
+    AREA = (0, 0, 1920, 1080)
+
+    def test_top_centre_unless_jarvis_own_window_is_under_it(self):
+        from jcc import overlay
+        self.assertEqual(overlay.eye_place(self.AREA, 320, 32, 1.0), (800, 10))
+        self.assertEqual(overlay.eye_place(self.AREA, 320, 32, 1.0, [(200, 300, 1500, 900)]), (800, 10), "a window lower down is not covered")
+        self.assertEqual(overlay.eye_place(self.AREA, 320, 32, 1.0, [(0, 300, 600, 900), (1300, 0, 1900, 700)]), (800, 10), "nor one to the side")
+        x, y = overlay.eye_place(self.AREA, 320, 32, 1.0, [(300, 0, 1500, 800)])
+        self.assertEqual(x, 800)
+        self.assertGreater(y, 900, "JARVIS at the top of the screen: its Files and Settings buttons stay clear, the sign is at the bottom")
+        self.assertLess(y + 32, 1080 - 40, "and above the taskbar")
+        self.assertEqual(overlay.eye_place((1920, 0, 3840, 1080), 320, 32, 1.0, [(300, 0, 1500, 800)]), (2720, 10), "a window on the other screen does not matter")
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -38,7 +38,7 @@
   };
 
   /* ---- how it looks ---- */
-  const busy = ['nv-voice', 'nv-setup', 'nv-mini', 'nv-pulled', 'nv-panel', 'nv-projects', 'nv-gallery-on', 'nv-drop', 'nv-dragging', 'nv-grouped'];
+  const busy = ['nv-voice', 'nv-setup', 'nv-make', 'nv-mini', 'nv-pulled', 'nv-panel', 'nv-projects', 'nv-gallery-on', 'nv-drop', 'nv-dragging', 'nv-grouped'];
   const passing = /^(nv-booting|nv-settling|nv-away|nv-full|nv-working|nv-thinking|nv-pondering|nv-speaking|nv-listening)$/;
   const classes = node => [...node.classList].filter(name => !passing.test(name)).join(' ');
   function picture() {

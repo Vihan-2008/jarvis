@@ -13,7 +13,7 @@ function setup(answers, sure = true) {
     api: async (_, payload) => { sent.push(payload); const next = answers[payload.action].shift(); if (next instanceof Error) throw next; return next; },
     confirmBox: async q => { asked.push(q); return sure; }, notify: t => said.push(t), toast: t => said.push('problem: ' + t), refresh: async () => {} };
   vm.createContext(context);
-  vm.runInContext(part + '\nthis.all = { timeLeft, showDeleted };', context);
+  vm.runInContext(part + '\nthis.all = { timeLeft, showDeleted, madeWords };', context);
   return { ...context.all, body, said, asked, sent };
 }
 const tick = () => new Promise(r => setTimeout(r, 5));
@@ -50,4 +50,11 @@ test('one that could not be finished is not called deleted', async () => {
   const failed = setup({ deleted: [now, now], erase: [new Error('No answer.')] });
   await failed.showDeleted(); failed.body.all.onclick(); await tick();
   assert.equal(failed.said.at(-1), 'problem: No answer.'); assert.match(failed.body.innerHTML, /Old/);
+});
+
+test('what stays of a deleted chat is counted in plain words', () => {
+  const { madeWords } = setup({});
+  assert.equal(madeWords({ reminders: 1, timers: 0, notes: 0 }), '1 reminder');
+  assert.equal(madeWords({ reminders: 2, timers: 1, notes: 3 }), '2 reminders, 1 timer and 3 quick notes');
+  assert.equal(madeWords({ reminders: 0, timers: 0, notes: 0 }), ''); assert.equal(madeWords(null), '');
 });

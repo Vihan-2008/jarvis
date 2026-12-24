@@ -1,43 +1,41 @@
-/* Spectre: a faceless figure of particles. Its surface comes from JARVIS's own sculpted bust, with the face smoothed away. */
-NovaCore.add({ id: 'spectre', turn: 0.75, nod: 0.28, glow: 0.24, zoom: 1.06,
+/* Spectre: a faceless figure of dark, polished glass with a cold light inside. It never quite holds together: its far side
+   crumbles into dust that drifts away and is made again. Its surface comes from JARVIS's own sculpted bust, with the face
+   smoothed away. While it thinks its crown opens; when it speaks, a figure of light turns behind the blank face. */
+NovaCore.add({ id: 'spectre', turn: 0.75, nod: 0.28, glow: 0.10, halo: 0, zoom: 1.04,
   make(g) {
-    const f = window.HoloBust, bin = atob(f.packed), by = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) by[i] = bin.charCodeAt(i);
+    const kit = HoloMatter(g), f = window.HoloBust, bin = atob(f.packed), by = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) by[i] = bin.charCodeAt(i);
     const c = f.corners, n = f.triangles, pos = new Int16Array(by.buffer, 0, c * 3), nrm = new Int8Array(by.buffer, c * 6, c * 3), tri = new Uint16Array(by.buffer, c * 9 + (c * 9) % 2, n * 3);
-    let sd = 7; const R = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296, V = (i, a) => pos[i * 3 + a] / 16000, cum = new Float32Array(n); let sum = 0;
-    for (let t = 0; t < n; t++) { const [i, j, k] = [tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2]], a = [0, 1, 2].map(x => V(j, x) - V(i, x)), b = [0, 1, 2].map(x => V(k, x) - V(i, x)); sum += Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]) * (V(i, 1) > -0.45 ? 1.7 : 1); cum[t] = sum; }
-    const N = 150000, P = new Float32Array(N * 3), M = new Float32Array(N * 3);
-    for (let q = 0; q < N; q++) { const x = R() * sum; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi) >> 1; cum[m] < x ? lo = m + 1 : hi = m; } let u = R(), v = R(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const T = [tri[lo * 3], tri[lo * 3 + 1], tri[lo * 3 + 2]]; for (let a = 0; a < 3; a++) { P[q * 3 + a] = V(T[0], a) * (1 - u - v) + V(T[1], a) * u + V(T[2], a) * v; M[q * 3 + a] = nrm[T[0] * 3 + a] / 127; } }
-    const body = g.vao([[P, 3], [M, 3]]);
-    const figure = g.dots(`layout(location=0) in vec3 aP; layout(location=1) in vec3 aN;
-      float tuck(){return clamp(2.17-uAim.x,0.0,0.62);} /* a narrow screen: the arm comes in, so it can still point across at the window */
-      float maskZ(vec2 q){float a=pow(abs(q.x)/0.47,2.4),b=pow(abs(q.y-0.2)/0.76,2.6);return -0.16+0.585*sqrt(max(1.0-a-b,0.0004));}
-      float hex(vec2 p){p=abs(p);return max(dot(p,vec2(0.5,0.8660254)),p.x);}
-      void main(){ float i=float(gl_VertexID),h=h1(i),r=h1(i+3.0),s=h1(i+8.0); vec3 p=aP,n=normalize(aN);
-        /* no face: everything between brow and chin sinks into one smooth curve, and the ears lie flat */
-        float m=up(0.02,0.2,p.z)*up(-0.46,-0.3,p.y)*dn(0.5,0.7,p.y)*dn(0.3,0.41,abs(p.x)),e=0.02; vec3 g=normalize(vec3(maskZ(p.xy-vec2(e,0.0))-maskZ(p.xy+vec2(e,0.0)),maskZ(p.xy-vec2(0.0,e))-maskZ(p.xy+vec2(0.0,e)),2.0*e)); float even=mix(1.0,clamp(n.z/max(g.z,0.3),0.0,1.25),m); p.z=mix(p.z,maskZ(p.xy),m); n=normalize(mix(n,g,m));
-        float ear=up(0.36,0.45,abs(p.x))*up(-0.12,0.02,p.y)*dn(0.42,0.56,p.y); p.x=mix(p.x,sign(p.x)*min(abs(p.x),0.415),ear); n=normalize(mix(n,normalize(vec3(p.x,0.0,p.z*0.7+0.05)),ear)); vec3 was=p;
-        /* the pattern on the blank face while it speaks: hexagons that turn and open with the voice */
-        vec2 fq=vec2(p.x,p.y-0.13)*vec2(1.0,0.82); float fr=length(fq),an=atan(fq.y,fq.x),face=m*dn(0.32,0.42,fr); vec2 t1=rot(uT*0.5)*fq,t2=rot(-uT*0.8+1.0)*fq; float sz=0.18+0.1*uVoice; 
-        float pat=exp(-pow((hex(t1)-sz)/0.008,2.0))+exp(-pow((hex(t2)-sz*0.6)/0.008,2.0))+exp(-pow((fr-sz*1.42)/0.006,2.0))*0.8+0.8*exp(-pow((abs(sin(an*3.0+uT*0.5))*fr)/0.01,2.0))*step(sz*0.6,fr)*step(fr,sz*1.4)+exp(-pow((hex(t1*1.0)-sz*0.25)/0.009,2.0)); pat*=face*uSpeak*(0.5+0.8*uVoice);
-        /* always coming apart: grains leave the back and the far shoulder, drift, and return as new ones */
-        float low=dn(-1.15,-0.62,p.y),away=max(max(low,up(0.05,0.5,p.x*0.75-p.z*0.55)),0.25*step(0.9,s)),run=fract(uT*(0.05+0.07*r)+s*7.0),goes=step(0.6,h)*away; float patch_=up(0.5,0.68,n3(p*3.2+vec3(0.0,-uT*0.22,uT*0.1))); goes=max(goes,patch_*0.55*step(0.35,h));
-        p+=goes*run*(n*0.16+flow(p*2.2+uT*0.2)*0.55+vec3(0.5+0.4*h,0.16+0.3*r,-0.2)*run*1.0);
-        /* thinking: the crown opens and its light circles the head */
-        float mind=uThink*up(0.3,0.75,was.y)*step(0.45,r); float oa=h*TAU+uPh*(0.5+0.6*s),tl=(floor(s*3.0)-1.0)*0.55; vec3 orb=vec3(cos(oa)*(0.68+0.16*s),0.0,sin(oa)*(0.68+0.16*s)); orb.yz*=rot(tl); orb.xy*=rot(tl*0.8); orb+=vec3(0.0,0.52,-0.05)+flow(vec3(i,uT,0.0)*0.7)*0.06; p=mix(p,orb,mind*mind*(3.0-2.0*mind));
-        /* the pose: lean in to listen, turn to the window it means */
-        float hw=up(-0.52,-0.2,was.y); vec3 nk=vec3(0.0,-0.45,-0.1); float ty=uDo*0.62+hw*(uLook.x*0.25+uDo*0.2)+sin(uT*0.31)*0.04,tp=hw*(uListen*0.12-uDo*0.06)+uListen*0.05; p-=nk; n.xz*=rot(ty); p.xz*=rot(ty); p.yz*=rot(tp); p.xy*=rot(hw*uListen*0.16); p+=nk; p.x-=uDo*(0.38-0.45*tuck()); p.y+=0.012*sin(uT*0.9)*(1.0-low);
-        /* sleep: everything lets go at once, from the top down; birth is the same in reverse */
-        float gone=clamp(max(uSleep,1.0-uBorn)*1.7-(0.7-0.35*(was.y+1.0))*0.7-0.2*h,0.0,1.0); p+=gone*(flow(p*1.6+vec3(0.0,uT*0.25,s))*2.6+ball(i)*0.35*r+vec3(0.35,0.35,0.0)*gone);
-        vec4 c=proj(p*1.02+vec3(0.0,0.1,0.0)); gl_Position=c; vec3 N=uRot*n; float key=max(dot(N,normalize(vec3(-0.55,0.55,0.62))),0.0),rim=pow(1.0-clamp(N.z,0.0,1.0),2.0),back=step(-0.05,N.z);
-        float band=exp(-pow((was.y+1.3-fract(uT*0.11)*2.9)/0.05,2.0)),hear=pow(0.5+0.5*sin(length(was-vec3(0.0,0.1,0.5))*13.0-uT*8.0),7.0)*uListen*(0.1+1.3*uVoice);
-        float l=(0.05+0.62*key*key+0.34*rim)*mix(back,1.0,max(goes*run,mind))*(1.0-0.62*face*uSpeak)+band*0.35+hear*0.6+pat*3.4+mind*0.16; l*=even; l*=mix(1.0,sin(run*PI)*1.2,goes)*(1.0-low*0.7)*(0.45+1.1*s*s); l=mix(l,0.4*s,gone)*(1.0-gone*0.75*up(0.5,1.0,max(uSleep,1.0-uBorn)));
-        vec3 col=mix(vec3(0.22,0.4,1.0),vec3(0.75,0.9,1.0),clamp(l*0.6,0.0,1.0)); col=mix(col,N.x>0.0?vec3(0.62,0.42,1.0):vec3(0.2,0.9,1.0),rim*0.45); col=mix(col,vec3(0.85,0.97,1.0),clamp(pat,0.0,1.0)); vC=vec4(col*l,0.0); gl_PointSize=max(1.3,pix(0.0085+0.011*s*s*s+0.004*pat,c.w));}`, 'figure');
-    /* the arm that points: the same grains, along a shoulder, an elbow and a hand with one finger out */
-    const arm = g.dots(`float tuck(){return clamp(2.17-uAim.x,0.0,0.62);} /* a narrow screen: the arm comes in, so it can still point across at the window */
-      vec3 bone(vec3 a,vec3 b,float r0,float r1,float k,float an,out vec3 n){vec3 d=normalize(b-a),x=normalize(cross(d,vec3(0.0,0.0,1.0))),y=cross(d,x);n=x*cos(an)+y*sin(an);return mix(a,b,k)+n*mix(r0,r1,k);}
-      void main(){float i=float(gl_VertexID),h=h1(i),r=h1(i+2.0),s=h1(i+5.0),an=h1(i+9.0)*TAU,k=h1(i+13.0); float tk=tuck(),sh=0.38-0.45*tk; vec3 A=vec3(0.62-0.1*tk,-0.8,0.1),B=vec3(1.02-0.55*tk,-0.66-0.1*tk,0.62),C=vec3(1.24-tk,-0.14-0.2*tk,0.74),dir=normalize(vec3(uAim.x-0.3+sh+0.7*tk,uAim.y-0.25*tk,0.3)-C),n,p; vec3 H=C+dir*0.13; vec3 side=normalize(cross(dir,vec3(0.0,0.0,1.0)));
-        if(h<0.36) p=bone(A,B,0.16,0.108,k,an,n); else if(h<0.39) {n=ball(i+3.0);p=B+n*0.1;} else if(h<0.7) p=bone(B,C,0.108,0.062,k,an,n); else if(h<0.72) {n=ball(i+5.0);p=C+n*0.064;} else if(h<0.84) {p=bone(C,H,0.06,0.07,k,an,n);} else if(h<0.9) p=bone(H+side*0.035,H+side*0.03+dir*0.2,0.021,0.012,k,an,n); else {float f=floor((h-0.9)*40.0); vec3 b0=H+side*(0.012-0.03*f)+vec3(0.0,0.0,0.03); p=bone(b0,b0+dir*0.06+vec3(0.0,-0.045,0.02),0.02,0.017,k,an,n);}
-        float come=up(0.35+0.35*k*step(0.4,h),1.0,uDo),run=fract(uT*0.2+s*5.0),loose=step(0.75,r); p+=loose*run*(n*0.05+vec3(-0.12,0.1,0.0)*run); p=mix(vec3(0.5,-0.9,0.1)+ball(i)*0.5,p,come); p.x-=uDo*sh; vec4 c=projR(p*1.02+vec3(0.0,0.1,0.0)); gl_Position=c; float rim=pow(1.0-abs(n.z),1.6),key=max(dot(n,normalize(vec3(-0.5,0.6,0.6))),0.0);
-        float l=(0.05+0.5*key*key+0.36*rim)*step(-0.1,n.z)*(0.45+1.1*s*s)*0.5*(1.0-0.6*step(0.36,h)*step(h,0.39))*come*(1.0-loose*run)*up(0.0,0.12,k+step(0.36,h)); vC=vec4(mix(vec3(0.22,0.4,1.0),vec3(0.75,0.92,1.0),clamp(l*0.7,0.0,1.0))*l,0.0); gl_PointSize=max(1.3,pix(0.0085+0.01*s*s*s,c.w));}`, 'arm');
-    return u => { figure(N, null, body); if (u.uDo > 0.02) arm(34000); };
+    const SP = new Float32Array(n * 9), SN = new Float32Array(n * 9); for (let i = 0; i < n * 3; i++) for (let a = 0; a < 3; a++) { SP[i * 3 + a] = pos[tri[i] * 3 + a] / 16000; SN[i * 3 + a] = nrm[tri[i] * 3 + a] / 127; }
+    let sd = 7; const R = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296, cum = new Float32Array(n); let sum = 0;
+    for (let t = 0; t < n; t++) { const p = SP.subarray(t * 9, t * 9 + 9), a = [0, 1, 2].map(x => p[3 + x] - p[x]), b = [0, 1, 2].map(x => p[6 + x] - p[x]); cum[t] = sum += Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]); }
+    const N = 30000, P = new Float32Array(N * 3), Q = new Float32Array(N * 3);
+    for (let q = 0; q < N; q++) { const x = R() * sum; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi) >> 1; cum[m] < x ? lo = m + 1 : hi = m; } let u = R(), v = R(); if (u + v > 1) { u = 1 - u; v = 1 - v; } for (let a = 0; a < 3; a++) { P[q * 3 + a] = SP[lo * 9 + a] * (1 - u - v) + SP[lo * 9 + 3 + a] * u + SP[lo * 9 + 6 + a] * v; Q[q * 3 + a] = SN[lo * 9 + a]; } }
+    const skin = g.vao([[SP, 3], [SN, 3]]), grains = g.vao([[P, 3], [Q, 3]]);
+    const BODY = `float maskZ(vec2 q){float a=pow(abs(q.x)/0.47,2.4),b=pow(abs(q.y-0.2)/0.76,2.6);return -0.16+0.585*sqrt(max(1.0-a-b,0.0004));}
+/* no face: everything between brow and chin sinks into one smooth curve, and the ears lie flat */
+void blank(inout vec3 p,inout vec3 n){ float m=up(0.02,0.2,p.z)*up(-0.46,-0.3,p.y)*dn(0.5,0.7,p.y)*dn(0.3,0.41,abs(p.x)),e=0.02; vec3 g=normalize(vec3(maskZ(p.xy-vec2(e,0.0))-maskZ(p.xy+vec2(e,0.0)),maskZ(p.xy-vec2(0.0,e))-maskZ(p.xy+vec2(0.0,e)),2.0*e)); p.z=mix(p.z,maskZ(p.xy),m); n=normalize(mix(n,g,m)); float ear=up(0.36,0.45,abs(p.x))*up(-0.12,0.02,p.y)*dn(0.42,0.56,p.y); p.x=mix(p.x,sign(p.x)*min(abs(p.x),0.415),ear); n=normalize(mix(n,normalize(vec3(p.x,0.0,p.z*0.7+0.05)),ear)); }
+/* the pose: it leans in to listen, and its head follows you a little */
+void pose(inout vec3 p,inout vec3 n,vec3 was){ float hw=up(-0.52,-0.2,was.y); vec3 nk=vec3(0.0,-0.45,-0.1); float ty=hw*uLook.x*0.25+sin(uT*0.31)*0.05,tp=hw*uListen*0.12+uListen*0.05+hw*0.02*sin(uT*0.8)+uSpeak*uVoice*hw*0.03,tz=hw*uListen*0.16; p-=nk; n.xz*=rot(ty); p.xz*=rot(ty); n.yz*=rot(tp); p.yz*=rot(tp); n.xy*=rot(tz); p.xy*=rot(tz); p+=nk; p.y+=0.012*sin(uT*0.9); }
+/* how far a place has come apart: 0 whole, 1 gone. The far shoulder and the back crumble, the bust ends in dust, the crown opens */
+float apart(vec3 p){ float grain=n3(p*9.0+3.0)*0.55+n3(p*23.0)*0.30+n3(p*57.0)*0.15,wave=n3(p*1.7+vec3(0.0,-uT*0.10,uT*0.06)); float side=up(0.16,0.95,p.x*0.85-p.z*0.65+0.30*(wave-0.5)),low=dn(-1.22,-0.86,p.y),crown=uThink*up(0.46,0.98,p.y+0.04*sin(uT*0.7)+0.22*(wave-0.5)-0.10*p.z),born=1.0-up(0.0,1.0,uBorn*1.5-0.3*(p.y+1.0)*0.5); return max(max(side*0.95,low*1.15),max(crown*1.3,born*1.3))-grain*0.72+0.10; }
+`;
+    const figure = kit.solid(BODY + `layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; out vec3 vL; void main(){ vec3 p=aP,n=normalize(aN); blank(p,n); vL=p; vec3 was=p; pose(p,n,was); put(uRot*(p*1.02+vec3(0.0,0.1,0.0)),uRot*n); }`,
+      BODY + `in vec3 vL; float hex(vec2 p){p=abs(p);return max(dot(p,vec2(0.5,0.8660254)),p.x);} float line(float d,float w){float f=fwidth(d);return dn(w,w+f*1.5,abs(d));}
+void main(){ float gone=apart(vL); if(gone>0.5) discard; vec3 v=normalize(vec3(0.0,0.0,CAM)-vW),n=normalize(vN); bool inner=dot(n,v)<0.0; if(inner) n=-n; float nv=max(dot(n,v),0.0); vec3 ice=vec3(0.42,0.70,1.0),c; float tiny=dn(240.0,380.0,uRes.y);   /* beside a chat it is as small as a coin: more light, so it still reads */
+  float rough=0.13+0.05*n3(vL*5.0); vec3 glass=uDay>0.5?vec3(0.040,0.048,0.070):vec3(0.012,0.016,0.028);
+  if(inner){ /* the hollow inside, lit by what burns there */ c=mix(vec3(0.010,0.018,0.040),ice*vec3(0.30,0.42,0.75),pow(nv,1.5))*(0.35+0.9*uThink+0.6*uVoice*uSpeak); }
+  else { float lit=shade(vW,n); c=skin(n,v,glass,0.0,rough,1.0,lit);
+    /* thick glass: light that went in comes out bent at the edges, colder on one side and warmer on the other */
+    float edge=pow(1.0-nv,3.0); vec3 film=0.5+0.5*cos(TAU*(vec3(0.0,0.33,0.62)+1.1*nv+0.25*n3(vL*2.0))); c+=mix(ice,film*vec3(0.8,0.7,1.1),0.45)*edge*(uDay>0.5?0.10:0.38)*(1.0+tiny*2.2); c+=vec3(0.06,0.13,0.34)*pow(nv,2.0)*(0.09+0.02*sin(uT*0.7)+0.05*uThink+0.42*tiny)*up(-0.9,0.3,vL.y)*(uDay>0.5?0.5:1.0); }
+  /* the figure behind the face while it speaks, and rings of a voice while it listens; both lie a little under the surface */
+  vec3 d=refract(-v,n,0.67)*transpose(mat3(1.0)); vec2 q=vL.xy-vec2(0.0,0.13)+(transpose(uRot)*d).xy*0.05; q.y*=0.82; float fr=length(q),face=up(0.05,0.25,vL.z)*dn(0.32,0.42,fr)*(inner?0.0:1.0),sz=0.18+0.10*uVoice; vec2 t1=rot(uT*0.5)*q,t2=rot(-uT*0.8+1.0)*q;
+  float h1_=hex(t1),h2_=hex(t2),pat=line(h1_-sz,0.0035)+line(h2_-sz*0.62,0.0030)+line(fr-sz*1.42,0.0022)*0.7+line(h1_-sz*0.26,0.0035)+0.35*line(sin(atan(q.y,q.x)*3.0+uT*0.5)*fr,0.0016)*step(sz*0.62,fr)*step(fr,sz*1.4); float soft=exp(-abs(h1_-sz)*40.0)+exp(-abs(h2_-sz*0.62)*40.0)+exp(-abs(h1_-sz*0.26)*40.0); c+=ice*face*uSpeak*(0.35+0.9*uVoice)*(pat*1.5+soft*0.22);
+  float far=length(vL-vec3(0.0,0.1,0.5)); c+=ice*pow(0.5+0.5*sin(far*15.0+uT*7.0),10.0)*uListen*(0.05+0.65*uVoice)*(inner?0.2:0.42)*up(0.10,0.34,fr)*dn(0.5,1.5,far)*up(-0.9,0.0,vL.y);
+  /* where it breaks, the edge glows and cools */
+  float rim=up(0.32,0.5,gone); c+=mix(ice*0.8,vec3(0.85,0.95,1.0),rim)*pow(rim,4.0)*(uDay>0.5?0.25:0.42); o=vec4(finish(c),1.0); }`, 'figure');
+    /* the grains that left: they come off where the edge is, drift, and fade; while it thinks some circle the open crown */
+    const dust = g.dots(BODY + `layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; void main(){ float i=float(gl_VertexID),h=h1(i),r=h1(i+3.0),s=h1(i+8.0); vec3 p=aP,n=normalize(aN); blank(p,n); vec3 was=p; float run=fract(uT*(0.045+0.05*r)+s*7.0),off=up(0.18,0.55,apart(was)); pose(p,n,was); p+=run*(n*0.13+flow(p*2.0+uT*0.12)*0.42+vec3(0.46+0.30*h,0.12+0.28*r,-0.22)*run*0.9);
+  float mind=uThink*up(0.42,0.80,was.y)*step(0.15,r); float oa=h*TAU+uPh*(0.45+0.35*floor(s*3.0)/2.0),tl=(floor(s*3.0)-1.0)*0.42; vec3 orb=vec3(cos(oa),0.0,sin(oa))*(0.60+0.10*floor(s*3.0)+0.035*(r-0.5)); orb.y+=0.03*(h1(i+20.0)-0.5); orb.yz*=rot(tl); orb.xy*=rot(tl*0.7); orb+=vec3(0.0,0.60,-0.08); mind=mind*mind*(3.0-2.0*mind); p=mix(p,orb,mind);
+  vec4 q=proj(p*1.02+vec3(0.0,0.1,0.0)); gl_Position=q; vec3 N=normalize(ball(i+40.0)+vec3(0.0,0.0,0.4)); float glint=pow(max(0.0,sin(uT*(0.8+1.5*r)+i)),14.0),a=max(off*sin(run*PI)*(0.35+0.65*s),mind)*up(0.0,0.6,uBorn),l=0.28+0.5*max(dot(N,vec3(-0.50,0.64,0.58)),0.0)+1.1*glint+0.35*exp(-run*7.0); vec3 col=mix(vec3(0.34,0.50,0.88),vec3(0.86,0.94,1.0),clamp(l*0.8,0.0,1.0))*l; if(uDay>0.5) col=mix(vec3(0.10,0.13,0.22),vec3(0.55,0.68,0.95),clamp(l*0.7,0.0,1.0)); vC=vec4(col*a,a*(uDay>0.5?0.85:0.55)); gl_PointSize=clamp(pix(0.0060+0.0085*s*s*s,q.w),1.2,7.0); }`, 'dust');
+    return () => { kit.dark(); figure.cast(n * 3, 1, null, skin); kit.lit(); figure.draw(n * 3, 1, null, skin); g.behind(true); dust(N, null, grains); g.behind(false); };
   } });

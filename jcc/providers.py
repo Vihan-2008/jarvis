@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from urllib.parse import urlparse
 
 from jcc import system
-from jcc import secrets
+from jcc import profiles, secrets
 from jcc.redact import redact
 from jcc.vault import atomic_write, read_json
 
@@ -40,7 +40,8 @@ CATALOG: dict[str, dict] = {
                # Flash-Lite is the one Google makes for speed, and Helium the quick one that thinks further. Both work with a free key.
                "prefer": [r"^gemini-3\.5-flash-lite$", r"^gemini-(?:\d[\d.]*-)?helium$", r"gemini-flash-lite-latest$", r"gemini-flash-latest$", r"gemini-[\d.]+-flash$",
                           r"gemini-.*flash", r"gemini-.*pro"],
-               "picks": [(r"^gemini-3\.5-flash-lite$", "Fastest Gemini. Best for talking."), (r"^gemini-(?:\d[\d.]*-)?helium$", "Smarter, a little slower.")],
+               "picks": [(r"^gemini-3\.5-flash-lite$", "Fastest Gemini. Best for talking."), (r"^gemini-(?:\d[\d.]*-)?helium$", "Smarter, a little slower."),
+                         (r"^gemini-live-\d+$", "One open connection for the whole talk. A trial: not yet tried with a real key.")],
                # (free, but its limits a minute are wide enough for all of JARVIS's tools and a longer memory of the chat)
                "vision": True, "free": True, "roomy": True},
     "xai": {"name": "Grok (xAI)", "base": "https://api.x.ai/v1", "get": "https://console.x.ai",
@@ -110,9 +111,31 @@ def _save(cfg, saved: dict) -> None:
     atomic_write(_file(cfg), json.dumps(saved))
 
 
+def live_trial() -> bool:
+    """Gemini's live models (jcc/gemini_live.py) are offered only to someone who asked to try them, by setting JCC_GEMINI_LIVE=1:
+    the connection is built to Google's description and has not yet been run against the real service."""
+    import os
+    return os.environ.get("JCC_GEMINI_LIVE") == "1"
+
+
+def _is_live(name: str) -> bool:
+    from jcc import gemini_live
+    return gemini_live.is_live(name)
+
+
 def key_name(ident: str) -> str:
-    """The name its key is kept under in Windows Credential Manager."""
-    return ident if ident in ("openai", "gemini", "groq") else "ai-" + ident
+    """The name its key is kept under in the system's key store (each account of a service has its own: jcc/profiles.py)."""
+    return profiles.key_name(ident, ident if ident in ("openai", "gemini", "groq") else "ai-" + ident)
+
+
+def held(ident: str) -> str:
+    """The name under which what is known of a service is kept: the lists of models of two accounts can differ."""
+    return ident + profiles.mark(ident)
+
+
+def _off(cfg, ident: str) -> bool:
+    """Switched off by its owner. (That is about the first account: an added one is removed instead.)"""
+    return (settings(cfg).get(ident) or {}).get("off") is True and not profiles.mark(ident)
 
 
 def _key(ident: str) -> str | None:
@@ -172,16 +195,47 @@ def installed(ident: str, which=None, exists=None) -> bool:
 
 def connected(cfg, ident: str) -> bool:
     """Is this service ready to be used? (A key is saved; for a model on this PC, its server answered a moment ago.)"""
-    if ident not in CATALOG or (settings(cfg).get(ident) or {}).get("off") is True:
+    if ident not in CATALOG or _off(cfg, ident):
         return False
     if ident == "own":                                      # (it is started when it is asked something, so "here" is enough)
         from jcc import ownai
         return ownai.present(cfg)
     if CATALOG[ident].get("local"):
         with _lock:
-            known = _models.get(ident)
+            known = _models.get(held(ident))
         return bool(known and known[1] and time.time() - known[0] < 900)
     return bool(base(cfg, ident) and _key(ident))
+
+
+_looked: dict[str, float] = {}                              # when a model server on this computer was last looked for before a request
+LOOK_AGAIN = 20                                             # seconds before one that did not answer is looked for again
+
+
+def look_here(cfg) -> None:
+    """Before a request looks for an AI: ask the model apps on this computer (Ollama, LM Studio) whether they are running.
+
+    Whether they are is only kept in mind for a while, and not at all over a restart. Without this, somebody whose only AI
+    is Ollama was told that no AI could be reached until the list of models happened to be opened. Only an app that is
+    installed here or was connected before is asked, and never for longer than a moment."""
+    import os
+    if os.environ.get("JCC_NO_LOCAL_AI"):                   # (the tests: never the real ones of the computer they run on)
+        return
+    saved, now = settings(cfg), time.time()
+    wanted = [ident for ident, entry in CATALOG.items() if entry.get("local") and ident != "own" and (saved.get(ident) or {}).get("off") is not True
+              and now - _looked.get(ident, 0) > LOOK_AGAIN and not connected(cfg, ident) and (ident in saved or installed(ident))]
+
+    def ask(ident: str) -> None:
+        try:
+            models(cfg, ident, refresh=True, timeout=3)
+        except (ProviderError, OSError, ValueError):
+            pass                                            # (it is not running)
+    workers = [threading.Thread(target=ask, args=(ident,), daemon=True, name="ai-models-here") for ident in wanted]
+    for ident in wanted:
+        _looked[ident] = now
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(3.5)
 
 
 def connect(cfg, ident: str, key: str = "", address: str = "", name: str = "") -> dict:
@@ -209,7 +263,8 @@ def connect(cfg, ident: str, key: str = "", address: str = "", name: str = "") -
                 raise ProviderError(f"{label(cfg, ident)} did not accept the key. Check that all of it was copied, and that it is a key for this service.", status=problem.status) from None
     else:
         models(cfg, ident, refresh=True)
-    saved.setdefault(ident, {}).pop("off", None)
+    if not profiles.mark(ident):
+        saved.setdefault(ident, {}).pop("off", None)
     _save(cfg, saved)
     return describe(cfg, ident)
 
@@ -232,7 +287,7 @@ def disconnect(cfg, ident: str) -> dict:
     saved[ident] = {**(saved.get(ident) or {}), "off": True}
     _save(cfg, saved)
     with _lock:
-        _models.pop(ident, None)
+        _models.pop(held(ident), None)
     return describe(cfg, ident)
 
 
@@ -333,7 +388,7 @@ def models_about(cfg, ident: str, refresh: bool = False) -> dict:
     return {"models": names, "about": {name: about(ident, name) for name in names}}
 
 
-def models(cfg, ident: str, refresh: bool = False) -> list[str]:
+def models(cfg, ident: str, refresh: bool = False, timeout: float = 8) -> list[str]:
     """The chat models this key can use, read from the service itself (kept for six hours)."""
     if ident not in CATALOG:
         raise ProviderError("That service is not known.")
@@ -343,7 +398,7 @@ def models(cfg, ident: str, refresh: bool = False) -> list[str]:
             raise ProviderError("The AI on this computer has not been downloaded yet.")
         return [ownai.model()]
     with _lock:
-        known, failed = _models.get(ident), _failed.get(ident)
+        known, failed = _models.get(held(ident)), _failed.get(held(ident))
     if known and not refresh and time.time() - known[0] < 21600:
         return known[1]
     if failed and not refresh and time.time() - failed[0] < 300:
@@ -358,14 +413,14 @@ def models(cfg, ident: str, refresh: bool = False) -> list[str]:
             except ProviderError as problem:
                 if problem.status in (401, 403):
                     with _lock:
-                        _failed[ident] = (time.time(), problem)
+                        _failed[held(ident)] = (time.time(), problem)
                     raise
         with _lock:
-            _models[ident] = (time.time(), list(fixed))
-            _failed.pop(ident, None)
+            _models[held(ident)] = (time.time(), list(fixed))
+            _failed.pop(held(ident), None)
         return list(fixed)
     try:
-        with _open(cfg, ident, "/models", timeout=8 if CATALOG[ident].get("local") else 20) as response:
+        with _open(cfg, ident, "/models", timeout=timeout if CATALOG[ident].get("local") else 20) as response:
             data = json.loads(response.read(4_000_000).decode("utf-8", "replace"))
         rows = data.get("data") if isinstance(data, dict) else data
         found = sorted({str(row.get("id") or "").removeprefix("models/") for row in rows or [] if isinstance(row, dict)} - {""})
@@ -373,11 +428,11 @@ def models(cfg, ident: str, refresh: bool = False) -> list[str]:
                 for row in rows or [] if isinstance(row, dict) and isinstance(row.get("description"), str)}
         with _lock:
             _said[ident] = said                             # (what the service says about each one, for model_notes)
-        found = [name for name in found if not NOT_CHAT.search(name)] or found
+        found = [name for name in found if not NOT_CHAT.search(name) or (ident == "gemini" and live_trial() and _is_live(name))] or found
     except ProviderError as problem:
         if not fixed or problem.status in (401, 403):
             with _lock:
-                _failed[ident] = (time.time(), problem)
+                _failed[held(ident)] = (time.time(), problem)
             raise
         found = list(fixed)                                 # this service has no list to read: the names it documents
     except (ValueError, OSError):
@@ -385,8 +440,8 @@ def models(cfg, ident: str, refresh: bool = False) -> list[str]:
             raise ProviderError(f"{label(cfg, ident)} did not send a list of models.") from None
         found = list(fixed)
     with _lock:
-        _models[ident] = (time.time(), found)
-        _failed.pop(ident, None)
+        _models[held(ident)] = (time.time(), found)
+        _failed.pop(held(ident), None)
     if not CATALOG[ident].get("local"):
         _remember(cfg, ident, found)
     return found
@@ -402,7 +457,7 @@ def _remember(cfg, ident: str, found: list[str]) -> None:
         with _lock:
             kept = read_json(_remembered_file(cfg), {})
             kept = kept if isinstance(kept, dict) else {}
-            kept[ident] = {"at": time.time(), "models": list(found)[:400]}
+            kept[held(ident)] = {"at": time.time(), "models": list(found)[:400]}
             atomic_write(_remembered_file(cfg), json.dumps(kept))
     except (OSError, TypeError, ValueError):
         pass
@@ -412,7 +467,7 @@ def _remembered(cfg) -> dict[str, tuple[float, list[str]]]:
     kept = read_json(_remembered_file(cfg), {})
     out = {}
     for ident, row in (kept.items() if isinstance(kept, dict) else ()):
-        if ident in CATALOG and isinstance(row, dict) and isinstance(row.get("models"), list) and isinstance(row.get("at"), (int, float)):
+        if ident.partition("@")[0] in CATALOG and isinstance(row, dict) and isinstance(row.get("models"), list) and isinstance(row.get("at"), (int, float)):
             out[ident] = (float(row["at"]), [str(name) for name in row["models"] if isinstance(name, str)])
     return out
 
@@ -426,7 +481,7 @@ def default_model(cfg, ident: str, ask: bool = True) -> str:
             offered = models(cfg, ident)
         else:
             with _lock:
-                offered = (_models.get(ident) or (0, []))[1]
+                offered = (_models.get(held(ident)) or (0, []))[1]
             if ident == "own" and not offered:
                 offered = models(cfg, ident)                # (nothing is asked for this one)
     except ProviderError:
@@ -445,7 +500,7 @@ def choices(cfg, ident: str, most: int = 2) -> list[str]:
     allowance on most services, so it can carry on when the first one's is used up.)"""
     first = default_model(cfg, ident)
     with _lock:
-        offered = list((_models.get(ident) or (0, []))[1])
+        offered = list((_models.get(held(ident)) or (0, []))[1])
     out = [first] if first else []
     for pattern in CATALOG[ident].get("prefer", []):
         for name in offered:
@@ -458,7 +513,7 @@ def picks(ident: str) -> list[dict]:
     """The models of a service worth showing by name when one is picked, each with a few words on it: {"model", "note"}. Only
     those its key really has, and only what is already known (the service is not asked)."""
     with _lock:
-        offered = list((_models.get(ident) or (0, []))[1])
+        offered = list((_models.get(held(ident)) or (0, []))[1])
     found = ((next((name for name in offered if re.search(pattern, name, re.I)), ""), note) for pattern, note in CATALOG[ident].get("picks", []))
     return [{"model": name, "note": note} for name, note in found if name]
 
@@ -483,24 +538,24 @@ def listing(cfg, look: bool = False) -> list[dict]:
         except ProviderError:
             if CATALOG[ident].get("local"):
                 with _lock:
-                    _models.pop(ident, None)
+                    _models.pop(held(ident), None)
     wanted = [(ident, True) for ident, entry in CATALOG.items() if look and entry.get("local") and (settings(cfg).get(ident) or {}).get("off") is not True]
     with _lock:
         known = set(_models)
-    unknown = [ident for ident in CATALOG if not CATALOG[ident].get("local") and ident not in known and connected(cfg, ident)]
+    unknown = [ident for ident in CATALOG if not CATALOG[ident].get("local") and held(ident) not in known and connected(cfg, ident)]
     # A service whose list was read before (kept on disk) is shown with that list at once and asked again in the
     # background: just after the computer starts the network may not be up yet, and the window waited here for it.
     later = []
     if unknown:
         kept = _remembered(cfg)
-        for ident in [i for i in unknown if i in kept]:
+        for ident in [i for i in unknown if held(i) in kept]:
             with _lock:
-                _models.setdefault(ident, kept[ident])
+                _models.setdefault(held(ident), kept[held(ident)])
             later.append(ident)
     wanted += [(ident, False) for ident in unknown if ident not in later]
     for ident in later:
-        threading.Thread(target=read, args=(ident, False), daemon=True, name="ai-models-later").start()
-    workers = [threading.Thread(target=read, args=item, daemon=True, name="ai-models") for item in wanted]
+        threading.Thread(target=profiles.keep(read), args=(ident, False), daemon=True, name="ai-models-later").start()
+    workers = [threading.Thread(target=profiles.keep(read), args=item, daemon=True, name="ai-models") for item in wanted]
     for worker in workers:                                  # all at once, and never more than a few seconds of waiting
         worker.start()
     deadline = time.time() + 6

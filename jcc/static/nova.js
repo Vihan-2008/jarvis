@@ -38,6 +38,12 @@ const P = {
   shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6L12 3z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
   work: '<path d="M4 6h10M4 12h10M4 18h6"/><path d="m15 17 2 2 4-4"/>', cursor: '<path d="M5 3l14 8-6 2-2 6L5 3z"/>', up: '<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/>'
 };
+// Copied: said on the button itself, with a tick that draws itself, and the button is as before a moment later.
+function copied(b, word = '') {
+  if (b.dataset.copied) return;
+  const old = b.innerHTML, name = b.getAttribute('aria-label'); b.dataset.copied = '1'; b.innerHTML = '<span class="nv-tick">' + icon('check') + '</span>' + word; b.setAttribute('aria-label', 'Copied');
+  setTimeout(() => { delete b.dataset.copied; b.innerHTML = old; if (name) b.setAttribute('aria-label', name); else b.removeAttribute('aria-label'); }, 1400);
+}
 const icon = window.NovaIcon = name => '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + (P[name] || '') + '</svg>';
 const el = (tag, props = {}, html) => { const node = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (k === 'class') node.className = v; else if (k === 'data') Object.assign(node.dataset, v); else if (k in node && k !== 'list') node[k] = v; else node.setAttribute(k, v); } if (html !== undefined) node.innerHTML = html; return node; };
 // What the window remembers (theme, panel width...) is kept by the app itself, so it is the same in every JARVIS window
@@ -102,6 +108,13 @@ const lifted = (async () => {
 const holoStarts = () => { if (!window.NovaCore?.mount(stage.firstChild)) stage.firstChild.dispatchEvent(new Event('nohologram')); applyLight(); };
 lifted.then(() => window.NovaCore?.warm?.()).then(holoStarts).then(() => window.NovaSpace?.start?.());
 // When the figure has finished moving or changing size, it is drawn once more at its new size (it may be standing still).
+// Touch the hologram, on Home or in Talk, and it answers: it flares, and a ripple runs out through the stars.
+addEventListener('click', event => {
+  if (!body.classList.contains('nv-home') && !body.classList.contains('nv-voice') || event.target.closest('button,a,input,textarea,select,summary,label,dialog,form,aside,[role]:not([role=main])')) return;
+  const box = stage.getBoundingClientRect(); if (Math.hypot(event.clientX - box.x - box.width / 2, event.clientY - box.y - box.height / 2) > box.width * .24) return;
+  if (!window.NovaMotion?.calm()) stage.firstChild.animate([{ scale: 1 }, { scale: .93, offset: .16, easing: window.NovaMotion?.pop || 'ease-out' }, { scale: 1 }], { duration: 700, easing: 'ease-out' });
+  window.NovaCore?.pulse(); window.NovaSpace?.wave();
+});
 stage.addEventListener('transitionend', event => { if (event.target === stage) window.NovaCore?.set({}); });
 // The orb is sized to the window. In voice chat it takes the room that is left above the captions, the buttons and the
 // message box, so those are never pushed off the bottom of a small window.
@@ -147,7 +160,7 @@ function placeBeside(size, at) {
     }
   }
   if (body.classList.contains('nv-beside') !== beside) body.classList.toggle('nv-beside', beside);
-  const badge = body.classList.contains('nv-chat') && !body.classList.contains('nv-setup') && !beside && !body.classList.contains('nv-voice') && !body.classList.contains('nv-mini');
+  const badge = body.classList.contains('nv-chat') && !body.classList.contains('nv-setup') && !body.classList.contains('nv-make') && !beside && !body.classList.contains('nv-voice') && !body.classList.contains('nv-mini');
   if (placeBeside.badge !== badge) { placeBeside.badge = badge; window.NovaCore?.set({ badge }); }
 }
 sizeStage(); addEventListener('resize', sizeStage);
@@ -159,6 +172,7 @@ if (window.ResizeObserver && document.querySelector('.composer-wrap')) new Resiz
 const offlineNote = $('offline');
 function holoState() {
   const has = c => body.classList.contains(c);
+  if (body.dataset.makes) return body.dataset.makes;                               // (tried out in the hologram maker)
   if (has('nv-nomic') || (offlineNote && !offlineNote.classList.contains('hidden'))) return 'offline';
   if (has('nv-speaking')) return 'speaking';
   if (has('nv-listening') || has('nv-setup-hears')) return 'listening';
@@ -217,11 +231,14 @@ function showTip(node) {
   tip.style.top = (above ? r.top - h - 8 : r.bottom + 8) + 'px';
 }
 function hideTip() { clearTimeout(tipTimer); tipFor = null; tip.classList.remove('show'); }
+let mouseAt = '';
 document.addEventListener('pointerover', e => {
+  const at = e.clientX + ',' + e.clientY, still = at === mouseAt; mouseAt = at; if (still) return hideTip();     // (something moved under a mouse that lies still: nobody pointed at it)
   const node = e.target.closest?.('[data-tip],[title],button,summary'); if (!node || node === tipFor) return;
   hideTip(); tipFor = node; tipTimer = setTimeout(() => showTip(node), 380);
 }, { passive: true });
 document.addEventListener('pointerout', e => { if (tipFor && !tipFor.contains(e.relatedTarget)) hideTip(); }, { passive: true });
+document.addEventListener('pointermove', e => { mouseAt = e.clientX + ',' + e.clientY; }, { passive: true });
 document.addEventListener('pointerdown', hideTip, { passive: true, capture: true });
 document.addEventListener('keydown', hideTip, { capture: true });
 
@@ -232,14 +249,14 @@ function closePop(back) {
   const anchor = popAnchor, gone = pop; pop = popAnchor = null; lastAnchor = anchor;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches || body.classList.contains('quiet')) gone.remove();
   else { gone.inert = true; gone.classList.add('out'); setTimeout(() => gone.remove(), 100); }      // (it can no longer be used while it fades)
-  anchor?.setAttribute('aria-expanded', 'false'); if (back === true) anchor?.focus?.();
+  $('toast').classList.remove('nv-under'); anchor?.setAttribute('aria-expanded', 'false'); if (back === true) anchor?.focus?.();
 }
 function openPop(anchor, fill, options = {}) {
   if (popAnchor === anchor) return closePop();
   closePop(); hideTip(); document.querySelectorAll('.nv-pop.out').forEach(old => old.remove());
   // A card (options.card, the Update card) is a small dialog, not a menu: Tab goes through it as on a page.
   pop = el('div', options.card ? { class: 'nv-pop nv-pop-card', role: 'dialog', 'aria-label': options.label || '' } : { class: 'nv-pop', role: 'menu' });
-  popAnchor = anchor; anchor.setAttribute('aria-expanded', 'true');
+  popAnchor = anchor; anchor.setAttribute('aria-expanded', 'true'); $('toast').classList.add('nv-under');      // (a notice that stays makes room for the menu)
   fill(pop); body.append(pop);
   // The menu opens on the side asked for if it fits there, otherwise on the side with more room, and it is never taller
   // than that room: a long menu scrolls inside itself. So its last line can be reached on any screen, at any zoom, in a
@@ -311,7 +328,7 @@ function confirmBox({ title, text, ok = 'OK', cancel = 'Cancel', danger = false 
     const d = dialog('<h2>' + esc(title) + '</h2><p>' + esc(text) + '</p><div class="actions"><button class="plain" value="no">' + esc(cancel) + '</button><button class="primary" value="yes">' + esc(ok) + '</button></div>');
     if (danger) d.querySelector('.primary').classList.add('nv-danger-btn');
     d.querySelectorAll('button').forEach(b => b.onclick = () => { resolve(b.value === 'yes'); d.close(); });
-    d.addEventListener('cancel', () => resolve(false));
+    d.addEventListener('close', () => resolve(false));      // (closed with Esc: only once it is gone can the page behind it take the keyboard again)
   });
 }
 function ask({ title, label, value = '', ok = 'Save', placeholder = '' }) {
@@ -340,7 +357,7 @@ function notify(text, actionLabel, action, options = {}) {
   if (options.stay) { const x = el('button', { type: 'button', class: 'nv-toast-x', 'aria-label': 'Dismiss' }, icon('x')); x.onclick = gone; box.append(x); }
   // (Settings and other dialogs lie above everything on the page: shown as a popover, the notice is above them.)
   if (box.showPopover) { box.popover = 'manual'; if (box.matches(':popover-open')) box.hidePopover(); }
-  box.classList.remove('hidden'); if (box.isConnected) box.showPopover?.(); box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
+  box.classList.toggle('nv-stays', !!options.stay); box.classList.remove('hidden'); if (box.isConnected) box.showPopover?.(); box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
   clearTimeout(toast.timer); window.removeEventListener('focus', notify.later);
   const takeDown = () => { if (toastNow === mine) gone(); };
   if (options.focus) act?.focus();                          // (pressed with the keyboard: its button is one key away)
@@ -545,7 +562,7 @@ account.onclick = () => openPop(account, p => {
   item(p, 'Keyboard shortcuts', 'keys', showShortcuts);
   item(p, 'Notifications', 'spark', () => $('assistant-updates-button')?.click());
   p.append(el('hr')); p.append(el('h5', {}, 'Appearance')); themeItems(p);
-  item(p, 'Use less memory (light mode): ' + ({ auto: 'automatic', on: 'on', off: 'off' }[store.get('nv-light', 'auto')]), 'pulse', () => { const next = { auto: 'on', on: 'off', off: 'auto' }[store.get('nv-light', 'auto')]; store.set('nv-light', next); applyLight(window.Nova.lightHint); api('/api/voice', { action: 'settings', settings: { light: next } }).catch(() => {}); notify('Light mode is now ' + ({ auto: 'automatic', on: 'on', off: 'off' }[next]) + '.'); }, { tip: 'Uses less memory and graphics power on modest PCs' });
+  item(p, 'Use less memory (simpler pictures): ' + ({ auto: 'automatic', on: 'on', off: 'off' }[store.get('nv-light', 'auto')]), 'pulse', () => { const next = { auto: 'on', on: 'off', off: 'auto' }[store.get('nv-light', 'auto')]; store.set('nv-light', next); applyLight(window.Nova.lightHint); api('/api/voice', { action: 'settings', settings: { light: next } }).catch(() => {}); notify('Light mode is now ' + ({ auto: 'automatic', on: 'on', off: 'off' }[next]) + '.'); }, { tip: 'Uses less memory and graphics power on modest PCs' });
   item(p, isFull() ? 'Leave full screen' : 'Full screen', 'full', () => setFull(!isFull()), { tip: OWN ? 'Press F11 to go in and out of it' : 'JARVIS opens the way you left it' });
   p.append(el('hr'));
   item(p, 'Deleted chats', 'trash', showDeleted);
@@ -663,7 +680,12 @@ registerPane({ id: 'queue', label: 'Tasks', icon: 'check', adv: true, tip: 'The 
 registerPane({ id: 'recall', label: 'Recall', icon: 'search', adv: true, tip: 'Search past decisions and work', open: legacyTab('[data-delivery-pane="recall"]') });
 
 /* ---------- chat list ---------- */
-let starred = new Set(), listSig = '', projectSig = '', runningChats = new Set(), unread = new Set(), sending = new Set();
+let starred = new Set(), listSig = '', projectSig = '', runningChats = new Set(), unread = new Set(), sending = new Set(), asking = new Set();
+// The chats in which something waits for the owner (nova-permissions.js): marked in the list, and on the button that opens it.
+const askingIn = ids => {
+  if (ids.length === asking.size && ids.every(id => asking.has(id))) return;
+  asking = new Set(ids); sideToggle.classList.toggle('nv-asked', !!ids.length); listSig = ''; renderLists();
+};
 let lastSearch = '', readingSince = 0;                                // since when the chats are still being read (jcc/chats.py: list_soon)
 async function loadStars() { try { const d = await api('/api/library', { action: 'query', filters: { pinned: true } }); starred = new Set(d.starred); listSig = ''; if (state) renderLists(); } catch {} }
 function dayGroup(ts) {
@@ -676,7 +698,7 @@ document.addEventListener('click', e => {
   if (fold) { const k = fold.dataset.fold; foldedGroups.has(k) ? foldedGroups.delete(k) : foldedGroups.add(k); store.set('nv-folded', JSON.stringify([...foldedGroups])); listSig = ''; renderLists(); }
   else if (add) { e.stopPropagation(); setWorkMode('code', true); selectProject(add.dataset.newIn); projectChip?.(); message.focus(); }
 });
-const row = c => '<div class="nv-row' + (c.nvChild ? ' nv-child' : '') + '">' + (starred.has(c.id) ? '<i class="nv-star"></i>' : '') + '<button class="nav-item ' + (c.id === current ? 'active' : '') + '" data-chat="' + esc(c.id) + '">' + (runningChats.has(c.id) ? '<i class="nv-live" data-tip="JARVIS is working in this chat"></i>' : unread.has(c.id) ? '<i class="nv-unread" data-tip="New reply you have not read"></i>' : '') + esc(c.title || 'Untitled chat') + '</button><button class="nv-row-more" type="button" data-row-menu="' + esc(c.id) + '" aria-label="Options for this chat" data-tip="Rename, star or delete">' + icon('more') + '</button></div>';
+const row = c => '<div class="nv-row' + (c.nvChild ? ' nv-child' : '') + '">' + (starred.has(c.id) ? '<i class="nv-star"></i>' : '') + '<button class="nav-item ' + (c.id === current ? 'active' : '') + '" data-chat="' + esc(c.id) + '">' + (asking.has(c.id) ? '<i class="nv-asking" data-tip="JARVIS asks you something in this chat"></i>' : runningChats.has(c.id) ? '<i class="nv-live" data-tip="JARVIS is working in this chat"></i>' : unread.has(c.id) ? '<i class="nv-unread" data-tip="New reply you have not read"></i>' : '') + esc(c.title || 'Untitled chat') + '</button><button class="nv-row-more" type="button" data-row-menu="' + esc(c.id) + '" aria-label="Options for this chat" data-tip="Rename, star or delete">' + icon('more') + '</button></div>';
 renderLists = function () {
   if (!state) return;
   const openGroups = new Set([...$('chats').querySelectorAll('details[open]')].map(e => e.dataset.group));
@@ -801,8 +823,9 @@ async function setTitle(id, title) {
 const OUT_OF_REACH = '<details class="nv-reach"><summary>What JARVIS can’t delete</summary><ul>' +
   '<li>What was sent to an AI company, such as Anthropic or OpenAI. How long they keep it is up to them; you can ask them to delete it in your account there.</li>' +
   '<li>Copies made outside JARVIS: OneDrive, Obsidian, a Git backup of your notes, and files you saved or exported.</li>' +
-  '<li>Work already put into a project, and anything in your library that you changed yourself.</li>' +
+  '<li>Work already put into a project, skills you saved from the chat, and anything in your library that you changed yourself.</li>' +
   '<li>Chats you started on your phone, and the last messages its web page was given of a chat you continued there.</li>' +
+  '<li>Reminders, timers and quick notes made before this version, because it was not noted which chat they came from. Newer ones stay too, unless you tick the box that deletes them with the chat.</li>' +
   '<li>What was saved to Hindsight or remembered before this version, because it was not noted which chat it came from.</li></ul></details>';
 // Words not sent yet are kept by the window itself, not by the app. They wait as long as the chat can be brought back.
 function dropUnsent(id) { window.forgetJarvisDraft?.('jcc-draft-' + id); try { localStorage.removeItem(queueKey(id)); } catch { /* no storage: nothing was kept */ } }
@@ -814,14 +837,22 @@ function unsentUntil(change) {
   try { localStorage.setItem('nv-unsent-until', JSON.stringify(rows)); } catch { /* no storage */ }
 }
 setTimeout(unsentUntil, 0); setInterval(unsentUntil, 600000);
+// "2 reminders and 1 quick note": what was made in a chat and stays without it ('' for nothing).
+function madeWords(made) {
+  const parts = [[made?.reminders, 'reminder'], [made?.timers, 'timer'], [made?.notes, 'quick note']].filter(([n]) => n).map(([n, word]) => n + ' ' + word + (n === 1 ? '' : 's'));
+  return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0] || '';
+}
 async function deleteChat(id) {
   const info = state.chats.find(c => c.id === id);
   const title = info?.title || 'This chat', keyboard = { on: false };
+  const stays = madeWords(await api('/api/library', { action: 'made', id }).catch(() => null)); let also = false;
   const sure = await new Promise(done => {
     const d = dialog('<h2>Delete this chat?</h2><p>“' + esc(info?.title || 'This chat') + '” goes to Deleted chats. You have 24 hours to bring it back. After that it is deleted for good, with its files and pictures and what JARVIS remembered from it.</p>' +
+      (window.Nova?.waitingIn?.(id) ? '<p><b>' + (Nova.waitingIn(id) === 1 ? 'One request is waiting in it.' : Nova.waitingIn(id) + ' requests are waiting in it.') + '</b> Deleting cancels ' + (Nova.waitingIn(id) === 1 ? 'it' : 'them') + ', and bringing the chat back does not start ' + (Nova.waitingIn(id) === 1 ? 'it' : 'them') + ' again.</p>' : '') +
+      (stays ? '<label class="nv-also"><input type="checkbox" data-also aria-describedby="nv-also-note"><span>Also delete ' + stays + ' made in this chat<small id="nv-also-note">Leave this off to keep ' + (/^1 [a-z ]+$/.test(stays) && !stays.includes(' and ') ? 'it' : 'them') + '.</small></span></label>' : '') +
       OUT_OF_REACH + '<div class="actions"><button class="plain" type="button" data-no>Cancel</button><button class="primary nv-danger-btn" type="button" data-yes>Delete</button></div>');
     d.querySelector('[data-no]').onclick = () => d.close();
-    d.querySelector('[data-yes]').onclick = e => { keyboard.on = e.detail === 0; done(true); d.close(); };
+    d.querySelector('[data-yes]').onclick = e => { keyboard.on = e.detail === 0; also = !!d.querySelector('[data-also]')?.checked; done(true); d.close(); };
     d.addEventListener('close', () => done(false));
     d.querySelector('[data-no]').focus();
   });
@@ -829,7 +860,7 @@ async function deleteChat(id) {
   const open = current === id;
   if (open) goHome();
   let until = 0;
-  if (!await changeChat(id, () => null, async () => { until = (await api('/api/library', { action: 'delete', id })).until; })) { if (open && !current) openChat(id).catch(() => {}); return; }
+  if (!await changeChat(id, () => null, async () => { until = (await api('/api/library', { action: 'delete', id, also })).until; })) { if (open && !current) openChat(id).catch(() => {}); return; }
   unsentUntil(rows => { rows[id] = until; });
   notify('Chat deleted. You can bring it back for 24 hours.', 'Undo', async () => {
     try { await api('/api/library', { action: 'restore', id }); } catch (error) { return toast(error.message); }
@@ -918,7 +949,7 @@ document.addEventListener('click', async e => {
   const card = e.target.closest('[data-nv-art]'); if (card) { window.Nova.artifact?.(card.closest('.nv-artifact')); return; }
   const b = e.target.closest('[data-nv-copy],[data-nv-editcopy],[data-nv-preview],[data-nv-open]'); if (!b) return;
   try {
-    if (b.dataset.nvCopy !== undefined) { await navigator.clipboard.writeText(codeOf(b)); const old = b.innerHTML; b.innerHTML = icon('check') + 'Copied'; setTimeout(() => b.innerHTML = old, 1400); }
+    if (b.dataset.nvCopy !== undefined) { await navigator.clipboard.writeText(codeOf(b)); copied(b, 'Copied'); }
     else if (b.dataset.nvEditcopy !== undefined) b.closest('.nv-code').querySelector('[data-edit-copy]').click();
     else window.Nova.preview?.({ code: codeOf(b), lang: b.closest('.nv-code').dataset.lang, run: b.dataset.nvPreview !== undefined });
   } catch (error) { toast(error.message); }
@@ -1004,7 +1035,7 @@ function workBlock(message) {
   const did = tally(events);
   const label = live ? (latest ? (latest.stage === 'tool' ? plainStep(latest.message) : stageWord(latest) || 'Working') : (message.fast ? 'Thinking' : WORDS[message.status])) : message.status === 'done' ? (did || (span ? 'Worked for ' + fmtTime(span) : message.fast ? 'Did ' + events.length + (events.length === 1 ? ' thing' : ' things') : 'Finished')) : wordFor(message) || 'Details';
   const mark = live ? core() : '<i class="nv-done-dot ' + (message.status === 'done' ? '' : byYou(message) ? 'off' : message.status === 'failed' ? 'bad' : 'wait') + '"></i>';
-  return '<details class="nv-work ' + (live ? 'live' : '') + '" data-rid="' + esc(rid) + '" ' + (open ? 'open' : '') + '><summary>' + mark + '<b>' + esc(label) + '</b>' + (live ? '<span data-since="' + (message.at || Date.now() / 1000) + '" aria-hidden="true"></span>' : '') + '</summary>' +
+  return '<details class="nv-work ' + (live ? 'live' : '') + (live && message.fast && !events.length && liveText.get(rid) ? ' nv-said' : '') + '" data-rid="' + esc(rid) + '" ' + (open ? 'open' : '') + '><summary>' + mark + '<b>' + esc(label) + '</b>' + (live ? '<span data-since="' + (message.at || Date.now() / 1000) + '" aria-hidden="true"></span>' : '') + '</summary>' +
     (!live && !message.fast ? todoHtml(rid, false) : '') + '<ol class="nv-steps">' + stepsHtml(rid, message) + '</ol>' +
     (live ? '<div class="nv-work-foot"><button class="plain" type="button" data-nv-stop="' + esc(rid) + '" data-tip="Stop this reply. Anything already finished is kept.">' + icon('stop') + 'Stop</button></div>' : message.fast ? '' : ['paused', 'failed'].includes(message.status) ? '<div class="nv-work-foot"><button class="plain" data-job-action="resume" data-job-id="' + esc(rid) + '" data-tip="Carry on from where it stopped">Continue</button></div>' : '') + '</details>';
 }
@@ -1059,11 +1090,45 @@ function selectedIn(node) {
   const picked = window.getSelection?.(), inside = node?.querySelector('.content,.nv-bubble');
   return inside && picked?.rangeCount && !picked.isCollapsed && inside.contains(picked.anchorNode) && inside.contains(picked.focusNode) ? picked.toString().trim().slice(0, 2000) : '';
 }
+/* A request that waits for a usage limit to reset. `now` is how it stands this moment (nova-voice.js), null when it does not
+   wait any more, undefined before that has been read: then what the message itself says is shown. */
+const whenText = at => {
+  const d = new Date(at * 1000), today = new Date(), time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === today.toDateString()) return time;
+  return d.toLocaleDateString([], d - today < 6 * 864e5 ? { weekday: 'long' } : { month: 'short', day: 'numeric' }) + ', ' + time;
+};
+// Does this reply still wait for an AI? (What waits now is asked of the service's own list where it is known: the chat as it
+// was read can be a moment old.)
+function stillWaits(m) {
+  if (!m || m.role !== 'assistant' || !m.receipt) return false;
+  const now = window.Nova?.waitingOf?.(m.receipt);
+  return now === undefined ? m.status === 'paused' : !!now;
+}
+function waitHtml(m, now) {
+  if (now === null) return '';
+  const w = now || { until: m.resumes, sure: m.resumes_sure !== false, auto: true }, rid = ' data-rid="' + esc(m.receipt) + '"';
+  const button = (what, label) => '<button class="plain" type="button" data-nv-wait="' + what + '"' + rid + '>' + label + '</button>';
+  const behind = w.ahead > 1 ? 'Waits behind ' + w.ahead + ' earlier requests' : 'Next, after your earlier request';
+  const line = w.behind ? behind : !w.auto ? 'Paused until you continue it' + (w.sure && w.until ? ' (its limit resets at ' + esc(whenText(w.until)) + ')' : '') : (w.sure ? 'Carries on by itself at ' : 'Tries again by itself at about ') + esc(whenText(w.until));
+  return '<div class="nv-waits" role="group" aria-label="Waiting request">' + icon('clock') + '<span><b>' + line + '</b>' + (w.who && !w.behind ? '<small>' + esc(w.who) + ' reached its limit.</small>' : '') + '</span><div class="nv-waits-do">' +
+    (w.behind ? '' : button('now', w.auto ? 'Try now' : 'Continue') + button('other', 'Use another AI')) + button('cancel', 'Cancel') + '</div></div>';
+}
+const waitSig = m => m.fast && m.status === 'paused' && m.resumes ? '|w' + JSON.stringify(window.Nova.waitingOf?.(m.receipt) ?? 0) : '';
+// A table's first line is held back until the line under it says that it is a table: nobody sees "| When | What |" on the way.
+// So is the mark of a list or a heading that has no words yet.
+function soFar(text) {
+  const lines = String(text).split('\n'); if (lines.filter(l => /^\s*```/.test(l)).length % 2) return text;
+  const row = n => /^\s*\|/.test(lines.at(n) ?? ''), last = lines.length;
+  if (/^\s*([-*+]|\d+[.)]|#{1,4})\s*$/.test(lines[last - 1])) return lines.slice(0, last - 1).join('\n');
+  if (row(-1) && !row(-2)) return lines.slice(0, last - 1).join('\n');
+  if (row(-2) && !row(-3) && /^[\s|:-]*$/.test(lines[last - 1])) return lines.slice(0, last - 2).join('\n');
+  return text;
+}
 function messageHtml(m, i, c) {
   if (m.role === 'user') {
     const [text, note] = m.content.split('\n\nAttached: ');
     return quoteHtml(m.reply_to) + '<div class="nv-bubble">' + esc(text) + '</div>' + (note ? '<div class="nv-attach-note">' + icon('clip') + ' ' + esc(note) + '</div>' : '') +
-      '<div class="nv-actions">' + act('copy', 'Copy your message', 'copy', 'data-nv-act="copy" data-i="' + i + '"') + act('reply', 'Reply to this message', 'reply', 'data-nv-act="reply" data-i="' + i + '"') + act('edit', 'Edit and send again', 'edit', 'data-nv-act="edit" data-i="' + i + '"') + '</div>';
+      '<div class="nv-actions">' + act('copy', 'Copy your message', 'copy', 'data-nv-act="copy" data-i="' + i + '"') + act('reply', 'Reply to this message', 'reply', 'data-nv-act="reply" data-i="' + i + '"') + (stillWaits(chat?.messages?.[i + 1]) ? '' : act('edit', 'Edit and send again', 'edit', 'data-nv-act="edit" data-i="' + i + '"')) + '</div>';      // (a request that still waits is cancelled, not sent a second time)
   }
   // (Its own list wins over a shorter one read while it ran, e.g. an empty one read after a reload: not "Did 0 things".)
   if (m.fast && m.steps?.length && (eventsCache.get(m.receipt)?.length || 0) < m.steps.length) eventsCache.set(m.receipt, m.steps.map((t, n) => ({ stage: 'tool', message: t, at: n })));
@@ -1073,20 +1138,20 @@ function messageHtml(m, i, c) {
   if (m.content?.startsWith('**From the planner**')) return '<details class="nv-planner"><summary>' + icon('note') + '<b>The planner wrote the next steps</b></summary><div class="content">' + rich(m.content.replace(/^\*\*From the planner\*\*\s*/, '')) + '</div></details>';
   if (m.child) html += '<button class="nv-open-child" type="button" data-open-chat="' + esc(m.child) + '">' + icon('arrow') + 'Open its chat</button>';
   if (m.receipt && !m.fast && (m.job || m.agent) && !live && /^(done|needs_approval)$/.test(m.status || '')) html += '<details class="nv-changed" data-job="' + esc(m.receipt) + '"><summary>' + icon('edit') + '<b>' + changedLabel(m.receipt) + '</b></summary><div class="nv-changed-body">Reading the changes…</div></details>';
-  if (m.fast && m.status === 'paused' && m.resumes) html += '<div class="nv-waits">' + icon('clock') + '<span>Waiting for an AI to be available again. JARVIS carries on with this by itself at about ' +
-    esc(new Date(m.resumes * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '.</span><button class="plain" type="button" data-nv-wait="now" data-rid="' + esc(m.receipt) + '">Try now</button>' +
-    '<button class="plain" type="button" data-nv-wait="cancel" data-rid="' + esc(m.receipt) + '">Do not</button></div>';
+  if (m.fast && m.status === 'paused' && m.resumes) html += waitHtml(m, window.Nova.waitingOf?.(m.receipt));
   if (m.receipt && !m.fast && /^(paused|failed)$/.test(m.status || '') && lastStatus(m.receipt) === m) html += '<div class="nv-carryon">' + icon('clock') + '<span>' +
     (m.status === 'paused' ? (byYou(m) || m.unfinished ? 'Its work so far is kept. Your next message here carries this job on, or press Continue.'      // (the reply below says why it stopped)
       : 'Stopped. Its work so far is kept. Press Continue, or just say what to do next: your next message here carries this job on.')
       : 'This job stopped before it finished. Its work so far is kept: Continue carries it on from where it stopped.') +
     '</span><button class="primary" type="button" data-nv-continue="' + esc(m.receipt) + '">Continue</button></div>';
-  if (live) html += streamed ? '<div class="content nv-caret">' + rich(streamed) + '</div>' : '';
+  if (live) html += streamed ? '<div class="content nv-caret">' + rich(soFar(streamed)) + '</div>' : '';
   else {
-    html += '<div class="content">' + rich(m.content) + '</div>';
+    // (While it waits, the card above says how that stands now: the words written when it began to wait are left out.)
+    const waits = m.waits_said && m.status === 'paused' && window.Nova.waitingOf?.(m.receipt), told = waits && m.content.endsWith(m.waits_said) ? m.content.slice(0, -m.waits_said.length).trim() : m.content;
+    if (told) html += '<div class="content">' + rich(byYou(m) ? soFar(told) : told) + '</div>';
     if (m.review) html += '<button class="plain nv-open-review" type="button" data-nv-review="' + esc(m.review) + '">' + icon('eye') + 'See what the reviewer tried</button>';
     const rated = ratings.get(m.receipt);
-    html += '<div class="nv-actions">' + act('copy', 'Copy this reply', 'copy', 'data-answer-action="copy" data-message-index="' + i + '"') + (m.compact ? '' : act('reply', 'Reply to this message', 'reply', 'data-nv-act="reply" data-i="' + i + '"')) + act('retry', 'Try again for a new reply', 'retry', 'data-nv-act="retry" data-i="' + i + '"') +
+    html += '<div class="nv-actions">' + act('copy', 'Copy this reply', 'copy', 'data-answer-action="copy" data-message-index="' + i + '"') + (m.compact ? '' : act('reply', 'Reply to this message', 'reply', 'data-nv-act="reply" data-i="' + i + '"')) + (m.status === 'paused' ? '' : act('retry', 'Try again for a new reply', 'retry', 'data-nv-act="retry" data-i="' + i + '"')) +
       act('speak', 'Read this reply aloud', 'speak', 'data-answer-action="speak" data-message-index="' + i + '"') + act('save', 'Save this reply as a file', 'down', 'data-answer-action="save" data-message-index="' + i + '"') +
       // (a reply to something JARVIS overheard without its name: say so when it was not meant for it, and it learns from that)
       (m.fast && m.overheard && m.receipt ? (notedOverheard.has(m.receipt) ? '<span class="small nv-notme">Noted</span>'
@@ -1123,7 +1188,7 @@ function draw(c) {
   const list = busy && messages[messages.length - 1].role === 'user' ? [...messages, { role: 'assistant', status: 'running', content: '', pending: true, receipt: '', at: Date.now() / 1000 }] : messages;
   let sent = null;
   list.forEach((m, i) => {
-    const sig = m.role + '|' + (m.status || '') + '|' + (m.model || '') + '|' + (m.receipt || '') + '|' + m.content.length + '|' + m.content.slice(0, 60) + m.content.slice(-40) + '|' + (m.pending ? 'p' : '') + (m.reply_to ? 'r' + m.reply_to.text.length : '');
+    const sig = m.role + '|' + (m.status || '') + '|' + (m.model || '') + '|' + (m.receipt || '') + '|' + m.content.length + '|' + m.content.slice(0, 60) + m.content.slice(-40) + '|' + (m.pending ? 'p' : '') + (m.reply_to ? 'r' + m.reply_to.text.length : '') + waitSig(m);
     const live = LIVE.has(m.status), key = m.receipt || 'i' + i;
     if (rendered[i]?.sig === sig) return;
     // (the row keeps the mark for as long as it is shown: taken off and put back, it would arrive again)
@@ -1266,7 +1331,7 @@ async function refreshSteps(rid) {
   if (live?.text && message && LIVE.has(message.status) && live.text !== liveText.get(rid)) {
     liveText.set(rid, live.text);
     const article = block?.closest('.nv-msg'); if (!article) return;
-    flow.paint(contentOf(article), rich(live.text)); follow();
+    flow.paint(contentOf(article), rich(soFar(live.text))); follow();
   }
 }
 // Where a reply's words go while it is being written: made as the first of them come, and the reply arrives with it.
@@ -1282,8 +1347,9 @@ function liveUpdate(rid, text, stepList) {
   const block = box.querySelector('.nv-work[data-rid="' + rid + '"]'), message = chat?.messages.find(m => m.receipt === rid && m.role === 'assistant');
   if (!block || !message) return;
   if (stepList) { flow.steps(block.querySelector('.nv-steps'), stepsHtml(rid, message)); block.querySelector('summary b').textContent = plainStep(stepList[stepList.length - 1]); }
+  block.classList.toggle('nv-said', !!liveText.get(rid) && !eventsCache.get(rid)?.length);
   if (text !== undefined) {
-    flow.paint(contentOf(block.closest('.nv-msg')), rich(text));
+    flow.paint(contentOf(block.closest('.nv-msg')), rich(soFar(text)));
   }
   follow();
 }
@@ -1361,10 +1427,15 @@ document.addEventListener('click', async e => {
 });
 async function stopReply(rid) {
   const target = rid || [...(chat?.messages || [])].reverse().find(m => LIVE.has(m.status) && m.receipt)?.receipt;
-  if (!target && !await window.Nova.assistantStop?.()) { if (!rid) notify('Nothing is running.'); return; }
+  if (!target && !await window.Nova.assistantStop?.()) { if (!rid) notify(sending.has(current || 'new') ? 'Your message is still being sent. Try Stop again in a moment.' : 'Nothing is running.'); return; }
   if (!target) return void notify('Stopped.');
   if (await window.Nova.assistantStop?.()) { notify('Stopped.'); return; }
-  const d = await api('/api/job/control', { id: target, action: 'pause' });
+  const d = await api('/api/job/control', { id: target, action: 'pause', chat: chat?.id || '' });
+  if (d.stopped) { notify('Stopped.'); return void await refresh(); }
+  if (d.words !== undefined) {      // (nothing was at work on it any more: its words go back in the box, unless something is typed there)
+    if (d.words && !message.value.trim()) setDraft(d.words);
+    notify('Stopped. JARVIS was not working on this any more.'); return void await refresh();
+  }
   notify((d.requested ? 'Cancelling. ' : 'Cancelled by you. ') + 'Its work is kept: press Continue, or say what to do next.'); await refresh();
 }
 document.addEventListener('click', async e => {
@@ -1394,7 +1465,7 @@ document.addEventListener('click', async e => {
     }
     const i = Number(b.dataset.i), m = chat?.messages[i]; if (!m) return;
     if (/^(reply|edit|retry)$/.test(b.dataset.nvAct) && !onScreen()) return;
-    if (b.dataset.nvAct === 'copy') { await navigator.clipboard.writeText(m.content.split('\n\nAttached: ')[0]); notify('Copied.'); }
+    if (b.dataset.nvAct === 'copy') { await navigator.clipboard.writeText(m.content.split('\n\nAttached: ')[0]); copied(b); }
     else if (b.dataset.nvAct === 'reply') {
       const part = selectedIn(b.closest('.nv-msg'));
       setReply({ role: m.role, receipt: m.receipt || '', index: i, text: part || m.content.split('\n\nAttached: ')[0], part: !!part });
@@ -1497,7 +1568,7 @@ function chooseProject(then) {
       selectProject(one.key); if (typed && !message.value) { message.value = typed; grow(); if (before !== window.jarvisDraftKey?.()) window.forgetJarvisDraft?.(before); }
       projectChip(); then?.();
     }, { tick: (chat?.project || selectedProject) === one.key });
-    if (!(state?.projects || []).length) p.append(el('p', { class: 'nv-pop-note' }, 'No projects yet. Create one, or use a folder you already have.'));
+    if (!(state?.projects || []).length) p.append(el('p', { class: 'nv-pop-note' }, 'No project has a folder on this computer yet. Create one, or use a folder you already have.'));
     p.append(el('hr'));
     if (chat?.project || selectedProject) {
       item(p, 'Open file location', 'folder', () => revealProject(chat?.project || selectedProject), { note: 'Show this project’s folder' });
@@ -1571,6 +1642,12 @@ function setDraft(text) { message.value = text; grow(); message.focus(); }
 let lastLen = -1; setInterval(() => { if (message.value.length !== lastLen) { lastLen = message.value.length; grow(); } }, 300);
 message.addEventListener('input', grow);
 message.addEventListener('focus', () => { body.classList.add('home-expanded'); coreMood(); });
+// Typing with nothing chosen on the page goes to the message box, from its first letter on.
+document.addEventListener('keydown', e => {
+  if (e.key?.length !== 1 || !/\S/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented) return;
+  if ((document.activeElement && document.activeElement !== body && !document.activeElement.closest('.nv-modes')) || pop || body.matches('.nv-voice,.nv-mini,.nv-setup') || document.querySelector('dialog[open]') || !message.checkVisibility()) return;
+  message.focus();
+});
 message.addEventListener('blur', () => { coreMood(); setTimeout(() => { if (home && !message.value && !pop && !form.contains(document.activeElement) && !suggest.contains(document.activeElement) && !document.querySelector('dialog[open]')) body.classList.remove('home-expanded'); }, 180); });
 form.addEventListener('pointerdown', e => { if (e.target === form || e.target === bar) { e.preventDefault(); message.focus(); } });
 /* ---------- mods: the owner's own commands, hooks, panels and status line (jcc/mods.py) ---------- */
@@ -1640,7 +1717,7 @@ function drawSlash() {
   list.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
 }
 const AT_ONCE = new Set(['activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'chat', 'code', 'ultracode', 'new', 'usage', 'mods', 'help', 'compact', 'work', 'mode', 'status', 'projects', 'undo', 'stop', 'settings', 'files', 'terminal', 'browser',
-  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'learned', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'ready', 'notes', 'feedback']);      // nothing follows these: chosen, they are done
+  'artifacts', 'agents', 'pair', 'court', 'security', 'review', 'routines', 'voice', 'learned', 'connections', 'models', 'updates', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'ready', 'notes', 'move', 'feedback']);      // nothing follows these: chosen, they are done
 function takeSlash(c) {
   slash.classList.add('hidden');
   if (c.own && AT_ONCE.has(c.name)) { message.value = '/' + c.name; grow(); form.requestSubmit(); return; }
@@ -1743,7 +1820,7 @@ async function runCommand(name, words) {
     }
     if (name === 'projects') {
       return void localReply('Projects', (state?.projects || []).length ? '<ul class="nv-worklist">' + state.projects.map(p => '<li>' + icon('folder') + '<b>' + esc(p.name) + '</b><button class="plain" type="button" data-use-project="' + esc(p.key) + '">Work on this</button><button class="plain" type="button" data-reveal-project="' + esc(p.key) + '">Open file location</button><button class="plain" type="button" data-delete-project="' + esc(p.key) + '">Delete</button></li>').join('') + '</ul>'
-        : '<p>No projects yet. Say what you want built and JARVIS makes one.</p>');
+        : '<p>No project has a folder on this computer yet. Say what you want built and JARVIS makes one.</p>');
     }
     if (name === 'undo') {
       const job = [...(chat?.messages || [])].reverse().find(m => m.role === 'assistant' && m.receipt && !m.fast && m.status === 'done' && (m.job || m.agent));
@@ -1764,6 +1841,7 @@ async function runCommand(name, words) {
     if (name === 'feedback') return void window.Nova.feedback?.();
     if (name === 'phone') return void window.Nova.phoneCommand?.();
     if (name === 'notes') return void window.Nova.openNotes?.();
+    if (name === 'move') return void window.Nova.move?.();
     if (name === 'ready') return void window.Nova.readyShow?.('set');
     if (name === 'folder') { const key = chat?.project || selectedProject; return void (key ? revealProject(key) : localReply('Open file location', '<p>Choose a project first: /projects.</p>')); }
     if (name === 'settings') return void window.Nova.voiceSettings?.(words || undefined);
@@ -1798,7 +1876,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.useProject) { setWorkMode('code', true); selectProject(b.dataset.useProject); projectChip(); b.closest('.nv-local')?.remove(); message.focus(); }
 });
 // JARVIS's own commands are done by the window. True: it was one of them, and it is done.
-const IN_CHAT = new Set(['feedback', 'ready', 'notes', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'learned', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
+const IN_CHAT = new Set(['feedback', 'ready', 'notes', 'move', 'setup', 'advisor', 'sites', 'connectors', 'phone', 'activity', 'efficiency', 'tasks', 'recall', 'shared', 'control', 'folder', 'work', 'mode', 'permissions', 'status', 'projects', 'undo', 'stop', 'settings', 'voice', 'learned', 'connections', 'models', 'updates', 'artifacts', 'files', 'terminal', 'browser', 'agents', 'pair', 'court', 'security', 'review', 'routines']);
 function runBuiltin(name, words = '') {
   if (IN_CHAT.has(name)) { runCommand(name, words); return true; }
   if (name === 'chat' || name === 'code') setWorkMode(name, true);
@@ -2165,7 +2243,7 @@ setWorkMode(workMode, false);
 const showTop = node => { pinned = false; node.scrollIntoView({ block: 'start' }); };
 // (more than once: what was just put in takes a moment to get its full height, as when a chat is opened)
 const showEnd = () => { for (const ms of [20, 120, 300, 800]) setTimeout(() => { pinned = true; stick(); }, ms); };
-window.Nova = { deleteChat, showDeleted, replying, drawReply, dueToast: text => finishToast({ text, status: 'due' }), showTop, showEnd, command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, jobLook, stopJob: stopReply, chatNow: () => chat?.id || '', paneDef: id => PANES.find(p => p.id === id), micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
+window.Nova = { askingIn, deleteChat, showDeleted, whenText, redrawChat: () => { if (onScreen()) draw(chat); }, replying, drawReply, dueToast: text => finishToast({ text, status: 'due' }), showTop, showEnd, command: (name, words) => runCommand(name, words || ''), modelLabel, localReply, taskModelsInto, taskModels, loadMods, mods: () => modsData, hook: runHooks, unregisterPane, setFull, isFull, icon, el, openPop, closePop, item, dialog, confirmBox, ask, notify, leaveNotice, finished, updateSlot, registerPane, openPane, closePanel, rich, setDraft, store, panel, liveUpdate, applyLight, jobLook, stopJob: stopReply, chatNow: () => chat?.id || '', paneDef: id => PANES.find(p => p.id === id), micButton: micB, refreshMode: () => updateMode(), newChat: () => newChat.click(),
   setTheme: name => { store.set('nv-theme', name); applyTheme(); }, get pane() { return currentPane; } };
 applyTheme(); drawTabs(); drawTopButtons();
 body.classList.add('nova', 'nv-home'); body.classList.remove('workspace-open');

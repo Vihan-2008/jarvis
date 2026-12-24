@@ -42,3 +42,21 @@ test('nothing moves for a switched-off button, the other mouse button, or somebo
 test('every page that has the window has its movements', () => {
   assert.match(at('desktop.html'), /src="\/nova-motion\.js"/); assert.match(fs.readFileSync(path.join(__dirname, '../jcc/gui.py'), 'utf8'), /"\/nova-motion\.js"/);
 });
+test('what the first message needs is drawn beforehand, too faint to see and out of the way', () => {
+  const rule = css.match(/\n\.nv-practice\{([^}]*)\}/)[1]; assert.match(rule, /opacity:\.004/); assert.match(rule, /pointer-events:none/); assert.match(css, /\.nv-practice \.box\{\n  background:linear/);
+  const code = at('nova-motion.js'); assert.match(code, /stage\.inert = true/); assert.match(code, /stage\.remove\(\)/);
+});
+test('touching the hologram makes it answer, and what is pressed on top of it does not', () => {
+  const nova = at('nova.js'), start = nova.indexOf("addEventListener('click', event => {\n  if (!body.classList.contains('nv-home')"), code = nova.slice(start, nova.indexOf('\n});', start) + 4);
+  let hear, count = 0; const on = new Set(['nv-home']), stage = { firstChild: { animate() {} }, getBoundingClientRect: () => ({ x: 0, y: 0, width: 400, height: 400 }) };
+  vm.runInNewContext(code, { addEventListener: (_, fn) => { hear = fn; }, body: { classList: { contains: c => on.has(c) } }, stage, Math, window: { NovaCore: { pulse() { count++; } }, NovaMotion: { calm: () => false } } });
+  const click = (x, y, over = null) => hear({ clientX: x, clientY: y, target: { closest: () => over } });
+  click(210, 190); assert.equal(count, 1); click(390, 200); click(200, 200, {}); on.clear(); click(200, 200); assert.equal(count, 1);
+});
+test('while a reply is written, half a table and a list mark without words are held back', () => {
+  const nova = at('nova.js'), start = nova.indexOf('function soFar(text)'), soFar = vm.runInNewContext('(' + nova.slice(start, nova.indexOf('\n}\n', start) + 2) + ')');
+  const table = '| When | What |\n|---|---|\n| Mon | Slides |';
+  assert.equal(soFar('Here:\n\n| When | Wh'), 'Here:\n'); assert.equal(soFar('Here:\n\n| When | What |\n|--'), 'Here:\n');
+  assert.equal(soFar('Here:\n\n' + table), 'Here:\n\n' + table); assert.equal(soFar('- one\n-'), '- one'); assert.equal(soFar('- one\n- t'), '- one\n- t');
+  assert.equal(soFar('```\n| a'), '```\n| a'); assert.equal(soFar(''), '');
+});

@@ -30,38 +30,45 @@ const SLOTS = { 1: [[.13, .05, .64, .9, 4]], 2: [[.03, .16, .46, .78, 5], [.52, 
   4: [[.03, .02, .455, .47, 5], [.515, .02, .455, .47, -5], [.03, .52, .455, .47, 5], [.515, .52, .455, .47, -5]] };
 // Side by side, for a window too short for two rows of anything worth reading.
 const row = count => Array.from({ length: count }, (_, i) => [.012 + i * .988 / count, .02, .976 / count - .012, .96, i % 2 ? -3 : 3]);
+const BESIDE = 364;          // (nova-pullup.css has it too)
 const px = value => Math.round(value) + 'px';
 function place() {
   const count = panels.length, cam = panels.find(p => p.def.under); body.classList.toggle('nv-cam-up', !!cam); if (!cam) body.classList.remove('nv-cam-big');
   if (body.classList.contains('nv-pulled') !== !!count) body.classList.toggle('nv-pulled', !!count);
-  if (!count || !main || !wrap) return;
+  if (!count || !main || !wrap) return body.classList.remove('nv-app-wide');
   const m = main.getBoundingClientRect(), bar = parseFloat(getComputedStyle(root).getPropertyValue('--top-h')) || 52, typed = wrap.getBoundingClientRect();
   // (Made smaller at once, the window still has the old room above the message box, which pushes it out at the bottom: reckon from where it comes to rest.)
   const floor = Math.min(typed.top, m.bottom - typed.height) - 20;
+  // Another app made big (nova-apps.js) gets the height of the window: the words, the buttons and the message box stand in a column beside it.
+  const beside = m.width >= 1000 && panels.some(p => p.def.beside && p.big) ? BESIDE : 0; body.classList.toggle('nv-app-wide', !!beside);
   narrow = m.width < 720; body.classList.toggle('nv-cam-big', !!cam && wide(cam));
+  // (In the smallest window the words give way, the buttons under them never do.)
   // The words keep the height they need, just above the buttons (nova-pullup.css has the same two heights); the panels have the rest.
   // Over the large camera they are one strip (nova-camera.css), and the figure is smaller: the picture is what counts.
-  const strip = !!cam && wide(cam), words = strip ? (narrow ? 112 : 66) : innerHeight < 660 ? 118 : innerHeight < 820 ? 152 : 188, at = m.top + bar + 4; let y = at, h = Math.max(150, floor - words - 8 - y); const x = m.left + 12, w = m.width - 24;
+  const strip = !!cam && wide(cam), words = strip ? (narrow ? 112 : 66) : beside ? 236 : innerHeight < 660 ? 118 : innerHeight < 820 ? 152 : 188, at = m.top + bar + 4; let y = at, h = beside ? m.bottom - 12 - y : Math.max(Math.min(150, floor - 56 - y), floor - words - 8 - y); const x = m.left + 12, w = m.width - 24 - beside;
   root.style.setProperty('--pull-words', px(floor - words - m.top - bar));
   Object.assign(below.style, { left: px(x), top: px(y), width: px(w), height: px(h) });
   if (cam && wide(cam)) { y += 50; h = Math.max(150, h - 50); }          // (the camera's own buttons stay in reach under other panels)
   Object.assign(layer.style, { left: px(x), top: px(y), width: px(w), height: px(h) }); area = [w, h];
   layer.classList.toggle('narrow', narrow);
   // The figure: about 250 pixels in the bottom right corner where there is room beside the message box, else beside the words.
-  const box = wrap.querySelector('.composer')?.getBoundingClientRect(), free = box?.width ? m.right - box.right - 20 : 0, corner = !narrow && free >= 170;
-  const size = narrow ? (words < 188 ? 52 : 76) : corner ? Math.min(strip ? 150 : 250, free, innerHeight * .34) : Math.min(words, 170), fx = m.right - size / 2 - (narrow ? 8 : 12), fy = corner ? innerHeight - size / 2 - 12 : narrow ? floor - words + (strip ? -28 : words < 188 ? 16 : 26) : floor - size / 2;
-  for (const [name, value] of [['--pull-x', px(fx)], ['--pull-y', px(fy)], ['--pull-s', (size / (stage?.offsetWidth || 420)).toFixed(4)], ['--pull-side', px(corner || narrow ? 0 : size + 20)], ['--pull-word', px(narrow && !strip ? size * .8 : 0)]]) root.style.setProperty(name, value);
+  const box = wrap.querySelector('.composer')?.getBoundingClientRect(), free = box?.width ? m.right - box.right - 20 : 0, corner = !narrow && !beside && free >= 170;
+  const size = narrow ? (words < 188 ? 52 : 76) : corner ? Math.min(strip ? 150 : 250, free, innerHeight * .34) : Math.min(words, 170), fx = beside ? m.right - beside / 2 : m.right - size / 2 - (narrow ? 8 : 12), fy = beside ? at + size / 2 + 20 : corner ? innerHeight - size / 2 - 12 : narrow ? floor - words + (strip ? -28 : words < 188 ? 16 : 26) : floor - size / 2;
+  for (const [name, value] of [['--pull-x', px(fx)], ['--pull-y', px(fy)], ['--pull-s', (size / (stage?.offsetWidth || 420)).toFixed(4)], ['--pull-side', px(corner || narrow || beside ? 0 : size + 20)], ['--pull-word', px(narrow && !strip ? size * .8 : 0)]]) root.style.setProperty(name, value);
   home = [fx - x, fy - y]; const shown = panels.filter(p => !wide(p)), some = shown.length, flat = some > 2 && w / some >= 230 && h < (some === 3 && w / some >= 380 ? 620 : 460), slots = flat ? row(some) : SLOTS[some]; layer.classList.toggle('one-big', !narrow && over().some(p => p.big));
   if (cam && wide(cam)) Object.assign(cam.el.style, { left: 0, top: 0, width: px(w), height: px(innerHeight - at - 12) });
   shown.forEach((p, i) => {
     const [a, b, c, d, tilt] = slots[i], s = p.el.style;
     s.setProperty('--ry', (p.big ? 0 : tilt) + 'deg');
     if (narrow) for (const side of ['left', 'top', 'width', 'height']) s[side] = '';
+    else if (p.big && beside && p.def.beside) Object.assign(s, { left: 0, top: 0, width: px(w), height: px(h) });
     else if (p.big) Object.assign(s, { left: px(w * .04), top: px(h * .01), width: px(w * .92), height: px(h * .98) });
     else {
       // No taller than what is in it: a short list in a tall empty box reads as something missing.
       const tall = Math.min(h * d, p.def.fits ? Math.max(200, p.tall || 0) : h * d), high = some > 2 && !flat ? h * b : h * b + (h * d - tall) / 2;
-      Object.assign(s, { width: px(w * c), height: px(tall), left: px(p.moved ? Math.min(w - w * c, Math.max(-60, p.moved[0])) : w * a), top: px(p.moved ? Math.min(h - 50, Math.max(0, p.moved[1])) : high) });
+      Object.assign(s, { width: px(w * c), height: px(tall), left: px(p.moved ? Math.min(w - w * c, Math.max(-60, p.moved[0])) : w * a), top: px(p.moved ? Math.max(0, Math.min(h - 50, p.moved[1])) : high) });
+      // Dragged, it stops above the buttons and the message box: they stay in reach.
+      const left = parseFloat(s.left) + x; if (p.moved && !beside && box?.width && left < box.right && left + w * c > box.left) s.top = px(Math.max(0, Math.min(parseFloat(s.top), floor - 54 - y - tall)));
     }
     aim(p);
   });
@@ -249,6 +256,7 @@ const meant = (list, words) => { const all = String(words || '').toLowerCase().s
 const inFront = () => [...panels].sort((a, b) => a.z - b.z);
 const VERBS = {
   bigger: words => { const p = meant(inFront(), words); if (p) size(p, true); }, smaller: words => { const p = meant(words ? panels : panels.filter(q => q.big), words); if (p) size(p, false); },
+  free: words => { const p = meant(inFront().filter(q => q.def.free), words); if (p) p.def.free(p); },
   away: words => away(meant(inFront(), words)), clear: () => clear(), back: words => { const was = meant(gone, words); if (was) pull(was.kind, was.args); },
 };
 N.pullup = {

@@ -181,7 +181,7 @@ class Improver:
             self.lessons, self.shortcuts, self.on = [], {}, is_on(self.cfg)
             try:
                 self.lessons = self.store.read("select * from lessons order by at")
-                self.shortcuts = {row["phrase"]: {**row, "action": json.loads(row["action"])} for row in self.store.read("select * from shortcuts")}
+                self.shortcuts = {row["phrase"]: {**row, "action": action} for row in self.store.read("select * from shortcuts") if (action := safe_action(row["action"]))}
                 self._measure(now)
             except (sqlite3.Error, OSError, ValueError):
                 pass                             # (a file that cannot be read teaches nothing; it never stops an answer)
@@ -659,6 +659,25 @@ def shortcut_action(phrase: str, answer: str, tool: str, args: dict) -> dict | N
     if args.get("site") or args.get("new_tab") or len(address) > 300 or not re.fullmatch(r"https://[\w.-]+\.[a-z]{2,}(?:/[^\s?#]*)?", address, re.I):
         return None                                      # (a plain page only: nothing with words or codes in its address)
     return {"tool": tool, "address": address}
+
+
+def safe_action(value) -> dict | None:
+    """What a shortcut does, looked at again whenever it is read: what is in the file may not have been put there by
+    shortcut_action (it can come from another computer: jcc/moving.py). None when it is anything else."""
+    try:
+        value = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or any(not isinstance(one, str) for one in value.values()):
+        return None
+    tool = value.get("tool")
+    if tool == "open_app":
+        return {"tool": tool, "name": value["name"]} if re.fullmatch(r"[^\"'`$;|&<>\\/:\x00-\x1f]{1,80}", value.get("name", "")) else None
+    if tool == "play_music":
+        return {"tool": tool, "query": value["query"][:120], "where": value.get("where", "")[:20]} if value.get("query") else None
+    if tool == "open_website" and re.fullmatch(r"https://[\w.-]+\.[a-z]{2,}(?:/[^\s?#]*)?", value.get("address", "")[:301], re.I) and len(value["address"]) <= 300:
+        return {"tool": tool, "address": value["address"]}
+    return None
 
 
 def does(action: dict) -> str:

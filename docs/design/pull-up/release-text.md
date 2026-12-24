@@ -8,10 +8,13 @@ For `website/releases.json`, once the joint release has its number:
 - "Ask about whatever is on your screen, in any app, and the answer comes on a card over it: the answer first, then the working. Question sheets are answered by number, including the part you have not scrolled to."
 - "Emails come as a draft you can change on the card. Nothing is sent until you press Send or say so."
 - "Say “open the camera” and show JARVIS things. Ask “what's this?” or “highlight the mug”, and a box stays on it as it moves. A still goes to your AI only when you ask about it."
+- "Say “open Spotify as a panel” and the app itself comes up inside JARVIS, ready to use. “Put it away” gives its window back as it was, with everything still in it. Windows only: on a Mac the app opens beside JARVIS. An app that runs as administrator opens in its own window."
 
 For `website/features.html`:
 
 **Shows you while you talk.** Ask for the weather, your day or a page, and it comes up beside JARVIS without ending the conversation. Watch a coding job take each step, turn a 3D shape around, then say “put it all away”.
+
+**Holds your other apps.** Say “open Spotify as a panel” and use the app itself inside JARVIS's window. Make it bigger, put it away, or take its window back. On Windows; on a Mac the app opens beside JARVIS. Apps that run as administrator open in their own window.
 
 **Gets everything ready.** Choose your apps once, and where each one goes. After that, one sentence opens them all.
 

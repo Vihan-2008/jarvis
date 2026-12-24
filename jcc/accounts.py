@@ -26,7 +26,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from jcc import system
+from jcc import profiles, system
 
 # Each account: its name, what it gives, and the tool's own commands (status, sign in, sign out).
 ACCOUNTS = {
@@ -37,7 +37,7 @@ ACCOUNTS = {
               "status": ["login", "status"], "login": ["login"], "logout": ["logout"],
               "install": "Install the Codex CLI (developers.openai.com/codex), then press Sign in."},
 }
-_CACHE: dict[str, tuple[float, dict]] = {}
+_CACHE: dict[str, tuple[float, dict]] = {}          # (each account has its own place in it, see _place)
 FRESH = 20.0
 SETTLED = 300.0                   # how old a reading may be when only deciding which brain answers
 FREE_CLAUDE = ("Claude's free plan does not include Claude Code, which is how JARVIS uses a Claude account. JARVIS answers with "
@@ -52,6 +52,11 @@ INSTALL_TIME, SIGN_IN_TIME = 900, 900            # seconds each may take before 
 PAGES = ("claude.ai", "claude.com", "anthropic.com", "openai.com", "chatgpt.com")
 
 
+def _place(ident: str) -> str:
+    """The name under which what is known of the account that counts now is kept. The first one: "claude", "codex"."""
+    return ident + profiles.mark(ident)
+
+
 def _program(cfg, ident: str) -> str:
     from jcc import agents
     agent = cfg.agents.get(ident)
@@ -60,10 +65,10 @@ def _program(cfg, ident: str) -> str:
     return agents.resolve_command(agent.command[0]) or ""
 
 
-def _run(argv: list[str], seconds: float = 20) -> tuple[int, str]:
+def _run(argv: list[str], seconds: float = 20, env: dict | None = None) -> tuple[int, str]:
     try:
         done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
-                              stdin=subprocess.DEVNULL, creationflags=system.no_window())
+                              stdin=subprocess.DEVNULL, creationflags=system.no_window(), env=env)
         return done.returncode, (done.stdout or "") + (done.stderr or "")
     except (OSError, subprocess.SubprocessError) as problem:
         return 1, str(problem)
@@ -95,15 +100,15 @@ def _one(cfg, ident: str, fresh: bool = False, most: float = FRESH) -> dict:
     spec = ACCOUNTS[ident]
     program = _program(cfg, ident)
     row = {"id": ident, "name": spec["name"], "about": spec["about"], "installed": bool(program), "signed_in": False, "how": "", "install": spec["install"],
-           "can_install": system.kind() in INSTALLERS[ident]}
-    if program:
-        known = _CACHE.get(ident)
+           "can_install": system.kind() in INSTALLERS[ident], "account": profiles.current(ident), "account_name": profiles.name(ident)}
+    if program and profiles.exists(ident, profiles.current(ident)):
+        known = _CACHE.get(_place(ident))
         if known and not fresh and time.time() - known[0] < most:
             row.update(known[1])
         else:
-            code, out = _run([program, *spec["status"]])
+            code, out = _run([program, *spec["status"]], env=profiles.tool_env(ident))
             seen = read(out, ident, code)
-            _CACHE[ident] = (time.time(), seen)
+            _CACHE[_place(ident)] = (time.time(), seen)
             row.update(seen)
     return row
 
@@ -124,19 +129,20 @@ def known(cfg, ident: str, wait: bool = True) -> dict:
     """What is known of one account when only choosing which brain answers. A reading up to a few minutes old does; an
     older one is used while it is read again in the background, so no request waits for it. With none at all it is read
     now, or (wait=False) {} is returned and it is read in the background."""
-    held = _CACHE.get(ident)
+    place = _place(ident)
+    held = _CACHE.get(place)
     if held and time.time() - held[0] < SETTLED:
         return {"installed": True, **held[1]}
     if held or not wait:
-        if ident not in _READING:
-            _READING.add(ident)
+        if place not in _READING:
+            _READING.add(place)
 
             def again():
                 try:
                     _one(cfg, ident, most=0)
                 finally:
-                    _READING.discard(ident)
-            threading.Thread(target=again, daemon=True, name="account-" + ident).start()
+                    _READING.discard(place)
+            threading.Thread(target=profiles.keep(again), daemon=True, name="account-" + ident).start()
         return {"installed": True, **held[1]} if held else {}
     return _one(cfg, ident, most=SETTLED)
 
@@ -162,7 +168,7 @@ class _SignIn:
         self.process: subprocess.Popen | None = None
         self.lock = threading.Lock()
         self.stopped = False
-        threading.Thread(target=self._run, args=(install,), daemon=True, name="sign-in-" + ident).start()
+        threading.Thread(target=profiles.keep(self._run), args=(install,), daemon=True, name="sign-in-" + ident).start()
 
     @property
     def running(self) -> bool:
@@ -233,10 +239,10 @@ class _SignIn:
                     return self._end("failed", self.why or _install_problem(self.said, name, code))
                 self.state = "opening"
             program = _program(self.cfg, self.ident)
-            code = self._start([program, *ACCOUNTS[self.ident]["login"]], SIGN_IN_TIME)
+            code = self._start([program, *ACCOUNTS[self.ident]["login"]], SIGN_IN_TIME, env=profiles.tool_env(self.ident))
             if self.stopped:
                 return self._end("stopped")
-            _CACHE.pop(self.ident, None)
+            _CACHE.pop(_place(self.ident), None)
             if _one(self.cfg, self.ident, fresh=True)["signed_in"]:
                 return self._end("done")
             self._end("failed", self.why or ("The page was closed before it was done. Nothing was changed." if code == 0 or self.page
@@ -299,15 +305,15 @@ def _forget_programs() -> None:
 
 
 def _begin(cfg, ident: str, install: bool) -> dict:
-    _CACHE.pop(ident, None)
+    _CACHE.pop(_place(ident), None)
     with _SIGNING_LOCK:
-        going = _SIGNING.get(ident)
+        going = _SIGNING.get(_place(ident))
         if going and going.running:
             going.stop()                                 # (started again: its first page is no use any more)
             going_ends = time.time() + 5
             while going.running and time.time() < going_ends:
                 time.sleep(0.05)
-        _SIGNING[ident] = _SignIn(cfg, ident, install)
+        _SIGNING[_place(ident)] = _SignIn(cfg, ident, install)
     return {"started": True, "name": ACCOUNTS[ident]["name"]}
 
 
@@ -321,6 +327,11 @@ def install(cfg, ident: str) -> dict:
     return _begin(cfg, ident, True)
 
 
+def _here(ident: str) -> None:
+    if not profiles.exists(ident, profiles.current(ident)):
+        raise ValueError("That account is not here any more.")
+
+
 def sign_in(cfg, ident: str) -> dict:
     """Start the tool's own sign-in: it opens its page in the browser. progress() says how it goes."""
     spec = ACCOUNTS.get(ident)
@@ -328,6 +339,7 @@ def sign_in(cfg, ident: str) -> dict:
         raise ValueError("That is not an account JARVIS can sign in to.")
     if not _program(cfg, ident):
         raise ValueError(spec["install"])
+    _here(ident)
     return _begin(cfg, ident, False)
 
 
@@ -336,12 +348,12 @@ def progress(ident: str) -> dict:
     "stopped", or "" when none was started. "code": it asks for a code its page shows. No program is started to answer."""
     if ident not in ACCOUNTS:
         raise ValueError("That is not an account JARVIS can sign in to.")
-    going = _SIGNING.get(ident)
+    going = _SIGNING.get(_place(ident))
     return {"id": ident, **(going.shown() if going else {"state": "", "why": "", "page": False, "code": False})}
 
 
 def stop(ident: str) -> dict:
-    going = _SIGNING.get(ident)
+    going = _SIGNING.get(_place(ident))
     if going and going.running:
         going.stop()
     return progress(ident)
@@ -349,7 +361,7 @@ def stop(ident: str) -> dict:
 
 def open_page(ident: str) -> dict:
     """The sign-in page once more, for someone who closed it."""
-    going = _SIGNING.get(ident)
+    going = _SIGNING.get(_place(ident))
     if not going or not going.running or not going.page:
         raise ValueError("That sign-in is not waiting any more. Start it again.")
     import webbrowser
@@ -359,7 +371,7 @@ def open_page(ident: str) -> dict:
 
 def give_code(ident: str, code: str) -> dict:
     """The code a sign-in page shows when it could not reach this computer, passed on to the tool that asked for it."""
-    going, code = _SIGNING.get(ident), str(code).strip()
+    going, code = _SIGNING.get(_place(ident)), str(code).strip()
     if not code or len(code) > 2000 or any(ord(c) < 32 for c in code):
         raise ValueError("Paste the code the page shows.")
     if not going or not going.running:
@@ -385,9 +397,72 @@ def sign_out(cfg, ident: str) -> dict:
     program = _program(cfg, ident)
     if not program:
         raise ValueError(spec["name"] + " is not installed.")
-    code, out = _run([program, *spec["logout"]], 30)
-    _CACHE.pop(ident, None)
+    code, out = _run([program, *spec["logout"]], 30, env=profiles.tool_env(ident))
+    _CACHE.pop(_place(ident), None)
     if code != 0:
         raise ValueError((spec["name"] + " could not sign out: " + " ".join(out.split()))[:200])
     return {"signed_out": True}
 
+
+
+# ---------------------------------------------------------------------- several accounts of one AI (jcc/profiles.py)
+def several(cfg) -> dict:
+    """For Settings: every AI that may have more than one account and is connected or has several, with its accounts, how
+    each one stands, and what its maker's rules say. {"claude": {"rule", "link", "several", "accounts": [...]}, ...}."""
+    from jcc import providers
+    out, work = {}, []
+    for ident, rule in profiles.RULES.items():
+        rows = profiles.listing(ident)
+        if ident not in ACCOUNTS and len(rows) == 1 and not providers.connected(cfg, ident):
+            continue
+        out[ident] = {"rule": rule["says"], "link": rule["link"], "several": profiles.several(ident), "accounts": rows}
+        for row in rows if len(rows) > 1 else ():
+            if ident in ACCOUNTS:
+                def look(ident=ident, row=row):
+                    with profiles.within({ident: row["id"]}):
+                        seen = _one(cfg, ident)
+                    row.update(signed_in=seen["signed_in"], how=seen["how"], plan=seen.get("plan", ""), note=seen.get("note", ""))
+                work.append(threading.Thread(target=look, daemon=True, name="account-look"))
+            else:
+                with profiles.within({ident: row["id"]}):
+                    row["signed_in"] = providers.connected(cfg, ident)
+    for thread in work:                                     # (each asks a program, which takes a moment: all at once)
+        thread.start()
+    for thread in work:
+        thread.join(25)
+    return out
+
+
+def add(cfg, ident: str, called, key: str = "") -> dict:
+    """One more account of an AI. With a key, it is checked and kept; one you sign in to is signed in to next (sign_in)."""
+    from jcc import providers
+    if ident not in ACCOUNTS and not providers.connected(cfg, ident) and len(profiles.listing(ident)) == 1:
+        raise ValueError("Connect the first account of this AI before adding another.")
+    row = profiles.add(ident, called)
+    if ident not in ACCOUNTS:
+        try:
+            with profiles.within({ident: row["id"]}):
+                providers.connect(cfg, ident, key)
+        except (ValueError, OSError, RuntimeError):
+            remove(cfg, ident, row["id"])
+            raise
+    return row
+
+
+def remove(cfg, ident: str, account: str) -> dict:
+    """Sign out of an added account and forget it. The chats that used it stay, and ask which account to use next."""
+    from jcc import providers, secrets
+    if not account or not profiles.exists(ident, account):
+        return profiles.remove(ident, account)              # (says why not)
+    with profiles.within({ident: account}):
+        if ident in ACCOUNTS:
+            stop(ident)
+            program = _program(cfg, ident)
+            code = _run([program, *ACCOUNTS[ident]["logout"]], 30, env=profiles.tool_env(ident))[0] if program else 0
+            if code != 0 and _one(cfg, ident, fresh=True)["signed_in"]:
+                raise ValueError(f"{ACCOUNTS[ident]['name']} could not be signed out of that account, so it was not removed. Try again.")
+            _CACHE.pop(_place(ident), None)
+        else:
+            secrets.delete(providers.key_name(ident))
+        profiles.quota_file(cfg.state_dir, ident).unlink(missing_ok=True)
+    return profiles.remove(ident, account)

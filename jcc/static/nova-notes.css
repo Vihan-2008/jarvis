@@ -55,3 +55,25 @@ body.nv-notes-on .nv-top>#chat-title,body.nv-notes-on .nv-top>#project-pill,body
   .nv-nt-reading .nv-nt-side{display:none}.nv-nt-reading .nv-nt-main{display:block}
   .nv-nt-back{display:inline-flex}.nv-nt-page{padding:8px 18px 64px}
 }
+
+/* Moving to another computer (nova-move.js) */
+.nv-move{width:min(600px,calc(100vw - 32px))}
+.nv-mv h2{outline:0}.nv-mv h3{margin:20px 0 4px;font-size:15px}.nv-mv p{margin:8px 0}
+.nv-mv p{overflow-wrap:anywhere}.nv-mv ul,.nv-mv ol{margin:8px 0;padding-left:22px}.nv-mv li{overflow-wrap:anywhere}
+.nv-mv form>label{display:grid;gap:6px;margin:14px 0}
+.nv-mv-pick{display:flex;gap:8px}.nv-mv-pick input{flex:1;min-width:0}.nv-mv-pick button{flex:none}
+.nv-mv form>.nv-mv-check{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border:1px solid var(--line-2);border-radius:var(--r-sm);cursor:pointer}
+.nv-mv-check input{flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent)}
+.nv-mv-check b,.nv-mv-check small{display:block}.nv-mv-check b{font-weight:600;color:var(--ink)}.nv-mv-check small{margin-top:2px;font-size:13.5px;line-height:1.5;color:var(--ink-2)}
+.nv-mv-code{display:block;margin:12px 0;padding:16px 12px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface-3);color:var(--ink);font:600 clamp(15px,3.4vw,21px)/1.4 var(--mono);letter-spacing:.04em;text-align:center;user-select:all;overflow-wrap:anywhere}
+.nv-mv input.nv-mv-type{font-family:var(--mono);letter-spacing:.04em;text-transform:uppercase}.nv-mv-type::placeholder{opacity:.45}
+.nv-mv .nv-mv-bad{color:var(--bad)}.nv-mv-bad:empty{display:none}.nv-mv .nv-mv-warn{color:var(--ink)}
+.nv-mv details{margin:8px 0;border-top:1px solid var(--line)}.nv-mv summary{padding:9px 0;color:var(--ink);cursor:pointer}
+.nv-mv details>ul,.nv-mv-follow{max-height:240px;margin:0 0 10px;overflow:auto}.nv-mv-follow h3:first-child{margin-top:4px}.nv-mv details li{white-space:pre-wrap}
+.nv-mv p.nv-mv-holds{color:var(--ink);font-size:15px;line-height:1.6}
+.nv-mv progress{display:block;width:100%;height:6px;margin:14px 0 18px;border:0;border-radius:99px;overflow:hidden;background:var(--surface-3)}
+.nv-mv progress::-webkit-progress-bar{background:var(--surface-3)}.nv-mv progress::-webkit-progress-value{background:var(--accent);border-radius:99px;transition:width var(--mid) linear}
+#move-settings h3{margin-top:0}
+/* (However long the text above them, the buttons stay in sight.) */
+dialog.nv-move{padding-bottom:0}.nv-mv>p:last-child{padding-bottom:18px}
+.nv-mv .actions{position:sticky;bottom:0;z-index:1;margin:22px -26px 0;padding:14px 26px 22px;background:var(--surface);border-top:1px solid var(--line)}

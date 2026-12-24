@@ -4,6 +4,7 @@
    one file for each hologram, and only the chosen one is loaded (the choice is kept as "nv-hologram"; LIST below).
 
      mount(canvas) -> bool    set({state, light, badge, docked, code, calm})    voice(level 0..1)    pulse()    reveal()
+     music(read | null)   read(dt) -> {bars: 32 values 0..1, level, bass, mid, high}, or null while nothing plays
      still(bool)  light(bool: use less power)  freeze(t)  portrait(canvas)  choose(id)  id  LIST  software  ok
 
      state   'idle' | 'listening' | 'thinking' | 'speaking' | 'offline'   (nova.js coreMood is the one place that sets it)
@@ -15,13 +16,20 @@
 window.NovaCore = (() => {
   const LIST = [
     ['singularity', 'Singularity', 'A living black hole'], ['mercury', 'Mercury', 'Liquid metal'], ['architect', 'The Architect', 'Glass blocks that build themselves'],
-    ['neural-eclipse', 'Neural Eclipse', 'A sphere of firing neurons'], ['seraph', 'Seraph', 'Six mechanical wings'], ['leviathan', 'The Leviathan', 'A dragon of black scales'],
-    ['event-horizon', 'Event Horizon', 'An opening with machinery behind it'], ['chronos', 'Chronos', 'An astronomical clockwork'], ['spectre', 'Spectre', 'A faceless figure of light'],
-    ['symphony', 'Symphony', 'Threads of living sound'], ['classic', 'Classic', 'The figure made of points'],
+    ['neural-eclipse', 'Neural Eclipse', 'A sphere of firing neurons'], ['seraph', 'Seraph', 'Six wings of feathers and gold'], ['leviathan', 'The Leviathan', 'A dragon that guards its fire'],
+    ['event-horizon', 'Event Horizon', 'Clockwork around a black hole'], ['chronos', 'Chronos', 'An astronomical clockwork'], ['spectre', 'Spectre', 'A faceless figure of dark glass'],
+    ['symphony', 'Symphony', 'Silk threads that move with sound'], ['classic', 'Classic', 'The figure made of points'],
   ].map(([id, name, line]) => ({ id, name, line }));
-  const known = id => LIST.some(one => one.id === id), FIRST = 'singularity';
+  /* The ones its owner made (jcc/holomaker.py): [{id: 'own-…', name, stamp, settings}]. All of them are drawn by holo/own.js, from their settings. */
+  let own = (typeof PREFS === 'object' && PREFS && Array.isArray(PREFS.made) && PREFS.made) || [], trying = null;
+  const PLAIN = { shape: 0, made: 0, around: 0, move: 0, hue: 250, hue2: 300, vivid: 60, glow: 40, ripple: 0, twist: 0, speed: 40 };
+  const isOwn = id => id.startsWith('own-');
+  const known = id => LIST.some(one => one.id === id) || own.some(one => one.id === id), FIRST = 'singularity';
   const HOME = (document.currentScript?.src || '').replace(/[^/]*$/, '') + 'holo/';
-  const NEEDS = { classic: ['classic-figure.js', 'classic.js'], spectre: ['spectre-figure.js', 'spectre.js'] };
+  const NEEDS = { classic: ['classic-figure.js', 'classic.js'], spectre: ['matter.js', 'spectre-figure.js', 'spectre.js'],
+    mercury: ['matter.js', 'mercury.js'], architect: ['matter.js', 'architect.js'], chronos: ['matter.js', 'chronos.js'],
+    'neural-eclipse': ['matter.js', 'neural-eclipse.js'], seraph: ['matter.js', 'seraph.js'],
+    leviathan: ['matter.js', 'leviathan.js'], 'event-horizon': ['matter.js', 'event-horizon.js'] };                       // (matter.js: the light and materials they share)
 
   /* ---------- what the drawings are written with ---------- */
   const CAM = 6, LENS = CAM / 1.55, ideas = new Map();
@@ -56,7 +64,7 @@ void main(){float k=float(gl_VertexID/2)/uSeg,s=float(gl_VertexID%2)*2.0-1.0,e=1
   const RIBBON_F = COMMON + `in vec4 vC; in float vS; out vec4 o; void main(){float a=1.0-vS*vS; o=vec4(vC.rgb*a,vC.a*a);}`;
   const DOT_F = COMMON + `in vec4 vC; out vec4 o; void main(){vec2 q=gl_PointCoord*2.0-1.0; float d=dot(q,q); if(d>1.0) discard; float a=(1.0-d); a*=a; o=vec4(vC.rgb*a,vC.a*a);}`;
 
-  let gl = null, canvas = null, float16 = false, beside = null, U = {}, post = null, box = {};
+  let gl, canvas = null, float16 = false, beside = null, U = {}, post = null, box = {};
   /* A program is asked for here and looked at in settle(): the graphics driver works on it beside the page. Asking sooner
      whether it worked would hold the whole page up until the driver is done, over a second on the first opening. */
   function program(vs, fs, name) {
@@ -132,24 +140,63 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a,b; uniform vec
   const makePost = () => ({
     down: program(PV, PF + `void main(){vec4 s=texture(a,v)*4.0;for(int i=0;i<4;i++){vec2 d=vec2(i&1,i>>1)*2.0-1.0;s+=texture(a,v+d*px);} s/=8.0; s=min(s,vec4(12.0)); if(k>0.5){float m=max(s.r,max(s.g,s.b)); s.rgb*=smoothstep(0.12,0.9,m);} o=s;}`, 'down'),
     up: program(PV, PF + `void main(){vec3 s=vec3(0.0);for(int i=0;i<8;i++){float t=float(i)*0.7853982;s+=texture(a,v+vec2(cos(t),sin(t))*px*(i%2==0?2.0:1.2)).rgb*(i%2==0?1.0:2.0);} o=vec4(texture(b,v).rgb+s/12.0,1.0);}`, 'up'),
-    /* Light is added to a dark page (no alpha of its own) and turned into ink on a light one. It is gone before the edge of
+    /* Light covers a dark page as far as it is bright (the app's own window drops light without alpha) and is turned into ink on a light one. It is gone before the edge of
        the canvas, so its square never shows. dim: not connected. code: working on code. */
     show: program(PV, PF + `uniform float day,glow,dim,code,flash;
 void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=abs(v-0.5); float edge=(1.0-smoothstep(0.42,0.5,max(q.x,q.y)))*(1.0-smoothstep(0.46,0.62,length(q)));
  float al=clamp(s.a,0.0,1.0); vec3 c=s.rgb*(1.0+flash*0.5)+b0*(1.0+flash*1.5);
- if(day<0.5){c/=1.0+max(c.r,max(c.g,c.b))*0.32; float m=max(c.r,max(c.g,c.b)); c=mix(c,vec3(m),smoothstep(0.75,1.5,m)*0.55); o=vec4(c,al);}
+ if(day<0.5){c/=1.0+max(c.r,max(c.g,c.b))*0.32; float m=max(c.r,max(c.g,c.b)); c=mix(c,vec3(m),smoothstep(0.75,1.5,m)*0.55); o=vec4(c,max(al,min(1.0,max(c.r,max(c.g,c.b)))));}
  else {c=s.rgb+b0*0.55; float m=max(c.r,max(c.g,c.b)),t=1.0-exp(-m*1.7); vec3 hue=c/max(m,0.001),ink=pow(hue,vec3(1.8))*vec3(0.2,0.3,0.62)+vec3(0.02,0.04,0.12); float k=clamp(t*(1.0-al),0.0,0.96); vec3 solid=min(s.rgb/max(al,0.001),1.0); o=vec4(ink*k*(1.0-al)+solid*al,1.0-(1.0-k)*(1.0-al));}
  float l=dot(o.rgb,vec3(0.3,0.55,0.15)); o.rgb=mix(o.rgb,vec3(l)*vec3(0.9,1.0,1.15),dim*0.85); o.rgb=mix(o.rgb,l*(day<0.5?vec3(0.55,1.5,1.0):vec3(0.2,1.1,0.75)),code*0.45); o*=edge*(1.0-0.45*dim);
  }`, 'show') });
 
+  /* ---------- music: a ring of light bars on the floor around it (jcc/static/nova-music.js) ----------
+     Low notes stand in front and high ones behind, the same on both sides. The half behind is drawn before the hologram. */
+  const RING = `uniform float uBar[32],uAmp,uFront,uHit; const float R=1.16; vec3 lie(vec3 p){p.yz*=rot(-0.2); return p+vec3(0.0,-0.94,0.0);}
+`;
+  const makeRing = () => ({
+    bars: program(COMMON + PROJ + RING + `out vec3 vB; void main(){int n=gl_InstanceID,j=n<32?n:63-n; float a=(float(n)+0.5)/64.0*TAU,v=uBar[j]; vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1);
+ float h=0.015+0.98*v*(1.0-0.3*float(j)/32.0); vec4 c=projR(lie(vec3(sin(a)*R,q.y*h,cos(a)*R))); float w=max(0.027*uFit.x/c.w,1.6/uRes.x); c.x+=(q.x*2.0-1.0)*w*c.w; vB=vec3(q.x*2.0-1.0,q.y,v); gl_Position=(cos(a)>0.0)==(uFront>0.5)?c:vec4(2.0,2.0,2.0,1.0);}`,
+      COMMON + `uniform float uAmp; in vec3 vB; out vec4 o; void main(){float e=1.0-vB.x*vB.x,tip=up(0.72,1.0,vB.y); vec3 c=mix(vec3(0.30,0.48,1.0),vec3(0.62,0.80,1.0),vB.y)*(0.45+0.8*vB.z)+vec3(0.75,0.85,1.0)*tip*vB.z; float a=e*uAmp; o=vec4(c*a,a*0.35);}`, 'bars'),
+    floor: program(COMMON + PROJ + RING + `out vec2 vF; void main(){vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.0-1.0; vF=q*1.75; gl_Position=projR(lie(vec3(vF.x,0.0,vF.y)));}`,
+      COMMON + `uniform float uAmp,uHit; in vec2 vF; out vec4 o; void main(){float r=length(vF),w=fwidth(r)*1.2+0.004,l=exp(-pow((r-1.16)/w,2.0))*0.32+exp(-pow((r-1.16)/0.06,2.0))*(0.05+0.2*uBass); float s=1.16+0.5*(1.0-uHit); l+=exp(-pow((r-s)/(w*1.5),2.0))*uHit*0.8; o=vec4(vec3(0.42,0.60,1.0)*l*uAmp*(1.0-up(1.5,1.75,r)),0.0);}`, 'floor') });
+  let ring = null, tune = null, song = null, amp = 0, hit = 0, was = 0, hitAt = -1e9;
+  function listen(dt, now) {
+    const heardNow = tune && state === 'idle' && !still ? tune(dt) : null;
+    if (heardNow) song = heardNow;
+    amp += ((heardNow ? 1 : 0) - amp) * (1 - Math.exp(-dt * (heardNow ? 5 : 2.5)));
+    if (amp < 0.01 && !heardNow) { amp = 0; song = null; return; }
+    if (song && song.bass > 0.5 && song.bass > was + 0.06 && now - hitAt > 260) hitAt = now;
+    was += ((song?.bass || 0) - was) * (1 - Math.exp(-dt * 9)); hit = Math.max(0, 1 - (now - hitAt) / 620);
+    if (!ring && song) ring = makeRing();
+    if (ring && !ring.ok && ready(ring.bars) && ready(ring.floor)) { settle(ring.bars); settle(ring.floor); ring.ok = true; }
+  }
+  /* The figure made of points draws itself: it is told of the music as if it were a voice. */
+  let tapping = 0, tapped = 0, played = false;
+  function tap(now) {
+    tapping = 0; if (!classic || (!tune && !played)) return;
+    const s = tune && state === 'idle' && !frozen && !document.hidden ? tune(Math.min(0.05, (now - tapped) / 1000)) : null; tapped = now;
+    if (!!s !== played) { played = !!s; classic.set({ state: played ? 'speaking' : state }); if (!played) classic.voice(heard); }
+    if (s) classic.voice(s.bass * 0.8);
+    if (tune) tapping = requestAnimationFrame(tap);
+  }
+  const follow = () => { if (classic && !tapping) { tapped = performance.now(); tapping = requestAnimationFrame(tap); } };
+  function around(front) {
+    if (!ring?.ok || !song || amp < 0.01 || fitted < 90) return;
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(null);
+    const asp = box.w / box.h, fit = Math.min(1, asp) * LENS * 0.9, v = { ...U, uFit: [fit / asp, fit], uBar: song.bars, uAmp: amp, uFront: front ? 1 : 0, uHit: hit };
+    if (!front) { gl.useProgram(ring.floor.p); give(ring.floor, v); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+    gl.useProgram(ring.bars.p); give(ring.bars, v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 64);
+  }
+
   /* ---------- time, state and the frame ---------- */
   const zero = () => ({ listen: 0, think: 0, speak: 0, do: 0, do2: 0, sleep: 0, wake: 1 });
   const TO = { idle: {}, listening: { listen: 1 }, thinking: { think: 1 }, speaking: { speak: 1 }, offline: {} };
-  const REST_GAP = 110, REST_AFTER = 60000, SHARP = [1, 0.8, 0.62, 0.48];
+  const REST_GAP = 110, REST_AFTER = 60000, SHARP = [1, 0.8, 0.62, 0.48, 0.36];
   let state = 'idle', light = false, lite = false, frozen = false, fixed = null, docked = false, badge = false, still = false;
   let to = zero(), at = zero(), T = 0, Ph = 0, born = 1, revealAt = 0, voice = 0, heard = 0, extra = { dim: 0, code: 0, calm: 0 }, want = { dim: 0, code: 0, calm: 0 }, look = [0, 0], lookAt = [0, 0], pulseAt = -1e9;
   let live = null, classic = null, chosen = FIRST, raf = 0, last = 0, due = false, away = 0, slow = 0, sharp = 0, seen = 0, seenAt = 0, fitted = 0;
-  const quiet = now => voice < 0.01 && heard === 0 && (state === 'idle' || state === 'offline') && now - pulseAt > 1400 && born >= 1;
+  const quiet = now => !amp && voice < 0.01 && heard === 0 && (state === 'idle' || state === 'offline') && now - pulseAt > 1400 && born >= 1;
 
   /* The picture is made for the size it has on screen (the stage is scaled and moved with CSS). While it is travelling the
      picture is left as it is; it is made again when the size has held for a moment, or has outgrown it. True: still waiting. */
@@ -166,36 +213,36 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   function draw(now) {
     const s = live.idea, W0 = canvas.width, H0 = canvas.height, small = fitted < 90, k = small ? 1 : (s.scale || 1) * SHARP[sharp] * (lite ? 0.7 : 1);
     pictures(Math.max(2, Math.round(W0 * k)), Math.max(2, Math.round(H0 * k)));
-    const W = box.w, H = box.h, asp = W / H, fit = Math.min(1, asp * (s.wide || 1)) * LENS * (s.zoom || 1) * (badge || small ? s.near || 1.08 : s.room || 0.92);
+    const W = box.w, H = box.h, asp = W / H, fit = Math.min(1, asp * (s.wide || 1)) * LENS * (s.zoom || 1) * (1 + 0.035 * amp * was) * (badge || small ? s.near || 1.08 : s.room || 0.92);
     const yaw = look[0] * (s.turn ?? 0.35) + (s.spin || 0) * Ph, pit = (s.tilt || 0) + look[1] * (s.nod ?? 0.22), cy = Math.cos(yaw), sy = Math.sin(yaw), cx = Math.cos(pit), sx = Math.sin(pit);
     /* turn about y, then tip towards the viewer about x; columns first */
     const R = new Float32Array([cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy]);
-    U = { uT: T, uPh: Ph, uListen: at.listen, uThink: at.think, uSpeak: at.speak, uDo: at.do, uDo2: at.do2, uSleep: at.sleep, uWake: at.wake, uVoice: voice, uBass: voice * (0.55 + 0.45 * Math.sin(T * 3.1)), uMid: voice * (0.5 + 0.5 * Math.sin(T * 7.7 + 1)), uHigh: voice * (0.5 + 0.5 * Math.sin(T * 13.3 + 2)),
+    U = { uT: T, uPh: Ph, uListen: at.listen, uThink: at.think, uSpeak: Math.max(at.speak, amp * 0.75), uDo: at.do, uDo2: at.do2, uSleep: at.sleep, uWake: at.wake, uVoice: amp ? Math.max(voice, amp * was * 0.9) : voice, uBass: amp ? song.bass : voice * (0.55 + 0.45 * Math.sin(T * 3.1)), uMid: amp ? song.mid : voice * (0.5 + 0.5 * Math.sin(T * 7.7 + 1)), uHigh: amp ? song.high : voice * (0.5 + 0.5 * Math.sin(T * 13.3 + 2)),
       uBorn: born, uDay: light ? 1 : 0, uRes: [W, H], uLook: look, uFit: [fit / asp, fit], uRot: R, uAim: [0.72 * CAM / (fit / asp), 0.42 * CAM / fit] };
     gl.bindFramebuffer(gl.FRAMEBUFFER, box.ms.f); gl.viewport(0, 0, W, H); gl.depthMask(true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST);
-    live.draw(U, live.tools);
+    around(false); live.draw(U, live.tools); around(true);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, box.ms.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, box.a.f); gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     let from = box.a;
     box.b.forEach((b, i) => { pass(post.down, b, [from], { a: 0, px: [1 / from.w, 1 / from.h], k: i ? 0 : 1 }); from = b; });
     for (let i = 3; i >= 0; i--) { pass(post.up, box.c[i], [from, box.b[i]], { a: 0, b: 1, px: [1 / from.w, 1 / from.h] }); from = box.c[i]; }
     const flash = still ? 0 : Math.max(0, 1 - (now - pulseAt) / 900);
-    pass(post.show, null, [box.a, from], { a: 0, b: 1, day: light ? 1 : 0, glow: (s.glow ?? 0.3) * (small ? 0.7 : 1), dim: extra.dim, code: extra.code, flash: flash * flash });
+    pass(post.show, null, [box.a, from], { a: 0, b: 1, day: light ? 1 : 0, glow: ((light ? s.halo : null) ?? s.glow ?? 0.3) * (small ? 0.7 : 1), dim: extra.dim, code: extra.code, flash: flash * flash });
   }
   function frame(now) {
     raf = 0;
     if (!gl || !live || document.hidden || gl.isContextLost()) return;
     const resting = away && quiet(now);
     if (resting && now - away > REST_AFTER && !due) { last = 0; return; }
-    const gap = resting ? REST_GAP : lite ? 32 : 0;
+    const gap = resting ? REST_GAP : lite || (away && amp) ? 32 : 0;
     if (gap && !due && last && now - last < gap - 2) { raf = requestAnimationFrame(frame); return; }
     due = false;
-    const dt = Math.min(0.05, (now - (last || now)) / 1000); last = now;
+    const took = (now - (last || now)) / 1000, dt = Math.min(0.05, took); last = now;
     still = frozen || fixed !== null || software();
     const ease = (v, x, rate) => still ? x : v + (x - v) * (1 - Math.exp(-dt * rate));
     if (!still) {
-      // A slow computer gets a softer picture, not a jerky one.
-      if (dt > (gap ? gap / 1000 + 0.014 : 0.024)) { if (++slow > 30 && sharp < SHARP.length - 1) { sharp++; slow = 0; } } else if (slow > 0) slow--;
+      // A slow computer gets a softer picture, not a jerky one, and the slower it is the sooner.
+      if (dt > (gap ? gap / 1000 + 0.014 : 0.024)) { if ((slow += Math.min(10, Math.ceil((took - gap / 1000) / 0.024))) > 30 && sharp < SHARP.length - 1) { sharp++; slow = 0; } } else if (slow > 0) slow--;
       T += dt * (1 - 0.5 * extra.calm);
     }
     for (const k in at) at[k] = ease(at[k], to[k], k === 'sleep' ? 2.1 : 2.8);
@@ -204,8 +251,9 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
     if (!still) Ph += dt * (1 + at.think * 1.6 + flash * 2.5) * (1 - 0.5 * extra.calm);
     // Speaking with no sound to follow (a muted voice), it still moves a little.
     voice = ease(voice, Math.max(heard, state === 'speaking' && !still ? 0.16 + 0.12 * Math.sin(T * 9.1) * Math.sin(T * 5.3) : 0), 18);
+    listen(dt, now);
     for (const i of [0, 1]) look[i] = ease(look[i], lookAt[i] * (docked ? 0.5 : 1), 3.2);
-    born = still ? 1 : Math.min(1, (now - revealAt) / 1500);
+    born = still ? 1 : Math.min(1, (now - revealAt) / 500);
     const held = fixed === null ? null : [T, Ph]; if (held) { T = fixed; Ph = fixed; }
     let waiting = false;
     try { waiting = resize(now); draw(now); } catch (error) { fail(error); return; }
@@ -216,6 +264,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   let weak;
   function software() {
     if (weak !== undefined) return weak;
+    if (gl === undefined) return false;                              // (not known before it is mounted)
     if (!gl) return true;
     try { const info = gl.getExtension('WEBGL_debug_renderer_info'), name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''; return weak = /swiftshader|llvmpipe|software|basic render/i.test(name); } catch { return weak = false; }
   }
@@ -223,7 +272,6 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   /* ---------- which one ---------- */
   let failed = false;
   function fail(error) { failed = true; console.warn('hologram', error); cancelAnimationFrame(raf); raf = 0; live = null; canvas?.dispatchEvent(new Event('nohologram')); }
-  const PICTURE_AFTER = 900;     // ms: a hologram that takes longer to get ready is a still picture until then
   const loading = new Map();
   const load = file => loading.get(file) || loading.set(file, new Promise((yes, no) => {
     const s = document.createElement('script'); s.src = HOME + file; s.onload = yes; s.onerror = () => { loading.delete(file); s.remove(); no(Error(file + ' did not load')); }; document.head.append(s);
@@ -233,21 +281,22 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   async function start(id) {
     const mine = ++turn;
     try {
-      for (const file of NEEDS[id] || [id + '.js']) await load(file);
+      for (const file of isOwn(id) ? ['matter.js', 'own.js'] : NEEDS[id] || [id + '.js']) await load(file);
       if (mine !== turn || !gl) return;
+      if (isOwn(id) && live && isOwn(live.id)) { live.id = id; said(); wake(); return; }       // (the same drawing: only its settings differ)
       if (id !== 'classic' && software()) throw Error('this computer has no graphics driver for it');   // (its still picture stands there)
       if (id === 'classic') {
         leave(); classic = window.HoloClassic;
         classic.mount(canvas, gl, { state, light, badge, docked, code: !!want.code, calm: want.calm, lite, frozen });
-        said(); return;
+        played = false; said(); if (tune) follow(); return;
       }
-      const idea = ideas.get(id), t = tools(), next = { id, idea, tools: t, draw: idea.make(t) };
+      const idea = ideas.get(isOwn(id) ? 'own' : id), t = tools(), next = { id, idea, tools: t, draw: idea.make(t) };
       post = post || makePost();
       const all = [...t.programs, ...Object.values(post)], began = performance.now();
       while (!all.every(ready) && performance.now() - began < 20000) { await new Promise(done => setTimeout(done, 16)); if (mine !== turn || gl.isContextLost()) { t.made.forEach(undo => undo()); return; } }
       for (const p of all) if (!p.u) settle(p);
       leave(); live = next; sharp = slow = 0; fitted = 0; due = true;
-      revealAt = first && performance.now() - first > PICTURE_AFTER ? -1e9 : performance.now();       // (where its picture stands already, it does not form again)
+      revealAt = first ? -1e9 : performance.now();       // (the first one takes the place of its picture, and does not form again)
       first = 0;
       said(); wake();
     } catch (error) { if (mine === turn) fail(error); }
@@ -259,12 +308,46 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
     if (classic) { classic.leave(); classic = null; fitted = 0; }
   }
   const kept = () => { let id = ''; try { id = (typeof PREFS === 'object' && PREFS && PREFS['nv-hologram']) || localStorage.getItem('nv-hologram') || ''; } catch {} return known(id) ? id : FIRST; };
+  const still_at = (id, day) => { const mine = own.find(one => one.id === id); return HOME + id + (day ? '-day' : '') + '.webp' + (mine ? '?' + mine.stamp : ''); };
   const pictureOf = new Map();
-  const still_ = (id, day) => { const name = id + (day ? '-day' : '') + '.webp'; if (!pictureOf.has(name)) pictureOf.set(name, new Promise((yes, no) => { const i = new Image(); i.onload = () => yes(i); i.onerror = no; i.src = HOME + name; })); return pictureOf.get(name); };
+  const still_ = (id, day) => { const name = still_at(id, day); if (!pictureOf.has(name)) pictureOf.set(name, new Promise((yes, no) => { const i = new Image(); i.onload = () => yes(i); i.onerror = no; i.src = still_at(id, day); })); return pictureOf.get(name); };
   chosen = kept();
 
   return {
-    LIST, PICTURE_AFTER, add: idea => ideas.set(idea.id, idea), get id() { return chosen; }, picture: (id, day) => HOME + id + (day ? '-day' : '') + '.webp',
+    LIST, add: idea => ideas.set(idea.id, idea), get id() { return chosen; }, picture: still_at,
+    get all() { return [...LIST, ...own.map(one => ({ id: one.id, name: one.name, line: 'Made by you', own: true }))]; }, get own() { return own; },
+    /* What holo/own.js draws now: the settings being tried out, or those of the chosen one. */
+    get recipe() { return trying || own.find(one => one.id === chosen)?.settings || PLAIN; },
+    /* Settings to look at while they are being chosen (nova-maker.js); null: back to the chosen hologram. Nothing is kept. */
+    try(settings) {
+      const before = !!trying; trying = settings ? { ...PLAIN, ...settings } : null; if (!gl) return;
+      if (!!trying !== before) start(trying ? 'own-new' : chosen);
+      due = true; wake();
+    },
+    /* The holograms its owner has now (after one was saved, renamed or deleted, in this window or another). */
+    keep(list) {
+      const was = own.find(one => one.id === chosen)?.stamp; own = Array.isArray(list) ? list : []; let now = ''; try { now = localStorage.getItem('nv-hologram') || ''; } catch {}
+      if (known(now)) this.choose(now); else if (!known(chosen)) this.choose(FIRST);
+      if (gl && !trying && was !== own.find(one => one.id === chosen)?.stamp) said();              // (the same one, changed: its still pictures are new)
+      due = true; wake();
+    },
+    /* Its picture as it stands there now, by night and by day, for the places that show a still one. */
+    photo(size = 360) {
+      if (!live) return null; const kept = [T, state, born, light, at, voice, extra, pulseAt], out = {};
+      at = zero(); born = 1; voice = 0; extra = { dim: 0, code: 0, calm: 0 }; pulseAt = -1e9;
+      for (const day of [false, true]) { light = day; draw(performance.now()); const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(canvas, 0, 0, size, size); out[day ? 'day' : 'night'] = c.toDataURL('image/webp', 0.86); }
+      [T, state, born, light, at, voice, extra, pulseAt] = kept; draw(performance.now()); return out;
+    },
+    /* The first use of the graphics driver can take a second, and holds up whoever asks. A worker asks first, so the page does not wait. */
+    warm() {
+      return new Promise(done => {
+        let worker, address = ''; const over = () => { clearTimeout(late); worker?.terminate(); if (address) URL.revokeObjectURL(address); done(); }, late = setTimeout(over, 3000);
+        try {
+          address = URL.createObjectURL(new Blob(["let g=null;try{g=new OffscreenCanvas(8,8).getContext('webgl2',{powerPreference:'high-performance'});g&&g.getExtension('WEBGL_debug_renderer_info')}catch{}postMessage(!!g)"], { type: 'text/javascript' }));
+          worker = new Worker(address); worker.onmessage = worker.onerror = over;
+        } catch { over(); }
+      });
+    },
     mount(target) {
       canvas = target;
       gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: 'high-performance' });
@@ -272,7 +355,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
       const prepare = () => { float16 = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')); gl.getExtension('OES_texture_float_linear'); beside = gl.getExtension('KHR_parallel_shader_compile'); };
       prepare();
       canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); cancelAnimationFrame(raf); raf = 0; });
-      canvas.addEventListener('webglcontextrestored', () => { prepare(); live = null; post = null; box = {}; if (classic) { classic.leave(); classic = null; } start(chosen); });
+      canvas.addEventListener('webglcontextrestored', () => { prepare(); live = null; post = null; ring = null; box = {}; if (classic) { classic.leave(); classic = null; } start(chosen); });
       document.addEventListener('visibilitychange', wake);
       window.addEventListener('resize', () => { due = true; wake(); });
       window.addEventListener('pointermove', event => {
@@ -289,7 +372,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
       return true;
     },
     /* Another hologram, at once and in this window; the caller keeps the choice. */
-    choose(id) { if (!known(id) || id === chosen) return; chosen = id; if (gl) start(id); },
+    choose(id) { if (!known(id) || id === chosen) return; chosen = id; if (gl && !trying) start(id); },
     set(options) {
       if (options.state !== undefined) { state = TO[options.state] ? options.state : 'idle'; to = { ...zero(), ...TO[state] }; want.dim = state === 'offline' ? 1 : 0; }
       if (options.light !== undefined) light = !!options.light;
@@ -297,12 +380,13 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
       if (options.badge !== undefined) badge = !!options.badge;
       if (options.code !== undefined) want.code = options.code ? 1 : 0;
       if (options.calm !== undefined) want.calm = Math.max(0, Math.min(1, +options.calm || 0));
-      classic?.set(options); due = true; wake();
+      classic?.set(played && options.state === 'idle' ? { ...options, state: 'speaking' } : options); due = true; wake();
     },
     pulse() { pulseAt = performance.now(); classic?.pulse(); wake(); },
     reveal() { revealAt = performance.now(); classic?.reveal(); due = true; wake(); },
     freeze(t) { fixed = t === null || t === undefined ? null : +t; classic?.freeze(t); due = true; wake(); },
     light(value) { lite = !!value; fitted = 0; classic?.light(value); due = true; wake(); },
+    music(read) { tune = read || null; follow(); wake(); },
     voice(value) { heard = Math.max(0, Math.min(1, value || 0)); classic?.voice(value); wake(); },
     still(value) { frozen = !!value; classic?.still(value); due = true; wake(); },
     get software() { return software(); },
@@ -313,9 +397,12 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
         const i = await still_(id, day); if (id !== chosen || day !== light) return;
         const wide = target.getBoundingClientRect().width || target.width / 2, S = Math.round(wide * Math.max(1, Math.min(window.devicePixelRatio || 1, 2)));
         target.width = target.height = S; const g = target.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, S, S);
+        target.style.filter = id === 'spectre' && !day ? 'brightness(2.4)' : '';       // (dark glass: as small as a coin it is lost on a dark page)
       } catch {}
     },
+    /* How strongly it bends the light behind it: the radius of its Einstein ring, in halves of its picture (nova-space.js). */
+    get pull() { return live?.idea.pull || 0; },
     get shown() { return classic ? 'classic' : live ? live.id : ''; },
-    get state() { return state; }, get running() { return !!(live || classic); }, get ok() { return !!gl && !failed; }, get sharpness() { return SHARP[sharp]; },
+    get state() { return state; }, get running() { return !!(live || classic); }, get ok() { return gl !== null && !failed; }, get sharpness() { return SHARP[sharp]; },
   };
 })();

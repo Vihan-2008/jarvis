@@ -4,6 +4,7 @@ import { setSetting, settings } from '../../src/data.ts';
 import { useStore } from '../../src/store.ts';
 import { Group, Page, Row } from '../../src/ui/bits.tsx';
 import { language } from '../../src/voice.ts';
+import { DEVICE } from '../../src/device.ts';
 
 const SPEEDS = [[0.9, 'Slower'], [1, 'Normal'], [1.15, 'Faster']] as const;
 
@@ -18,8 +19,8 @@ export default function VoiceSettings() {
   return (
     <Page title="Voice">
       <Group title="Speed">{SPEEDS.map(([r, name], i) => <Row key={name} title={name} chosen={rate === r} onPress={() => { setSetting({ rate: r }); hear(voice, r); }} last={i === 2} />)}</Group>
-      <Group title="Voice" note="These are the voices on your phone. You can download better ones in its settings, under Accessibility.">
-        <Row title="The phone’s own choice" chosen={!voice} onPress={() => { setSetting({ voice: '' }); hear('', rate); }} last={!list.length} />
+      <Group title="Voice" note={`These are the voices on your ${DEVICE}. You can download better ones in its settings, under Accessibility.`}>
+        <Row title={`The ${DEVICE}’s own choice`} chosen={!voice} onPress={() => { setSetting({ voice: '' }); hear('', rate); }} last={!list.length} />
         {list.map((v, i) => <Row key={v.identifier} title={v.name} detail={v.language} chosen={voice === v.identifier} onPress={() => { setSetting({ voice: v.identifier }); hear(v.identifier, rate); }} last={i === list.length - 1} />)}
       </Group>
     </Page>

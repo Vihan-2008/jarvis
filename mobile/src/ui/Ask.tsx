@@ -5,10 +5,11 @@ import { answer, type Ask as Question } from '../computer.ts';
 import { chats } from '../data.ts';
 import { Button, Icon, Words } from './bits.tsx';
 import { mono, useTheme } from './theme.ts';
+import { DEVICE } from '../device.ts';
 
 /** Checks that it is the owner holding the phone. */
 export async function isOwner(why: string): Promise<string> {
-  if ((await Local.getEnrolledLevelAsync()) === Local.SecurityLevel.NONE) return 'Set a screen lock on this phone first. JARVIS uses it to check that it is you.';
+  if ((await Local.getEnrolledLevelAsync()) === Local.SecurityLevel.NONE) return `Set a screen lock on this ${DEVICE} first. JARVIS uses it to check that it is you.`;
   const got = await Local.authenticateAsync({ promptMessage: why, cancelLabel: 'Cancel', disableDeviceFallback: false });
   return got.success ? '' : got.error === 'user_cancel' || got.error === 'system_cancel' || got.error === 'app_cancel' ? 'cancelled' : 'That did not work. Try again.';
 }
