@@ -18,7 +18,7 @@ RETRY_SOON = threading.Event()         # set when a job is carried on: the next 
 def run(stop: threading.Event, interval: float = 5.0,
         log: Callable[[str], None] = print, cfg: config.Config | None = None) -> bool:
     """Watch Inbox.md until `stop` is set. Returns False if another watcher already runs."""
-    cfg = cfg or config.load()
+    cfg = config.keep_apart(cfg or config.load())
     lock = watcher_lock(cfg.state_dir)
     if not lock.acquire():
         log("Another watcher is already running; not starting a second one.")

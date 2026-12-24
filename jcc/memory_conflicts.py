@@ -4,6 +4,7 @@ import json
 import re
 import time
 from pathlib import Path
+from jcc.privacy import withheld
 from jcc.vault import atomic_write,parse_frontmatter
 
 
@@ -30,7 +31,7 @@ def read_source(cfg,source):
     if any(p.lower()=='private' for p in path.relative_to(cfg.vault.resolve()).parts):raise ValueError('Private notes cannot be decision sources.')
     if not path.is_file() or path.stat().st_size>500000:raise ValueError('Source note is unavailable.')
     fm,body=parse_frontmatter(path.read_text('utf-8'))
-    if fm.get('private'):raise ValueError('Private notes cannot be decision sources.')
+    if withheld(fm):raise ValueError('Private notes cannot be decision sources.')
     return decisions(rel.as_posix(),fm,body)
 
 

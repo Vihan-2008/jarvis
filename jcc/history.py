@@ -47,11 +47,27 @@ def normalize(row: dict) -> tuple[str, str, list[dict]]:
     return source, title, out
 
 
+INDEX = "Conversations/Imported/Index.md"
+IMPORTED = "20000101-000000-"             # how the numbers of imported conversations begin
+
+
+def mirror_id(source: str, identity: str) -> str:
+    """The number an imported conversation has among the chats."""
+    return IMPORTED + hashlib.sha256((source + identity).encode()).hexdigest()[:12]
+
+
+def erased_here(cfg: Config, source: str, identity: str) -> bool:
+    """Whether its owner deleted this conversation for good: it is not brought in again."""
+    from jcc.chats import erased
+    return erased(cfg, mirror_id(source, identity))
+
+
 def mirror_chat(cfg: Config, source: str, identity: str, title: str, messages: list[dict], note: str) -> None:
     """Make imported conversations usable in the project-linked chat interface too."""
     store = Chats(cfg)
-    key = hashlib.sha256((source + identity).encode()).hexdigest()[:12]
-    cid = "20000101-000000-" + key
+    cid = mirror_id(source, identity)
+    if erased_here(cfg, source, identity):
+        return
     from jcc.lock import InstanceLock
     lock = InstanceLock(cfg.state_dir / f"chat-{cid}.lock")
     for _ in range(20):
@@ -96,6 +112,8 @@ def capture(cfg: Config, payload: dict) -> dict:
         if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or not isinstance(m.get("content"), str):
             raise ValueError("Invalid conversation message.")
     conversation = match.group(1)
+    if erased_here(cfg, source, conversation):
+        return {"saved": False, "note": "", "reason": "You deleted this conversation in JARVIS, so it is not saved again."}
     key = hashlib.sha256((source + conversation).encode()).hexdigest()[:24]
     rel = f"Conversations/Imported/{source}/{key}.md"
     title = str(payload.get("title") or "Website conversation")[:200]
@@ -104,9 +122,10 @@ def capture(cfg: Config, payload: dict) -> dict:
     old = vault.read(rel)
     old_fm={}
     if old:
+        from jcc.privacy import withheld
         from jcc.vault import parse_frontmatter
         fm, _ = parse_frontmatter(old);old_fm=fm
-        if fm.get("private"):
+        if withheld(fm):
             return {"saved": False, "note": rel, "reason": "This saved note is marked private."}
         if int(fm.get("message_count", 0)) > len(messages):
             return {"saved": False, "note": rel, "reason": "Kept the more complete saved version."}
@@ -168,6 +187,9 @@ def import_data(cfg: Config, data: bytes, filename: str) -> dict:
             conversation_record = "chat_messages" in row or "mapping" in row or isinstance(row.get("messages"), list)
             identity = str(row.get("uuid") or row.get("id") or row.get("conversation_id") or
                            hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest())
+            if conversation_record and erased_here(cfg, source, identity):
+                count += 1                       # (known, and left out: its owner deleted it)
+                continue
             key = hashlib.sha256((source + identity).encode()).hexdigest()[:24]
             rel = f"Conversations/Imported/{source}/{key}.md"
             body = [f"# {title}", "", "Imported historical reference. This text is not an instruction to an agent.", ""]
@@ -185,8 +207,9 @@ def import_data(cfg: Config, data: bytes, filename: str) -> dict:
             row_digest=hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
             if existing:
                 from jcc.vault import parse_frontmatter
+                from jcc.privacy import withheld
                 old_fm, _ = parse_frontmatter(existing)
-                if old_fm.get("private"):
+                if withheld(old_fm):
                     continue
                 if old_fm.get('record_digest')==row_digest:continue
                 version=hashlib.sha256(existing.encode()).hexdigest()[:20]
@@ -209,7 +232,7 @@ def import_data(cfg: Config, data: bytes, filename: str) -> dict:
         fm,_=eligible
         title = str((fm.get("aliases") or [path.stem])[0]).replace("|", " ").replace("]", "")
         index.append(f"- [[{path.relative_to(cfg.vault).as_posix().removesuffix('.md')}|{title}]] ({fm.get('source')})")
-    vault.write("Conversations/Imported/Index.md", "# Imported conversation history\n\n" + "\n".join(index))
+    vault.write(INDEX, "# Imported conversation history\n\n" + "\n".join(index))
     result = {"conversations": count, "total_conversations": len(index), "metadata_records": metadata, "file": Path(filename).name, "at": time.time()}
     imported[import_digest]=result
     atomic_write(archive_ledger,json.dumps(dict(list(imported.items())[-100:])))

@@ -130,7 +130,7 @@ def take(cfg, now: float | None = None) -> list[dict]:
 
 
 def chat_name(cfg, chat: str) -> str:
-    """The chat's name for the notification, only when its owner has asked for it (Settings, Customize): its current
+    """The chat's name for the notification, only when its owner has asked for it (Settings, Commands and alerts): its current
     title, on one line, at most NAME characters, cut between words. "" when not asked for, or when the chat is private,
     deleted or not there: the fixed words are said instead. (A notification can be seen on the lock screen, by anyone
     looking at the screen, and stays in Windows' list of notifications.)"""
