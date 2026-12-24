@@ -1,0 +1,23 @@
+name: quick tests
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What a Mac answers
+        run: python scripts/mac_probe.py
+      - name: The test
+        run: python -m unittest -v tests.test_voice_parts.TestPeer

@@ -296,6 +296,11 @@ def _open_pipes():
     return msvcrt.open_osfhandle(ours_in, os.O_RDONLY), msvcrt.open_osfhandle(ours_out, 0), theirs_in, theirs_out
 
 
+def downloads() -> Path:
+    """Where files saved in the built-in browser go."""
+    return Path.home() / "Downloads" / "JARVIS"
+
+
 class WebView:
     def __init__(self, cfg, store=None):
         self.cfg = cfg
@@ -365,7 +370,7 @@ class WebView:
             if not page:
                 self.stop()
                 raise ValueError("The built-in browser could not open a page.")
-            folder = Path.home() / "Downloads" / "JARVIS"
+            folder = downloads()
             folder.mkdir(parents=True, exist_ok=True)
             try:
                 self.pipe.call("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(folder), "eventsEnabled": True})
@@ -399,7 +404,7 @@ class WebView:
             self.frame = b""
         self.ws = self.pipe.attach(target["id"])
         threading.Thread(target=self._listen, args=(self.ws,), daemon=True, name="webview").start()
-        folder = Path.home() / "Downloads" / "JARVIS"
+        folder = downloads()
         folder.mkdir(parents=True, exist_ok=True)
         for method, params in (("Page.enable", {}), ("Runtime.enable", {}),
                                ("Page.addScriptToEvaluateOnNewDocument", {"source": SAME_TAB}),

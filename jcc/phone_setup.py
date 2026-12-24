@@ -93,7 +93,7 @@ def page_files(relay_url: str, vapid: str, version: str) -> dict[str, bytes]:
     from jcc import icon
     files = {"/" + name: (HERE / "app" / name).read_bytes() for name in APP_FILES}
     files["/sw.js"] = files["/sw.js"].replace(b"__VERSION__", version.encode())
-    files["/icon-192.png"], files["/icon-512.png"] = icon.png(192), icon.png(512)
+    files["/icon-192.png"], files["/icon-512.png"] = icon.png(192, "full"), icon.png(512, "full")
     files["/config.json"] = json.dumps({"relay": relay_url, "vapid": vapid, "version": version}).encode()
     return files
 
