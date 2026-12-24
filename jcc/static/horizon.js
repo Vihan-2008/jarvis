@@ -72,10 +72,6 @@
 
  const oldSettings=openSettings;openSettings=function(section='memory'){
   oldSettings(section);if(!state)return;
-  if(section==='app'&&!$('horizon-appearance')){
-   $('settings-body').insertAdjacentHTML('afterbegin','<div class="settings-box" id="horizon-appearance"><h3>Your command center</h3><p>Holographic depth, readable surfaces. Decorations stay separate from your work.</p><div class="horizon-options"><label>Appearance <select id="horizon-theme" aria-label="Appearance"><option value="horizon">Horizon · holographic</option><option value="quiet">Quiet · less decoration</option></select></label><label>Motion <select id="horizon-motion" aria-label="Motion"><option value="system">Respect system preference</option><option value="off">Off</option></select></label><label>Text size <select id="horizon-text" aria-label="Text size"><option value="standard">Standard</option><option value="large">Larger</option></select></label></div></div>');
-   for(const [id,key,def]of [['horizon-theme','jcc-appearance','horizon'],['horizon-motion','jcc-motion','system'],['horizon-text','jcc-text-size','standard']]){$(id).value=localStorage.getItem(key)||def;$(id).onchange=()=>{localStorage.setItem(key,$(id).value);appearance();startScene()}}
-  }
   if(section==='memory'&&!$('memory-conflict-list')){
    $('settings-body').insertAdjacentHTML('beforeend','<div class="settings-box"><h3>Project decision conflicts</h3><p>Different values in structured Decisions sections are flagged for review. Choose a source to guide future context without changing either note.</p><p class="assistant-muted">Run “Review memory now” to refresh conflicts. A changed or private source stops being used automatically.</p><div id="memory-conflict-list">Loading local evidence…</div><button class="plain" id="conflicts-refresh">Refresh decisions</button></div>');
    $('conflicts-refresh').onclick=loadConflicts;loadConflicts();

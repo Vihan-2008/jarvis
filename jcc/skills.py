@@ -112,6 +112,11 @@ def fetch(source: str, work: Path, run=subprocess.run) -> Path:
     source = str(source).strip().strip('"')
     target = work / "src"
     if re.match(r"^https://[\w.-]+/[\w./~%-]+$", source) and not source.lower().endswith(".zip"):
+        from jcc import toolbox
+        try:
+            toolbox.need("git")
+        except toolbox.ToolMissing as problem:
+            raise SkillError(str(problem)) from None
         done = run(["git", "clone", "--depth", "1", "--quiet", "--config", "core.hooksPath=NUL" if os.name == "nt" else "core.hooksPath=/dev/null", source, str(target)],
                    capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         if done.returncode:
@@ -175,10 +180,14 @@ def scan(folder: Path, deep: bool = False, run=subprocess.run, exe: str | None =
     """SkillSpector's verdict on a folder: {"score", "recommendation", "safe", "mode", "complete", "findings": [...]}.
 
     deep: also the pass that reads the text with an AI (slower, and it uses the owner's Claude allowance)."""
-    exe = exe or shutil.which("skillspector")
-    if not exe:
+    from jcc import toolbox
+    try:
+        start = [exe] if exe else toolbox.scanner()
+    except toolbox.ToolMissing as problem:
+        raise ScannerMissing(str(problem) + " Nothing was added.") from None
+    if not start:
         raise ScannerMissing(MISSING)
-    argv = [exe, "scan", str(folder), "--format", "json"] + ([] if deep else ["--no-llm"])
+    argv = [*start, "scan", str(folder), "--format", "json"] + ([] if deep else ["--no-llm"])
     from jcc.jobs import scrub_env
     # The scanner reads what a stranger wrote (and, in the deep pass, has an AI read it). It is given no key, token or
     # setting of this app to carry anywhere: only what a program needs to run on this PC.
@@ -202,9 +211,15 @@ def scan(folder: Path, deep: bool = False, run=subprocess.run, exe: str | None =
         findings.append({"file": str(place.get("file") or "").replace("\\", "/")[:240], "line": place.get("start_line"), "severity": str(found.get("severity") or "").upper()[:12],
                          "kind": str(found.get("category") or "")[:60], "what": redact(" ".join(str(found.get("pattern") or found.get("finding") or "").split()))[:140]})
     done_part = data.get("analysis_completeness") if isinstance(data.get("analysis_completeness"), dict) else {}
+    # Its command line does not say "safe_to_install" (only its server does): then safe is a complete scan that ends in SAFE
+    # without a serious finding. Anything less, or a deep scan that does not say it, stays the owner's to decide.
+    safe = data.get("safe_to_install") is True or (
+        "safe_to_install" not in data and not deep and done_part.get("is_complete") is True and not done_part.get("entirely_uninspected_files")
+        and not done_part.get("partially_inspected_files") and data.get("execution_successful") is True
+        and str(risk.get("recommendation") or "").upper() == "SAFE" and not any(f["severity"] in ("HIGH", "CRITICAL") for f in findings))
     return {"score": int(data.get("risk_score") if data.get("risk_score") is not None else risk.get("score") or 0),
             "recommendation": str(data.get("recommendation") or risk.get("recommendation") or "").upper()[:30],
-            "safe": data.get("safe_to_install") is True, "mode": "full" if data.get("llm_used") else "static", "complete": done_part.get("is_complete") is True,
+            "safe": safe, "mode": "full" if data.get("llm_used") else "static", "complete": done_part.get("is_complete") is True,
             "findings": findings, "at": time.time()}
 
 
@@ -235,9 +250,14 @@ def _tell(progress, text: str) -> None:
             pass
 
 
+def can_scan() -> bool:
+    from jcc import toolbox
+    return bool(shutil.which("skillspector")) or toolbox.scanner_can()
+
+
 def _ready(use) -> None:
     """Stop before anything is fetched or scanned when the real SkillSpector is not on this PC (a stand-in passed in is used as is)."""
-    if use is _SCAN and not shutil.which("skillspector"):
+    if use is _SCAN and not can_scan():
         raise ScannerMissing(MISSING)
 
 
@@ -433,7 +453,7 @@ def describe(cfg, ident: str, full: bool = True) -> dict:
 
 def listing(cfg) -> dict:
     index = _index(cfg)
-    return {"packs": [describe(cfg, ident, full=False) for ident in index["packs"]], "scanner": bool(shutil.which("skillspector"))}
+    return {"packs": [describe(cfg, ident, full=False) for ident in index["packs"]], "scanner": can_scan()}
 
 
 def switch(cfg, ident: str, names=None, on: bool = True, flagged: bool = False, kind: str = "") -> dict:
