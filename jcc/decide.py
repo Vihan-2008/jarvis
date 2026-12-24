@@ -448,8 +448,8 @@ class CodexBackend:
         for feature in codex_brain.OFF:
             argv += ["-c", f"features.{feature}=false"]
         argv += ["-c", 'web_search="disabled"', "-c", 'approval_policy="never"', "-c", "include_permissions_instructions=false",
-                 "-c", "include_environment_context=false", "-c", 'model_reasoning_effort="minimal"',
-                 "-c", "model_instructions_file=" + json.dumps(str(instructions))]
+                 "-c", "include_environment_context=false", "-c", 'model_reasoning_effort="low"',
+                 "-c", "model_instructions_file=" + json.dumps(str(instructions))] + codex_brain.lean(exe)
         model = self.model()
         if model != codex_brain.DEFAULT:
             argv += ["-m", model]
@@ -516,7 +516,7 @@ FAST = {"groq": [r"llama-3\.1-8b-instant", r"gpt-oss-20b", r"llama.*8b", r"insta
         "moonshot": [r"kimi.*mini", r"turbo"],
         "cohere": [r"command-r7b", r"command-a"]}
 API_ORDER = ("groq", "cerebras", "gemini", "openai", "xai", "openrouter", "mistral", "deepseek", "together", "fireworks", "moonshot", "cohere",
-             "custom", "ollama", "lmstudio")
+             "custom", "ollama", "lmstudio")          # (never "own": gigabytes of memory are not taken just to sort a request)
 
 
 class ApiBackend:
@@ -690,6 +690,9 @@ class Decider:
 
 
 # ---------------------------------------------------------------------- the decision log
+FILES = threading.RLock()                    # the two files, for everything in this program that writes them
+
+
 class DecisionLog:
     """decisions.jsonl in the state folder: one line per decision ({"id", "at", "kind", ...}) and one per outcome added
     later; lines older than KEEP_DAYS are pruned once a day. The owner's corrections go to decisions-labels.jsonl, each
@@ -697,7 +700,7 @@ class DecisionLog:
     and stay until reset (at most LABELS_KEEP). Local only."""
 
     def __init__(self, cfg):
-        self.cfg, self.lock, self.pruned = cfg, threading.RLock(), 0.0
+        self.cfg, self.lock, self.pruned = cfg, FILES, 0.0
         self.counter, self.migrated = 0, False
 
     @property

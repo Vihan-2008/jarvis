@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from jcc.redact import redact
-from jcc.vault import Vault, header, parse_frontmatter, render_note
+from jcc.vault import Vault, header, parse_frontmatter, render_note, scan
 
 STATUSES = ("done", "failed", "queued", "running", "paused", "cancelled", "needs_approval")
 FIELDS = ("id", "time", "request", "tier", "router_method", "confidence", "model", "tokens",
@@ -102,7 +102,7 @@ def update_status(vault: Vault, rid: str, status: str, append: str = "",
 
 def recent(vault: Vault, limit: int = 10) -> list[dict[str, Any]]:
     root = vault.root / "Requests"
-    files = sorted(root.rglob("*.md"), reverse=True)[: limit * 3] if root.exists() else []
+    files = [root / rel for rel in sorted(scan(root), reverse=True)[: limit * 3]]
     out = []
     for f in files:
         try:
