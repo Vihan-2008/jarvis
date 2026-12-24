@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><title>JARVIS: the logo</title>
+<style>html,body{margin:0;background:#000}canvas{display:block;width:1024px;height:1024px}</style><canvas id="c" width="1024" height="1024"></canvas>
+<script>
+/* The logo as a thing: a ball made of layers of light, over the ring that projects it. ?small: closer, with fewer layers.
+   scripts/logo_pictures.py photographs it. */
+const small = location.search.includes('small'), gl = document.getElementById('c').getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+const VS = '#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0,1);}';
+const FS = `#version 300 es
+precision highp float; out vec4 o; uniform vec2 jit; uniform float weight;
+const bool SMALL=${small};
+const vec3 BLUE=vec3(.16,.42,1.);
+const float R=1., FLOOR=-1.30;
+// the layers: from the top; [y0,y1]
+const int N=SMALL?3:4;
+vec2 lay(int i){ return SMALL ? (i==0?vec2(.20,1.): i==1?vec2(-.40,-.02): vec2(-1.,-.62)) : (i==0?vec2(.40,1.): i==1?vec2(-.09,.27): i==2?vec2(-.55,-.22): vec2(-1.,-.68)); }
+float ball(vec3 p,int i){ vec2 l=lay(i); if(i==0)l.y=1.4; if(i==N-1)l.x=-1.4; float s=length(p)-R; float r=.016; vec2 q=vec2(s,max(l.x-p.y,p.y-l.y)); vec2 k=q+r; return min(max(k.x,k.y),0.)+length(max(k,0.))-r; }
+float map(vec3 p){ float d=1e9; for(int i=0;i<N;i++) d=min(d,ball(p,i)); return d; }
+vec3 nor(vec3 p){ vec2 e=vec2(.0008,0); return normalize(vec3(map(p+e.xyy)-map(p-e.xyy),map(p+e.yxy)-map(p-e.yxy),map(p+e.yyx)-map(p-e.yyx))); }
+float march(vec3 ro,vec3 rd){ float t=0.; for(int i=0;i<180;i++){ float d=map(ro+rd*t); if(d<.0004) return t; t+=d*.8; if(t>14.) break; } return -1.; }
+const float ringR=SMALL?1.42:1.50;
+void main(){
+  vec2 u=(gl_FragCoord.xy+jit-512.)/512.;
+  float zoom=SMALL?1.72:1.92; u*=zoom; u.y-=SMALL?.26:.26;
+  float a=SMALL?.24:.25; vec3 ro=vec3(0,sin(a),cos(a))*9., f=normalize(-ro), r=vec3(1,0,0), up=cross(r,f);
+  float fl=9.; vec3 rd=normalize(f*fl+r*u.x+up*u.y);
+  // the ground: space, a little lighter towards the light
+  vec2 g=(gl_FragCoord.xy)/1024.; vec3 col=mix(vec3(.012,.013,.018),vec3(.052,.060,.082),smoothstep(0.,1.1,1.-length((g-vec2(.5,.40))*vec2(1.15,1.))));
+  // the projector on its floor
+  float tf=(FLOOR-ro.y)/rd.y; vec3 fp=ro+rd*tf;
+  float rr=length(fp.xz), w=SMALL?.085:.042; float core=smoothstep(w,w*.35,abs(rr-ringR));
+  col+=BLUE*(.55*exp(-abs(rr-ringR)*(SMALL?5.5:4.2)))+BLUE*.20*exp(-rr*rr*.55);
+  col=mix(col,vec3(.80,.90,1.)*1.25,core);
+  // the light standing in the air between the two
+  vec3 beam=vec3(0); for(int i=0;i<48;i++){ float y=mix(FLOOR,.2,(float(i)+.5)/48.); float t=(y-ro.y)/rd.y; vec3 p=ro+rd*t; float rad=mix(ringR,.75,smoothstep(FLOOR,.0,y)); float q=length(p.xz)/rad; beam+=BLUE*exp(-pow(q,6.))*exp(-(y-FLOOR)*1.5); }
+  col+=beam*.006;
+  float t=march(ro,rd);
+  if(t>0.){
+    vec3 p=ro+rd*t, n=nor(p), v=-rd; float fr=pow(1.-clamp(dot(n,v),0.,1.),2.6);
+    float h=0.; for(int i=0;i<N;i++){ vec2 l=lay(i); if(p.y>l.x-.03&&p.y<l.y+.03) h=clamp((p.y-l.x)/(l.y-l.x),0.,1.); }
+    float face=clamp(dot(n,v),0.,1.), low=clamp((1.-p.y)/2.,0.,1.);
+    // a layer of light: white along its foot, clear blue above, and brighter again where it is seen edge on
+    vec3 foot=mix(vec3(1.,1.,1.),vec3(.80,.90,1.),low), clear=mix(vec3(.30,.55,1.),vec3(.10,.30,.92),low);
+    vec3 c=mix(foot,clear,smoothstep(-.05,SMALL?1.35:1.,h));
+    c=mix(c,vec3(.62,.80,1.),.75*pow(1.-face,2.6)); c+=vec3(.6,.8,1.)*.25*pow(1.-face,7.);
+    c+=vec3(.75,.88,1.)*.16*smoothstep(.55,1.,dot(reflect(rd,n),normalize(vec3(-.40,.80,.45))));
+    float inside=smoothstep(.99,.95,length(p)), flat_=abs(n.y)*inside;    // a cut, looked down into
+    c=mix(c,vec3(.03,.07,.22)+BLUE*.30*smoothstep(.35,1.,length(p.xz)),flat_);
+    col=c;
+  } else { // the glow of the gaps seen past the ball
+    float b=1e9,tt=8.; for(int i=0;i<40;i++){ vec3 p=ro+rd*tt; b=min(b,map(p)); tt+=.06; } col+=BLUE*.20*exp(-b*4.2); }
+    o=vec4(pow(clamp(col,0.,1.),vec3(.86)),1.)*weight;
+}`;
+const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) document.title = gl.getShaderInfoLog(x); return x; };
+const P = gl.createProgram(); gl.attachShader(P, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(P, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(P); gl.useProgram(P);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.enable(gl.BLEND); const n = 4, W = gl.getUniformLocation(P, 'weight'), J = gl.getUniformLocation(P, 'jit');
+for (let i = 0; i < n * n; i++) { const k = i + 1; gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(W, 1 / k); gl.uniform2f(J, (i % n + .5) / n - .5, ((i / n | 0) + .5) / n - .5); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+</script>

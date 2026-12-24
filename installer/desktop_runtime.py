@@ -13,17 +13,21 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import lzma
 import os
 import plistlib
 import re
 import shutil
 import struct
 import sys
-import tarfile
 import tempfile
 import urllib.request
 import zipfile
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import unpack  # noqa: E402  (installer/unpack.py: how it is unpacked again, on the computer it is installed on)
 
 REPO = Path(__file__).resolve().parents[1]
 CACHE = REPO / "dist" / "runtime-cache"
@@ -63,6 +67,7 @@ else {
 }
 """
 USES = {
+    "NSCameraUsageDescription": "JARVIS shows your camera in a panel when you ask for it.",
     "NSMicrophoneUsageDescription": "JARVIS listens when you talk to it, dictate or say its name.",
     "NSAppleEventsUsageDescription": "JARVIS opens and works in other apps when you ask it to.",
     "NSDocumentsFolderUsageDescription": "JARVIS keeps its memory as notes in a folder you chose, and reads and writes them there.",
@@ -264,29 +269,36 @@ def _plist(data: bytes) -> bytes:
     return plistlib.dumps(info)
 
 
+PIECES = 8          # (each is unpacked on a processor core of its own: installer/unpack.py)
+
+
 def pack(which: str, cache: Path = CACHE) -> Path:
-    """The finished program as one small archive (kept in the cache: packing takes a minute or two)."""
+    """The finished program as one small archive that unpacks fast (kept in the cache: packing takes a minute or so)."""
     code = hashlib.sha256(BUILDS[which][1].encode() + Path(__file__).read_bytes() + (REPO / "jcc" / "icon.py").read_bytes()).hexdigest()[:16]
-    target = cache / f"desktop-{which}-{code}.tar.xz"
+    target = cache / f"desktop-{which}-{code}.pack"
     if target.is_file():
         return target
     fetch(which, cache)
+    listed, content = [], io.BytesIO()
+    for name, data, mode, link in files(which, cache):
+        listed.append((name, len(data), mode, link))
+        content.write(data)
+    whole = content.getbuffer()
+    size = -(-len(whole) // PIECES)
+    pieces = [whole[at:at + size] for at in range(0, len(whole), size)]
+    with ThreadPoolExecutor(min(PIECES, os.cpu_count() or 1)) as pool:
+        packed = list(pool.map(lambda piece: lzma.compress(piece, preset=6), pieces))
     part = target.with_suffix(".part")
-    with tarfile.open(part, "w:xz", preset=6) as tar:
-        for name, data, mode, link in files(which, cache):
-            info = tarfile.TarInfo(name)
-            info.mode, info.mtime = mode, 1767225600
-            if link:
-                info.type, info.linkname = tarfile.SYMTYPE, link
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
+    with part.open("wb") as out:
+        out.write(unpack.FIRST)
+        out.write(json.dumps({"files": listed, "pieces": [(len(p), len(w)) for p, w in zip(packed, pieces)]}).encode() + b"\n")
+        out.writelines(packed)
     os.replace(part, target)
     return target
 
 
 def pack_all(which: list[str], cache: Path = CACHE) -> list[Path]:
     """Several at the same time: each on a processor core of its own."""
-    from concurrent.futures import ProcessPoolExecutor
     with ProcessPoolExecutor(len(which)) as pool:
         return list(pool.map(pack, which, [cache] * len(which)))
 
