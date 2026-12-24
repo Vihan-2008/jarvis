@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from jcc import receipts, workspace, guard, agents
+from jcc import receipts, workspace, guard, agents, profiles
 from jcc.config import Config
 from jcc.jobrunner import run_job, record
 from jcc.lock import InstanceLock
@@ -215,7 +215,7 @@ def start(cfg: Config, text: str, project: str | None = None) -> dict:
             result, error = None, str(problem)[:300] or "The rewrite could not be written."
         with _drafts_lock:
             _drafts[ident].update(done=True, result=result, error=error, text=(result or {}).get("prompt") or _drafts[ident]["text"])
-    threading.Thread(target=run, daemon=True, name="improve-message").start()
+    threading.Thread(target=profiles.keep(run), daemon=True, name="improve-message").start()
     return {"id": ident}
 
 

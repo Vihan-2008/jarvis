@@ -59,7 +59,11 @@ FAMILIES: list[tuple[str, str]] = [
     (r"chatgpt-4o|gpt-4o", "OpenAI's GPT-4o: a capable all-rounder that also reads pictures; costlier than the mini versions."),
     (r"gpt-[\d.]+", "OpenAI's GPT: a capable all-rounder for writing, coding and questions; costlier than the mini versions."),
     # Gemini and Gemma (Google)
-    (r"gemini.*flash-lite|gemini.*flash-8b", "Google's lightest Gemini: very quick and the cheapest (free key works); for simple questions."),
+    (r"gemini.*flash-lite|gemini.*flash-8b", "Google's fastest Gemini, and the best one to talk with: very quick and the cheapest (free key works); weaker on hard problems."),
+    (r"gemini.*helium", "Google's quick Gemini that thinks further: everyday questions and tasks of several steps (free key works); a little slower than Flash-Lite."),
+    (r"gemini.*neon", "A stronger Gemini: harder questions, writing and coding; slower, and it needs a paid Google key."),
+    (r"gemini.*carbon", "Google's most capable Gemini: the hardest questions and long tasks; the slowest and costliest, and it needs a paid Google key."),
+    (r"gemini.*hydrogen", "Google's previous strong Gemini: harder questions and coding; the newer ones do better."),
     (r"gemini.*flash", "Google's fast Gemini: everyday questions, long documents and pictures at low cost (free key works); less deep than Pro."),
     (r"gemini.*pro", "Google's strongest Gemini: hard questions, long documents and coding; slower and costlier than Flash."),
     (r"gemini.*(ultra|deep-?think)", "Google's top Gemini for the hardest problems; slow and costly."),

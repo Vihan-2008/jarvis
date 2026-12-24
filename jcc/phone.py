@@ -15,6 +15,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import queue
 import re
 import secrets as _random
@@ -43,12 +44,23 @@ TURN_MOST = 15 * 60            # seconds a phone turn may take before the phone 
 ASK_SECONDS = 150
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def belongs_to(cfg, ident: str, chat: str) -> None:
+    """Note in the folder of files that came with a message which chat they are for: they go when it is deleted."""
+    folder = cfg.state_dir / "phone-files" / ident
+    try:
+        if ID.fullmatch(ident) and folder.is_dir():
+            (folder / ".chat").write_text(chat, "utf-8")
+    except OSError:
+        pass
 LEFT_OUT = "Some private notes were left out. Ask on your computer to include them."
 OFFLINE_ANSWER = "(Answered on the phone by the laptop-off assistant while this computer was off. Information only.)\n"
 
 # Never done for a phone turn, whatever is said (the screen, clicking or typing in other apps, the clipboard).
 NEVER_DO = frozenset({"see_screen", "list_controls", "list_windows", "click", "click_control", "type_text", "type_into", "press_keys",
-                      "scroll", "focus_window", "move_window", "read_clipboard", "write_clipboard", "lock_pc", "point_at", "clear_marks", "read_window", "do_steps"})
+                      "scroll", "focus_window", "move_window", "read_clipboard", "write_clipboard", "lock_pc", "point_at", "clear_marks", "read_window", "do_steps", "pull_up", "customise", "get_ready",
+                      "draft_email", "show_answer", "camera"})
 # Only ever approved in the window on this computer: commands, coding agents, projects.
 NEEDS_COMPUTER = frozenset({"run_command", "build_with_coding_agents", "create_project"})
 VAULT_TOOLS = frozenset({"read_file", "open_file", "write_file", "find_files"})
@@ -150,6 +162,12 @@ def is_phone_chat(cfg, chat_id) -> bool:
     return bool(chat and chat_id and str(chat_id) == chat)
 
 
+def _kept(cfg, chat_id: str) -> bool:
+    """Whether a chat holds what a note that stays on this computer says."""
+    from jcc import phone_rooms
+    return bool(phone_rooms.kept_from(cfg, chat_id))
+
+
 def ensure_chat(cfg) -> str:
     """The one Phone chat: made once, always careful, its own data marked, never a project's."""
     from jcc.chats import Chats
@@ -158,7 +176,8 @@ def ensure_chat(cfg) -> str:
     if chat:
         try:
             chats.get(chat)
-            return chat
+            if not _kept(cfg, chat):               # (one that used a note that stays here is not the phone's any more: a new one is)
+                return chat
         except ValueError:
             pass
     chat = chats.create(CHAT_TITLE, None)["id"]
@@ -186,6 +205,8 @@ def continue_on_phone(cfg, chat_id: str, relay: "Relay | None" = None) -> dict:
         raise ValueError("The phone app is not set up on this computer yet. Type /phone to set it up.")
     chat_id = str(chat_id or "")
     chat = Chats(cfg).get(chat_id)                 # (an unknown chat, or one marked private, is refused here)
+    if _kept(cfg, chat_id):
+        raise ValueError("This chat used a note that stays on this computer, so it cannot be carried on on the phone.")
     if is_phone_chat(cfg, chat_id):
         return {"ok": True, "chat": chat_id, "already": True}
     relay = relay or relay_for(cfg)
@@ -230,29 +251,102 @@ class Ledger:
 LEFT_OUT_TURNS: set[str] = set()      # phone chats whose current turn had a private note kept from it
 
 
-def _vault_rel(path: str, vault: Path) -> str | None:
-    if not path:
-        return None
-    try:
-        target = Path(path).expanduser()
-        target = target if target.is_absolute() else vault / target
-        return target.resolve().relative_to(vault.resolve()).as_posix()
-    except (ValueError, OSError):
-        return None
-
-
 def private_rel(vault: Path, rel: str, chat: str) -> bool:
     """Whether a vault path is out of bounds for the Phone chat: private notes, and every chat but the Phone chat."""
-    parts = rel.split("/")
-    if any(p.startswith(".") or p.lower() == "private" for p in parts):
+    parts = [p.lower() for p in rel.split("/")]
+    if any(p.startswith(".") or p in CLOSED for p in parts):
         return True
-    if parts[0] == "Conversations" and rel != f"Conversations/{chat}.md":
+    if {"jobs", "requests"} & set(parts[:-1]):           # (JARVIS's own records: what they say of a private chat is not marked in them)
+        return True
+    if parts[0] == "conversations" and rel != f"Conversations/{chat}.md":
         return True
     path = vault / rel
-    if path.is_file() and path.suffix.lower() == ".md":
+    if path.is_file() and path.suffix.lower() in (".md", ".markdown"):
         from jcc.privacy import note
         return note(path, vault, cloud=True, headers_only=True) is None
     return False
+
+
+CLOSED = {"private", "credentials", "secrets"}      # folders whose files are never shown (jcc/privacy.py safe_path)
+# What an AI takes as its instructions, wherever it is, and the folders of the programs that read them.
+INSTRUCTIONS = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md", "skill.md", ".mcp.json", ".cursorrules", "copilot-instructions.md"}
+_INSTRUCTED = {".claude", ".codex", ".agents", ".gemini", ".cursor", ".git"}
+
+
+def real_path(path, vault: Path) -> Path | None:
+    """The file this is another way of writing, or None where that is not certain. Only a plain path on a drive of this
+    computer is taken: not one by the network (this computer has a name there too), nor in Windows' own long form
+    ("\\\\?\\"), nor a part of a file ("a.md::$DATA"), nor a drive without a folder ("C:a.md")."""
+    try:
+        said = str(path).strip().strip('"')
+        if said.replace("\\", "/").startswith("//"):
+            return None
+        target = Path(said).expanduser()
+        if target.drive and not target.root:
+            return None
+        target = target if target.is_absolute() else Path(vault) / target
+        if any(":" in part for part in target.parts[1:]):
+            return None
+        if os.name == "nt" or not target.exists():                    # (Windows reads "a.md. " as "a.md")
+            target = Path(target.anchor, *(part if part in (".", "..") else part.rstrip(" .") for part in target.parts[1:]))
+        target = target.resolve()
+        return None if str(target).replace("\\", "/").startswith("//") else target       # (a drive letter that stands for a folder on the network)
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def in_vault(real: Path, vault: Path) -> str | None:
+    """Where in the vault a file is, or None. Asked of the disk, folder by folder, and not of how the path is written."""
+    root = Path(vault).resolve()
+    try:
+        return real.relative_to(root).as_posix()
+    except ValueError:
+        pass
+    for folder in [real, *real.parents]:
+        try:
+            if os.path.samefile(folder, root):
+                return real.relative_to(folder).as_posix()
+        except OSError:                        # (not there yet)
+            continue
+    return None
+
+
+def kept_here(path, vault: Path, chat: str = "") -> bool:
+    """Whether a file may not be read for a phone, wherever it is: in the vault as private_rel says, and anywhere else a
+    note whose own header keeps it on this computer, or anything in a folder kept closed."""
+    from jcc import privacy
+    from jcc.vault import header
+    real = real_path(path, vault)
+    if real is None:
+        return True
+    rel = in_vault(real, vault)
+    if rel is not None:
+        return private_rel(Path(vault).resolve(), rel, chat)
+    if any(p.lower() in CLOSED for p in real.parts[2:]):              # (a Mac's own /private holds everybody's temporary files)
+        return True
+    if real.suffix.lower() not in (".md", ".markdown") or not real.is_file():
+        return False
+    try:
+        found = header(real)
+    except (OSError, ValueError):
+        return True
+    return privacy.withheld(found) or privacy.stays_here(found)
+
+
+def acted_on(path, vault: Path) -> bool:
+    """Whether JARVIS or an AI goes by what this file says, so that nothing asked from a phone may write it."""
+    from jcc import phone_rooms
+    real = real_path(path, vault)
+    if real is None:
+        return True
+    rel = in_vault(real, vault)
+    if rel is None:
+        parts = [p.lower() for p in real.parts]
+        return parts[-1] in INSTRUCTIONS or bool(_INSTRUCTED & set(parts)) or "copilot-instructions" in parts[-1]
+    return any(p.startswith(".") or p.lower() in CLOSED for p in rel.split("/")) or not phone_rooms._writable(rel)
+
+
+NOT_WRITTEN = "JARVIS or an AI goes by what that file says, so it is never written for a phone request. Say it can be done at the computer."
 
 
 def restrict(tool: str, args: dict, decision, vault: Path, chat: str) -> tuple[str, str] | None:
@@ -272,12 +366,11 @@ def restrict(tool: str, args: dict, decision, vault: Path, chat: str) -> tuple[s
         return "deny", "Files on this computer are not searched for a phone request, so private notes stay out. Say it can be done at the computer."
     if short in VAULT_TOOLS:
         for key in ("path", "file", "folder", "where", "directory"):
-            rel = _vault_rel(str(args.get(key) or ""), vault)
-            if rel is None:
-                continue
-            if private_rel(vault, rel, chat):
+            if args.get(key) and kept_here(args[key], vault, chat):
                 LEFT_OUT_TURNS.add(chat)
                 return "deny", "That is in the notes, and a phone request does not read private notes or other chats. Say they were left out."
+    if short == "write_file":
+        return ("deny", NOT_WRITTEN) if acted_on(args.get("path") or "", vault) else ("computer", "writing files")
     if short in NEEDS_COMPUTER:
         return "computer", "commands and coding agents"
     if short == "open_file":
@@ -510,6 +603,7 @@ class Worker:
         LEFT_OUT_TURNS.discard(chat)
         started = self.clock()
         self.running = chat
+        belongs_to(self.cfg, item["msg_id"], chat)
         try:
             self._answer(item, chat, text, attached, started)
         finally:
@@ -537,6 +631,8 @@ class Worker:
 
     def last_answer(self, chat: str) -> str:
         from jcc.chats import Chats
+        if _kept(self.cfg, chat):
+            return "This part used a note that stays on your computer."
         try:
             messages = Chats(self.cfg).get(chat).get("messages", [])
         except (ValueError, OSError):
@@ -550,7 +646,7 @@ class Worker:
         """A turn typed in the Phone chat on this computer: what was asked and what JARVIS answered show on the phone too,
         so a chat can go back and forth between the two."""
         chat = str(event.get("chat") or "")
-        if event.get("status") != "done" or event.get("compact") or not is_phone_chat(self.cfg, chat) or self.running == chat:
+        if event.get("status") != "done" or event.get("compact") or not is_phone_chat(self.cfg, chat) or self.running == chat or _kept(self.cfg, chat):
             return
         from jcc.chats import Chats
         try:
@@ -569,7 +665,7 @@ class Worker:
     # ------------------------------------------------------------------ approvals
     def confirm(self, event: dict) -> None:
         """A question JARVIS asks in the Phone chat goes to the phone too, unless only the window may answer it."""
-        if not is_phone_chat(self.cfg, event.get("chat")):
+        if not is_phone_chat(self.cfg, event.get("chat")) or _kept(self.cfg, str(event.get("chat"))):
             return
         ask_id, nonce = str(event.get("id", "")), _random.token_hex(16)
         ask_id = ask_id if ID.fullmatch(ask_id) else ask_id.rjust(8, "0")
@@ -661,7 +757,7 @@ class Worker:
             help_sections = app_help.sections(self.cfg)
         except Exception:  # noqa: BLE001 - the pack is still useful without the guides
             help_sections = []
-        return {"name": "JARVIS", "facts": redact("\n".join(memory.facts(self.cfg)))[:20000], "recent": recent, "help": help_sections}
+        return {"name": "JARVIS", "facts": redact("\n".join(memory.for_phones(self.cfg)))[:20000], "recent": recent, "help": help_sections}
 
     # ------------------------------------------------------------------ loops
     def poll_once(self, wait: int = 20) -> dict:
