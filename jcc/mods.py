@@ -28,14 +28,20 @@ BUILTIN = (("work", "What is running, waiting for you and finished, here in the 
            ("research", "Research what follows on the web, with sources"),
            ("projects", "Your projects: pick one, open its folder or delete it"),
            ("folder", "Open file location: the project's folder"),
+           ("notes", "Your notes: read, search and write them, or import from Obsidian"),
+           ("move", "Take JARVIS to another computer in one protected file, or bring it over"),
            ("undo", "Undo the last change made in this chat"),
            ("stop", "Stop what is running in this chat"),
            ("status", "The mode, the AI and what is left of each allowance"),
            ("advisor", "A stronger model Claude Code jobs consult at hard moments: Opus, Fable, Sonnet or none"),
            ("sites", "Your websites (WordPress, WordPress.com, Shopify, Wix, Squarespace): connect one, and changes waiting to be published"),
-           ("phone", "Use JARVIS from your phone, anywhere: set it up in your own free accounts, add phones, laptop-off answers"),
+           ("phone", "Get the JARVIS app for iPhone and Android, add a phone, and choose what it may do"),
+           ("ready", "Choose what “Get everything ready” opens, and where each thing goes"),
            ("connectors", "Extra tools for the assistant (a calendar, a database...): paste a link or command, or bring in Claude's"),
+           ("hologram", "Choose what JARVIS looks like: a black hole, liquid metal, a dragon, a clockwork and more"),
+           ("visualiser", "The hologram moves with the music this computer plays (on or off)"),
            ("usage", "Show what has been used"),
+           ("learned", "See, change or erase what JARVIS has learned from you"),
            ("compact", "Shorten this conversation to a summary and carry on from it"),
            ("chat", "Switch to Chat"),
            ("code", "Switch to Code"),
@@ -69,6 +75,7 @@ BUILTIN = (("work", "What is running, waiting for you and finished, here in the 
            ("update", "Look for a new version of JARVIS now, and install it"),
            ("updates", "Updates"),
            ("mods", "Change these commands, hooks, panels and the status line"),
+           ("feedback", "Report a problem or send an idea to the maker of JARVIS"),
            ("help", "List every command"))
 WHEN = {"open": "JARVIS is opened", "answer": "an answer is finished", "job": "a coding job is finished", "reminder": "a timer or reminder is due"}
 DO = {"toast": "show a note", "say": "say it aloud", "command": "run a command"}
@@ -123,7 +130,8 @@ def listing(cfg) -> dict:
 
 
 # ---------------------------------------------------------------------- commands
-def save_command(cfg, name, about, text) -> dict:
+def save_command(cfg, name, about, text, was: str = "") -> dict:
+    """was: the name it had until now, when it is one that is being renamed."""
     name = str(name or "").strip().lstrip("/").lower()
     if not NAME.fullmatch(name):
         raise ModError("A command's name is one word: letters, numbers and dashes (for example: standup).")
@@ -133,7 +141,7 @@ def save_command(cfg, name, about, text) -> dict:
     if not text:
         raise ModError("Write what the command should ask JARVIS to do.")
     mods = load(cfg)
-    rest = [c for c in mods["commands"] if c["name"] != name]
+    rest = [c for c in mods["commands"] if c["name"] not in (name, was)]
     if len(rest) >= MOST["commands"]:
         raise ModError("That is as many commands as JARVIS keeps. Remove one first.")
     mods["commands"] = sorted(rest + [{"name": name, "about": _text(about, 160), "text": text}], key=lambda c: c["name"])

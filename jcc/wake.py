@@ -332,7 +332,7 @@ class Ears:
 
     def __init__(self, cfg, deliver, notify=None, listener=None, recorder=None, hear=None, beep=None, busy=None, device=None,
                  control=None, attend=None, listen=None, sound=None, spotter=None, name_said=None, volume=None, muted=None,
-                 window=None):
+                 window=None, apart=None):
         self.cfg, self.deliver, self.notify = cfg, deliver, notify or (lambda text: None)
         self.make_listener, self.make_recorder, self.hear, self.beep = listener or Listener, recorder, hear, beep or (lambda pitch: None)
         self.busy = busy or (lambda: False)          # True while JARVIS is already in a spoken conversation (so it never answers itself)
@@ -345,6 +345,9 @@ class Ears:
         # name_said(at): its name was heard while a spoken conversation is going on. The window that holds the conversation
         # has the microphone; it is told when, and takes what is being said from that moment.
         self.name_said = name_said
+        # Whose voice it was (jcc/voiceprint.py), for an owner who wants only their own answered. apart(): it was plainly someone else's.
+        from jcc.voiceprint import Judge
+        self.apart, self.judge, self.whose = apart, Judge(cfg), {"else": False}
         self.volume = volume                         # (reads, sets) the speaker volume; None: Windows' own (jcc/winctl.py)
         self.peek_after, self.peek_every = 0.9, 1.6  # in a room where no end can be heard: when what was said is first written down, and how often after
         self.sound = sound                           # tells the PC's own sound (a video, music) from a person: jcc/pcsound.py
@@ -486,7 +489,7 @@ class Ears:
                     from jcc import wakeword
                     files = wakeword.parts(self.cfg)
                     if not files:
-                        self.neural_retry = time.time() + 3600      # its parts are not installed on this PC
+                        self.neural_retry = time.time() + (20 if wakeword.packages() else 3600)      # (not installed on this computer, or still on their way)
                         return False
                     neural = wakeword.NeuralListener(self._heard, files, device=device, sound=self.sound)
                 else:
@@ -568,7 +571,7 @@ class Ears:
         if (not neural and hit["confidence"] < 0.4) or self.handling or self.busy():
             return
         self.handling = True
-        recorder, louder = None, (lambda: None)
+        recorder, louder, first = None, (lambda: None), {"else": False}
         try:
             if neural:
                 # The neural wake word heard the name. What is said next is already being recorded, from the same stream.
@@ -585,6 +588,7 @@ class Ears:
                 # Whatever is said next is recorded from this very moment, while the name is still being checked. Otherwise the
                 # first words of "Hey JARVIS ... open Spotify" would be lost in between.
                 recorder, began = self._record()
+                first = self.judge.begin_wav(hit["wav"])     # (the request may be in this same breath: whose voice was it?)
                 try:
                     said = self._transcribe(hit["wav"], True)
                 except (ValueError, OSError):
@@ -615,6 +619,9 @@ class Ears:
             if word:
                 if self._once(word):
                     self.control(word)                   # "Hey JARVIS ... stop": a command for the session, not a request
+            elif self.whose["else"] if alone else first["else"] and (not more or self.whose["else"]):
+                if self.apart:
+                    self.apart()                         # (nothing is done with it; the window says how to be heard)
             else:
                 self.deliver(asked)
         finally:
@@ -683,6 +690,7 @@ class Ears:
 
         patience: how long to wait for someone to start speaking. After the name alone, a few seconds. When the request was
         already in the same breath as the name, no time at all: only a sentence that is still going on is waited for."""
+        self.whose = {"else": False}
         if recorder is None:
             return ""
         # In a room with other sound where the person's voice does not stand out from it, no end will be found by
@@ -702,6 +710,7 @@ class Ears:
                     sentence = first_sentence(rolling["text"])
                     if sentence and sentence == settled:
                         recorder.stop()
+                        self.whose = rolling["whose"]
                         return sentence
                     settled, rolling = sentence, None
                 if not rolling and time.time() >= tried_at and recorder.heard_speech:
@@ -727,6 +736,7 @@ class Ears:
                 pass
         if early and (not recorder.quiet_for() or len(sound) - early["length"] > 16000):
             early = None                                 # more than half a second of sound came after it was written down
+        self.whose = early["whose"] if early else self.judge.begin(sound)      # (looked at beside the writing down; nothing waits for it)
         if early and early["done"].wait(6) and early["text"]:
             return early["text"]
         try:
@@ -740,7 +750,7 @@ class Ears:
 
     def _write_down(self, sound: bytes) -> dict:
         """Start transcribing what has been said so far, alongside the recording."""
-        early = {"done": threading.Event(), "text": "", "length": len(sound)}
+        early = {"done": threading.Event(), "text": "", "length": len(sound), "whose": self.judge.begin(sound)}
 
         def work():
             try:

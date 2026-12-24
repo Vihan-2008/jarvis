@@ -1,0 +1,24 @@
+// JARVIS Hands: a small app of its own, so that the phone app itself never asks for this much. The versions are React Native's.
+buildscript {
+  repositories { google(); mavenCentral() }
+  dependencies {
+    classpath 'com.android.tools.build:gradle:8.12.0'
+    classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.20'
+  }
+}
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+android {
+  namespace 'app.jarvis.hands'
+  compileSdk 36
+  defaultConfig { applicationId 'app.jarvis.hands'; minSdk 26; targetSdk 36; versionCode 1; versionName '1.0.0' }
+  buildFeatures { aidl true }
+  signingConfigs { test { initWith debug; if (project.hasProperty('keystore')) { storeFile file(keystore) } } }
+  // (a test key: the real one is on the owner's computer, see scripts/sign.py)
+  buildTypes { release { minifyEnabled false; signingConfig signingConfigs.test } }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  kotlinOptions { jvmTarget = '17' }
+  lint { checkReleaseBuilds false }
+}
+dependencies { testImplementation 'junit:junit:4.13.2' }
