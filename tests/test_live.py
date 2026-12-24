@@ -96,7 +96,7 @@ class TestLiveFeed(unittest.TestCase):
         feed.line(ev({"type": "content_block_stop", "index": index}))
 
     def test_claudes_own_task_list_is_kept_as_a_list(self):
-        """As Claude desktop shows it under the message: the agent's to-do list, ticking off (not a "step" each time)."""
+        """Under the message: the agent's to-do list, ticking off (not a "step" each time)."""
         feed = live.Feed("claude", self.target)
         self.tool(feed, "TodoWrite", {"todos": [{"content": "Add the page", "status": "completed", "activeForm": "Adding the page"},
                                                 {"content": "Link it", "status": "in_progress", "activeForm": "Linking it"},

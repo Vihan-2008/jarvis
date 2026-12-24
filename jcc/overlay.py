@@ -130,6 +130,27 @@ def ring_box(box, pad: float, least: float) -> tuple[int, int, int, int]:
     return round(left - grow_w), round(top - grow_h), round(wide + 2 * grow_w), round(high + 2 * grow_h)
 
 
+def eye_place(area, wide: int, high: int, scale: float, own=()) -> tuple[int, int]:
+    """Where live mode's sign goes on a screen: top centre. When one of JARVIS's own windows is under that spot (its top
+    buttons are there when the window sits at the top of the screen), the sign goes to the bottom centre instead, clear
+    of the taskbar. own: the boxes of JARVIS's windows, as (left, top, right, bottom)."""
+    x, y = round((area[0] + area[2] - wide) / 2), round(area[1] + 10 * scale)
+    for left, top, right, bottom in own or ():
+        if left < x + wide and right > x and top < y + high + 6 * scale and bottom > y:
+            return x, round(area[3] - high - 64 * scale)
+    return x, y
+
+
+def own_boxes() -> list:
+    """Where JARVIS's own windows are (the app's window, or the page in a browser), for eye_place. [] when that cannot be told."""
+    try:
+        from jcc import screens, winctl
+        rows = [row for row in winctl.windows() if str(row.get("title") or "").startswith("JARVIS \u00b7 Workspace")]
+        return [box for box in (screens.window_box(row["handle"]) for row in rows[:4]) if box]
+    except Exception:  # noqa: BLE001 - the sign is shown wherever it can be
+        return []
+
+
 def note_place(ring, size, area, gap: float, avoid=()) -> tuple[int, int]:
     """Where a note goes beside its ring: under it, else over it, else to its right, else to its left. It is always wholly
     on the screen (`area`: left, top, right, bottom), beside what it points at and not on it whenever there is room, and
@@ -250,6 +271,9 @@ class Screen:
     def own_keys(self) -> None:
         """JARVIS is about to press keys itself."""
 
+    def watching(self, on: bool) -> None:
+        """Live mode is on (or off again): a small sign at the top of the screen says so for as long as it is."""
+
     def unseen(self):
         """While inside: nothing of this is on the screen, so a picture of the screen shows only the owner's own things."""
         return contextlib.nullcontext()
@@ -297,6 +321,10 @@ class Live(Screen):
 
     def own_keys(self) -> None:
         self._send("own")
+
+    def watching(self, on: bool) -> None:
+        if on or self.thread is not None:
+            self._send("eye", bool(on))
 
     def _quiet(self) -> bool:
         try:
@@ -839,6 +867,34 @@ class _Stage:
         self.esc, self.working, self.said, self.rest_at = EscTwice(), False, 0.0, 0.0
         self.asking, self.asked, self.left_down, self.hidden = False, 0.0, False, False
         self.berth, self.still, self.looked = Berth(), self.win.still(), time.monotonic()
+        self.eye = None            # live mode's sign: {"sprite", "x", "y", "born", "put"}
+
+    def _eye(self, on: bool) -> None:
+        """The sign that JARVIS is reading the window in front: small, at the top of the screen, there for as long as live
+        mode is on, so it is never on without its owner seeing that it is."""
+        if self.eye:
+            self.eye["sprite"].close()
+            self.eye = None
+        if not on:
+            return
+        win = self.win
+        area, scale = win.screen_at(*win.front_point())
+        size, pad, dot = 12.5 * scale, 13 * scale, 4 * scale
+        name, words = "JARVIS Live", "reading the window in front"
+        name_w, name_h = win.measure(name, size, True)
+        words_w, words_h = win.measure(words, size)
+        high = round(30 * scale)
+        wide = pad + dot * 2 + 8 * scale + name_w + 8 * scale + words_w + pad
+        sprite = win.sprite(wide + 2, high + 2, seen=self.live.seen)
+        sprite.wipe()
+        sprite.box(1, 1, wide, high, high / 2, PANEL, EDGE, max(1.0, scale))
+        middle = 1 + high / 2
+        sprite.circle(1 + pad + dot, middle, dot, CORAL)          # (the colour of "something is being shared", not of work)
+        x = 1 + pad + dot * 2 + 8 * scale
+        sprite.text(name, x, middle - name_h / 2, size, INK, True)
+        sprite.text(words, x + name_w + 8 * scale, middle - words_h / 2, size, MUTED)
+        x, y = eye_place(area, sprite.wide, sprite.high, scale, own_boxes())
+        self.eye = {"sprite": sprite, "x": x, "y": y, "born": time.monotonic(), "put": 0.0}
 
     # ---- making the pictures
     def _line(self, text: str, kind: str = "work", at=None) -> None:
@@ -965,6 +1021,8 @@ class _Stage:
                 mark["leaving"] = mark["leaving"] or now
         elif kind == "own":
             self.esc.own(now)
+        elif kind == "eye":
+            self._eye(job[1])
         elif kind == "hide":
             self.hidden = True
             for sprite in self._sprites():
@@ -973,12 +1031,14 @@ class _Stage:
             job[1].set()
         elif kind == "show":
             self.hidden = False
+            if self.eye:
+                self.eye["put"] = 0.0
         elif kind == "close":
             return False
         return True
 
     def _sprites(self):
-        return ([self.line["sprite"]] if self.line else []) + [m[k] for m in self.marks for k in ("ring", "chip", "stem") if m[k]] + [t["sprite"] for t in self.taps]
+        return ([self.line["sprite"]] if self.line else []) + ([self.eye["sprite"]] if self.eye else []) + [m[k] for m in self.marks for k in ("ring", "chip", "stem") if m[k]] + [t["sprite"] for t in self.taps]
 
     # ---- is the request still running?
     def _ask_alive(self) -> None:
@@ -1016,9 +1076,19 @@ class _Stage:
                 self.win.pump()
                 now = time.monotonic()
                 self._frame(now)
+                eye = self.eye
+                if eye and not self.hidden and now - eye["put"] > 1.0:      # (put again now and then: after being hidden for a picture)
+                    if now - eye["born"] > 1.0:            # ...and on the screen its owner is working on, when there are two
+                        area, scale = self.win.screen_at(*self.win.front_point())
+                        eye["x"], eye["y"] = eye_place(area, eye["sprite"].wide, eye["sprite"].high, scale, own_boxes())
+                    eye["sprite"].put(eye["x"], eye["y"], min(1.0, (now - eye["born"]) / 0.2 + 0.05))
+                    eye["put"] = now if now - eye["born"] > 0.25 else 0.0
                 if self.line or self.marks or self.taps or self.working:
                     idle_since = None
                     time.sleep(0.012 if (self.taps or self._moving(now)) else 0.03)
+                elif self.eye:
+                    idle_since = None                      # the sign stays for as long as live mode is on
+                    time.sleep(0.05 if now - self.eye["born"] < 0.3 else 0.2)
                 else:
                     idle_since = idle_since or now
                     if now - idle_since > 20:

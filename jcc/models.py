@@ -3,6 +3,7 @@ import os
 import re
 from pathlib import Path
 
+from jcc import profiles
 from jcc.vault import read_json
 
 
@@ -16,7 +17,7 @@ def catalog(cfg) -> list[dict]:
                "efforts": [] if name == "haiku" else list(FULL)}
               for name in ("haiku", "sonnet", "opus")]
     # Both lists are other programs' files as much as ours: they can be empty or half-written at any moment.
-    listed = read_json(cfg.state_dir / "quota-claude.json", {}).get("models", [])
+    listed = read_json(profiles.quota_file(cfg.state_dir, "claude"), {}).get("models", [])
     for model in listed if isinstance(listed, list) else []:
         name = model.get("value") if isinstance(model, dict) else None
         shown = model.get("displayName") if isinstance(model, dict) else None
@@ -27,7 +28,7 @@ def catalog(cfg) -> list[dict]:
             efforts = model.get("efforts")
             claude.append({"id": "claude:" + name, "provider": "claude", "model": name, "label": str(model.get("displayName") or name),
                            "efforts": efforts if isinstance(efforts, list) and efforts else list(FULL) if name in STRONGEST else ["low", "medium", "high"]})
-    listed = read_json(Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "models_cache.json", {}).get("models", [])
+    listed = read_json(profiles.codex_home() / "models_cache.json", {}).get("models", [])
     codex = []
     for model in listed if isinstance(listed, list) else []:
         if not isinstance(model, dict) or model.get("visibility") != "list" or not isinstance(model.get("slug"), str):

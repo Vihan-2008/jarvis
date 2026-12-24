@@ -1,11 +1,13 @@
 """The first run: the vault it sets up, the one line it writes into config/local.toml, and what it refuses."""
 import hashlib
+import json
 import os
 import shutil
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("JCC_NO_LOCAL_CONFIG", "1")      # tests never read one PC's own settings (config/local.toml)
 
@@ -74,8 +76,34 @@ class NewVault(FirstRunTestCase):
         self.local().write_text(f"[paths]\nvault = '{chosen}'\n", "utf-8")
         self.assertEqual(firstrun.choose_vault(self.app), chosen.absolute())
 
-    def test_without_any_vault_named_it_offers_documents_jarvis_vault(self):
-        self.assertEqual(firstrun.choose_vault(self.app), (Path.home() / "Documents" / "JARVIS Vault").absolute())
+    def test_without_any_vault_named_it_is_jarvis_own_and_needs_no_obsidian(self):
+        own = self.tmp / "state-notes"
+        self.assertEqual(firstrun.choose_vault(self.app), own)
+        said = " ".join(self.run_first(None))
+        self.assertTrue((own / "Start here.md").is_file())
+        self.assertFalse((own / ".obsidian").exists() or self.local().exists())
+        self.assertNotIn("Obsidian", said)
+        self.assertIn("/notes", said)
+
+    def test_a_vault_chosen_in_jarvis_is_kept_until_another_is_named(self):
+        chosen, named = self.tmp / "chosen", self.tmp / "named"
+        self.state.mkdir()
+        (self.state / "vault.json").write_text(json.dumps({"vault": str(chosen)}), "utf-8")
+        self.local().write_text(f"[paths]\nvault = '{self.tmp / 'old'}'\n", "utf-8")
+        self.assertEqual(firstrun.choose_vault(self.app), chosen)
+        self.run_first(named)
+        self.assertEqual(firstrun.choose_vault(self.app), named)
+
+    def test_notes_an_earlier_version_kept_in_documents_are_still_used(self):
+        from jcc import config
+        old = self.tmp / "JARVIS Vault"
+        (old / "Conversations").mkdir(parents=True)
+        usual = str(self.state)
+        with mock.patch.object(config, "OLD_VAULT", old):
+            self.assertEqual(config._vault("", usual, self.state), old)
+            self.assertEqual(config._vault("", str(self.tmp / "another"), self.state), self.tmp / "state-notes")
+            (self.tmp / "state-notes").mkdir()
+            self.assertEqual(config._vault("", usual, self.state), self.tmp / "state-notes")
 
 
 class ExistingVault(FirstRunTestCase):

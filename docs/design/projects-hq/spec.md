@@ -12,7 +12,7 @@ Why it fits:
 - The switch already decides what the left sidebar lists. In Projects the sidebar becomes the tree, with no new chrome.
 - The standing rule "only Files, Terminal and Browser" is about the side panel. That rule is kept: Projects adds no side panel tab, and an agent's work opens in the existing Files and Terminal tabs.
 
-Rejected: a "Projects" section inside the Chat sidebar, as Claude desktop does it. It hides the manager's overview behind a list row, it mixes one-off chats with staffed threads in one list, and it gives the room no state of its own.
+Rejected: a "Projects" section inside the Chat sidebar. It hides the manager's overview behind a list row, it mixes one-off chats with staffed threads in one list, and it gives the room no state of its own.
 
 Rules that follow from the placement:
 

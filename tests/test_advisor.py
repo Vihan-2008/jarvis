@@ -1,4 +1,4 @@
-"""/advisor, as in Claude Code: the advisor model is a saved setting that every Claude Code job is given as its
+"""/advisor: the advisor model is a saved setting that every Claude Code job is given as its
 advisorModel setting, never as the --advisor flag (which would stop a job whose own model it cannot pair with)."""
 import json
 import tempfile

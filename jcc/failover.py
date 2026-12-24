@@ -51,8 +51,8 @@ TIERS: list[tuple[str, int]] = [
     (r"grok", TOP),
     # Gemini (Google)
     (r"gemini.*(?:flash-?lite|flash-8b)", FAST),
-    (r"gemini.*flash", MID),
-    (r"gemini.*(?:pro|ultra|deep-?think)", TOP),
+    (r"gemini.*(?:flash|helium|hydrogen)", MID),
+    (r"gemini.*(?:pro|ultra|deep-?think|neon|carbon)", TOP),
     # Others
     (r"deepseek.*(?:reasoner|r1)", TOP),
     (r"deepseek", MID),

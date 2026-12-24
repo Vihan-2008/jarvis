@@ -1,5 +1,22 @@
 [
   {
+    "version": "1.3.0",
+    "date": "2026-12-25",
+    "new": [
+      "Security: if you have paired a phone with JARVIS, please update. In 1.2.0 a phone you had paired could write files that JARVIS acts on after a yes given on that same phone, and could read job records of private chats and project notes meant to stay on the computer. 1.3.0 fixes it.",
+      "A new design in charcoal and off-white, a hologram that is a living black hole in space, ten more to choose from, and a creator to make your own. Colours, text size, buttons and shortcuts are yours to change.",
+      "JARVIS opens faster, with your chats in it at once, and everything moves smoothly.",
+      "One download and one double-click on Windows and Mac, with a short setup inside JARVIS. It fetches what it needs itself, also an AI that runs on your computer without an account, if you want one.",
+      "A voice of its own, made on your computer, and quicker answers in Talk. It can ignore most voices other than yours.",
+      "JARVIS remembers the whole chat, you can reply to one message, and deleting a chat really erases it after 24 hours.",
+      "Notes without Obsidian: type /notes. JARVIS also learns from your corrections, on your computer.",
+      "Say “undo that” and JARVIS puts back what it changed for you in the last half hour, except what was sent, paid for or deleted.",
+      "When an AI reaches its limit, another that is as capable takes over, or JARVIS carries on by itself when the limit resets. You can connect more than one account of an AI.",
+      "Any app as a panel inside JARVIS (Windows), and one file that brings everything to a new computer.",
+      "With thousands of chats, the list no longer stays on “Connecting”."
+    ]
+  },
+  {
     "version": "1.2.0",
     "date": "2026-12-23",
     "new": [

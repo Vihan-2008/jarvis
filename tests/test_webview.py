@@ -84,6 +84,9 @@ class TestLiveBrowser(unittest.TestCase):
         marked = mock.patch.dict(os.environ, {"__COMPAT_LAYER": "DetectorsAppHealth"})
         marked.start()
         cls.addClassCleanup(marked.stop)
+        saved = mock.patch.object(webview, "downloads", lambda: cls.tmp / "downloads")          # (never the real Downloads folder)
+        saved.start()
+        cls.addClassCleanup(saved.stop)
         cls.view = webview.WebView(SimpleNamespace(state_dir=cls.tmp), cls.store)
 
     @classmethod
