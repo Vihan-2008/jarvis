@@ -285,7 +285,8 @@ function gather() {
   return [...groups.values()];
 }
 function showVersion(versions, at, keepMode) {
-  const one = versions[at]; flush();
+  const one = versions[at]; if (N.pullup?.made?.(one)) return;      // (in Talk it is pulled up as a panel: nova-pullup.js)
+  flush();
   shown = { ...BLANK, code: one.code, lang: one.lang, kind: one.kind, title: one.name, versions, at, run: keepMode ? shown.run : true, online: false };
   drawPreview(); openPane('preview'); attach();
 }
@@ -297,6 +298,21 @@ async function step(by) {
   if (code === undefined) { try { code = (await api('/api/artifacts', { action: 'version', id: shown.lib.id, n: v.n })).code; } catch (error) { return void toast(error.message); } shown.lib.codes.set(v.n, code); }
   shown.code = code; shown.at = to; shown.editing = false; drawPreview();
 }
+// Something that was made, shown by itself in a panel of Talk: drawn or sealed exactly as here, to look at and not to change.
+// The internet stays closed to it there. Returns a word about it for the panel's header.
+N.madeInto = (host, one) => {
+  const was = shown; let kind, own, page = '';
+  shown = { ...BLANK, ...one, run: true };
+  try { kind = kindOf(); own = drawnHere(); if (!own && kind && kind !== 'document') page = pageOf(); } finally { shown = was; }
+  host.replaceChildren(); host.classList.toggle('full', !!own || !!page); host.classList.toggle('edge', !!own);
+  if (own) { const box = el('div', { class: 'nv-kind nv-kind-' + kind }); host.append(box); own.render(box, { code: one.code, title: one.title, save: null, note: '' }); }
+  else if (kind === 'document') { const text = el('div', { class: 'nv-doc' }); text.innerHTML = window.NovaRich.rich(one.code); host.append(text); }
+  else if (page) {
+    const frame = el('iframe', { sandbox: 'allow-scripts allow-forms allow-modals', title: 'What JARVIS made, working', referrerpolicy: 'no-referrer' }); host.append(frame);
+    api('/api/preview', { html: page, online: false }).then(made => { frame.src = '/preview/' + made.id; }).catch(error => { const note = el('p', { class: 'nv-pull-sorry' }); note.textContent = error.message; host.classList.remove('full'); host.replaceChildren(note); });
+  } else { const pre = el('pre'); pre.textContent = one.code; host.append(pre); }
+  return kind === 'app' || kind === 'page' ? 'Try it' : '';
+};
 N.artifact = node => { for (const versions of gather()) { const at = versions.findIndex(v => v.node === node); if (at >= 0) return showVersion(versions, at); } };
 N.artifactLatest = () => { const all = gather(); if (all.length) { const versions = all[all.length - 1]; showVersion(versions, versions.length - 1); } };
 N.preview = options => { flush(); shown = { ...BLANK, title: options.lang === 'text' ? 'Text' : options.lang.toUpperCase() + ' from JARVIS', ...options, online: false }; drawPreview(); openPane('preview'); };

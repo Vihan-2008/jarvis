@@ -104,9 +104,10 @@ def capture(cfg: Config, payload: dict) -> dict:
     old = vault.read(rel)
     old_fm={}
     if old:
+        from jcc.privacy import withheld
         from jcc.vault import parse_frontmatter
         fm, _ = parse_frontmatter(old);old_fm=fm
-        if fm.get("private"):
+        if withheld(fm):
             return {"saved": False, "note": rel, "reason": "This saved note is marked private."}
         if int(fm.get("message_count", 0)) > len(messages):
             return {"saved": False, "note": rel, "reason": "Kept the more complete saved version."}
@@ -185,8 +186,9 @@ def import_data(cfg: Config, data: bytes, filename: str) -> dict:
             row_digest=hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
             if existing:
                 from jcc.vault import parse_frontmatter
+                from jcc.privacy import withheld
                 old_fm, _ = parse_frontmatter(existing)
-                if old_fm.get("private"):
+                if withheld(old_fm):
                     continue
                 if old_fm.get('record_digest')==row_digest:continue
                 version=hashlib.sha256(existing.encode()).hexdigest()[:20]

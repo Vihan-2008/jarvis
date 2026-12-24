@@ -10,22 +10,24 @@ import threading
 import time
 from datetime import date
 from pathlib import Path
-from jcc.vault import Vault, atomic_write, parse_frontmatter
+from jcc.privacy import withheld
+from jcc.vault import Vault, atomic_write, parse_frontmatter, scan
 from jcc.redact import redact
 from jcc.lock import InstanceLock
 
 
 def memory_audit(cfg):
     notes=[];groups={};suggestions=[]
-    for path in cfg.vault.rglob('*.md'):
-        rel=path.relative_to(cfg.vault).as_posix()
+    every=scan(cfg.vault)
+    for rel in every:
+        path=cfg.vault/rel
         if any(p.startswith('.') or p.lower()=='private' for p in path.relative_to(cfg.vault).parts) or path.is_symlink(): continue
         if not path.resolve().is_relative_to(cfg.vault.resolve()) or rel.startswith(('Conversations/','Requests/','Jobs/')) or '/Jobs/' in rel or rel=='System/Memory audit.md': continue
         fm,body=parse_frontmatter(path.read_text('utf-8',errors='replace'))
-        if fm.get('private'): continue
+        if withheld(fm): continue
         notes.append((rel,fm,body,path.stat().st_mtime))
         if len(body.strip())>80: groups.setdefault(hashlib.sha256(body.strip().encode()).hexdigest(),[]).append(rel)
-    all_names={p.relative_to(cfg.vault).with_suffix('').as_posix() for p in cfg.vault.rglob('*.md') if not any(x.startswith('.') for x in p.relative_to(cfg.vault).parts)}
+    all_names={rel[:-3] for rel in every}; stems={name.rsplit('/',1)[-1] for name in all_names}
     names={rel.removesuffix('.md') for rel,_,_,_ in notes}
     for paths in groups.values():
         if len(paths)>1: suggestions.append({'kind':'duplicate','sources':paths,'suggestion':'Identical note bodies. Review both sources and consider one canonical note with links; no notes were removed.'})
@@ -38,11 +40,11 @@ def memory_audit(cfg):
             suggestions.append({'kind':'review due','sources':[rel],'suggestion':'Review this note against its linked sources. Age is a review signal, not proof that a fact is wrong.'})
         for target in set(re.findall(r'\[\[([^\]|#]+)',body)):
             target=target.strip().removesuffix('.md')
-            if target in ('Note Name',) or target in all_names or any(n.rsplit('/',1)[-1]==target for n in all_names): continue
+            if target in ('Note Name',) or target in all_names or target in stems: continue
             matches=difflib.get_close_matches(target,list(names),n=1,cutoff=.75)
             suggestions.append({'kind':'unresolved link','sources':[rel], 'suggestion':'Check [['+target+']].'+(' Possible intended source: [['+matches[0]+']].' if matches else '')})
-    from jcc.memory_conflicts import scan
-    conflicts=scan(cfg,notes)
+    from jcc.memory_conflicts import scan as compared
+    conflicts=compared(cfg,notes)
     for conflict in conflicts['conflicts']:
         suggestions.append({'kind':'potential decision conflict','sources':[r['source']+'.md' for r in conflict['sources']],
             'suggestion':conflict['key']+': different recorded values. Choose an authoritative source in JARVIS Memory settings; original notes stay unchanged.'})
@@ -90,6 +92,9 @@ def restore_check(cfg, remote=None):
     status_path=cfg.state_dir/'restore-check-status.json'
     atomic_write(status_path,json.dumps({'at':time.time(),'status':'checking'}))
     env={**os.environ,'GIT_TERMINAL_PROMPT':'0','GCM_INTERACTIVE':'never'}
+    from jcc import toolbox
+    toolbox.need('git')
+    env={**env,**{k:v for k,v in os.environ.items() if k=='PATH' or k.startswith('GIT_') and k not in env}}
     flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
     def git(root,*args):
         p=subprocess.run(['git','-C',str(root),*args],capture_output=True,env=env,timeout=GIT_WAIT,creationflags=flags)
@@ -132,12 +137,14 @@ def restore_check(cfg, remote=None):
 
 
 def main():
-    from jcc.config import load
-    cfg=load();lock=InstanceLock(cfg.state_dir/'maintenance.lock')
+    from jcc.config import keep_apart, load
+    from jcc.vaults import follow
+    cfg=keep_apart(load());lock=InstanceLock(cfg.state_dir/'maintenance.lock')
     if not lock.acquire(): return
     try:
         while True:
             try:
+                follow(cfg)
                 from jcc.resilience import recover
                 recover(cfg)
                 from jcc.diagnostics import read

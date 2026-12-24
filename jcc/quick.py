@@ -141,6 +141,7 @@ class Result:
     steps: list[str] = field(default_factory=list)
     ui: str = ""            # an instruction for the window itself, such as "pane:files" or "new-chat"
     private: bool = False
+    panel: tuple = ()       # what the window pulls up beside it in Talk: (kind, {arguments}), see jcc/static/nova-pullup.js
 
 
 # Speech as it is spoken: hesitations, a word said twice, and the name heard as something close to it.
@@ -244,12 +245,14 @@ class Apps:
         self.cfg, self.runner = cfg, runner
         self.path = cfg.state_dir / "apps.json"
         self.items: dict[str, str] = {}
+        self.names: dict[str, str] = {}      # the same apps as their makers write them: "whatsapp" is "WhatsApp"
         self.loaded = 0.0
         self.waited = False
         self.lock = threading.Lock()
         try:
             saved = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
             self.items, self.loaded = dict(saved.get("apps", {})), float(saved.get("at", 0))
+            self.names = dict(saved.get("names", {}))
         except (OSError, ValueError, TypeError):
             pass
 
@@ -258,7 +261,8 @@ class Apps:
             return
         if system.kind() == "mac" and not self.runner:
             from jcc import mac
-            self._keep(mac.installed_apps())          # {name: the app's folder}, opened with `open -a`
+            found = mac.installed_apps()              # {name: the app's folder}, opened with `open -a`
+            self._keep(found, {name: Path(folder).stem for name, folder in found.items()})
             return
         if system.kind() != "windows" and not self.runner:
             return
@@ -272,20 +276,25 @@ class Apps:
                                      creationflags=subprocess.CREATE_NO_WINDOW).stdout
             rows = json.loads(raw or "[]")
             rows = rows if isinstance(rows, list) else [rows]
-            found = {str(r["Name"]).lower(): str(r["AppID"]) for r in rows if isinstance(r, dict) and r.get("Name") and r.get("AppID")}
+            rows = [r for r in rows if isinstance(r, dict) and r.get("Name") and r.get("AppID")]
+            found = {str(r["Name"]).lower(): str(r["AppID"]) for r in rows}
         except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError):
             return
-        self._keep(found)
+        self._keep(found, {str(r["Name"]).lower(): str(r["Name"]) for r in rows})
 
-    def _keep(self, found: dict[str, str]) -> None:
+    def _keep(self, found: dict[str, str], names: dict[str, str]) -> None:
         if found:
             with self.lock:
-                self.items, self.loaded = found, time.time()
+                self.items, self.names, self.loaded = found, names, time.time()
             try:
                 self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
-                atomic_write(self.path, json.dumps({"at": self.loaded, "apps": found}))
+                atomic_write(self.path, json.dumps({"at": self.loaded, "apps": found, "names": names}))
             except OSError:
                 pass
+
+    def shown(self, name: str) -> str:
+        """An app's name as its maker writes it."""
+        return self.names.get(name) or name.title()
 
     def refresh_soon(self) -> None:
         threading.Thread(target=self.refresh, daemon=True, name="apps-list").start()
@@ -398,9 +407,11 @@ PAGE_KEYS = (
 # What each quick action does, for the decision "was this quick action what was meant?" (jcc/decide.py).
 ABOUT = {"time": "Say the time or today's date", "timers": "Set, list or cancel a timer or reminder",
          "sound": "Change the volume, or pause, play or skip what is playing", "levels": "Set the volume or the screen brightness to a level",
-         "window": "Switch to, move or lock a window, show the desktop, or take a screenshot", "open": "Open an app or website by its name",
+         "window": "Switch to, move, place or lock a window, show the desktop, or take a screenshot", "open": "Open an app or website by its name",
          "search": "Play or search for something on YouTube, Spotify or a named website", "weather": "Say the weather in a named place",
          "page": "Press a browser or page key in the window in front: new, close, next or previous tab, back, forward, reload, scroll",
+         "panels": "Pull up a panel (weather, the day, a coding job, a 3D shape), or make one bigger or smaller, put it away or bring it back",
+         "get_ready": "Open the apps its owner chose for “get everything ready”, or change which those are",
          "sums": "Work out a sum", "notes": "Save a note, or something to remember", "ui": "Change JARVIS's own window or end, pause or stop the voice session"}
 
 
@@ -426,8 +437,26 @@ class Quick:
         self.act = act or self._act       # tests replace this to record actions instead of doing them
         self.now = now or datetime.now
         self.cased = ""
+        self.panels: dict | None = None   # the panels up in Talk, as the window said with this request: {"open": [...], "gone": [...]}; None outside Talk
+        self.ready = None                 # "Get everything ready" (jcc/ready.py), given by the assistant
+        self.camera = None                # the camera panel (jcc/camera.py), given by the assistant
+        self.cards, self.chat = None, ""  # the card on screen (jcc/cards.py), given by the assistant; the chat these words were said in
         self._turn = threading.RLock()   # one request at a time: probe() swaps in stand-ins while it looks
         self._probing = False
+        self._saying = None               # what to call with words to be said at once, before something that takes seconds
+
+    def _say_now(self, words: str) -> None:
+        """What is being done, said before it is done: starting a song takes 7 to 14 seconds, and nobody should wonder in silence."""
+        if self._saying and not self._probing:
+            try:
+                self._saying(words)
+            except Exception:  # noqa: BLE001 - the words are extra: the request itself is still done
+                pass
+
+    def _as_said(self, words: str) -> str:
+        """These words with the capital letters the user gave them."""
+        found = re.search(re.escape(words), self.cased, re.I)
+        return found.group(0) if found else words
 
     # ------------------------------------------------------------------ real actions
     def _act(self, kind: str, value=None):
@@ -449,7 +478,17 @@ class Quick:
             found = self.apps.find("spotify")
             return music.play(value[0], value[1], voice_tools._Windows(), real_desktop(), (lambda: bool(found and (launch(found[1]) or True))), None, bool(found))
         windows, seen = system.kind() == "windows", system.kind() != "linux"      # (seen: other apps' windows can be worked with)
-        if kind == "app":
+        if kind == "camera":
+            {"open": self.camera.begin, "close": self.camera.close}[value]() if isinstance(value, str) else self.camera.unmark(*value)
+        elif kind == "card":
+            card = self.cards.writing(self.chat)
+            if card and value == "show":
+                self.cards.open(card["id"])
+            elif card and value == "send":
+                self.cards.send(card["id"], v=card["v"])
+            elif card:
+                self.cards.close(card["id"])
+        elif kind == "app":
             launch(value)
         elif kind == "run":
             argv = built_in_here(value)
@@ -534,6 +573,14 @@ class Quick:
             if here and target["number"] != here["number"] and not screens.move_window(row["handle"], target, found):
                 raise ValueError("That window would not move.")
             return row["title"], target, bool(here and target["number"] == here["number"])
+        elif kind == "ready":                     # (what to do, an app's name, where it goes): jcc/ready.py
+            return self.ready.do(*value) if self.ready else None
+        elif kind == "place":                     # a window into a half of its screen, all of it, or behind the others
+            from jcc import arrange
+            from jcc.voice_tools import _Windows
+            if not seen:
+                raise ValueError(arrange.NOT_HERE)
+            return arrange.place_named(value[0], value[1], _Windows())
         elif kind == "weather":
             from jcc import memory
             return memory.weather(value)
@@ -552,16 +599,17 @@ class Quick:
 
     # ------------------------------------------------------------------ recognising
     def _steps(self, allow_pc: bool) -> tuple:
-        acting = (self._sound, self._levels, self._window, self._page, self._open, self._search) if allow_pc else ()
-        return (self._time, self._timers, *acting, self._weather, self._sums, self._notes, self._ui)
+        acting = (self._get_ready, self._sound, self._levels, self._window, self._page, self._open, self._search) if allow_pc else ()
+        return (self._card, self._time, self._timers, *((self._camera,) if allow_pc else ()), self._panels, *acting, self._weather, self._sums, self._notes, self._ui)
 
-    def handle(self, text: str, allow_pc: bool = True, asked: bool = False) -> Result | None:
-        """asked: JARVIS's last answer in this chat was a question, so "nothing" or "never mind" answer it."""
+    def handle(self, text: str, allow_pc: bool = True, asked: bool = False, saying=None) -> Result | None:
+        """asked: JARVIS's last answer in this chat was a question, so "nothing" or "never mind" answer it.
+        saying: called with a few words when something that takes seconds begins ("Putting on Yesterday.")."""
         said = normalise(text)
         if not said or len(said) > 140 or "\n" in text:
             return None
         with self._turn:
-            self.asked = asked
+            self.asked, self._saying = asked, saying
             self.cased = normalise(text, True)   # the same words with the user's own capital letters, for things that are kept
             for step in self._steps(allow_pc):
                 try:
@@ -729,6 +777,7 @@ class Quick:
                              r"(?:in|at|for) ([\w .,'-]{2,60}?)(?: today| now| right now| tomorrow)?", said)
         if not match or re.search(r"\band\b|,", match.group(1)):
             return None
+        self._say_now("Checking the weather.")
         try:
             lines = str(self.act("weather", match.group(1)) or "").split("\n")
         except ValueError:
@@ -736,7 +785,7 @@ class Quick:
         if not lines[0]:
             return None
         later = lines[2] if "tomorrow" in said and len(lines) > 2 else lines[1] if len(lines) > 1 else ""
-        return Result((lines[0] + " " + later).strip(), ["Checked the weather"])
+        return Result((lines[0] + " " + later).strip(), ["Checked the weather"], panel=("weather", {"place": match.group(1)}))
 
     def _window(self, said: str) -> Result | None:
         match = re.fullmatch(r"switch (?:back )?(?:over )?to (?:the |my )?(.+?)(?: window| app)?", said)
@@ -751,6 +800,9 @@ class Quick:
         if re.fullmatch(r"show (?:me )?(?:the |my )?desktop|minimi[sz]e (?:everything|all|all (?:the )?windows)", said):
             self.act("desktop")
             return Result("Done.", ["Showed the desktop"])
+        placed = self._placed(said)
+        if placed:
+            return placed
         # More than one screen: "move this to the other screen", "put Chrome on my laptop screen", "send it to screen 2".
         match = re.fullmatch(r"(?:move|put|send|bring|throw|shift|drag) (?:(this|that|it|this window|that window|the window)|(?:the |my )?(.+?)(?: window| app)?) "
                              r"(?:over )?(?:on ?to|to|on) (?:the |my )?((?:.+ )?(?:screen|monitor|display)(?: (?:number )?\w+)?|laptop)", said)
@@ -770,6 +822,155 @@ class Quick:
             saved = self.act("screenshot")
             return Result("Saved a screenshot to your Pictures folder.", ["Saved " + (Path(saved).name if saved else "a screenshot")], private=True)
         return None
+
+    def _placed(self, said: str) -> Result | None:
+        """"Put Spotify on the left half", "make this full screen", "put that behind the others"."""
+        from jcc import arrange
+        match = re.fullmatch(r"(?:put|move|send|snap|place|drag|make) (this|that|it|this window|that window|the window|(?:the |my )?.{2,40}?)(?: window| app)? "
+                             r"((?:(?:on|to|onto|in|into|at|over to) )?(?:the )?(?:left|right|full ?screen|full|maximi[sz]ed|whole screen|behind|back|background)\b.{0,30})", said)
+        place = arrange.place_in(match.group(2)) if match else ""
+        if not place:
+            return None
+        name = re.sub(r"^(?:the|my) ", "", match.group(1))
+        name = "" if name in ("this", "that", "it", "window", "this window", "that window") else name
+        got = self.act("place", (name, place))
+        if self._probing:
+            return Result("Done.")
+        if got is None:
+            return Result(f"I could not find a window called {name}." if name else "There is no window to move.")
+        title, moved = got
+        if not moved:
+            return Result(f"{name.title() if name else 'That window'} would not go {arrange.GOES[place]}.")
+        return Result({"left": "On the left.", "right": "On the right.", "full": "Full screen.", "behind": "It’s behind the others."}[place],
+                      ["Put " + str(title)[:60] + " " + arrange.GOES[place]])
+
+    # ------------------------------------------------------------------ the email on the card (jcc/cards.py)
+    def _card(self, said: str) -> Result | None:
+        """"Send it", "discard it" and "show me the draft", only while a draft made in this chat is on its card. What goes out is the card's own
+        text. Anything else said about it is for the assistant, which can change the draft."""
+        order = self.cards.order(said) if self.cards and self.chat and self.cards.writing(self.chat) else ""
+        if not order:
+            return None
+        self.act("card", order)
+        if order == "show":
+            return Result("Here is the draft.", ["Showed the draft again"])
+        return Result("Sending it.", ["Sent the email on the card on its way"]) if order == "send" else Result("Okay, I threw that draft away.", ["Discarded the draft"])
+
+    # ------------------------------------------------------------------ the camera panel (jcc/camera.py)
+    def _camera(self, said: str) -> Result | None:
+        """The camera on and off, and boxes taken off the picture. What is in front of it is for the assistant to look at."""
+        if not self.camera:
+            return None
+        if re.fullmatch(r"(?:please )?(?:(?:open|start|show|pull up|bring up|turn on|switch on) (?:the |my |up the )?(?:camera|webcam)|(?:turn|switch) (?:the |my )?(?:camera|webcam) on|camera on)(?: please)?", said):
+            self.act("camera", "open")
+            return Result("Opening the camera.", ["Opened the camera panel"])
+        if not self.camera.on:
+            return None
+        if re.fullmatch(r"(?:please )?(?:(?:close|stop|hide|put away|turn off|switch off) (?:the |my )?(?:camera|webcam)|(?:turn|switch|put) (?:the |my )?(?:camera|webcam) (?:off|away)|camera off)(?: please)?", said):
+            self.act("camera", "close")
+            return Result("The camera is off.", ["Turned the camera off"])
+        names = self.camera.names
+        things = r"(?:all )?(?:of )?(?:the |those |these )?(?:boxes|box|labels|highlights|highlighting)"
+        match = re.fullmatch(rf"(?:take|clear|remove|get rid of|hide|turn off) (?:off )?{things}(?: off| away)?(?:,? (?:except|but|apart from|except for|but not)(?: for)? (.+))?", said)
+        if match and names:
+            keep = match.group(1) or ""
+            if keep:
+                keep = re.sub(r"^(?:for )?(?:the )?(?:box )?(?:on |around )?", "", keep)
+        else:
+            match = re.fullmatch(r"(?:only keep|keep only|just keep|leave only|only highlight|just highlight) (?:the )?(?:box (?:on|around) )?(.+)", said)
+            keep = match.group(1) if match and names else None
+        if keep is None:
+            match = re.fullmatch(r"(?:take|remove|clear) the (?:box|label|highlight) (?:off|from|on|around) (.+?)(?: off| away)?|unhighlight (.+)", said)
+            if not match or not names:
+                return None
+            from jcc.camera import picks
+            if not picks(names, match.group(1) or match.group(2)):
+                return None
+            self.act("camera", ("", match.group(1) or match.group(2)))
+            return Result("", ["Took a box off the camera picture"])
+        if keep:
+            from jcc.camera import picks
+            if not picks(names, keep):
+                return None                       # (not one of them: the assistant can look)
+        self.act("camera", (keep, ""))
+        return Result("", ["Took boxes off the camera picture"])
+
+    # ------------------------------------------------------------------ the panels JARVIS pulls up in Talk (jcc/static/nova-pullup.js)
+    def _panels(self, said: str) -> Result | None:
+        """Only while talking: what is pulled up is made bigger, put away or brought back, and the everyday ones are opened,
+        with no AI asked. "That" is a panel only when one is up; anything else said about "that" goes on as before."""
+        if self.panels is None:
+            return None
+        up, gone = self.panels.get("open") or [], self.panels.get("gone") or []
+
+        def order(verb: str, words: str | None, among: list) -> Result | None:
+            words = re.sub(r"^(?:the|my|your) | (?:panel|one|window)$", "", str(words or "").strip())
+            words = "" if words in ("that", "it", "this", "them", "panel") else words
+            if not among or (words and not any(all(w in str(one) for w in words.split()) for one in among)):
+                return None
+            return Result("", ui=f"pull:{verb} {words}".strip())
+        if up:
+            if re.fullmatch(r"(?:put|take|send|clear) (?:(?:it|them|that) all|everything|all of (?:it|them|that|those)|all (?:the |those |these )?panels|(?:the|those|these) panels)(?: away)?|"
+                            r"(?:close|hide) (?:all (?:of )?(?:the |those |these )?panels|the panels|them all)|clear the panels", said):
+                return Result("", ui="pull:clear")
+            match = re.fullmatch(r"make (.+?) (?:a (?:bit|little) |much |even )?(?:bigger|larger|big|full ?screen)|(?:enlarge|expand|blow up|zoom in on) (.+)|(bigger|larger)", said)
+            if match:
+                return order("bigger", match.group(1) or match.group(2), up)
+            match = re.fullmatch(r"make (.+?) (?:a (?:bit|little) |much )?(?:smaller|small)(?: again)?|(?:shrink) (.+)|(smaller)", said)
+            if match:
+                return order("smaller", match.group(1) or match.group(2), up)
+            match = re.fullmatch(r"(?:put|take|send) (.+?) (?:away|back)|(?:close|hide|dismiss|put away) (.+)", said)
+            if match and not re.fullmatch(r"(?:the )?(?:tab|window|side panel|pane|app|browser tab)", match.group(1) or match.group(2)):
+                return order("away", match.group(1) or match.group(2), up)
+        if gone:
+            match = re.fullmatch(r"(?:bring|get|put) back (.+)|(?:bring|get|pull|put) (.+?) back(?: up)?|show (?:me )?(.+?) again", said)
+            if match:
+                return order("back", match.group(1) or match.group(2) or match.group(3), gone)
+        match = re.fullmatch(r"(?:pull up|bring up|show me|show|put up|let me see) (?:the |my |today'?s )?(.{2,60}?)(?: panel)?(?: for me)?", said)
+        return self._pulled(match.group(1)) if match else None
+
+    def _pulled(self, what: str) -> Result | None:
+        from jcc import pull
+        town = re.fullmatch(r"(?:weather|forecast)(?: (?:in|for|at) ([\w .'-]{2,60}?))?(?: (?:today|now|right now|tomorrow))?", what)
+        if town and town.group(1):
+            return self._weather("weather in " + town.group(1))
+        if town:
+            if not pull.last_place(self.cfg):
+                return Result("Which town? Say “the weather in Pune”, for example, and I’ll remember it.")
+            return Result("Here’s the weather.", ["Pulled up the weather"], panel=("weather", {}))
+        if re.fullmatch(r"(?:day|calendar|schedule|agenda|reminders|plan for today|plans for today)(?: today| for today)?", what):
+            return Result("Here’s your day.", ["Pulled up your day"], panel=("day", {}))
+        if re.fullmatch(r"(?:coding |last |latest )?(?:job|build)(?: progress)?|progress(?: of the (?:job|build))?|(?:coding )?agents", what):
+            return Result("Here it is.", ["Pulled up the coding job"], panel=("job", {}))
+        shape = re.fullmatch(r"(?:an? )?(?:(?:3d|three d|spinning|turning) )(?:model of (?:an? )?)?([a-z ]{3,24}?)|(?:an? )?([a-z ]{3,24}?) in (?:3d|three d)", what)
+        name = pull.shape((shape.group(1) or shape.group(2)) if shape else "")
+        return Result("Here you go.", ["Pulled up a shape"], panel=("shape", {"name": name})) if name else None
+
+    # ------------------------------------------------------------------ "get everything ready" (jcc/ready.py)
+    def _get_ready(self, said: str) -> Result | None:
+        """Opens the apps their owner chose for this. "Add Discord to that" means the list only when it is what was just on
+        screen; "my ready list" always does."""
+        LIST = r"(?:my |the |that |your )?(?:ready list|list of (?:my )?apps|get(?:ting)? everything ready(?: list)?|everything ready(?: list)?)"
+        if re.fullmatch(r"(?:just )?(?:get|make) (?:everything|it all|things|all my (?:apps|stuff)|my (?:apps|stuff|setup|workspace|desk|computer))(?: all)? (?:ready|set up)(?: for me)?|"
+                        r"(?:get|set) me (?:all )?(?:set )?up|(?:just )?set (?:everything|it all) up(?: for me)?|open (?:all )?my usual(?: apps| stuff| things)", said):
+            rows = self.act("ready", ("run", "", ""))
+            return Result("Getting everything ready." if rows or self._probing else "What should I open? Pick it here, and I’ll remember it.", ["Got everything ready" if rows else "Asked what to open"])
+        if re.fullmatch(r"(?:show|change|edit|open|set up|let me change)(?: me)? (?:" + LIST + r"|what (?:you open|opens|gets opened)(?: when i say get everything ready)?)", said):
+            self.act("ready", ("show", "", ""))
+            return Result("Here’s the list.", ["Showed the ready list"])
+        add = re.fullmatch(r"(?:add|also open|put) (.{2,80}?) (?:to|on|in) (that|it|the list|that list|" + LIST + r")(?: (?:too|as well))?(?:,? (?:and put it )?((?:on |to )?(?:the )?(?:left|right|full ?screen|behind)\b.{0,24}))?", said)
+        off = None if add else re.fullmatch(r"(?:take|remove|drop|delete) (.{2,80}?) (?:off|from|out of) (that|it|the list|that list|" + LIST + r")", said)
+        match = add or off
+        if not match:
+            return None
+        if match.group(2) in ("that", "it", "the list", "that list") and not (self.ready and self.ready.recent()):
+            return None
+        from jcc import arrange
+        place = arrange.place_in(add.group(3)) if add and add.group(3) else ""
+        one = self.act("ready", ("add" if add else "remove", match.group(1), place)) or {}
+        name = one.get("name") or match.group(1).title()
+        return Result(f"Added {name}{', ' + arrange.GOES[one['place']] if one.get('place') in arrange.GOES else ''}." if add else f"Took {name} out.",
+                      [("Added " if add else "Took out ") + name])
 
     def _page(self, said: str) -> Result | None:
         """What a person does with one key in a browser or on a page, done with that key at once: no AI is asked. (Each of
@@ -793,7 +994,7 @@ class Quick:
         if re.search(r"\b(?:it|this|these|those|them|one|ones|again|same|last|other|next|previous)\b", name) and name not in BUILT_IN and \
                 (self.apps.find(name) or ("",))[0].lower() != name:
             return None        # ("open it", "open the other one", "open that again": the assistant knows what is meant; "This PC" is an app)
-        if said.startswith("show me") and re.fullmatch(r"(?:the |my |today'?s )?(?:weather|forecast|calendar|schedule|agenda|mail|email|emails|inbox|news|time|date)(?: today| for today)?", name):
+        if re.match(r"show me|pull up|bring up", said) and re.fullmatch(r"(?:the |my |today'?s )?(?:weather|forecast|calendar|schedule|agenda|day|reminders|mail|email|emails|inbox|news|time|date)(?: today| for today)?", name):
             return None        # ("show me the weather" wants the weather, not the Weather app)
         if name in BUILT_IN:
             self.act("run", BUILT_IN[name])
@@ -829,19 +1030,35 @@ class Quick:
         match = re.fullmatch(r"(?:play|put on|watch|show me)(?: me)? (?:a |an |the |some )?(.+?)(?: videos?)? on youtube", said)
         if match and len(match.group(1)) <= 100 and not VAGUE.search(match.group(1)):
             # "Play ..." means play it: the first video starts, instead of a page of results to choose from.
+            self._say_now(f"Putting on {self._as_said(match.group(1))}.")
             found = self.act("video", match.group(1))
             if found:
                 return Result(f"Playing {found[0][:80]}." if found[0] else f"Playing {match.group(1)} on YouTube.", [f"Opened {found[1]}"])
             self.act("url", SEARCH["youtube"].format(quote(match.group(1))))       # no video could be picked: at least the results are shown
             return Result(f"Here's {match.group(1)} on YouTube.", [f"Searched YouTube for {match.group(1)}"])
         match = re.fullmatch(r"(?:play|put on) (?:the song |the track )?(.+?) (?:on|in|with|using) (?:the )?spotify(?: app)?", said)
+        where = "spotify"
+        if not match:
+            # A song and who it is by, with no place named: it is played where the owner's music is, with no AI in between.
+            # (Anything that may be more than a song, or that they have told JARVIS how they want, is the assistant's.)
+            match = re.fullmatch(r"(?:play|put on) (?:me )?(?:the song |the track )?((?!(?:an?|some|something|anything|everything|more|one|any|the (?:new|newest|latest|last|first|best|other|one)|(?:songs?|tracks?) by)\b)"
+                                 r"(?:(?!\b(?:songs|music|by|and|then|on|in|with|using|from|after|video|film|movie|episode|show|series|book|"
+                                 r"audiobook|podcast|playlist|album|game|trailer|next|every|my)\b).)+ by (?:(?!\b(?:then|on|with|using|from|after|at|in)\b).)+)", said)
+            if match and any(self._told_about(word) for word in ("spotify", "music", "songs", "youtube")):
+                return None
+            where = ""
         if match and len(match.group(1)) <= 100:
             if VAGUE.search(match.group(1)):
                 return None        # "play it on Spotify": the assistant knows what "it" is
-            told = str(self.act("music", (match.group(1), "spotify")) or "")
-            playing = re.search(r'(?:Now playing in Spotify: |already playing )"(.+)"', told)
+            self._say_now(f"Putting on {self._as_said(match.group(1))}.")
+            told = str(self.act("music", (match.group(1), where)) or "")
+            playing = re.search(r'(?:Now playing (?:in Spotify|on (YouTube)): |already playing )"(.+)"', told)
             if playing:
-                return Result(f"Playing {playing.group(1)} on Spotify.", ["Played it in Spotify"])
+                place = playing.group(1) or "Spotify"
+                return Result(f"Playing {playing.group(2)} on {place}.", ["Played it " + ("on YouTube" if playing.group(1) else "in Spotify")])
+            if not where and "Spotify" not in told:
+                return Result(f"I could not find {self._as_said(match.group(1))} to play. Tell me the exact song and artist and I'll try again.",
+                              ["Looked for " + match.group(1)])
             return Result(f"I searched Spotify for {match.group(1)}, but it did not start playing. Tell me the exact song and artist and I'll try again.",
                           ["Searched Spotify for " + match.group(1)])
         sites = "|".join(sorted((re.escape(name) for name in SEARCH), key=len, reverse=True))
