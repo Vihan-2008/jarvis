@@ -6,14 +6,17 @@ Installs JARVIS for the current Windows user. No administrator rights are needed
 What it does, in order:
   1. Finds Python 3.11 or newer (py -3, then python). If there is none it says so and, unless -Quiet, offers to
      install Python 3.12 with winget. It never downloads an installer by itself.
-  2. Copies the app's files into -InstallDir. Run again over an existing install, it upgrades it: config\local.toml
+  2. Unpacks what is big (JARVIS's own Python, the program that shows its window) beside what is there. Until that is
+     done nothing has changed, and a JARVIS that is open stays open.
+  3. Copies the app's files into -InstallDir. Run again over an existing install, it upgrades it: config\local.toml
      and every other file the installer did not put there are kept.
-  3. Writes ".python" in the install folder: one line, the full path of pythonw.exe.
-  4. Runs "python -m jcc.firstrun" to set up the notes vault (an Obsidian vault) and remember where it is.
-  5. Puts the program that shows JARVIS's window in runtime\desktop and makes "JARVIS" shortcuts to it (Desktop and
+  4. Writes ".python" in the install folder: one line, the full path of pythonw.exe.
+  5. Runs "python -m jcc.firstrun" to set up the notes vault (JARVIS's own, or the folder named with -Vault).
+  6. Makes "JARVIS" shortcuts to the program that shows its window, in runtime\desktop (Desktop and
      Start menu, or -ShortcutDir).
-  6. Optionally installs Obsidian (winget, or opens its download page) and starts JARVIS at sign-in (-Autostart).
-  7. Writes uninstall.ps1 into the install folder.
+  7. With -InstallObsidian installs Obsidian (winget, or opens its download page), and starts JARVIS at sign-in (-Autostart).
+  8. Writes uninstall.ps1 into the install folder.
+If it stops half-way, a first install is taken away again; with -Progress, a JARVIS that was there is put back.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
@@ -31,10 +34,12 @@ param(
     [switch]$Quiet,
     [string]$Source = '',
     [string]$Python = '',
-    [switch]$Friendly
+    [switch]$Friendly,
+    [switch]$Progress
 )
-# -Friendly is how JARVIS-Setup.exe runs it: no questions (notes in Documents\JARVIS Vault, no Obsidian), JARVIS
+# -Friendly is how JARVIS-Setup.exe runs it: no questions (notes in JARVIS's own vault, no Obsidian), JARVIS
 # listed in Settings > Apps so it can be removed from there, a running JARVIS restarted, and JARVIS opened at the end.
+# -Progress adds lines for the program that shows the installing (setup.cs), each starting with "@@".
 if ($Friendly) {
     $Quiet = $true; $NoObsidian = $true          # (start at sign-in is decided below, once it is known whether this is an update)
     try { Start-Transcript -Path (Join-Path $env:TEMP 'jarvis-install.log') -Force | Out-Null } catch { }
@@ -96,6 +101,11 @@ $NeverCopied = @('runtime', '.git', '.github', '.claude', 'tests', 'installer', 
 
 function Say([string]$Text) { Write-Host $Text }
 
+function Tell([string]$What, [string]$Value) {
+    # For JARVIS-Setup.exe's window: "@@at 40", "@@now Copying JARVIS", "@@changing" (from here on it cannot be stopped) ...
+    if ($Progress) { Write-Host "@@$What $Value" }
+}
+
 function Ask-YesNo([string]$Question, [bool]$Default) {
     if ($Quiet) { return $Default }
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
@@ -153,18 +163,25 @@ function Refresh-Path {
     $env:Path = "$machine;$user"
 }
 
+function Get-FirstLine([string]$File) {
+    # Which Python and which window program this is: one line, the same in the package and in what was unpacked from it.
+    if (Test-Path -LiteralPath $File) { return [string](Get-Content -LiteralPath $File | Select-Object -First 1) }
+    return ''
+}
+
 function Get-RelativeFiles([string]$Root) {
+    # (Folders that are never copied are not even looked into: runtime alone holds thousands of files.)
     $rootFull = (Resolve-Path -LiteralPath $Root).Path.TrimEnd('\')
-    Get-ChildItem -LiteralPath $rootFull -Recurse -File -Force | ForEach-Object {
-        $_.FullName.Substring($rootFull.Length + 1)
-    } | Where-Object {
-        $relative = $_
-        $parts = $relative.Split('\')
-        $skip = $parts -contains '__pycache__' -or $relative.EndsWith('.pyc')
-        foreach ($never in $NeverCopied) {
-            if ($relative -ieq $never -or $relative.StartsWith($never + '\', [StringComparison]::OrdinalIgnoreCase)) { $skip = $true }
+    $never = @{}
+    foreach ($name in $NeverCopied) { $never[$name] = $true }
+    foreach ($top in [IO.Directory]::GetFileSystemEntries($rootFull)) {
+        if ($never.ContainsKey([IO.Path]::GetFileName($top))) { continue }
+        $found = if ([IO.Directory]::Exists($top)) { [IO.Directory]::GetFiles($top, '*', 'AllDirectories') } else { @($top) }
+        foreach ($file in $found) {
+            $relative = $file.Substring($rootFull.Length + 1)
+            if ($never.ContainsKey($relative) -or $relative.EndsWith('.pyc') -or $relative -match '(^|\\)__pycache__\\') { continue }
+            $relative
         }
-        -not $skip
     }
 }
 
@@ -189,6 +206,7 @@ function Assert-Space([string]$Folder, [int]$NeedMB) {
     $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Folder))
     try { $free = (New-Object IO.DriveInfo $root).AvailableFreeSpace } catch { return }
     if ($free -lt [int64]$NeedMB * 1MB) {
+        Tell 'space' ("{0} {1}" -f ($NeedMB - [math]::Floor($free / 1MB)), $root.TrimEnd('\'))
         throw ("JARVIS needs about $NeedMB MB free on $root, and there is only {0} MB. Free some space (for example, empty the Recycle Bin), then run Setup again." -f [math]::Round($free / 1MB))
     }
 }
@@ -225,84 +243,129 @@ function Stop-RunningJarvis([string]$Folder) {
     return $stopped
 }
 
-function Install-Runtime([string]$From, [string]$To) {
-    # JARVIS's own Python: unpacked only when it is new or another version, beside the old one, then swapped in, so a
-    # JARVIS (or an update) still running on the old one is never broken half-way. Old copies are removed when free.
-    $zip = Join-Path $From 'runtime\python.zip'
-    $want = (Get-Content -LiteralPath (Join-Path $From 'runtime\VERSION') -ErrorAction SilentlyContinue | Select-Object -First 1)
+function Move-Folder([string]$From, [string]$To) {
+    # A folder just unpacked is still being looked at by the antivirus for a moment: tried for a few seconds.
+    for ($try = 0; ; $try++) {
+        try { [IO.Directory]::Move($From, $To); return }
+        catch { if ($try -ge 12) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+}
+
+function Remove-Leftovers([string]$Folder) {
+    # What an install that did not finish left behind, and the versions before.
+    if (-not (Test-Path -LiteralPath $Folder)) { return }
+    foreach ($pattern in @('python.new*', 'desktop.new*', 'python.old-*', 'desktop.old-*')) {
+        foreach ($old in @(Get-ChildItem -LiteralPath $Folder -Directory -Filter $pattern -ErrorAction SilentlyContinue)) {
+            try { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction Stop } catch { }
+        }
+    }
+}
+
+function Expand-Runtime([string]$From, [string]$To) {
+    # JARVIS's own Python, unpacked beside the one in place. Returns '' when the one in place is this one already.
+    $want = Get-FirstLine (Join-Path $From 'runtime\VERSION')
     $home_ = Join-Path $To 'runtime'
     $target = Join-Path $home_ 'python'
-    $marker = Join-Path $target '.jarvis-runtime'
-    $have = if (Test-Path -LiteralPath $marker) { (Get-Content -LiteralPath $marker | Select-Object -First 1) } else { '' }
-    if ($have -and $have -eq $want -and (Test-Path -LiteralPath (Join-Path $target 'pythonw.exe'))) {
+    if ($want -and (Get-FirstLine (Join-Path $target '.jarvis-runtime')) -eq $want -and (Test-Path -LiteralPath (Join-Path $target 'pythonw.exe'))) {
         Say "JARVIS's own Python ($want) is already in place."
+        return ''
+    }
+    Say "Unpacking JARVIS's own Python ($want); nothing else needs to be installed..."
+    New-Item -ItemType Directory -Force -Path $home_ | Out-Null
+    $fresh = Join-Path $home_ 'python.new'
+    $ready = Join-Path $From 'runtime\python'                    # (JARVIS-Setup.exe has unpacked it already, on several cores)
+    if (Test-Path -LiteralPath $ready) {
+        try { [IO.Directory]::Move($ready, $fresh) } catch { Copy-Item -LiteralPath $ready -Destination $fresh -Recurse -Force }   # (another drive)
     } else {
-        Say "Unpacking JARVIS's own Python ($want); nothing else needs to be installed..."
-        New-Item -ItemType Directory -Force -Path $home_ | Out-Null
-        $fresh = Join-Path $home_ 'python.new'
-        if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $fresh)
-        Write-TextFile (Join-Path $fresh '.jarvis-runtime') ($want + "`r`n")
-        $moved = $true
-        if (Test-Path -LiteralPath $target) {
-            try { Rename-Item -LiteralPath $target -NewName ('python.old-' + [DateTime]::Now.Ticks) -ErrorAction Stop }
-            catch { $moved = $false }
-        }
-        if ($moved) { Rename-Item -LiteralPath $fresh -NewName 'python' }
-        else {
-            # (In use: an update's helper runs on it. The one in place still works; the new one goes in next time.)
-            Remove-Item -LiteralPath $fresh -Recurse -Force -ErrorAction SilentlyContinue
-            Say "JARVIS's own Python is in use, so the one in place is kept for now."
-        }
+        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $From 'runtime\python.zip'), $fresh)
     }
-    foreach ($old in @(Get-ChildItem -LiteralPath $home_ -Directory -Filter 'python.old-*' -ErrorAction SilentlyContinue)) {
-        try { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction Stop } catch { }
-    }
-    return (Join-Path $target 'python.exe')
+    Write-TextFile (Join-Path $fresh '.jarvis-runtime') ($want + "`r`n")
+    return $fresh
 }
 
-function Get-DesktopMark([string]$File) {
-    # Which app window program this is: one line, the same in the package (runtime\DESKTOP) and in the unpacked program.
-    if (Test-Path -LiteralPath $File) { return [string](Get-Content -LiteralPath $File | Select-Object -First 1) }
-    return ''
-}
-
-function Install-Desktop([string]$From, [string]$To, [string]$PythonExe) {
-    # The program that shows JARVIS's window (installer/desktop_runtime.py): unpacked beside the one in place, by the
-    # Python just installed, then swapped in. One that says the same is left as it is. If it cannot be unpacked, JARVIS
-    # still works: its page then opens in a window of Edge, as it did before it had a program of its own.
-    $archive = Join-Path $From 'runtime\desktop.tar.xz'
-    if (-not (Test-Path -LiteralPath $archive)) { return }
-    $want = Get-DesktopMark (Join-Path $From 'runtime\DESKTOP')
-    $home_ = Join-Path $To 'runtime'
-    $target = Join-Path $home_ 'desktop'
-    if ($want -and (Get-DesktopMark (Join-Path $target 'resources\jarvis-desktop')) -eq $want -and (Test-Path -LiteralPath (Join-Path $target 'JARVIS.exe'))) {
+function Expand-Desktop([string]$From, [string]$To, [string]$PythonExe) {
+    # The program that shows JARVIS's window (installer/desktop_runtime.py), unpacked beside the one in place. Returns ''
+    # when the one in place is this one already, or when it cannot be unpacked: JARVIS still works then, and its page opens
+    # in a window of Edge.
+    $archive = Join-Path $From 'runtime\desktop.pack'
+    if (-not (Test-Path -LiteralPath $archive)) { return '' }
+    $want = Get-FirstLine (Join-Path $From 'runtime\DESKTOP')
+    $target = Join-Path $To 'runtime\desktop'
+    if ($want -and (Get-FirstLine (Join-Path $target 'resources\jarvis-desktop')) -eq $want -and (Test-Path -LiteralPath (Join-Path $target 'JARVIS.exe'))) {
         Say "JARVIS's window program is already in place."
-    } else {
-        Say "Unpacking JARVIS's window program..."
-        $fresh = Join-Path $home_ 'desktop.new'
-        try {
-            New-Item -ItemType Directory -Force -Path $home_ | Out-Null
-            if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
-            & $PythonExe -I -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter=sys.argv[3])' $archive $fresh 'data'
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $fresh 'JARVIS.exe'))) { throw 'it could not be unpacked' }
-            if (Test-Path -LiteralPath $target) { Rename-Item -LiteralPath $target -NewName ('desktop.old-' + [DateTime]::Now.Ticks) -ErrorAction Stop }
-            Rename-Item -LiteralPath $fresh -NewName 'desktop' -ErrorAction Stop
-        } catch {
-            Say "JARVIS's window program was not put in place ($($_.Exception.Message)). JARVIS works without it, in a window of Edge; run Setup again to add it."
-            Remove-Item -LiteralPath $fresh -Recurse -Force -ErrorAction SilentlyContinue
+        return ''
+    }
+    Say "Unpacking JARVIS's window program..."
+    $fresh = Join-Path $To 'runtime\desktop.new'
+    try {
+        $unpacker = Join-Path $From 'runtime\unpack.py'
+        if ($Progress) { & $PythonExe -I $unpacker $archive $fresh --progress | ForEach-Object { Tell 'at' ([int](30 + 0.4 * [int]$_)) } }
+        else { & $PythonExe -I $unpacker $archive $fresh | Out-Null }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $fresh 'JARVIS.exe'))) { throw 'it could not be unpacked' }
+        return $fresh
+    } catch {
+        Say "JARVIS's window program was not put in place ($($_.Exception.Message)). JARVIS works without it, in a window of Edge; run Setup again to add it."
+        Remove-Item -LiteralPath $fresh -Recurse -Force -ErrorAction SilentlyContinue
+        return ''
+    }
+}
+
+function Switch-Folder([string]$Fresh, [string]$Name) {
+    # The unpacked folder takes the place of the one before. If that one is in use (an update's helper runs on JARVIS's
+    # own Python), it is kept: it still works, and the new one goes in next time.
+    $target = Join-Path (Split-Path -Parent $Fresh) $Name
+    if (Test-Path -LiteralPath $target) {
+        $old = $target + '.old-' + [DateTime]::Now.Ticks
+        try { [IO.Directory]::Move($target, $old) }
+        catch {
+            Remove-Item -LiteralPath $Fresh -Recurse -Force -ErrorAction SilentlyContinue
+            Say "The $Name JARVIS has is in use, so it is kept for now."
+            return
         }
+        $script:Undo.Folders += , @($target, $old)
     }
-    foreach ($old in @(Get-ChildItem -LiteralPath $home_ -Directory -Filter 'desktop.old-*' -ErrorAction SilentlyContinue)) {
-        try { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction Stop } catch { }
+    Move-Folder $Fresh $target
+}
+
+function Undo-Install {
+    # It stopped half-way. A first install is taken away again; with -Progress, the JARVIS that was there is put back
+    # (JARVIS's own updates do that themselves: jcc/update_helper.py).
+    if (-not $script:Undo.Folder) { return }
+    if (-not $script:Undo.Upgrade) {
+        foreach ($link in $script:Undo.Links) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $script:Undo.Folder -Recurse -Force -ErrorAction SilentlyContinue
+        return
     }
+    foreach ($pair in $script:Undo.Folders) {
+        try {
+            if (Test-Path -LiteralPath $pair[0]) { [IO.Directory]::Move($pair[0], $pair[0] + '.new-' + [DateTime]::Now.Ticks) }
+            [IO.Directory]::Move($pair[1], $pair[0])
+        } catch { }
+    }
+    if ($script:Undo.Backup) {
+        foreach ($name in $script:Undo.Added) { Remove-Item -LiteralPath (Join-Path $script:Undo.Folder $name) -Force -ErrorAction SilentlyContinue }
+        Copy-Item -Path (Join-Path $script:Undo.Backup '*') -Destination $script:Undo.Folder -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $script:Undo.Backup -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Leftovers (Join-Path $script:Undo.Folder 'runtime')
+    $program = Join-Path $script:Undo.Folder 'runtime\python\pythonw.exe'
+    if ($script:Undo.Restart -and (Test-Path -LiteralPath $program)) { Start-Process -FilePath $program -ArgumentList '-m', 'jcc.desktop' -WorkingDirectory $script:Undo.Folder }
+}
+
+# What there is to undo if it stops half-way.
+$script:Undo = @{ Folder = ''; Upgrade = $false; Folders = @(); Links = @(); Added = @(); Backup = ''; Restart = $false }
+trap {
+    Tell 'problem' ($_.Exception.Message -replace ' \(see the message above\)', '' -replace '\s+', ' ')
+    Undo-Install
+    if ($Friendly) { Write-Host "JARVIS was not installed: $($_.Exception.Message)"; try { Stop-Transcript | Out-Null } catch { } }
+    break
 }
 
 # ------------------------------------------------------------------------------------------------------- Python
 Say 'Installing JARVIS for this Windows user (no administrator rights needed).'
 $sourceDir = Find-Source
-$bundled = (-not $Python) -and (Test-Path -LiteralPath (Join-Path $sourceDir 'runtime\python.zip'))
+$bundled = (-not $Python) -and ((Test-Path -LiteralPath (Join-Path $sourceDir 'runtime\python.zip')) -or (Test-Path -LiteralPath (Join-Path $sourceDir 'runtime\python')))
 $pythonExe = if ($bundled) { 'bundled' } else { Find-Python }
 if (-not $pythonExe) {
     Say 'JARVIS needs Python 3.11 or newer, and none was found on this PC.'
@@ -319,26 +382,64 @@ if (-not $pythonExe) {
         exit 1
     }
 }
-# ---------------------------------------------------------------------------------------------------- the files
+# ------------------------------------------------------------------------------------------------ what is big, first
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
-$need = if ($bundled) { 250 } else { 60 }
-$mark = Get-DesktopMark (Join-Path $sourceDir 'runtime\DESKTOP')
-if ($mark -and $mark -ne (Get-DesktopMark (Join-Path $InstallDir 'runtime\desktop\resources\jarvis-desktop'))) { $need += 450 }
-Assert-Space $InstallDir $need
-$restart = Stop-RunningJarvis $InstallDir
 $upgrade = Test-Path -LiteralPath (Join-Path $InstallDir 'jcc\__init__.py')
-if ((Test-Path -LiteralPath $InstallDir) -and -not $upgrade -and (Get-ChildItem -LiteralPath $InstallDir -Force | Select-Object -First 1)) {
-    throw "The folder $InstallDir already has other files in it and is not a JARVIS install. Choose an empty folder with -InstallDir."
+Remove-Leftovers (Join-Path $InstallDir 'runtime')
+if ((Test-Path -LiteralPath $InstallDir) -and -not $upgrade) {
+    # (An install that was cut off, by the power going for instance, leaves an empty runtime folder: that is no reason to stop.)
+    foreach ($inside in @(Get-ChildItem -LiteralPath $InstallDir -Force)) {
+        if ($inside.Name -ne 'runtime' -or (Get-ChildItem -LiteralPath $inside.FullName -Force | Select-Object -First 1)) {
+            if ($Progress) { throw "The folder $InstallDir already has other files in it. Move them somewhere else, then try again." }
+            throw "The folder $InstallDir already has other files in it and is not a JARVIS install. Choose an empty folder with -InstallDir."
+        }
+    }
 }
+if ($upgrade) { Tell 'updating' $InstallDir } else { Tell 'folder' $InstallDir }
+$need = if ($bundled) { 250 } else { 60 }
+$mark = Get-FirstLine (Join-Path $sourceDir 'runtime\DESKTOP')
+if ($mark -and $mark -ne (Get-FirstLine (Join-Path $InstallDir 'runtime\desktop\resources\jarvis-desktop'))) { $need += 450 }
+Assert-Space $InstallDir $need
+$script:Undo.Upgrade = $upgrade
+$script:Undo.Folder = $InstallDir
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$newPython = ''
+if ($bundled) {
+    $newPython = Expand-Runtime $sourceDir $InstallDir
+    $pythonExe = Join-Path $InstallDir 'runtime\python\python.exe'
+}
+Tell 'at' 30
+Tell 'now' 'Unpacking the window'
+$newDesktop = Expand-Desktop $sourceDir $InstallDir $(if ($newPython) { Join-Path $newPython 'python.exe' } else { $pythonExe })
+
+# ---------------------------------------------------------------------------------------------------- the files
+Tell 'changing' ''
+Tell 'at' 70
+Tell 'now' 'Copying JARVIS'
+$restart = Stop-RunningJarvis $InstallDir
+$script:Undo.Restart = $restart
 $sameFolder = ([IO.Path]::GetFullPath($sourceDir).TrimEnd('\')) -ieq $InstallDir.TrimEnd('\')
 $manifestPath = Join-Path $InstallDir '.jarvis-files'
 $shipped = @(Get-RelativeFiles $sourceDir)
 if (-not $sameFolder) {
+    if ($upgrade -and $Progress) {
+        # The version before, kept until this one is in place.
+        $before = Join-Path $env:TEMP ('jarvis-before-' + [DateTime]::Now.Ticks)
+        $script:Undo.Added = @($shipped | Where-Object { -not [IO.File]::Exists((Join-Path $InstallDir $_)) })
+        foreach ($relative in @($shipped + @(Get-Content -LiteralPath $manifestPath -ErrorAction SilentlyContinue) + @('.jarvis-files', '.python', '.shortcuts', 'uninstall.ps1') | Select-Object -Unique)) {
+            if (-not $relative -or $relative.Contains('..') -or [IO.Path]::IsPathRooted($relative)) { continue }
+            $there = Join-Path $InstallDir $relative
+            if (-not [IO.File]::Exists($there)) { continue }
+            $kept = Join-Path $before $relative
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($kept)) | Out-Null
+            [IO.File]::Copy($there, $kept, $true)
+        }
+        $script:Undo.Backup = $before
+    }
     foreach ($relative in $shipped) {
         $target = Join-Path $InstallDir $relative
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $sourceDir $relative) -Destination $target -Force
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+        [IO.File]::Copy((Join-Path $sourceDir $relative), $target, $true)
     }
     # A file an earlier version shipped and this one does not would otherwise linger and could still be imported.
     # Only files named in the earlier list are removed: anything the person added is never touched.
@@ -360,45 +461,40 @@ if (-not $sameFolder) {
 }
 if ($upgrade) { Say "Upgraded the app in $InstallDir (your settings, chats and your own files were kept)." }
 else { Say "Copied the app to $InstallDir." }
-if ($bundled) { $pythonExe = Install-Runtime $sourceDir $InstallDir }
+if ($newPython) { Switch-Folder $newPython 'python' }
+if ($newDesktop) { Switch-Folder $newDesktop 'desktop' }
 $pythonw = Join-Path (Split-Path -Parent $pythonExe) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $pythonw)) { $pythonw = $pythonExe }
 Say "Using Python: $pythonExe"
-Install-Desktop $sourceDir $InstallDir $pythonExe
+Tell 'at' 82
+Tell 'now' 'Adding JARVIS to your apps'
 Write-TextFile (Join-Path $InstallDir '.python') ($pythonw + "`r`n")
 
 # --------------------------------------------------------------------------------------------------- the vault
-$local = Join-Path $InstallDir 'config\local.toml'
-$hasVault = (Test-Path -LiteralPath $local) -and (Select-String -LiteralPath $local -Pattern '^\s*vault\s*=' -Quiet)
+# Without -Vault: the one that is in use, or on a first install JARVIS's own, beside its data. It needs no other program.
 $firstrun = @('-m', 'jcc.firstrun', '--app-dir', $InstallDir, '--yes')
 if ($Vault) {
     $firstrun += @('--vault', $Vault)
-} elseif (-not $hasVault -and $Friendly) {
-    $firstrun += @('--vault', (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'JARVIS Vault'))
-} elseif (-not $hasVault -and -not $Quiet) {
-    $offered = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'JARVIS Vault'
-    Say ''
-    Say 'JARVIS keeps its memory as plain notes in a folder you own (an Obsidian vault).'
-    $answer = Read-Host "Where should your notes be kept? Press Enter for $offered"
-    $answer = $answer.Trim().Trim('"')
-    if (-not $answer) { $answer = $offered }
-    $firstrun += @('--vault', $answer)
 }
-if ($Quiet) { $firstrun += '--no-open' }
+if ($Quiet -or -not $Vault) { $firstrun += '--no-open' }
 Push-Location -LiteralPath $InstallDir
 try {
     & $pythonExe @firstrun
-    if ($LASTEXITCODE -ne 0) { throw 'Setting up the notes vault did not finish (see the message above).' }
+    if ($LASTEXITCODE -ne 0) { throw 'Setting up your notes did not finish (see the message above).' }
 } finally { Pop-Location }
 
 # ------------------------------------------------------------------------------------------- icon and shortcuts
 $icon = Join-Path $InstallDir 'jarvis.ico'
-Push-Location -LiteralPath $InstallDir
-try {
-    # (No quotes inside the Python code: Windows PowerShell 5.1 drops inner double quotes when it starts a program.)
-    & $pythonExe -c 'import sys, pathlib; from jcc.tray import icon_bytes; pathlib.Path(sys.argv[1]).write_bytes(icon_bytes(48))' $icon 2>$null
-    if ($LASTEXITCODE -ne 0) { $icon = '' }
-} catch { $icon = '' } finally { Pop-Location }
+$drawn = Join-Path $sourceDir 'runtime\jarvis.ico'
+if (Test-Path -LiteralPath $drawn) { Copy-Item -LiteralPath $drawn -Destination $icon -Force }
+else {
+    Push-Location -LiteralPath $InstallDir
+    try {
+        # (No quotes inside the Python code: Windows PowerShell 5.1 drops inner double quotes when it starts a program.)
+        & $pythonExe -c 'import sys, pathlib; from jcc.tray import icon_bytes; pathlib.Path(sys.argv[1]).write_bytes(icon_bytes(48))' $icon 2>$null
+        if ($LASTEXITCODE -ne 0) { $icon = '' }
+    } catch { $icon = '' } finally { Pop-Location }
+}
 
 # JARVIS opens from its own program where that is in place, and through Python (which finds a browser for it) otherwise.
 $opens = Join-Path $InstallDir 'runtime\desktop\JARVIS.exe'
@@ -410,6 +506,7 @@ if (-not $NoShortcuts) {
     foreach ($place in $places) {
         New-Item -ItemType Directory -Force -Path $place | Out-Null
         $link = Join-Path $place 'JARVIS.lnk'
+        if (-not (Test-Path -LiteralPath $link)) { $script:Undo.Links += $link }
         New-Shortcut $link $opens $opensWith $InstallDir $icon
         $made += $link
         Say "Made a JARVIS shortcut in $place"
@@ -441,12 +538,8 @@ if (-not $opensWith) {
 Write-TextFile $shortcutList (($all -join "`r`n") + "`r`n")
 
 # ------------------------------------------------------------------------------------------------------ Obsidian
-$wantObsidian = $false
-if ($InstallObsidian) { $wantObsidian = $true }
-elseif (-not $NoObsidian -and -not $Quiet) {
-    $wantObsidian = Ask-YesNo 'Install Obsidian (a free app to read and edit your notes)?' $true
-}
-if ($wantObsidian) {
+# Only when asked for: JARVIS shows and changes your notes itself.
+if ($InstallObsidian -and -not $NoObsidian) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         & winget install --id Obsidian.Obsidian -e --source winget
     } else {
@@ -476,12 +569,18 @@ if ($Friendly -or $listed) {
     }
 }
 
+# In place: from here on there is nothing to undo.
+if ($script:Undo.Backup) { Remove-Item -LiteralPath $script:Undo.Backup -Recurse -Force -ErrorAction SilentlyContinue }
+$script:Undo.Folder = ''
+Remove-Leftovers (Join-Path $InstallDir 'runtime')
+Tell 'at' 95
 Say ''
 Say 'JARVIS is installed.'
 Say "  App:          $InstallDir"
 Say "  Uninstaller:  Settings > Apps > JARVIS (or $(Join-Path $InstallDir 'uninstall.ps1'))"
 if ($Friendly) {
     Say ''
+    Tell 'now' 'Opening JARVIS'
     Say 'Opening JARVIS now. Next time, open it from the JARVIS icon on your desktop or in the Start menu.'
     Start-Process -FilePath $pythonw -ArgumentList '-m', 'jcc.desktop' -WorkingDirectory $InstallDir
 } else {

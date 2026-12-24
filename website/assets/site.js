@@ -11,14 +11,33 @@
   const os = phone ? '' : /Windows/i.test(ua) ? 'windows' : /Macintosh/i.test(ua) ? 'mac' : '';
   if (os) {
     for (const a of $$('[data-get]')) { a.href = a.dataset[os]; $('span', a).textContent = os === 'mac' ? 'Download for Mac' : 'Download for Windows'; }
-    $('#' + os)?.classList.add('yours');
+  }
+  const pick = $('.pick');
+  if (pick) {                                          // the download page: one computer at a time, this one first
+    const names = { windows: 'Windows', mac: 'Mac' };
+    const choose = (which, known) => {
+      for (const b of $$('button', pick)) b.setAttribute('aria-pressed', String(b.dataset.os === which));
+      for (const name of Object.keys(names)) $('#' + name).hidden = name !== which;
+      $('#get-title').textContent = known ? 'Get JARVIS for ' + names[which] : 'Get JARVIS';
+    };
+    pick.hidden = false; pick.closest('.getting').classList.add('picked');
+    $('.elsewhere').hidden = !phone;
+    pick.addEventListener('click', event => { const b = event.target.closest('button'); if (b) choose(b.dataset.os, true); });
+    const asked = location.hash.slice(1);
+    choose(names[asked] ? asked : os || 'windows', !!(names[asked] || os));
+    addEventListener('hashchange', () => { const to = location.hash.slice(1); if (names[to]) choose(to, true); });
   }
 
   /* ---------- the hologram ---------- */
   const hero = $('.hero');
   if (hero) {
-    const figure = $('.figure'), canvas = $('canvas', figure), core = window.NovaCore, live = !!core?.mount(canvas);
-    figure.classList.toggle('live', live); $('.states').hidden = !live;      // without WebGL a still picture stands there, listening
+    const figure = $('.figure'), canvas = $('canvas', figure), core = window.NovaCore, began = !!core?.mount(canvas); let live = began;
+    // Until the hologram is ready its still picture stands there, and it stays where this computer cannot draw it.
+    canvas.addEventListener('hologram', () => { figure.classList.add('live'); $('img', figure).src = core.picture(core.id); });
+    canvas.addEventListener('nohologram', () => { live = false; figure.classList.remove('live'); $('.states').hidden = $('.look').hidden = true; });
+    $('.states').hidden = $('.look').hidden = !live;
+    const look = $('.look select');
+    if (live) { look.append(...core.LIST.map(one => new Option(one.name, one.id))); look.value = core.id; look.addEventListener('change', () => core.choose(look.value)); }
     const states = $('.states'), buttons = $$('button', states), who = $('.who'), words = $('.words');
     const SAID = { listening: ['Listening', '“Email Asha about the review on Thursday.”'], thinking: ['Thinking', 'Writing the email'], speaking: ['Speaking', '“It is written. Shall I send it?”'] };
     let talking = 0, tour = [];
@@ -41,7 +60,6 @@
       let seen = true;
       new IntersectionObserver(([entry]) => { seen = entry.isIntersecting; settle(); }).observe(canvas);
       calm.addEventListener('change', settle); settle();
-      if (!calm.matches) core.reveal();
     }
     show('listening');
     // Once, on opening the page: one request from hearing it to answering it. Pressing a state ends this.

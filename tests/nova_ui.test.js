@@ -29,7 +29,7 @@ test('model pick refresh validates, updates cached prefs and listens across prof
   assert.equal(bar.pick(), 'haiku'); assert.equal(bar.kept['jcc-brain'], 'haiku');
   value = 'sonnet'; bar.events.visibilitychange(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(bar.pick(), 'sonnet');
-  assert.match(voice, /await Promise\.race\(\[refreshBrain\(\), new Promise\(resolve => setTimeout\(resolve, 400\)\)\]\)\.catch\(\(\) => \{\}\);\s+const model = brainPick/);
+  assert.match(voice, /const asked = [^;]*refreshBrain\(\);[^\n]*\s+await Promise\.race\(\[asked, new Promise\(resolve => setTimeout\(resolve, 400\)\)\]\)\.catch\(\(\) => \{\}\);\s+const model = brainPick/);
 });
 
 test('a pick just made is saved before the saved pick is read back', async () => {
@@ -95,6 +95,11 @@ test('headings, lists, tables, quotes and inline styles', () => {
   assert.match(html, /<blockquote>quoted<\/blockquote>/);
   assert.match(html, /<table><thead><tr><th>A<\/th><th>B<\/th><\/tr><\/thead><tbody><tr><td>1<\/td><td>2<\/td><\/tr><\/tbody><\/table>/);
   assert.match(html, /<hr>/);
+});
+
+test('a numbered list keeps its own numbers, also when words stand between', () => {
+  const html = rich('3. **x = 7**\nso 3x = 21\n\n4. y\n\n1. a\n1. b\n2. c\n7. d');
+  assert.match(html, /<ol start="3"><li><strong>x = 7<\/strong><\/li><\/ol>/); assert.match(html, /<ol start="4"><li>y/); assert.match(html, /<ol><li>a<\/li><li>b<\/li><li>c<\/li><li value="7">d<\/li><\/ol>/);
 });
 
 test('links open safely and note links point at Obsidian', () => {
