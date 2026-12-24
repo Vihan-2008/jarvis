@@ -6,7 +6,8 @@ Listening (speech to text), best available first:
   under a second.
 - ElevenLabs live transcription, which shows the words while you are still speaking.
 - The speech recognition built into the browser, which needs no key at all.
-Speaking (text to speech): ElevenLabs when a key is saved, otherwise the browser's own voices.
+Speaking (text to speech): ElevenLabs when a key is saved, otherwise JARVIS's own voice, made on this
+computer (jcc/ownvoice.py), or the browser's own voices.
 
 Keys never leave this service. The window only ever receives one-time ElevenLabs passes that expire
 after fifteen minutes, so nothing on the page can reveal or reuse a key.
@@ -41,7 +42,7 @@ WHISPER = {
     "openai": {"base": "https://api.openai.com/v1", "model": "gpt-transcribe", "label": "OpenAI transcription"},
 }
 LISTEN = ("auto", "whisper", "eleven", "browser")
-SPEAK = ("auto", "eleven", "browser")
+SPEAK = ("auto", "eleven", "jarvis", "browser")       # jarvis: its own voice, made on this computer (jcc/ownvoice.py)
 LANGUAGES = {"en": "English", "auto": "Any language (automatic)", "hi": "Hindi", "es": "Spanish", "fr": "French", "de": "German",
              "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "ru": "Russian", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
              "ar": "Arabic", "tr": "Turkish", "pl": "Polish", "id": "Indonesian", "bn": "Bengali", "ta": "Tamil", "te": "Telugu",
@@ -49,6 +50,7 @@ LANGUAGES = {"en": "English", "auto": "Any language (automatic)", "hi": "Hindi",
 DEFAULTS = {"voice_id": "", "voice_name": "", "tts_model": "eleven_v4_turbo", "stt_model": "scribe_v3_live", "speed": 1.0,
             "listen": "auto", "speak": "auto", "language": "en", "words": "", "wake": True, "barge_in": True, "sounds": True,
             "duck": True,                    # turn the PC's own sound down while JARVIS listens after its name, so a film does not drown the request
+            "my_voice": False,               # answer only the voice it has learned (jcc/voiceprint.py)
             "mic": "", "speaker": ""}          # the names of a chosen microphone and speakers; "" is the Windows default
 PREFERRED_VOICES = ("George", "Daniel", "Brian", "Will", "Roger", "Chris", "Eric", "Sarah", "Alice", "Matilda")
 PCM_RATE, MIC_RATE = 24000, 16000
@@ -100,7 +102,7 @@ def _apply(current: dict, values: dict, strict: bool) -> None:
             current["language"] = value
         elif name == "words" and isinstance(value, str):
             current["words"] = redact(" ".join(value.split()))[:300]
-        elif name in ("wake", "barge_in", "sounds", "duck") and isinstance(value, bool):
+        elif name in ("wake", "barge_in", "sounds", "duck", "my_voice") and isinstance(value, bool):
             current[name] = value
         elif name in ("mic", "speaker") and isinstance(value, str):
             from jcc.sound import plain
@@ -742,6 +744,12 @@ _refreshing: set[str] = set()
 _refreshing_lock = threading.Lock()
 
 
+def reading(name: str) -> bool:
+    """Whether this is being fetched right now."""
+    with _refreshing_lock:
+        return name in _refreshing
+
+
 def _refresh_soon(name: str, make) -> None:
     """Fetch a cached figure again in the background (one fetch at a time for each)."""
     with _refreshing_lock:
@@ -766,7 +774,7 @@ def engines(cfg) -> tuple[str, str]:
     current, whisper, eleven = settings(cfg), whisper_provider(), key()
     order = {"auto": ("whisper", "eleven"), "whisper": ("whisper", "eleven"), "eleven": ("eleven", "whisper"), "browser": ()}[current["listen"]]
     listening = next((name for name in order if (whisper if name == "whisper" else eleven)), "browser")
-    speaking = "eleven" if eleven and current["speak"] != "browser" else "browser"
+    speaking = "eleven" if eleven and current["speak"] in ("auto", "eleven") else "browser"      # (its own voice or the window's: the window decides)
     return listening, speaking
 
 
@@ -783,8 +791,8 @@ def status(cfg, with_usage: bool = False, wait: bool = True) -> dict:
     return out
 
 
-def self_test(cfg) -> dict:
-    """Check listening and speaking end to end. Used by the Test button and `jcc voice-check`."""
+def self_test(cfg, own=None) -> dict:
+    """Check listening and speaking end to end. Used by the Test button and `jcc voice-check`. own: JARVIS's own voice, when it is the one in use."""
     report: dict = {"ok": True}
     if whisper_provider():
         sentence = "Hello JARVIS, please open the calculator."
@@ -799,7 +807,21 @@ def self_test(cfg) -> dict:
             except SpeechError as problem:
                 report["listening"] = {"ok": False, "problem": str(problem)}
         report["ok"] = report["ok"] and report["listening"]["ok"]
-    if key():
+    if own:
+        own.warm()                                    # (what is measured is the first word, not the engine's start or the sentence before)
+        with own.turn:
+            pass
+        started, total, first = time.time(), 0, None
+        try:
+            for piece in own.say("Voice check complete.", settings(cfg)["speed"]):
+                first = first or time.time() - started
+                total += len(piece)
+            report["speaking"] = {"ok": total >= PCM_RATE, "first_audio_seconds": round(first or 0, 2), "kind": "pcm", "voice": "JARVIS's own voice",
+                                  "audio_seconds": round(total / 2 / PCM_RATE, 2)}
+        except ValueError as problem:
+            report["speaking"] = {"ok": False, "problem": "JARVIS's own voice did not answer (" + str(problem) + ")."}
+        report["ok"] = report["ok"] and report["speaking"]["ok"]
+    elif key():
         started, total, first = time.time(), 0, None
         try:
             kind, pieces = tts_stream(cfg, "Voice check complete.")

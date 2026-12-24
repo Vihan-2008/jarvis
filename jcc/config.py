@@ -32,6 +32,27 @@ def _expand(p: str) -> Path:
     return Path(os.path.expandvars(text)).expanduser()
 
 
+CHOSEN_VAULT = "vault.json"      # in the data folder: the vault chosen in the window, {"vault": a folder, or "" for JARVIS's own}
+OLD_VAULT = Path("~") / "Documents" / "JARVIS Vault"      # where notes went when no place was set, up to 1.2
+
+
+def own_vault(state_dir: Path) -> Path:
+    """JARVIS's own vault: a folder beside its data, so a copy with data of its own has notes of its own too."""
+    state_dir = Path(state_dir)
+    return state_dir.with_name(state_dir.name + "-notes")
+
+
+def _vault(named: str, usual_state: str, state_dir: Path) -> Path:
+    """The folder with the notes: the one that is named, or JARVIS's own. (The usual data folder with no vault named, and
+    notes still where 1.2 kept them: those are used, or an update would seem to have lost them.)"""
+    if str(named).strip():
+        return _expand(named)
+    own, old = own_vault(state_dir), OLD_VAULT.expanduser()
+    if state_dir == _expand(usual_state) and not own.exists() and (old / "Conversations").is_dir():
+        return old
+    return own
+
+
 def _merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     out = dict(a)
     for k, v in b.items():
@@ -139,6 +160,7 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
     local = ROOT / "config" / "local.toml"
     if local.exists() and not os.environ.get("JCC_NO_LOCAL_CONFIG"):       # (tests never read one PC's own settings)
         data = _merge(data, tomllib.loads(local.read_text("utf-8")))
+    named = str(data["paths"]["vault"])
     if overrides:
         data = _merge(data, overrides)
     p, r, t = data["paths"], data["router"], data["tier3"]
@@ -148,7 +170,6 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
         for key, folder in (("jobs_root", "jobs"), ("projects_root", "projects")):
             if p.get(key) == usual.get(key):
                 p[key] = str(Path(p["state_dir"]) / folder)
-    vault = os.environ.get("JCC_VAULT") or p["vault"]
     state = os.environ.get("JCC_STATE_DIR") or p["state_dir"]
     jobs = os.environ.get("JCC_JOBS_ROOT") or p["jobs_root"]
     if os.environ.get("JCC_PROJECTS_ROOT") and "projects_root" not in ((overrides or {}).get("paths") or {}):
@@ -164,6 +185,12 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
                 continue                      # a damaged list or entry must not stop JARVIS from starting
             added[key] = value
         data["projects"] = {**data.get("projects", {}), **added}
+    if "vault" not in ((overrides or {}).get("paths") or {}):
+        from jcc.vault import read_json
+        chosen = read_json(_expand(state) / CHOSEN_VAULT, {}).get("vault")
+        named = str(own_vault(_expand(state))) if chosen == "" else chosen if isinstance(chosen, str) else named
+    else:
+        named = str(p["vault"])
     routing = _expand(state) / "routing.json"
     import copy
     data["routing_defaults"] = copy.deepcopy({"levels": t.get("levels", {}), "agents": data.get("agents", {})})
@@ -180,7 +207,7 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
             data["tier3"]["levels"][level] = [provider] + [p for p in order if p != provider]
             data["agents"][provider].setdefault("models", {})[level] = model
     return Config(
-        vault=_expand(vault),
+        vault=_vault(os.environ.get("JCC_VAULT") or named, usual["state_dir"], _expand(state)),
         state_dir=_expand(state),
         jobs_root=_expand(jobs),
         protected=[_expand(x) for x in p.get("protected", [])],
@@ -197,3 +224,39 @@ def load(overrides: dict[str, Any] | None = None) -> Config:
         projects={k: _project(k, v) for k, v in data.get("projects", {}).items()},
         raw=data,
     )
+
+
+# ---------------------------------------------------------------------- a copy being worked on keeps to its own data
+REAL_DATA = "JCC_REAL_DATA"
+
+
+def installed_copy() -> Path | None:
+    """The JARVIS its owner uses on this computer, where the installers put it, or None."""
+    usual = [Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Programs" / "JARVIS"] if os.name == "nt" \
+        else [Path.home() / "Applications" / "JARVIS"]
+    return next((place for place in usual if (place / ".jarvis-files").is_file()), None)
+
+
+def not_ours(cfg: Config, root: Path | None = None) -> str:
+    """Why this copy must not run on this data, or "". A copy of the source code (a git clone or worktree) never opens the
+    data of the JARVIS that is installed here, unless that is asked for with JCC_REAL_DATA=1. (Twice in one evening a copy
+    under test did.) With no JARVIS installed, running from source is how it is used, and the data is its own."""
+    root = root or ROOT
+    if not (root / ".git").exists() or os.environ.get(REAL_DATA) == "1":
+        return ""
+    installed = installed_copy()
+    if installed is None or installed.resolve() == root.resolve():
+        return ""
+    if os.path.normcase(cfg.state_dir.resolve()) != os.path.normcase((data_home() / "JarvisCommand").resolve()):
+        return ""
+    return (f"This is a copy of JARVIS's source code ({root}), and the data in {cfg.state_dir} belongs to the JARVIS installed on this "
+            f"computer, so it was not started. Set JCC_STATE_DIR to a folder of its own (and JCC_PORT to a free port), or {REAL_DATA}=1 "
+            "to use the real data anyway.")
+
+
+def keep_apart(cfg: Config) -> Config:
+    """The same settings, or an end with the reason."""
+    problem = not_ours(cfg)
+    if problem:
+        raise SystemExit(problem)
+    return cfg
