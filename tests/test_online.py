@@ -127,7 +127,9 @@ class TestAKeyForComposiosOwnServer(OnlineCase):
     def test_a_lookup_gets_the_gate_with_only_its_tools_and_the_key_stays_out_of_the_helper(self):
         secrets.store("composio", self.ck)
         argv, kw, gate, allowed = self.started("what is in my inbox")
-        self.assertEqual(gate["args"], ["-m", "jcc.composio_gate", "read", "github,gmail,google_classroom"])
+        self.assertEqual(gate["args"][:-1], ["-m", "jcc.composio_gate", "read", "github,gmail,google_classroom"])
+        self.assertRegex(gate["args"][-1], r"accounts-[0-9a-f]{16}\.tools\.json$")
+        self.assertFalse(Path(gate["args"][-1]).exists(), "what Composio offers is handed on in a file that is gone afterwards")
         self.assertEqual(gate["type"], "stdio")
         self.assertEqual(allowed, "mcp__accounts__COMPOSIO_SEARCH_TOOLS,mcp__accounts__COMPOSIO_GET_TOOL_SCHEMAS,mcp__accounts__COMPOSIO_MULTI_EXECUTE_TOOL")
         self.assertNotIn(self.ck, json.dumps(argv))
@@ -225,7 +227,7 @@ class TestWhenClaudeIsAtItsLimit(OnlineCase):
         self.assertIn("features.shell_tool=false", settings)
         self.assertEqual({s.split(".")[1] for s in settings if s.startswith("mcp_servers.")}, {"accounts"}, "exactly one tools server")
         self.assertIn("mcp_servers.accounts.enabled_tools=" + json.dumps(["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_MULTI_EXECUTE_TOOL"]), settings)
-        self.assertIn('mcp_servers.accounts.args=["-m", "jcc.composio_gate", "read", "github,gmail,google_classroom"]', settings)
+        self.assertTrue(any(one.startswith('mcp_servers.accounts.args=["-m", "jcc.composio_gate", "read", "github,gmail,google_classroom", ') for one in settings))
         self.assertIn('mcp_servers.accounts.env_vars=["PYTHONPATH", "PYTHONIOENCODING"]', settings)
         self.assertNotIn("voice_tools", json.dumps(argv))
         self.assertIn("--ignore-user-config", argv)
@@ -564,7 +566,7 @@ class TestTheTool(unittest.TestCase):
     def test_the_assistant_is_offered_it_in_one_line(self):
         self.assertIn("use_accounts", voice_tools.NAMES)
         self.assertNotIn("use_accounts", voice_tools.CORE, "not sent in full on every step")
-        self.assertIn("use_accounts(request, change?)", voice_tools.BRIEF["use_accounts"])
+        self.assertIn("use_accounts(request, change?, mail?, look?, full?)", voice_tools.BRIEF["use_accounts"])
         self.assertIn("To send an email use send_email", voice_tools.BRIEF["use_accounts"])
 
     def test_what_comes_back_is_marked_as_information_only(self):

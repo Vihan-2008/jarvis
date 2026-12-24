@@ -65,7 +65,7 @@ class KeptFiles(EngineTestCase):
 
 class MemoryIndex(EngineTestCase):
     def deletes(self, run):
-        """How many times a search reads the whole index to delete from it."""
+        """How many times a search reads the whole index to delete from it (a delete by number reads only that note's part)."""
         seen, real = [], sqlite3.connect
 
         def connect(*args, **kw):
@@ -74,9 +74,9 @@ class MemoryIndex(EngineTestCase):
             return db
         with mock.patch.object(memory_search.sqlite3, "connect", connect):
             found = run()
-        return found, sum(s.startswith("delete from passages") for s in seen)
+        return found, sum(s.startswith("delete from passages") and "rowid between" not in s for s in seen)
 
-    def test_the_index_is_cleaned_once_however_many_notes_changed(self):
+    def test_changed_notes_are_replaced_without_reading_the_whole_index(self):
         cfg = load()
         for i in range(8):
             aged(self.vault / "Projects" / f"n{i}.md", f"walrus number{i}")
@@ -85,7 +85,7 @@ class MemoryIndex(EngineTestCase):
         for i in range(6):
             aged(self.vault / "Projects" / f"n{i}.md", f"walrus changed{i}", seconds=30)
         (self.vault / "Projects" / "n7.md").unlink()
-        self.assertEqual(search("changed3"), (["Projects/n3.md"], 1))
+        self.assertEqual(search("changed3"), (["Projects/n3.md"], 0))
         self.assertEqual(search("number3"), ([], 0))                               # the old words are gone
         self.assertEqual(search("number7"), ([], 0))                               # and the deleted note
         self.assertEqual(search("number6"), (["Projects/n6.md"], 0))
@@ -96,7 +96,7 @@ class MemoryIndex(EngineTestCase):
         self.assertEqual(len(memory_search.search(cfg, "walrus")), 1)
         aged(self.vault / "Projects" / "n.md", "---\nprivate: true\n---\nwalrus", seconds=30)
         self.assertEqual(memory_search.search(cfg, "walrus"), [])
-        db = sqlite3.connect(cfg.state_dir / "memory-search.sqlite3")
+        db = sqlite3.connect(cfg.state_dir / memory_search.FILE)
         self.addCleanup(db.close)
         self.assertEqual(db.execute("select count(*) from passages").fetchone(), (0,))
 

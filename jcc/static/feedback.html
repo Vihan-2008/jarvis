@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Send feedback</title>
+<style nonce="__NONCE__">
+/* The app's colours, until it sends the ones it has now (nova-feedback.js); this page is sealed and cannot load nova.css. */
+:root{--bg:#101016;--surface:#16161d;--surface-2:#1d1d27;--surface-3:#262633;--line:rgba(255,255,255,.08);--line-2:rgba(255,255,255,.15);--ink:#ededf2;--ink-2:#a8a8b8;--accent:#8f80ff;--soft:rgba(143,128,255,.14);--bad:#ff7d7d;color-scheme:dark}
+:root[data-theme=light]{--bg:#f0efea;--surface:#fff;--surface-2:#f4f3ee;--surface-3:#e9e8e1;--line:rgba(20,20,40,.1);--line-2:rgba(20,20,40,.2);--ink:#1b1b22;--ink-2:#55556a;--accent:#5b4de0;--soft:rgba(91,77,224,.1);--bad:#b93333;color-scheme:light}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:0 4px;background:var(--bg);color:var(--ink);font:15px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;overflow:hidden}
+#feedback{padding:4px 0 6px}p{margin:0}h2{margin:0 0 6px;font-size:20px;font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.btn{display:inline-flex;align-items:center;min-height:36px;padding:7px 16px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface-2);color:var(--ink);font:inherit;cursor:pointer}
+.btn:hover{background:var(--surface-3)}.btn:disabled{opacity:.5;cursor:default}.btn.primary{border-color:transparent;background:var(--ink);color:var(--bg);font-weight:600}
+textarea,input[type=email]{width:100%;padding:9px 12px;border:1px solid var(--line-2);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;outline:0}
+textarea{resize:none}textarea:focus,input[type=email]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--soft)}
+[aria-invalid]{border-color:var(--bad)!important}::placeholder{color:var(--ink-2);opacity:1}
+input[type=radio],input[type=checkbox]{accent-color:var(--accent)}
+__FORM__
+</style></head>
+<body><main id="feedback" data-framed data-settings="https://vihan-2008.github.io/jarvis/settings.json" data-from="__FROM__"></main>
+<script nonce="__NONCE__">__SCRIPT__</script></body></html>
