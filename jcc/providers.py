@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets as _rand
 import threading
 import time
 import urllib.error
@@ -35,8 +36,14 @@ CATALOG: dict[str, dict] = {
     "openai": {"name": "ChatGPT (OpenAI)", "base": "https://api.openai.com/v1", "get": "https://platform.openai.com/api-keys",
                "about": "OpenAI's models through an API key (separate from a ChatGPT subscription).", "prefer": [r"^gpt-[\d.]+-mini$", r"^gpt-[\d.]+$", r"^gpt-"], "vision": True},
     "gemini": {"name": "Gemini (Google)", "base": "https://generativelanguage.googleapis.com/v1beta/openai", "get": "https://aistudio.google.com/apikey",
-               "about": "Google's models. A free key is enough for everyday use.", "prefer": [r"gemini-flash-latest$", r"gemini-[\d.]+-flash$", r"gemini-.*flash", r"gemini-.*pro"],
-               "vision": True, "free": True},
+               "about": "Google's models, quick enough to talk with. A free key is enough for everyday use, but Google may use what is sent with a free key to improve its products.",
+               # Flash-Lite is the one Google makes for speed, and Helium the quick one that thinks further. Both work with a free key.
+               "prefer": [r"^gemini-3\.5-flash-lite$", r"^gemini-(?:\d[\d.]*-)?helium$", r"gemini-flash-lite-latest$", r"gemini-flash-latest$", r"gemini-[\d.]+-flash$",
+                          r"gemini-.*flash", r"gemini-.*pro"],
+               "picks": [(r"^gemini-3\.5-flash-lite$", "Fastest Gemini. Best for talking."), (r"^gemini-(?:\d[\d.]*-)?helium$", "Smarter, a little slower."),
+                         (r"^gemini-live-\d+$", "One open connection for the whole talk. A trial: not yet tried with a real key.")],
+               # (free, but its limits a minute are wide enough for all of JARVIS's tools and a longer memory of the chat)
+               "vision": True, "free": True, "roomy": True},
     "xai": {"name": "Grok (xAI)", "base": "https://api.x.ai/v1", "get": "https://console.x.ai",
             "about": "xAI's Grok models.", "prefer": [r"grok-[\d.]+-fast", r"grok-[\d.]+$", r"^grok-"], "vision": True},
     # Perplexity is asked through its Agent API (POST /v1/agent). What it calls "effort levels" are ready-made depths of
@@ -63,6 +70,8 @@ CATALOG: dict[str, dict] = {
                  "about": "Moonshot's Kimi models.", "prefer": [r"^kimi-", r"moonshot"]},
     "cohere": {"name": "Cohere", "base": "https://api.cohere.ai/compatibility/v1", "get": "https://dashboard.cohere.com/api-keys",
                "about": "Cohere's Command models.", "prefer": [r"^command-a", r"^command-r-plus", r"^command"]},
+    "own": {"name": "AI on this computer", "base": "", "local": True, "own": True, "get": "",
+            "about": "A free AI that JARVIS fetches and runs by itself. What you ask it stays on this computer.", "prefer": [r"."], "lean": True, "small": True},
     "ollama": {"name": "Ollama", "base": "http://127.0.0.1:11434/v1", "local": True, "get": "https://ollama.com/download",
                "about": f"Models that run on this {system.computer()} with Ollama. Nothing leaves the computer and nothing is paid for.", "prefer": [r"."], "lean": True},
     "lmstudio": {"name": "LM Studio", "base": "http://127.0.0.1:1234/v1", "local": True, "get": "https://lmstudio.ai",
@@ -72,7 +81,8 @@ CATALOG: dict[str, dict] = {
 }
 # Names in a model list that are not chat models.
 NOT_CHAT = re.compile(r"embed|whisper|tts|speech|audio|image|imagen|veo|lyria|dall|sora|guard|moderat|rerank|transcri|realtime|"
-                      r"-live|robotics|\baqa\b|orpheus|computer-use|banana|search-preview|deep-research|antigravity|clip|omni-flash|translate", re.I)
+                      r"-live|robotics|\baqa\b|orpheus|computer-use|banana|search-preview|deep-research|antigravity|clip|omni-flash|translate|"
+                      r"gemini-omni|gemini-decision|genie", re.I)
 _lock = threading.Lock()
 _models: dict[str, tuple[float, list[str]]] = {}
 _failed: dict[str, tuple[float, Exception]] = {}
@@ -101,6 +111,18 @@ def _save(cfg, saved: dict) -> None:
     atomic_write(_file(cfg), json.dumps(saved))
 
 
+def live_trial() -> bool:
+    """Gemini's live models (jcc/gemini_live.py) are offered only to someone who asked to try them, by setting JCC_GEMINI_LIVE=1:
+    the connection is built to Google's description and has not yet been run against the real service."""
+    import os
+    return os.environ.get("JCC_GEMINI_LIVE") == "1"
+
+
+def _is_live(name: str) -> bool:
+    from jcc import gemini_live
+    return gemini_live.is_live(name)
+
+
 def key_name(ident: str) -> str:
     """The name its key is kept under in Windows Credential Manager."""
     return ident if ident in ("openai", "gemini", "groq") else "ai-" + ident
@@ -126,6 +148,9 @@ def check_address(address: str) -> str:
 def base(cfg, ident: str) -> str:
     if ident == "custom":
         return str((settings(cfg).get("custom") or {}).get("base") or "")
+    if ident == "own":
+        from jcc import ownai
+        return ownai.open_(cfg)                             # (started now, if it is not running)
     return CATALOG[ident]["base"]
 
 
@@ -162,6 +187,9 @@ def connected(cfg, ident: str) -> bool:
     """Is this service ready to be used? (A key is saved; for a model on this PC, its server answered a moment ago.)"""
     if ident not in CATALOG or (settings(cfg).get(ident) or {}).get("off") is True:
         return False
+    if ident == "own":                                      # (it is started when it is asked something, so "here" is enough)
+        from jcc import ownai
+        return ownai.present(cfg)
     if CATALOG[ident].get("local"):
         with _lock:
             known = _models.get(ident)
@@ -199,6 +227,15 @@ def connect(cfg, ident: str, key: str = "", address: str = "", name: str = "") -
     return describe(cfg, ident)
 
 
+def fetch_own(cfg) -> dict:
+    """The owner wants the AI that runs on this computer: fetch it, and use it once it is here."""
+    from jcc import ownai
+    saved = settings(cfg)
+    if (saved.get("own") or {}).pop("off", None):
+        _save(cfg, saved)
+    return ownai.fetch(cfg)
+
+
 def disconnect(cfg, ident: str) -> dict:
     if ident not in CATALOG:
         raise ProviderError("That service is not known.")
@@ -225,10 +262,15 @@ def choose_model(cfg, ident: str, model: str) -> dict:
 # ---------------------------------------------------------------------- talking to a service
 def _open(cfg, ident: str, path: str, body: dict | None = None, timeout: float = 30.0):
     address = base(cfg, ident)
+    if not address and ident == "own":
+        raise ProviderError(f"{label(cfg, ident)} could not be started. It needs some free memory: close a few programs, then try again.")
     if not address:
         raise ProviderError("That service has no address yet.")
     headers = {"User-Agent": AGENT, "Accept": "text/event-stream" if body and body.get("stream") else "application/json"}
     secret = _key(ident)
+    if ident == "own":
+        from jcc import ownai
+        secret = ownai.key()
     if secret:
         headers["Authorization"] = "Bearer " + secret
     elif not CATALOG[ident].get("local"):
@@ -308,6 +350,11 @@ def models(cfg, ident: str, refresh: bool = False) -> list[str]:
     """The chat models this key can use, read from the service itself (kept for six hours)."""
     if ident not in CATALOG:
         raise ProviderError("That service is not known.")
+    if ident == "own":                                      # (known without starting it)
+        from jcc import ownai
+        if not ownai.present(cfg):
+            raise ProviderError("The AI on this computer has not been downloaded yet.")
+        return [ownai.model()]
     with _lock:
         known, failed = _models.get(ident), _failed.get(ident)
     if known and not refresh and time.time() - known[0] < 21600:
@@ -339,7 +386,7 @@ def models(cfg, ident: str, refresh: bool = False) -> list[str]:
                 for row in rows or [] if isinstance(row, dict) and isinstance(row.get("description"), str)}
         with _lock:
             _said[ident] = said                             # (what the service says about each one, for model_notes)
-        found = [name for name in found if not NOT_CHAT.search(name)] or found
+        found = [name for name in found if not NOT_CHAT.search(name) or (ident == "gemini" and live_trial() and _is_live(name))] or found
     except ProviderError as problem:
         if not fixed or problem.status in (401, 403):
             with _lock:
@@ -393,6 +440,8 @@ def default_model(cfg, ident: str, ask: bool = True) -> str:
         else:
             with _lock:
                 offered = (_models.get(ident) or (0, []))[1]
+            if ident == "own" and not offered:
+                offered = models(cfg, ident)                # (nothing is asked for this one)
     except ProviderError:
         offered = []
     if chosen and (chosen in offered or not offered):
@@ -418,6 +467,15 @@ def choices(cfg, ident: str, most: int = 2) -> list[str]:
     return out[:most]
 
 
+def picks(ident: str) -> list[dict]:
+    """The models of a service worth showing by name when one is picked, each with a few words on it: {"model", "note"}. Only
+    those its key really has, and only what is already known (the service is not asked)."""
+    with _lock:
+        offered = list((_models.get(ident) or (0, []))[1])
+    found = ((next((name for name in offered if re.search(pattern, name, re.I)), ""), note) for pattern, note in CATALOG[ident].get("picks", []))
+    return [{"model": name, "note": note} for name, note in found if name]
+
+
 def describe(cfg, ident: str) -> dict:
     """One service, for the Connections list. Never includes a key."""
     entry = CATALOG[ident]
@@ -425,7 +483,7 @@ def describe(cfg, ident: str) -> dict:
     return {"id": ident, "name": label(cfg, ident), "about": entry["about"], "get": entry.get("get", ""), "local": bool(entry.get("local")),
             "connected": on, "has_key": bool(_key(ident)), "model": default_model(cfg, ident, ask=False) if on else "", "search": bool(entry.get("search")),
             "model_about": about(ident, default_model(cfg, ident, ask=False)) if on and default_model(cfg, ident, ask=False) else "",
-            "tools": entry.get("tools", True), "free": bool(entry.get("free")), "address": base(cfg, ident) if ident == "custom" else "",
+            "picks": picks(ident) if on else [], "tools": entry.get("tools", True), "free": bool(entry.get("free")), "address": base(cfg, ident) if ident == "custom" else "",
             # "On this PC" only for a model app that is on this PC: installed, or its server answering.
             "on_pc": bool(entry.get("local")) and (on or installed(ident))}
 
@@ -467,7 +525,7 @@ def listing(cfg, look: bool = False) -> list[dict]:
 def ready(cfg, need_tools: bool = False) -> list[str]:
     """The connected services, in the order they are worth trying as a stand-in: quick and free first."""
     order = ["groq", "cerebras", "gemini", "xai", "openai", "deepseek", "mistral", "openrouter", "together", "fireworks", "moonshot", "cohere", "custom",
-             "ollama", "lmstudio", "perplexity"]
+             "ollama", "lmstudio", "own", "perplexity"]
     return [ident for ident in order if connected(cfg, ident) and (not need_tools or CATALOG[ident].get("tools", True))]
 
 
@@ -571,31 +629,64 @@ def _agent_stream(cfg, ident: str, model: str, messages: list[dict], max_tokens:
     yield {"done": "stop", "usage": {"input": int(usage.get("input_tokens") or 0), "output": int(usage.get("output_tokens") or 0), "cached": 0, "cost": spent}}
 
 
+# Gemini thinks before it answers, and its thinking cannot be switched off, only kept short. These take the shortest kind
+# ("minimal"); the others refuse the whole request if asked for it, and their shortest is "low".
+BRIEFLY = re.compile(r"flash-lite|helium|gemini-3\.6-flash|gemini-3-flash", re.I)
+# What a model may write includes its thinking, so a limit meant for the answer alone would leave none of it. This much more is allowed.
+THINKING = {"minimal": 4_000, "low": 8_000, "": 16_000}
+_plainly: set[tuple[str, str]] = set()                      # (service, model) that turned down the optional parts of a request
+
+
+def thinks(ident: str, model: str) -> bool:
+    return ident == "gemini" and model.lower().rsplit("/", 1)[-1].startswith("gemini-")
+
+
+def _body(ident: str, model: str, messages: list[dict], tools: list[dict] | None, max_tokens: int, temperature: float, effort: str, plainly: bool, choice: str = "") -> dict:
+    """What is sent. plainly: without the parts a service may not know."""
+    body: dict = {"model": model, "messages": [_clean(message) for message in messages], "stream": True, "max_tokens": max_tokens}
+    if thinks(ident, model):                                # (Google advises leaving the temperature alone on these)
+        level = "" if plainly or not effort else "minimal" if effort == "quick" and BRIEFLY.search(model) else "low"
+        body["max_tokens"] = max_tokens + THINKING[level]
+        if level:
+            body["reasoning_effort"] = level
+    else:
+        body["temperature"] = temperature
+    if tools:
+        body["tools"] = tools
+        if choice:                                          # "required": it must use one; "none": it must answer in words
+            body["tool_choice"] = choice
+    if not plainly:
+        body["stream_options"] = {"include_usage": True}
+    return body
+
+
 def stream(cfg, ident: str, model: str, messages: list[dict], tools: list[dict] | None = None, max_tokens: int = 1500,
-           temperature: float = 0.3, timeout: float = 60.0, stop: threading.Event | None = None) -> Iterator[dict]:
+           temperature: float = 0.3, timeout: float = 60.0, stop: threading.Event | None = None, effort: str = "", choice: str = "") -> Iterator[dict]:
     """Ask a model and yield its answer as it is written:
       {"text": "..."}                         words of the answer
-      {"call": {"id", "name", "arguments"}}   a tool it wants used (arguments is a dict), once it is complete
+      {"call": {"id", "name", "arguments"}}   a tool it wants used (arguments is a dict), once it is complete. "extra", when there
+                                              is one, must be sent back with that call (Gemini refuses the next request without it)
       {"sources": [{"title", "url"}]}         the pages it drew on (services that search the web themselves)
       {"done": reason, "usage": {...}}        the end ("stop", "tool_calls", "length"...), with the tokens used when the service says
                                               (and "cost" in US dollars, where the service reports what the answer cost)
+    effort: how long a model that thinks first may do so: "quick" (someone is waiting to hear it), "low", or "" for its own choice.
+    choice: "required" when it must use a tool, "none" when it must not, "" when it decides.
     Secrets are taken out of everything that is sent. Raises ProviderError."""
     if CATALOG.get(ident, {}).get("agent"):
         yield from _agent_stream(cfg, ident, model, messages, max_tokens, timeout, stop)
         return
-    body = {"model": model, "messages": [_clean(message) for message in messages], "stream": True, "max_tokens": max_tokens, "temperature": temperature}
-    if tools:
-        body["tools"] = tools
-    body["stream_options"] = {"include_usage": True}
+    plainly = (ident, model) in _plainly
     try:
-        response = _open(cfg, ident, "/chat/completions", body, timeout)
+        response = _open(cfg, ident, "/chat/completions", _body(ident, model, messages, tools, max_tokens, temperature, effort, plainly, choice), timeout)
     except ProviderError as problem:
-        if problem.status != 400 or "stream_options" not in body:
+        if problem.status != 400 or plainly:
             raise
-        body.pop("stream_options")                          # an older server that does not know the option
-        response = _open(cfg, ident, "/chat/completions", body, timeout)
-    calls: dict[int, dict] = {}
-    usage, reason = {}, ""
+        # An older server that does not know an option, or a model that does not take that much or that little thinking.
+        response = _open(cfg, ident, "/chat/completions", _body(ident, model, messages, tools, max_tokens, temperature, effort, True, choice), timeout)
+        _plainly.add((ident, model))                        # (it worked without: not tried again, which would cost a request each time)
+    calls: list[dict] = []
+    places: dict[int, dict] = {}                            # the call each "index" is being written into
+    usage, reason, said = {}, "", False
     try:
         for raw in response:
             if stop is not None and stop.is_set():
@@ -617,11 +708,20 @@ def stream(cfg, ident: str, model: str, messages: list[dict], tools: list[dict] 
             for choice in data.get("choices") or []:
                 delta = choice.get("delta") or {}
                 if delta.get("content"):
+                    said = True
                     yield {"text": str(delta["content"])}
                 for call in delta.get("tool_calls") or []:
-                    slot = calls.setdefault(int(call.get("index") or 0), {"id": "", "name": "", "arguments": ""})
+                    function, place = call.get("function") or {}, int(call.get("index") or 0)
+                    slot = places.get(place)
+                    # (Gemini gives no index, so two tools asked for at once arrive in the same place: another id with a name
+                    # of its own is another call.)
+                    if slot is None or (slot["name"] and function.get("name") and
+                                        (call.get("id") != slot["id"] or not call.get("id") and "index" not in call)):
+                        slot = places[place] = {"id": "", "name": "", "arguments": "", "extra": None}
+                        calls.append(slot)
                     slot["id"] = call.get("id") or slot["id"]
-                    function = call.get("function") or {}
+                    if isinstance(call.get("extra_content"), dict):
+                        slot["extra"] = call["extra_content"]
                     slot["name"] += function.get("name") or ""
                     slot["arguments"] += function.get("arguments") or ""
                 if choice.get("finish_reason"):
@@ -635,13 +735,16 @@ def stream(cfg, ident: str, model: str, messages: list[dict], tools: list[dict] 
             response.close()
         except OSError:
             pass
-    for index in sorted(calls):
-        slot = calls[index]
+    if not said and not calls and reason and reason not in ("stop", "tool_calls", "content_filter"):
+        # ("length": all of it went on thinking. An empty answer must not pass for a finished one.)
+        raise ProviderError(f"{label(cfg, ident)} stopped answering before it had said anything.", limit=False)
+    for slot in calls:
         try:
             arguments = json.loads(slot["arguments"] or "{}")
         except ValueError:
             arguments = {}
-        yield {"call": {"id": slot["id"] or f"call_{index}", "name": slot["name"], "arguments": arguments if isinstance(arguments, dict) else {}}}
+        yield {"call": {"id": slot["id"] or "call_" + _rand.token_hex(4), "name": slot["name"], "arguments": arguments if isinstance(arguments, dict) else {},
+                        **({"extra": slot["extra"]} if slot["extra"] else {})}}
     yield {"done": reason or ("tool_calls" if calls else "stop"),
            "usage": {"input": int(usage.get("prompt_tokens") or 0), "output": int(usage.get("completion_tokens") or 0),
                      "cached": int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)}}

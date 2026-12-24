@@ -27,7 +27,7 @@ import threading
 from ctypes import wintypes
 from pathlib import Path
 
-from jcc.config import ROOT, load
+from jcc.config import ROOT, keep_apart, load
 from jcc.lock import InstanceLock
 
 WM_DESTROY, WM_HOTKEY, WM_APP_TRAY = 0x0002, 0x0312, 0x8001
@@ -56,9 +56,10 @@ TITLE = "JARVIS · Workspace"
 
 
 def icon_bytes(size: int = 32) -> bytes:
-    """A small round icon in JARVIS colours, built in memory (no image files needed). See jcc/icon.py."""
+    """JARVIS's logo as a Windows icon file with every size in it, drawn in memory. See jcc/icon.py. (size: what an
+    installer made before 1.3 asks for; the file holds that one too.)"""
     from jcc import icon
-    return icon.ico(size)
+    return icon.icons()
 
 
 def own_name(icon_path) -> bool:
@@ -479,8 +480,8 @@ def listen_only(cfg, once: bool = False, pause: float = 4.0, make_ears=None, mak
 def main() -> int:
     if os.name != "nt":
         from jcc import system
-        return listen_only(load(), once="--check" in sys.argv) if system.kind() == "mac" else 0
-    cfg = load()
+        return listen_only(keep_apart(load()), once="--check" in sys.argv) if system.kind() == "mac" else 0
+    cfg = keep_apart(load())
     options = hotkeys(cfg)
     if not options["tray"] and not options["hotkey"]:
         return 0
@@ -722,7 +723,8 @@ def main() -> int:
         icon_path = cfg.state_dir / "jarvis.ico"
         try:
             icon_path.write_bytes(icon_bytes())
-            icon = user32.LoadImageW(None, str(icon_path), 1, 32, 32, 0x0010)
+            small = user32.GetSystemMetrics(49) or 16                  # (what the tray shows on this screen: 16, 20, 24...)
+            icon = user32.LoadImageW(None, str(icon_path), 1, small, small, 0x0010)
         except OSError:
             icon = None
         own_name(icon_path)

@@ -385,16 +385,16 @@ class TestTheToolsShowTheirWork(unittest.TestCase):
         (self.tmp / "assistant.json").write_text(json.dumps({"pace": "follow"}), "utf-8")
         self.text("click", x=10, y=10)
         self.assertEqual((self.desktop.glide, self.desktop.key_gap), (0.55, 0.018))
-        (self.tmp / "assistant.json").write_text(json.dumps({"pace": "fast", "marks": False}), "utf-8")
+        (self.tmp / "assistant.json").write_text(json.dumps({"pace": "fast", "marks": False, "live": False}), "utf-8")
         self.text("click", x=10, y=10)
         self.assertEqual(self.desktop.glide, 0.0)
-        self.assertEqual(self.box.prefs(), {"pace": "fast", "marks": False})
+        self.assertEqual(self.box.prefs(), {"pace": "fast", "marks": False, "live": False})
 
     def test_settings_that_cannot_be_read_mean_the_usual(self):
         (self.tmp / "assistant.json").write_text("{not json", "utf-8")
-        self.assertEqual(self.box.prefs(), {"pace": "balanced", "marks": True})
+        self.assertEqual(self.box.prefs(), {"pace": "balanced", "marks": True, "live": False})
         (self.tmp / "assistant.json").unlink()
-        self.assertEqual(self.box.prefs(), {"pace": "balanced", "marks": True})
+        self.assertEqual(self.box.prefs(), {"pace": "balanced", "marks": True, "live": False})
 
     def test_a_desktop_without_speeds_is_left_as_it_is(self):
         self.text("click", x=10, y=10)

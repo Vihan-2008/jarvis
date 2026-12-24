@@ -147,11 +147,8 @@ body.nv-dragging *{transition:none!important;user-select:none}
 /* the 3D core */
 #nv-stage{position:fixed;left:0;top:0;width:var(--stage);height:var(--stage);z-index:1;pointer-events:none;transform:translate3d(calc(50vw - 50%),calc(43vh - 50%),0) scale(1);transition:transform var(--travel) var(--ease),translate var(--mid) var(--ease);will-change:transform;contain:strict}
 #nv-stage canvas{width:100%;height:100%;display:block}
-#nv-stage::before{content:"";position:absolute;inset:-8%;border-radius:50%;background:radial-gradient(circle,rgba(143,128,255,.2),rgba(90,209,230,.07) 42%,transparent 68%);opacity:var(--glow,.7);transition:opacity 1.2s ease}
-:root[data-theme="light"] #nv-stage::before{background:radial-gradient(circle,rgba(91,77,224,.13),rgba(15,149,173,.05) 45%,transparent 68%)}
 body.nv-home.home-expanded #nv-stage{transform:translate3d(calc(50vw - 50%),calc(27vh - 50%),0) scale(.72)}
 body.nv-chat #nv-stage{z-index:46;transform:translate3d(calc(30px + var(--lights) - var(--stage)/2),calc(26px - var(--stage)/2),0) scale(var(--k))}
-#nv-stage.nv-nogl{border-radius:50%;background:radial-gradient(circle at 34% 28%,#d9d3ff,#8f80ff 24%,#3b8fb4 52%,#15152a 78%);filter:saturate(1.1);transform-origin:center}
 #nv-stage.nv-nogl canvas{display:none}
 
 /* ---------- sidebar ---------- */
@@ -201,7 +198,7 @@ body.nv-mini .nv-mini-bar svg{width:14px;height:14px}
 .nv-found{color:#ffb37a}
 /* JARVIS's own head next to the name (the live figure sits there while a chat is open). */
 .nv-mark{display:none;flex:none;width:28px;height:28px;margin-right:9px}
-.nv-mark canvas{display:block;width:100%;height:100%}
+.nv-mark img{display:block;width:100%;height:100%}
 body.nv-home .sidebar .brand .nv-mark{display:inline-block}
 .nv-nav{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:7px 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font-size:14px;text-align:left;transition:background var(--fast)}
 .nv-nav:hover{background:var(--surface-2)}.nv-nav svg{color:var(--ink-2)}
@@ -522,7 +519,7 @@ button.activity-row:hover,button.activity-row.selected{border-color:var(--accent
 .learning-table,.insight-table,.ops-table{font-size:13.5px}
 .assistant-check{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px;color:var(--ink)}
 .context-budget{font-size:13.5px;color:var(--ink-2)}
-.toast{top:calc(var(--top-h) + 8px);bottom:auto;animation-name:nv-toast-top}   /* (below the top bar, never over it) */
+.toast{top:calc(var(--top-h) + 8px);bottom:auto;right:auto;margin:0;overflow:visible;animation-name:nv-toast-top}   /* (below the top bar, never over it) */
 @keyframes nv-toast-top{from{opacity:0;transform:translate(-50%,-12px)}}
 #nv-page-chip{display:inline-flex;align-items:center;gap:6px;margin:0 6px 6px;padding:5px 10px;border:1px solid var(--line-2);border-radius:99px;background:var(--accent-soft);color:var(--ink);font-size:13px;animation:nv-rise var(--fast) var(--ease)}
 #nv-page-chip svg.i{width:13px;height:13px}
@@ -537,9 +534,10 @@ button.activity-row:hover,button.activity-row.selected{border-color:var(--accent
    between the orb and the buttons; the buttons and the message box stay at the bottom, whatever is being said. */
 #nv-captions{display:none;position:relative;z-index:3;width:min(92vw,720px);margin:0 auto;text-align:center;pointer-events:none}
 body.nv-voice.nv-home #nv-captions{display:flex;flex-direction:column;align-items:center;flex:1 1 0;min-height:0;margin-top:calc(var(--vy) + var(--vd)/2 + 14px - var(--top-h));transition:margin-top var(--travel) var(--ease)}
-body.nv-voice.nv-home .composer-wrap{margin-top:12px;padding-bottom:16px}
+body.nv-voice.nv-home .composer-wrap{margin-top:20px;padding-bottom:16px}
 body.nv-voice.nv-home #nv-stage{transform:translate3d(calc(50vw - 50%),calc(var(--vy) - 50%),0) scale(var(--vfit))}
 #nv-captions p{flex:none;max-width:100%;margin:0 0 6px;min-height:1.4em;transition:opacity var(--mid)}
+#nv-captions.said .me{opacity:0;transition:opacity .6s ease}
 #nv-captions .you{font-size:15px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* What JARVIS is saying: as many lines as there is room for. When there is more, the latest words are the ones shown. */
 #nv-captions .me{display:flex;flex-direction:column;justify-content:flex-end;flex:none;min-height:1.45em;max-height:calc(var(--me-lines,2)*1.45em);overflow:hidden;font:500 20px/1.45 var(--font-d);color:var(--ink);letter-spacing:-.01em}
@@ -550,13 +548,11 @@ body.nv-voice.nv-home #nv-stage{transform:translate3d(calc(50vw - 50%),calc(var(
 body.nv-listening #nv-voice-toggle,#nv-voice-toggle.on{color:var(--accent);background:var(--accent-soft)}
 body.nv-listening #nv-voice-toggle{animation:nv-listen 1.4s ease-in-out infinite}
 @keyframes nv-listen{50%{box-shadow:0 0 0 7px var(--accent-soft)}}
-body.nv-speaking #nv-stage::before,body.nv-listening #nv-stage::before{opacity:1}
 body.nv-voice.nv-home .nv-suggest{display:none!important}
 .nv-pic{display:block;max-width:min(100%,460px);border-radius:var(--r);border:1px solid var(--line);margin:4px 0 12px;background:var(--surface);min-height:120px}
 
 /* ---------- light mode: fewer effects for modest PCs ---------- */
 body.nv-lite dialog::backdrop{backdrop-filter:none;background:rgba(5,5,10,.72)}
-body.nv-lite #nv-stage::before{display:none}
 body.nv-lite .nv-msg{animation:none}
 body.nv-lite .composer,body.nv-lite .nv-pop,body.nv-lite dialog,body.nv-lite .toast{box-shadow:0 2px 10px rgba(0,0,0,.35)}
 body.nv-lite .nv-work.live>summary b{animation:none;color:var(--ink);background:none;-webkit-background-clip:border-box}
@@ -622,6 +618,7 @@ dialog.nv-settings[open]{display:flex;flex-direction:column;max-height:min(90vh,
 .nv-link-head>div{flex:1 1 220px;min-width:0}
 @media (max-width:620px){.nv-link{grid-template-columns:auto minmax(0,1fr)}.nv-link-do{grid-column:2;justify-content:flex-start;max-width:none}}
 .nv-sound{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:10px 0 2px}.nv-sound button{display:inline-flex;align-items:center;gap:6px}
+.nv-own{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:12px 0}.nv-own span{flex:1 1 240px}
 .nv-sound [data-speaker-test]{margin-left:auto}
 .nv-meter{flex:1 1 120px;height:8px;border-radius:99px;background:var(--surface-3);overflow:hidden}.nv-meter i{display:block;height:100%;width:0;border-radius:99px;background:var(--accent);transition:width .08s linear}
 .nv-set-body p.nv-ok,.nv-ok{display:flex;align-items:center;gap:8px;color:var(--ok);font-weight:500}.nv-ok svg.i{width:16px;height:16px}
@@ -1125,6 +1122,7 @@ body.nv-coding .nv-perm .nv-perm-name{display:inline}
 /* Something that waits for its owner: a card at the end of its chat, with its answers on it (Claude's next-step box). */
 .nv-asks{width:min(100%,var(--col));margin:0 auto;padding:0 0 12px;display:flex;flex-direction:column;gap:10px}
 .nv-asks:empty{display:none}
+.composer-wrap>.nv-asks{max-height:min(46vh,420px);overflow-y:auto;text-align:left}   /* in Talk (nova-permissions.js) */
 .nv-next{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--warn) 55%,var(--line));border-radius:var(--r);background:var(--surface);animation:nv-rise .3s var(--ease) both}
 .nv-next-head{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-3)}
 .nv-next-head svg.i{width:14px;height:14px;color:var(--warn)}
@@ -1245,6 +1243,17 @@ body.nv-coding.nv-grouped #projects{display:none}
 .nv-pgroup-add svg.i{width:15px;height:15px}
 
 /* Settings: choices side by side (Claude's "Normal | Thinking | Verbose"), and the API keys link at the foot of the list. */
+/* Settings > Appearance: which hologram stands for JARVIS */
+.nv-holos{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px;padding:14px 0 18px}
+.nv-holos button{position:relative;display:grid;gap:2px;padding:0 0 11px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);color:var(--ink);font:500 14px var(--font);text-align:center;cursor:pointer;overflow:hidden;transition:border-color .16s,background .16s}
+.nv-holos button:hover{border-color:var(--line-2);background:var(--surface-3)}
+.nv-holos button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.nv-holos button[aria-checked="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.nv-holos img{display:block;width:112px;height:112px;margin:8px auto 2px;object-fit:contain;transition:scale .32s cubic-bezier(.2,.9,.25,1)}
+.nv-holos button:hover img{scale:1.06}
+.nv-holos small{display:block;padding:0 8px;min-height:2.7em;font-size:12.5px;line-height:1.35;color:var(--ink-3);font-weight:400}
+.nv-holos button.waits small{color:var(--ink-2)}
+@media (prefers-reduced-motion:reduce){.nv-holos img,.nv-holos button:hover img{transition:none;scale:none}#nv-stage.nv-getting{animation:none}}
 .nv-segrow{display:inline-flex;justify-self:end;gap:2px;padding:3px;border-radius:var(--r-sm);background:var(--surface-2);border:1px solid var(--line)}
 .nv-segrow button{padding:6px 14px;border:0;border-radius:var(--r-xs);background:none;color:var(--ink-2);font:500 14px var(--font);cursor:pointer}
 .nv-segrow button.on{background:var(--surface-3);color:var(--ink);box-shadow:var(--shadow-sm)}
@@ -1283,27 +1292,49 @@ body.nv-coding.nv-grouped #projects{display:none}
 dialog.nv-offscreen{opacity:0!important;pointer-events:none!important}
 dialog.nv-offscreen::backdrop{background:transparent!important}
 
-/* Getting started (nova-start.js): the first minutes, one step at a time, as a card in the chat. */
-.nv-start{font-size:14px;line-height:1.55}
-.nv-start-card{scroll-margin-top:16px}
-.nv-start [hidden]{display:none}
-.nv-start .nv-start-path{list-style:none;display:flex;flex-wrap:wrap;gap:4px;margin:0 -8px 18px;padding:0}
-.nv-start-path button{display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 12px 4px 8px;border:0;border-radius:99px;background:none;color:var(--ink-2);font:inherit;font-size:14px;cursor:pointer;transition:background var(--fast),color var(--fast)}
-.nv-start-path button:hover{background:var(--surface-2);color:var(--ink)}.nv-start-path button[aria-current]{background:var(--surface-2);color:var(--ink);font-weight:600}
-.nv-start-tick{width:22px;height:22px;flex:none;border-radius:50%;border:1.5px solid var(--line-2);display:grid;place-items:center;font-size:12.5px;font-variant-numeric:tabular-nums}
-.nv-start-tick svg{width:12px;height:12px}.nv-start-path .done .nv-start-tick{background:var(--ok);border-color:var(--ok);color:var(--bg)}
-.nv-start h3{margin:0 0 4px;font-size:18px;line-height:1.35;text-wrap:balance;outline:0}.nv-start section>p{margin:0 0 14px;color:var(--ink-2);max-width:66ch}.nv-start section b{color:var(--ink)}
-.nv-start-path li{margin:0}.nv-start .nv-start-ais{list-style:none;margin:0 0 14px;padding:0}
-.nv-start .nv-start-ais li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0;padding:13px 0;border-top:1px solid var(--line)}.nv-start-ais li:last-child{border-bottom:1px solid var(--line)}
-.nv-start-ais li>div{flex:1 1 260px;min-width:0}.nv-start-ais small{display:block;font-size:13.5px;color:var(--ink-2)}
-.nv-start-ais .nv-start-state{display:flex;align-items:flex-start;gap:8px;margin-top:5px;color:var(--ink)}.nv-start-state svg.i,.nv-start-state .nv-spin{width:14px;height:14px;margin-top:3px;flex:none}
-.nv-start-ais .nv-start-state.ok{color:var(--ok)}.nv-start-ais .nv-start-state.bad{color:var(--warn)}
-.nv-start-key{flex:1 1 100%}.nv-start-key p{margin:0 0 8px;font-size:13.5px;color:var(--ink-2)}.nv-start-key>div{display:flex;gap:8px}.nv-start-key input{flex:1 1 180px;min-width:0}
-.nv-start .nv-start-problem{margin:8px 0 0;color:var(--bad)}.nv-start .nv-start-problem:empty,.nv-start .nv-start-note:empty{display:none}
-.nv-start section>.nv-start-note{font-size:13.5px}.nv-start-link{padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-.nv-start-tries{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
-.nv-start-do{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 14px}.nv-start-do .nv-meter{flex:1 1 140px}
-.nv-start-foot{display:flex;justify-content:flex-end;margin-top:4px}
+/* Setup (nova-start.js): the first minutes, one question at a time. It fills the window; the hologram stands beside the question. */
+.nv-setup-layer{position:fixed;inset:0;z-index:70;display:grid;grid-template:var(--top-h) minmax(0,1fr) auto/minmax(0,.86fr) minmax(0,1fr);background:radial-gradient(ellipse 40% 46% at 24% 54%,color-mix(in srgb,var(--holo) 12%,transparent),transparent 72%),var(--bg);color:var(--ink)}
+.nv-setup-layer [hidden]{display:none!important}
+.nv-setup-bar{grid-area:1/1/2/3}html[data-shell] .nv-setup-bar{-webkit-app-region:drag}
+body.nv-setup:not(.nv-mini) #nv-stage{z-index:71!important;visibility:visible!important;translate:none!important;transform:translate3d(calc(var(--su-x) - 50%),calc(var(--su-y) - 50%),0) scale(var(--su-k))!important}
+body.nv-setup .toast{z-index:92}
+.nv-setup-main{grid-area:2/2/3/3;overflow:auto;display:grid;align-items:safe center;padding:12px clamp(20px,5vw,72px) 12px 8px}
+.nv-setup-ask{width:min(520px,100%)}
+.nv-setup-ask.new>*{animation:nv-setup-in var(--enter) var(--ease) both}.nv-setup-ask.new>:nth-child(2){animation-delay:.04s}.nv-setup-ask.new>:nth-child(n+3){animation-delay:.08s}
+@keyframes nv-setup-in{from{opacity:0;transform:translateY(10px)}}
+.nv-setup-ask h2{margin:0;font:600 32px/1.18 var(--font-d);letter-spacing:-.015em;text-wrap:balance;outline:0}
+.nv-setup-ask>p{margin:10px 0 0;font-size:16px;line-height:1.55;color:var(--ink-2);text-wrap:pretty}
+.nv-setup-list{list-style:none;display:grid;gap:8px;margin:22px 0 0;padding:0}
+.nv-setup-list button{display:flex;align-items:center;gap:14px;width:100%;min-height:66px;padding:11px 18px;border:1px solid var(--line-2);border-radius:13px;background:var(--surface);color:var(--ink);font:inherit;text-align:left;cursor:pointer;transition:background var(--fast),border-color var(--fast),transform var(--fast)}
+.nv-setup-list button:hover{background:var(--surface-2);border-color:var(--h-idle)}.nv-setup-list button:active,.nv-setup-acts button:active{transform:scale(.985)}
+.nv-setup-list span{flex:1;min-width:0}.nv-setup-list b{display:block;font-size:16px;font-weight:600;overflow-wrap:anywhere}.nv-setup-list small{display:block;font-size:14px;line-height:1.4;color:var(--ink-2)}
+.nv-setup-list small.ok{color:var(--ok)}.nv-setup-list svg.i{flex:none;width:20px;height:20px;color:var(--h-idle)}
+.nv-setup-acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.nv-setup-acts button,.nv-setup-key button{min-height:44px;padding:0 20px;border:0;border-radius:11px;background:var(--surface-3);color:var(--ink);font:500 15px/1.2 var(--font);cursor:pointer;transition:background var(--fast),transform var(--fast)}
+.nv-setup-acts button:hover{background:color-mix(in srgb,var(--surface-3) 84%,var(--h-idle))}
+.nv-setup-layer button.go{background:var(--h-idle);color:var(--accent-ink);font-weight:600}.nv-setup-layer button.go:hover{background:color-mix(in srgb,var(--h-idle) 86%,var(--ink))}
+.nv-setup-layer button.txt{background:none;color:var(--ink-2)}.nv-setup-layer button.txt:hover{background:none;color:var(--ink)}
+.nv-setup-acts button.txt:first-child{margin-left:-20px}.nv-setup-layer button:disabled{opacity:.6;cursor:default}
+.nv-setup-wait{height:4px;margin-top:24px;max-width:360px;border-radius:4px;background:var(--surface-3);overflow:hidden}.nv-setup-wait i{display:block;width:35%;height:100%;border-radius:4px;background:var(--h-idle);animation:nv-setup-wait 1.5s ease-in-out infinite alternate}
+@keyframes nv-setup-wait{to{transform:translateX(186%)}}
+.nv-setup-list [data-ai] svg.i,.nv-setup-list [data-try] svg.i{transform:rotate(-90deg)}.nv-setup-list small.ok{color:var(--ok)}.nv-setup-list button:has(small.ok) svg.i{transform:none}.nv-setup-key{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.nv-setup-key input{flex:1 1 220px;min-width:0;min-height:44px;padding:0 14px;border:1px solid var(--line-2);border-radius:11px;background:var(--bg-2);color:var(--ink);font:15px var(--font)}
+.nv-setup-ask>p.nv-setup-bad{color:var(--bad);font-size:15px}.nv-setup-ask>p.nv-setup-bad:empty,.nv-setup-ask>p[role=status]:empty{display:none}
+.nv-setup-far{height:6px;margin-top:24px;max-width:420px;border-radius:6px;background:var(--surface-3);overflow:hidden}.nv-setup-far i{display:block;height:100%;border-radius:6px;background:var(--h-idle);transform:scaleX(0);transform-origin:left;transition:transform .9s linear}
+.nv-setup-ask p.nv-setup-note{margin:12px 0 0;font-size:14px;line-height:1.5;color:var(--ink-2);font-variant-numeric:tabular-nums}.nv-own-far{max-width:420px;margin:10px 0 6px}
+.nv-setup-meter{display:flex;align-items:center;gap:5px;height:56px;margin-top:20px}.nv-setup-meter i{width:7px;height:100%;border-radius:7px;background:var(--holo);transform:scaleY(.1);transition:transform .09s linear}
+.nv-setup-foot{grid-area:3/1/4/3;display:flex;align-items:center;gap:16px;padding:8px 20px 14px}
+.nv-setup-foot [data-skip]{margin-left:auto}.nv-setup-ok{display:flex;align-items:center;gap:8px;margin-bottom:8px;color:var(--ink)}.nv-setup-ok svg{width:18px;height:18px;color:var(--h-listening,var(--accent))}
+.nv-setup-foot button{min-height:40px;padding:0 10px;border:0;font:14px var(--font);cursor:pointer}
+.nv-setup-dots{list-style:none;display:flex;gap:8px;margin:0 0 0 10px;padding:0}.nv-setup-dots li{width:22px;height:4px;border-radius:4px;background:var(--surface-3);transition:background var(--mid)}.nv-setup-dots li.on{background:var(--h-idle)}
+@media (max-width:760px){
+  .nv-setup-layer{grid-template:clamp(120px,34vh,260px) minmax(0,1fr) auto/minmax(0,1fr);background:radial-gradient(ellipse 60% 30% at 50% 16%,color-mix(in srgb,var(--holo) 12%,transparent),transparent 72%),var(--bg)}
+  .nv-setup-bar{grid-area:1/1/2/2}.nv-setup-main{grid-area:2/1/3/2;align-items:start;justify-items:center;padding:8px 20px}.nv-setup-foot{grid-area:3/1/4/2;padding:6px 12px 10px}
+  .nv-setup-ask h2{font-size:26px}
+}
+@media (max-height:560px){.nv-setup-main{align-items:start}.nv-setup-list button{min-height:54px;padding:7px 16px}}
+/* A small window: the question and its buttons come before the hologram. */
+@media (max-width:760px) and (max-height:620px){.nv-setup-layer{grid-template:var(--top-h) minmax(0,1fr) auto/minmax(0,1fr)}body.nv-setup #nv-stage{opacity:0}.nv-setup-ask h2{font-size:23px}}
+@media (prefers-reduced-motion:reduce){.nv-setup-ask.new>*,.nv-setup-wait i{animation:none}.nv-setup-wait i{width:100%;opacity:.6}}
 .nv-advanced{display:grid;gap:12px;margin-bottom:16px}
 .nv-set-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
 .nv-set-row span{display:flex;flex-direction:column;gap:3px}.nv-set-row small{color:var(--ink-2);font-size:13px}
@@ -1426,11 +1457,12 @@ body.nv-chat:not(.nv-voice)::before{opacity:.35}
 :root[data-theme="light"] body::before{opacity:.2}
 
 /* The figure's own halo and floor glow. */
-#nv-stage::before{inset:-6%;background:radial-gradient(closest-side circle at 50% 50%,color-mix(in srgb,var(--holo) 20%,transparent),color-mix(in srgb,var(--holo) 7%,transparent) 48%,transparent 96%);transition:background var(--holo-t),opacity 1.2s ease}
-#nv-stage::after{content:"";position:absolute;left:16%;right:16%;bottom:3%;height:9%;border-radius:50%;background:radial-gradient(ellipse,color-mix(in srgb,var(--holo) 32%,transparent),transparent 68%);transition:background var(--holo-t)}
-:root[data-theme="light"] #nv-stage::before{opacity:.35}
-body.nv-chat #nv-stage::after{display:none}
-#nv-stage.nv-nogl{border-radius:0;background:radial-gradient(ellipse 22% 20% at 50% 30%,var(--holo),transparent 70%),radial-gradient(ellipse 40% 22% at 50% 74%,var(--holo),transparent 72%);opacity:.55;filter:none}
+/* The hologram's still picture: while it gets ready, and where this computer cannot draw it (jcc/static/holo). */
+#nv-stage.nv-nogl,#nv-stage.nv-getting{background:var(--picture) center/100% 100% no-repeat}
+/* The start (nova.js, `lifted`): hidden until everything has its place, and then there without moving to it. */
+html.nv-booting body{visibility:hidden}
+html:is(.nv-booting,.nv-settling) *,html:is(.nv-booting,.nv-settling) *::before,html:is(.nv-booting,.nv-settling) *::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important}
+body[data-holo="offline"] #nv-stage.nv-nogl{filter:grayscale(.85);opacity:.55}
 
 /* Talk / Chat / Code: one switch, a lit thumb slides to the one in use. */
 .nv-modes{position:relative;display:inline-grid;grid-template-columns:repeat(var(--n,3),1fr);gap:0;background:color-mix(in srgb,var(--surface) 80%,transparent);border-color:var(--line)}
@@ -1467,12 +1499,11 @@ dialog::backdrop{background:rgba(3,5,12,.62)}
 @media (prefers-reduced-motion:reduce){
   dialog[open]{animation:none}
   .nv-modes::before{transition:none}
-  body::before,#nv-stage::before,#nv-stage::after{transition:none}
+  body::before{transition:none}
 }
 
 /* In a conversation, with room to spare: the figure stands in the margin beside the message box. */
 body.nv-chat.nv-beside:not(.nv-voice):not(.nv-mini) #nv-stage{z-index:1;transform:translate3d(calc(var(--hx) - 50%),calc(var(--hy) - 50%),0) scale(var(--hscale))}
-body.nv-chat.nv-beside:not(.nv-voice):not(.nv-mini) #nv-stage::after{display:block}
 body.nv-beside .composer{background:linear-gradient(var(--bg-2),var(--bg-2)) padding-box,linear-gradient(100deg,color-mix(in srgb,var(--holo) 75%,var(--line-2)),var(--line) 55%) border-box}
 
 /* ---------- Talk bar: the small window that comes up while another program is in use (jcc/mini.py), 384 x 128 ---------- */
@@ -1601,7 +1632,11 @@ body.nv-home:not(.home-expanded) .composer>.attachment-chips{flex:0 0 100%}
 body.nv-home:not(.home-expanded) .composer>.attachment-chips:empty{display:none}
 body.nv-home:not(.home-expanded) .composer textarea#message{flex:1 1 0;width:auto;min-width:0}
 body.nv-home:not(.home-expanded) .nv-bar{display:flex;flex:none;gap:2px;padding:0;min-height:0}
-body.nv-home:not(.home-expanded) .nv-bar>:not(#send):not(#nv-dictate):not(#nv-stop){display:none}
+body.nv-home:not(.home-expanded) .nv-bar>:not(#send):not(#nv-dictate):not(#nv-stop):not(#nv-model){display:none}
+body.nv-home:not(.home-expanded):not(.nv-voice) .nv-bar>#nv-model{display:none}   /* in Talk, which AI answers is chosen right here */
+body.nv-voice.nv-home:not(.home-expanded) .nv-bar>#nv-model span{max-width:min(190px,34vw);overflow:hidden;text-overflow:ellipsis}
+@media(max-width:620px){body.nv-voice.nv-home:not(.home-expanded) .composer textarea#message:placeholder-shown{overflow:hidden}body.nv-voice.nv-home:not(.home-expanded) .composer textarea#message::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nv-voice-keys{gap:5px}.nv-voice-keys .plain{padding-inline:9px}}   /* (all five fit on one line) */
 body.nv-home:not(.home-expanded) .composer.nv-nodraft #send{opacity:.5}
 body.nv-voice.nv-home:not(.home-expanded) .nv-bar>#nv-dictate{display:none}   /* in Talk the microphone is already open */
 
@@ -1652,21 +1687,13 @@ details.nv-adv{margin:6px 0 10px}details.nv-adv>summary{cursor:pointer;font-size
    control on that card. A line is drawn only between two things of the same tone. Light comes from the hologram and from
    what is chosen or waiting, nowhere else. */
 
-body.nv-chat{--floor:106%}
-body.nv-home{--floor:calc(43vh + var(--stage)*.4)}
-body.nv-home.home-expanded{--floor:calc(27vh + var(--stage)*.3)}
-body.nv-home.nv-voice{--floor:calc(var(--vy) + var(--vd)*.4)}
-/* The room: light falls from above, and the floor under the figure carries its rings out into the dark. */
-body:not(.nv-mini)::before{background:
-  radial-gradient(ellipse 52% 24% at 50% var(--floor,60%),color-mix(in srgb,var(--holo) 22%,transparent),transparent 74%),
-  radial-gradient(ellipse 85% 62% at 50% -12%,color-mix(in srgb,var(--holo) 13%,transparent),transparent 72%)}
-body.nv-home:not(.nv-mini)::after{content:"";position:fixed;z-index:-1;pointer-events:none;left:50%;top:var(--floor,60%);width:min(1500px,170vw);aspect-ratio:5;transform:translate(-50%,-50%);translate:calc((var(--room-l,0px) - var(--room-r,0px))/2) 0;
-  background:repeating-radial-gradient(ellipse 50% 50%,transparent 0 7.6%,color-mix(in srgb,var(--holo) 42%,transparent) 7.8% 8%,transparent 8.3%);
-  -webkit-mask:radial-gradient(ellipse 50% 50%,#000 12%,rgba(0,0,0,.35) 52%,transparent 96%);mask:radial-gradient(ellipse 50% 50%,#000 12%,rgba(0,0,0,.35) 52%,transparent 96%);transition:top var(--travel) var(--ease),translate var(--mid) var(--ease),opacity var(--slow)}
-body.nv-home.home-expanded:not(.nv-mini)::after{opacity:.6}
-body.nv-projects::after{display:none}
-:root[data-theme="light"] body:not(.nv-mini)::before{opacity:.55}
-:root[data-theme="light"] body.nv-home:not(.nv-mini)::after{opacity:.55}
+/* The room is space (nova-space.js), on the home screen and in Talk; a chat, Projects and Settings stand on the plain page. */
+:root{--space:#060608}:root[data-theme="light"]{--space:#f3f3f1}
+body:not(.nv-mini)::before{content:none}
+#nv-space{position:fixed;inset:0;z-index:-1;width:100%;height:100%;pointer-events:none;opacity:0;transition:opacity var(--slow) var(--ease)}
+body:is(.nv-home,.nv-voice):not(.nv-mini,.nv-projects,.nv-gallery-on){background-color:var(--space)}
+body:is(.nv-home,.nv-voice):not(.nv-mini,.nv-projects,.nv-gallery-on) .topbar{background:none}
+body:is(.nv-home,.nv-voice):not(.nv-projects,.nv-gallery-on) #nv-space.on{opacity:1}
 
 /* The list of chats. */
 .sidebar{border-right:0;padding:10px 12px}
@@ -1714,7 +1741,9 @@ body.nv-home:not(.home-expanded) .composer:hover{box-shadow:var(--shadow-sm),0 0
 .nv-bubble{background:var(--surface-2)}
 :root[data-theme="light"] .nv-bubble,:root[data-theme="light"] .nv-hq-msg.you{background:var(--surface-3)}
 /* What can be done with your own message lies in the space under it, so the answer follows close behind. */
-.nv-msg.user{content-visibility:visible}
+/* (It is skipped while out of sight, like the answers: that halves the pause in a very long chat. The margin keeps the
+   buttons under it from being cut off, and it stands above the answer they reach over.) */
+.nv-msg.user{contain-intrinsic-size:auto 64px;overflow-clip-margin:48px;z-index:1}
 .nv-msg.user>.nv-actions:not(:has(.primary,.status)){position:absolute;z-index:1;right:0;top:100%;margin:1px 0 0;white-space:nowrap}
 .nv-msg.user+.nv-msg{margin-top:10px}
 .content .nv-table{border:0;background:var(--surface);border-radius:var(--r)}
@@ -1786,8 +1815,8 @@ dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([ty
 .nv-msg .nv-actions:has(.status.failed){opacity:1}
 body.nv-gallery-on .sidebar .brand{padding-left:10px}
 body.nv-gallery-on .sidebar .brand .nv-mark{display:inline-block}
-.nv-start .nv-start-problem{margin-bottom:10px}
 #chats>.nav-empty{padding-left:10px}
+#chats>.nv-reading{display:flex;align-items:center;gap:8px;padding-block:6px}
 .nv-set-title{padding-top:14px;font-size:24px}
 .nv-settings .nv-set-body h3{margin:30px 0 4px;font:600 15.5px var(--font-d);letter-spacing:0;text-transform:none;color:var(--ink)}
 .nv-settings .nv-field{grid-template-columns:minmax(0,1fr) auto}
@@ -1846,3 +1875,183 @@ html[data-shell=windows].nv-full #nv-window-buttons{position:fixed;right:0;top:0
 body.nv-mini #nv-window-buttons{display:none!important}
 html[data-shell] body.nv-mini::after{border-radius:8px}
 @media(max-width:900px){html[data-shell] .nv-panel-head{padding-left:calc(96px + var(--lights))}html[data-shell] body.nv-panel .topbar{padding-right:calc(12px + var(--buttons))}}
+
+/* ---------- how a conversation moves (nova-flow.js) ---------- */
+/* new words come in lit and settle into ink */
+::highlight(nv-new-0){color:transparent}
+::highlight(nv-new-1){color:color-mix(in srgb,var(--holo) 45%,transparent)}
+::highlight(nv-new-2){color:color-mix(in srgb,var(--holo) 85%,transparent)}
+::highlight(nv-new-3){color:color-mix(in srgb,var(--holo) 65%,var(--ink))}
+::highlight(nv-new-4){color:color-mix(in srgb,var(--holo) 30%,var(--ink))}
+/* the writing mark stands after the last word, not on a line of its own */
+.nv-caret:has(>p:last-child)::after,.nv-caret:has(>:is(ul,ol):last-child)::after{display:none}
+.nv-caret>p:last-child::after,.nv-caret>:is(ul,ol):last-child>li:last-child::after{content:"";display:inline-block;width:3px;height:1.05em;margin-left:3px;vertical-align:-.18em;border-radius:2px;background:var(--holo);box-shadow:0 0 10px 1px color-mix(in srgb,var(--holo) 60%,transparent);animation:nv-breathe 1.1s ease-in-out infinite}
+@keyframes nv-breathe{50%{opacity:.35}}
+.nv-steps li.nv-still{animation:none}
+/* a job's steps, its changes and the plan open and close smoothly */
+.nv-thread{interpolate-size:allow-keywords}
+.nv-thread details::details-content{height:0;opacity:0;overflow:clip;transition:height var(--mid) var(--ease),opacity var(--mid) var(--ease),content-visibility var(--mid) allow-discrete}
+.nv-thread details[open]::details-content{height:auto;opacity:1}
+/* a finished reply brings its buttons in after its words */
+.nv-msg.nv-just-done .nv-actions{animation:nv-fade var(--enter) var(--ease) .12s both}
+/* Send answers the press at once */
+#composer button[type=submit]{transition:transform var(--fast) var(--ease),background var(--fast),color var(--fast),opacity var(--fast)}
+#composer button[type=submit]:active:not(:disabled){transform:scale(.9)}
+body:is(.nv-lite,.quiet,.orb-still) .nv-thread details::details-content{transition:none}
+body:is(.nv-lite,.quiet,.orb-still) .nv-caret *::after{animation:none}
+@media (prefers-reduced-motion:reduce){.nv-thread details::details-content{transition:none}.nv-caret *::after{animation:none!important}#composer button[type=submit]:active:not(:disabled){transform:none}}
+
+/* ================= THE CAPSULE (jcc/static/nova-capsule.js) =================
+   The small window over other programs. Its window is see-through; this is the glass in it. It reads on any wallpaper
+   because the glass is all but solid. The light that travels round its edge is the only sign of "at work". */
+@property --cap-a{syntax:"<angle>";inherits:false;initial-value:0deg}
+html[data-shell]:has(body.nv-mini),html[data-shell] body.nv-mini{background:transparent!important}
+body.nv-mini::after{display:none}
+body.nv-mini{--cap-tone:var(--holo);cursor:pointer}
+body.nv-mini[data-cap="end"]{--cap-tone:var(--h-listening)}
+body.nv-mini.nv-cap-bad[data-cap]{--cap-tone:#ff8f8f}
+:root[data-theme="light"] body.nv-mini.nv-cap-bad[data-cap]{--cap-tone:#b3261e}
+body.nv-mini .nv-cap-glass{position:fixed;inset:0;z-index:0;background:radial-gradient(90% 160% at 0% 50%,color-mix(in srgb,var(--cap-tone) 20%,transparent),transparent 62%),linear-gradient(color-mix(in srgb,var(--surface) 88%,var(--bg)),var(--bg-2));transition:opacity var(--fast)}
+html[data-shell] body.nv-mini .nv-cap-glass{inset:12px;border-radius:26px;box-shadow:0 6px 12px rgba(0,2,14,.34),inset 0 1px 0 rgba(255,255,255,.09)}
+:root[data-theme="light"][data-shell] body.nv-mini .nv-cap-glass{box-shadow:0 5px 12px rgba(20,35,90,.22),inset 0 1px 0 #fff}
+body.nv-mini .nv-cap-glass::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:color-mix(in srgb,var(--cap-tone) 38%,transparent);
+  -webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+body.nv-mini[data-cap="work"] .nv-cap-glass::after{background:conic-gradient(from var(--cap-a),color-mix(in srgb,var(--cap-tone) 24%,transparent) 0 58%,var(--cap-tone) 84%,var(--accent-2) 92%,color-mix(in srgb,var(--cap-tone) 24%,transparent) 100%);animation:nv-cap-round 3.2s linear infinite}
+body.nv-mini[data-cap="ask"] .nv-cap-glass::after{background:var(--cap-tone)}
+@keyframes nv-cap-round{to{--cap-a:360deg}}
+/* The hologram's head, in a round place of its own. */
+body.nv-mini #nv-stage{left:48px;top:50%;transform:translate(-50%,-50%) scale(var(--cap-s,.1))!important;clip-path:circle(50%);border-radius:50%}
+body.nv-mini #nv-stage:not(.nv-nogl){background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--cap-tone) 30%,transparent),color-mix(in srgb,var(--cap-tone) 8%,transparent) 72%)}
+body.nv-mini[data-cap="ask"] #nv-stage{top:46px}
+/* What it says. */
+body.nv-mini .nv-cap-say,body.nv-mini .nv-cap-ask,body.nv-mini #nv-captions{position:fixed;left:84px;right:84px;top:50%;bottom:auto;transform:translateY(-50%);z-index:3;width:auto;margin:0!important;gap:2px}
+body.nv-mini .nv-cap-say,body.nv-mini .nv-cap-ask{display:none}
+body.nv-mini[data-cap="work"] .nv-cap-say,body.nv-mini[data-cap="end"] .nv-cap-say,body.nv-mini[data-cap="ask"] .nv-cap-ask{display:block}
+body.nv-mini:not([data-cap="voice"]) #nv-captions{display:none!important}
+body.nv-mini .nv-cap-say p{margin:0;overflow:hidden}
+body.nv-mini .nv-cap-say .what{font:500 14.5px/1.4 var(--font-b,inherit);color:var(--ink)}
+body.nv-mini .nv-cap-say .what>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;animation:nv-cap-words var(--mid) var(--ease)}
+body.nv-mini[data-cap="end"] .nv-cap-say .what{color:var(--cap-tone)}
+body.nv-mini .nv-cap-say .more{font-size:12px;line-height:1.45;color:var(--ink-2);font-variant-numeric:tabular-nums}
+@keyframes nv-cap-words{from{opacity:0;transform:translateY(7px)}}
+body.nv-mini #nv-captions .state{font-size:15px;margin:0}
+body.nv-mini #nv-captions .state::after{display:none}
+body.nv-mini #nv-captions p{width:100%;text-align:left}
+body.nv-mini #nv-captions .me{font-size:13px;-webkit-line-clamp:3}
+body.nv-mini .toast{display:none!important}
+/* Its buttons. */
+body.nv-mini .nv-mini-bar{top:50%;right:24px;transform:translateY(-50%);flex-direction:row;gap:0}
+body.nv-mini .nv-mini-bar .nv-icon{width:28px;height:28px;opacity:.75;border-radius:14px}
+body.nv-mini .nv-mini-bar .nv-icon[disabled]{opacity:.3}
+body.nv-mini .nv-mini-bar .nv-icon:nth-child(3),body.nv-mini .nv-mini-bar .nv-icon:nth-child(4){display:none}
+body.nv-mini[data-cap="work"] .nv-mini-bar .nv-icon,body.nv-mini[data-cap="end"] .nv-mini-bar .nv-icon:nth-child(4){display:inline-flex}
+body.nv-mini[data-cap="work"] .nv-mini-bar .nv-icon:nth-child(-n+2),body.nv-mini[data-cap="end"] .nv-mini-bar .nv-icon:nth-child(-n+3),body.nv-mini[data-cap="ask"] .nv-mini-bar{display:none}
+body.nv-mini .nv-mini-bar [aria-label="Stop"]{opacity:1;margin-right:4px;background:color-mix(in srgb,var(--ink) 11%,transparent)}
+body.nv-mini .nv-mini-bar [aria-label="Stop"] svg{fill:currentColor;stroke:none}
+body.nv-mini[data-cap="ask"]{--cap-tone:var(--h-idle)}
+body.nv-mini .nv-cap-ask .primary[disabled]{opacity:.45}
+/* The question. */
+body.nv-mini .nv-cap-ask{right:30px;cursor:default}
+body.nv-mini .nv-cap-ask p{margin:0}
+body.nv-mini .nv-cap-ask .q{font:500 14px/1.4 var(--font-b,inherit);color:var(--ink);max-height:calc(7em + 4px);overflow:auto}
+body.nv-mini .nv-cap-ask .detail{margin:7px 0 0;padding:7px 10px;max-height:92px;overflow:auto;border-radius:10px;background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink-2);font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+body.nv-mini .nv-cap-ask .why{margin-top:7px;font-size:12px;line-height:1.4;color:var(--ink-2)}
+body.nv-mini .nv-cap-ask .below{display:none;margin-right:auto;align-self:center;font-size:12px;color:var(--cap-tone)}
+body.nv-mini .nv-cap-ask.more .below{display:block}
+body.nv-mini .nv-cap-ask .keys{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+body.nv-mini .nv-cap-ask .keys button{min-height:32px;padding:5px 14px;font-size:13px}
+/* Where the window cannot grow (a browser's, jcc/mini.py) the words scroll and the answers stay in reach. */
+html:not([data-shell]) body.nv-mini[data-cap="ask"] .nv-cap-ask{display:flex;flex-direction:column;max-height:calc(100vh - 16px)}
+html:not([data-shell]) body.nv-mini .nv-cap-ask .words{min-height:0;overflow:auto}
+html:not([data-shell]) body.nv-mini .nv-cap-ask .words>*{max-height:none}
+html:not([data-shell]) body.nv-mini .nv-cap-ask .keys{flex:none;margin-top:6px}
+/* It rises into place and sinks away. */
+html[data-shell] body.nv-mini>*{transition:opacity var(--fast) ease-in}
+html[data-shell]:not(.nv-cap-in) body.nv-mini>*{opacity:0}
+html[data-shell].nv-cap-in body.nv-mini .nv-cap-glass{animation:nv-cap-in var(--enter) var(--ease)}
+html[data-shell].nv-cap-in body.nv-mini :is(.nv-cap-say,.nv-cap-ask,#nv-captions,.nv-mini-bar){animation:nv-cap-fade var(--mid) var(--ease) .07s backwards}
+@keyframes nv-cap-in{from{opacity:0;transform:translateY(12px) scale(.965)}}
+@keyframes nv-cap-fade{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){body.nv-mini .nv-cap-glass,body.nv-mini .nv-cap-glass::after,body.nv-mini .nv-cap-say .what>span{animation:none!important}}
+body.nv-lite.nv-mini .nv-cap-glass::after,body.quiet.nv-mini .nv-cap-glass::after{animation:none}
+/* the phone app (nova-phone-app.js): a code to scan, a number to compare, what a phone may do */
+dialog.nv-pa{max-width:440px}
+.nv-pa-qr{width:220px;aspect-ratio:1;margin:12px auto;border-radius:var(--r);overflow:hidden;background:#fff}
+.nv-pa-qr:empty{background:var(--line)}
+.nv-pa-qr svg{display:block;width:100%;height:100%}
+.nv-pa-match{margin:4px 0 12px;font:600 34px/1.1 var(--mono,ui-monospace,monospace);letter-spacing:.14em;color:var(--ink)}
+.nv-pa fieldset{border:0;margin:0 0 14px;padding:0;min-width:0}
+.nv-pa legend{padding:0;margin-bottom:6px;font-weight:600;font-size:14px}
+dialog.nv-pa fieldset label{display:flex;gap:10px;align-items:flex-start;margin:0;padding:6px 0;min-height:32px;cursor:pointer}
+dialog.nv-pa fieldset p{margin:0 0 4px}
+.nv-pa fieldset label>input{width:16px;height:16px;margin:3px 0 0;flex:none;accent-color:var(--accent)}
+dialog.nv-pa .actions{position:sticky;bottom:0}
+.nv-pa-levels small{display:block;margin-top:2px;font-size:13px;line-height:1.45;color:var(--ink-2)}
+dialog.nv-pa .nv-pa-keys label{padding:4px 0}
+.nv-pa-does{display:flex;gap:6px;margin-left:auto}
+.nv-pa-actions{display:flex;gap:8px;margin:10px 0}
+/* What JARVIS has learned (Settings, Learning): plain rows, and its numbers a little apart from the switch above them. */
+.nv-learned{margin-top:14px;align-items:start}.nv-learned small{display:block;margin-top:2px;color:var(--ink-2);font-size:13px}
+.nv-link[data-lesson],.nv-link[data-shortcut]{grid-template-columns:minmax(0,1fr) auto}
+@media (max-width:620px){.nv-link:is([data-lesson],[data-shortcut]){grid-template-columns:minmax(0,1fr)}.nv-link:is([data-lesson],[data-shortcut]) .nv-link-do{grid-column:1}}
+.nv-link[data-lesson]:has(.nv-keyrow) .nv-link-do{display:none}
+
+/* Replying to one message: what it answers stands above the words being typed, and above the message once it is sent. */
+.nv-replying{display:flex;align-items:center;gap:10px;margin:0 0 8px;padding:7px 6px 7px 12px;border-radius:14px;background:var(--surface-2);color:var(--ink-2);cursor:pointer;animation:nv-replying var(--fast) var(--ease)}
+.nv-replying>svg.i,.nv-quoted>svg.i{flex:none;width:15px;height:15px;color:var(--ink-3)}
+.nv-replying>div{flex:1;min-width:0;font-size:13px;line-height:1.45}
+.nv-replying b{display:block;color:var(--ink);font-weight:600}
+.nv-replying span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-replying .nv-icon{width:30px;height:30px}.nv-replying .nv-icon svg.i{width:15px;height:15px}
+@keyframes nv-replying{from{opacity:0;transform:translateY(4px)}}
+.nv-quoted{display:flex;align-items:flex-start;gap:7px;width:fit-content;max-width:min(100%,460px);margin:0 0 4px auto;padding:4px 8px;border:0;border-radius:10px;background:none;color:var(--ink-2);font-size:13px;line-height:1.45;text-align:left;transition:background var(--fast),color var(--fast)}
+.nv-quoted>svg.i{margin-top:2px}
+.nv-quoted span{min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.nv-quoted:hover{background:var(--surface-2);color:var(--ink)}
+.nv-quoted+.nv-bubble{width:fit-content;margin-left:auto}      /* (as wide as its own words, not as the quote) */
+/* Where the box is one slim row (Talk, and the start page before it is typed in), the reply has a row of its own above it. */
+body.nv-home:not(.home-expanded) .composer>.nv-replying{flex:1 1 100%;min-width:0;margin:0 0 4px -6px}
+body.nv-home:not(.home-expanded) .composer:has(>.nv-replying:not(.hidden)){border-radius:24px}
+
+/* A chat that takes a moment to read: the one before it steps back at once, so that the press is seen to have worked. */
+body.nv-opening .nv-thread { opacity: .35; transition: opacity .16s ease .12s; }
+.nv-pane-wait { padding: 14px 18px; }
+
+/* A question in Talk: the words and the buttons (Mute, Stop, Type, End) keep their place, and the card takes what is left
+   above the message box. What it asks about scrolls inside the card, so its answers are always in sight. */
+body.nv-voice.nv-home:not(.nv-mini):has(.composer-wrap > .nv-asks:not(:empty)) {
+  #nv-captions p:empty, #nv-captions .nv-hint { display: none; }
+  .nv-next { flex: none; }
+  .nv-next:only-child { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+  .nv-next:only-child > * { flex: none; }
+  .nv-next:only-child > :is(.nv-next-detail, .nv-next-more) { flex: 0 1 auto; min-height: 56px; overflow-y: auto; }
+  &:not(.nv-pulled) {
+    #nv-captions { flex: 1 0 auto; padding-bottom: 12px; }
+    #nv-captions .state { margin-bottom: 14px; }
+    .nv-voice-keys { padding-top: 0; }
+    .composer-wrap { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+    .composer-wrap > * { flex: none; }
+    .composer-wrap > .nv-asks { flex: 0 1 auto; min-height: 0; }
+  }
+  /* With panels up as well, their place is measured from the message box (nova-pullup.js): the card leaves them room. */
+  &.nv-pulled .composer-wrap > .nv-asks { max-height: clamp(252px, 100vh - 460px, 46vh); }
+}
+@media (max-height: 600px) {
+  body.nv-voice.nv-home:not(.nv-mini):has(.composer-wrap > .nv-asks:not(:empty)) :is(.nv-next-why, #nv-captions .state) { display: none; }
+  body.nv-voice.nv-home:not(.nv-mini):has(.composer-wrap > .nv-asks:not(:empty)) .nv-next { padding: 12px 16px; }
+  body.nv-voice.nv-home.nv-pulled .composer-wrap > .nv-asks { max-height: 206px; }
+}
+@media (max-width: 420px) {
+  .nv-voice-keys { gap: 4px; flex-wrap: nowrap; }
+  .nv-voice-keys .plain { padding-inline: 7px; font-size: 13px; gap: 5px; }
+}
+
+/* Panels in Talk in a narrow window: what JARVIS says beside the small figure is smaller, so the buttons under it stay clear
+   of the message box. */
+@media (max-width: 620px) {
+  body.nv-pulled #nv-captions[data-phase=idle] .state { font-size: 15px; line-height: 1.25; }
+  body.nv-pulled:has(.composer-wrap > .nv-asks:not(:empty)) #nv-captions .state { font-size: 13px; line-height: 1.25; margin-bottom: 6px; }
+}
+@media (max-width: 620px) and (max-height: 660px) {
+  body.nv-pulled #nv-captions[data-phase=idle] .state { font-size: 13px; margin-bottom: 6px; }
+}

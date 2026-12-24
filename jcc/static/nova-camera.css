@@ -1,0 +1,59 @@
+/* The camera panel (nova-camera.js). It lies behind the figure, the words and the other panels, and fills nearly the whole
+   window; made smaller, it is a panel like the others. */
+#nv-under{position:fixed;z-index:0;pointer-events:none;display:none}
+body.nv-pulled #nv-under{display:block}
+/* The page lies over it, but only what can be pressed there takes the pointer. */
+body.nv-cam-up main.center{pointer-events:none}
+body.nv-cam-up main.center :is(.topbar,.composer,.nv-asks,.nv-voice-keys button,#nv-captions button,a){pointer-events:auto}
+.nv-pull.cam{--fill:#1b1b1a;--edge:rgba(255,255,255,.1);opacity:1;transform:none;will-change:auto;backface-visibility:visible;transition:left .7s var(--pull),top .7s var(--pull),width .7s var(--pull),height .7s var(--pull);animation:nv-cam-in .3s ease}
+:root[data-theme=light] .nv-pull.cam{--fill:#fff}
+.nv-pull.cam:is(.in,.in:hover,.in:focus-within){transform:none}
+.nv-pull.cam .nv-pull-head{padding-block:4px}
+.nv-pull.cam.live .nv-pull-note::before{content:"";display:inline-block;width:9px;height:9px;margin-right:7px;border-radius:50%;background:#e5484d;vertical-align:0}
+.nv-pull.cam .nv-pull-head b{flex:0 0 auto}.nv-pull.cam .nv-pull-note{flex:1 1 0;font-size:14px}
+@keyframes nv-cam-in{from{opacity:0}}
+/* Opened: a bright line runs across the middle and widens into the picture. Closed, the picture narrows to the line again. */
+.nv-pull.cam.live{animation:nv-cam-open .95s cubic-bezier(.3,.7,.1,1) backwards}
+@keyframes nv-cam-open{0%{clip-path:inset(calc(50% - 1.5px) 50% calc(50% - 1.5px) 50%)}38%{clip-path:inset(calc(50% - 1.5px) 0 calc(50% - 1.5px) 0)}100%{clip-path:inset(0 0 0 0 round 22px)}}
+.nv-cam{position:relative;overflow:hidden;background:#111}
+.nv-cam-view{position:absolute}
+.nv-cam-view video{display:block;width:100%;height:100%;object-fit:fill}
+.nv-cam-view.flipped video{transform:scaleX(-1)}
+.nv-cam-line{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+.nv-pull.cam.live .nv-cam-line{animation:nv-cam-line .95s ease-out backwards}
+@keyframes nv-cam-line{0%,38%{opacity:1}100%{opacity:0}}
+.nv-cam.looked .nv-cam-line{animation:nv-cam-look .5s ease-out!important}
+@keyframes nv-cam-look{0%{opacity:.28}}
+.nv-pull.cam.out{opacity:0;transform:none!important;clip-path:inset(calc(50% - 1.5px) 0 calc(50% - 1.5px) 0);transition:clip-path .36s cubic-bezier(.6,0,.7,.4),opacity .1s linear .34s}
+.nv-cam-box{position:absolute;box-sizing:border-box;border:2.5px solid #fff;border-radius:12px;background:rgba(255,255,255,.08);box-shadow:0 0 0 1px rgba(0,0,0,.35),inset 0 0 0 1px rgba(0,0,0,.25),0 0 0 7px rgba(255,255,255,.18);animation:nv-cam-box .34s cubic-bezier(.2,.9,.25,1);transition:left .09s linear,top .09s linear,width .09s linear,height .09s linear,opacity .35s}
+@keyframes nv-cam-box{from{opacity:0;scale:1.12}}
+.nv-cam-box span{position:absolute;left:-2.5px;bottom:calc(100% + 11px);max-width:260px;padding:4px 11px;border-radius:9px;background:#fff;color:#1f1f1e;font-size:14.5px;font-weight:600;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 5px rgba(0,0,0,.4)}
+.nv-cam-box.low span{bottom:auto;top:8px;left:8px}
+.nv-cam-box.unsure{opacity:.45}.nv-cam-box:is(.out,.aside){opacity:0}
+.nv-cam-idle{display:grid;place-content:center;justify-items:center;gap:6px;padding:24px;text-align:center}.nv-cam-idle p{max-width:46ch;margin:0 0 8px}
+/* (large, the words and the message box lie over the lower half) */
+.nv-pull.cam.big .nv-cam-idle{align-content:start;padding-top:min(16vh,150px)}
+.nv-pull.cam .nv-pull-body.full>.nv-pull-wait{flex:1;justify-content:center;margin:0}
+.nv-cam-tools{display:flex;align-items:center;gap:6px;flex:none}
+.nv-cam-tools .nv-cam-flip{width:auto;padding:0 14px;font-size:14px;border-radius:20px}.nv-cam-tools .nv-cam-flip[aria-pressed=true]{background:var(--soft);color:var(--ink)}
+.nv-pull .nv-cam-tools select{width:auto;max-width:200px;height:36px;padding:0 28px 0 12px!important;font-size:14px;border:0!important;border-radius:18px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23858179' stroke-width='1.6'%3E%3Cpath d='M3 4.5 6 7.5l3-3'/%3E%3C/svg%3E") no-repeat right 9px center/12px var(--soft)!important;color:var(--ink);box-shadow:none!important;text-overflow:ellipsis}.nv-cam-tools option{color:#22211f;background:#fff}
+/* Over a picture that may be any colour, the words get one strip of their own, right above the message box: how it is going,
+   what JARVIS says, and the buttons. The middle of the picture stays free. */
+body.nv-cam-big.nv-voice.nv-home #nv-captions{flex:0 0 auto;flex-flow:row wrap;align-items:center;gap:4px 14px;margin-top:auto;padding:8px 8px 8px 18px;box-sizing:border-box;border-radius:20px;background:rgba(27,27,26,.9);color:#f3f2f0;text-align:left}
+body.nv-cam-big.nv-voice #nv-captions .state{position:static;flex:0 1 auto;margin:0;min-height:0;font:400 15px/1.4 var(--font);letter-spacing:0;color:inherit;opacity:.8}
+body.nv-cam-big.nv-voice #nv-captions .state::after,body.nv-cam-big.nv-voice #nv-captions :is(.you,.nv-hint,.me:empty){display:none}
+body.nv-cam-big.nv-voice.nv-home #nv-captions .me{flex:1 1 280px;max-width:none;margin:0;font-size:17px;max-height:2.9em;color:inherit}
+/* (beside what it says, the dot is enough) */
+body.nv-cam-big.nv-voice #nv-captions:has(.me:not(:empty)) .state span{display:none}
+body.nv-cam-big.nv-voice #nv-captions .nv-voice-keys{margin:0 0 0 auto;padding:0;gap:6px}
+body.nv-cam-big.nv-voice #nv-captions .nv-voice-keys .plain:not(:first-child){background:rgba(255,255,255,.1);border-color:transparent;color:inherit}
+body.nv-cam-big.nv-voice #nv-captions .nv-voice-keys .plain:not(:first-child) svg.i{color:inherit}
+/* (one size only in a narrow window) */
+.narrow~#nv-under .nv-cam-tools~button:not(:last-child){display:none}
+:root[data-theme=light] body.nv-cam-big.nv-voice.nv-home #nv-captions{background:rgba(255,255,255,.94);color:#22211f}
+:root[data-theme=light] body.nv-cam-big.nv-voice #nv-captions .nv-voice-keys .plain:not(:first-child){background:rgba(0,0,0,.06)}
+@media(max-width:560px){.nv-cam-tools select{display:none}}
+body:is(.nv-lite,.quiet,.orb-still) :is(.nv-pull.cam,.nv-cam-line,.nv-cam-box){animation-duration:.01s!important}
+@media(prefers-reduced-motion:reduce){.nv-pull.cam,.nv-pull.cam.live,.nv-pull.cam.live .nv-cam-line,.nv-cam-box{animation:nv-cam-in .2s!important}.nv-pull.cam.live .nv-cam-line{animation:none!important}.nv-pull.cam.out{clip-path:none;transition:opacity .15s}}
+/* (in a narrow window the small figure stands on the corner of the last panel: it can be scrolled clear of it) */
+body.nv-cam-big #nv-pullups.narrow::after{content:"";flex:0 0 44px}
