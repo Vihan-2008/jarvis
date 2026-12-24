@@ -87,6 +87,7 @@ class Shell:
         self.orders: list[tuple[int, float, dict]] = []
         self.count, self.seen_at, self.state, self.started_at = 0, 0.0, {}, 0.0
         self.waiting = 0
+        self.doing = ""                  # what its taskbar button was last told
         self.tidied = False              # the browser windows of 1.0 were looked for
 
     # ---------------------------------------------------------------- what the program asks
@@ -174,18 +175,29 @@ class Shell:
     def main_focused(self) -> bool:
         return self.part("main").get("focused") is True
 
+    def main_shown(self) -> bool:
+        """Open and not minimised. (Whether other windows lie over it is not known here.)"""
+        return self.main_open() and self.part("main").get("shown") is not False
+
+    def work(self, doing: str) -> None:
+        """For the taskbar button or the Dock: "busy", "ask" (it needs an answer) or ""."""
+        if doing != self.doing and self.alive():
+            self.doing = doing
+            self.tell("work", wake=False, state=doing)
+
     def full(self, on: bool) -> bool:
         return self.main_open() and self.tell("full", wake=False, on=bool(on))
 
 
 class Panel:
-    """The small listening window."""
-    KIND, KEPT = "mini", "listening-window.json"
+    """The small window: a spoken conversation, or JARVIS at work, while the app window is out of sight (jcc/glance.py)."""
+    KIND, KEPT, WORKS = "mini", "listening-window.json", True
 
     def __init__(self, cfg, shell: Shell):
         self.cfg, self.shell = cfg, shell
         self.wanted = False
         self.told = (0.0, None)
+        self.loose = False                  # presses go through it
         self.gap = self._kept_gap()
 
     # ---------------------------------------------------------------- where its owner put it
@@ -263,11 +275,18 @@ class Panel:
             return                                      # (asked again and again while a conversation lasts)
         self._tell("show", at=self._front())
 
-    def hide(self) -> None:
-        if not self.wanted and not self.shown():
+    def hide(self, now: bool = False) -> None:
+        """now: at once, without the moment it takes to fade."""
+        if not self.wanted and (not self.shown() or self.told[1] == "hide" and self.shell.clock() - self.told[0] < 3):
             return
         self.wanted = False
-        self._tell("hide", wake=False)
+        self._tell("hide", wake=False, now=now)
+
+    def through(self, on: bool) -> None:
+        """While JARVIS presses in other programs, a press on this window reaches what is under it."""
+        if on != self.loose:
+            self.loose = on
+            self.shell.tell("through", wake=False, on=on)
 
     def drag(self) -> bool:
         return self.shown() and self._tell("drag", wake=False)
@@ -279,7 +298,7 @@ class Panel:
 
 class Bar(Panel):
     """The Chat bar."""
-    KIND, KEPT = "bar", "chat-bar.json"
+    KIND, KEPT, WORKS = "bar", "chat-bar.json", False
 
     def show(self) -> None:
         self.wanted = True

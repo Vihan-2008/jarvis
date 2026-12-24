@@ -174,8 +174,9 @@ function draw(full) {
 // JARVIS on the overview, in the light of the room.
 function figure() {
   const c = view.querySelector('.nv-hq-fig canvas');
-  if (c) window.NovaCore?.portrait?.(c, { color: getComputedStyle(document.body).getPropertyValue('--holo').trim() || '#ffc46b' });
+  if (c) window.NovaCore?.portrait(c);
 }
+document.querySelector('#nv-stage canvas')?.addEventListener('hologram', figure);
 new MutationObserver(figure).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 function composer(placeholder, below = '') {
   return '<div class="nv-hq-cwrap"><form class="nv-hq-composer" data-send><textarea rows="1" data-keep="box" aria-label="' + esc(placeholder) + '" placeholder="' + esc(placeholder) + '"></textarea>' +

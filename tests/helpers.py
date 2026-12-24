@@ -2,6 +2,7 @@ import os as _os
 
 _os.environ.setdefault("JCC_NO_LOCAL_CONFIG", "1")      # tests never read one PC's own settings (config/local.toml)
 _os.environ.setdefault("JCC_NO_DECIDER", "1")           # tests never ask the real Claude Haiku who was spoken to: a test puts in its own
+_os.environ.setdefault("JCC_NO_FETCH", "1")             # tests never download the tools or the AI JARVIS can fetch
 import json
 import os
 import shutil

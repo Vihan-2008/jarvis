@@ -36,6 +36,8 @@ class FakeClaude:
                 self.lines.put(ev({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "name": name}}))
                 self.lines.put(ev({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": json.dumps(args)}}))
                 self.lines.put(ev({"type": "content_block_stop", "index": 1}))
+            elif kind == "end":                      # the end of the words, a moment before the end of the turn
+                self.lines.put(ev({"type": "content_block_stop", "index": 0}))
             elif kind == "hang":
                 return
         self.lines.put(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "final"}) + "\n")
@@ -112,6 +114,29 @@ class TestOneWindow(AssistantCase):
         self.assertTrue(agent.app_window_open(), "its own window counts as the app window")
         agent.own_window -= 60
         self.assertFalse(agent.poll(0, window="old", kind="main")["own_window"], "it has closed")
+
+
+class TestSpokenAtOnce(AssistantCase):
+    """A reply of one sentence was spoken only once the turn had been filed away; the window is now told when its words are complete."""
+
+    def kinds(self, script, **how):
+        agent = self.make([script])
+        started = agent.say("what is the time in Lisbon", spoken=True, model="haiku", **how)
+        return [e["k"] for e in self.finish(agent, ident=started["id"]) if e["k"] in ("text", "said", "step", "done")]
+
+    def test_the_window_is_told_when_the_words_are_complete(self):
+        self.assertEqual(self.kinds([("text", "It is five "), ("text", "past four."), ("end", 0)]), ["text", "text", "said", "done"])
+
+    def test_not_for_words_that_must_not_be_said(self):
+        self.assertNotIn("said", self.kinds([("text", "You've hit your limit"), ("end", 0)]))
+        self.assertNotIn("said", self.kinds([("end", 0), ("text", "Hello.")]), "nothing was written yet")
+
+    def test_not_for_the_mark_that_it_was_someone_else(self):
+        agent = self.make([[("text", "[not for me]"), ("end", 0)]])
+        started = agent.say("open the window a bit", spoken=True, heard=True)
+        if started["id"]:
+            events = self.finish(agent, ident=started["id"])
+            self.assertFalse([e for e in events if e["k"] in ("said", "text")])
 
 
 class TestFollowingTheConversation(AssistantCase):
@@ -388,8 +413,41 @@ class TestAssistant(AssistantCase):
         self.assertEqual(len(self.procs), 1, "the request goes to the assistant, which explains")
         self.finish(agent, ident=None)
 
+    def spares(self, agent):
+        deadline = time.time() + 4
+        while not (agent.spare and agent.spare_up) and time.time() < deadline:
+            time.sleep(0.05)
+        return agent.spare, agent.spare_up
+
+    def test_the_stronger_model_is_ready_too_where_there_is_memory_for_it(self):
+        agent = self.make([[("text", "Hi.")]], [[("text", "Sent.")]])
+        agent._roomy = lambda: True
+        agent.start()
+        agent.poll(0)
+        quick_one, strong = self.spares(agent)
+        self.assertEqual((quick_one.key, strong.key), ("claude:haiku", "claude:sonnet"))
+        info = agent.say("send an email to Mira saying hi")
+        self.assertIs(agent.sessions[info["chat"]], strong, "a bigger request does not start from cold")
+        self.assertIs(agent.spare, quick_one, "and the quick one stays ready")
+        self.assertTrue(quick_one.alive())
+        self.finish(agent, ident=info["id"])
+        agent.close()
+        self.assertFalse(quick_one.alive() or strong.alive(), "none is left running")
+
+    def test_a_model_picked_by_the_owner_needs_only_one(self):
+        agent = self.make([])
+        agent._roomy = lambda: True
+        assistant.configure(self.cfg, {"model": "opus"})
+        agent.start()
+        agent.poll(0)
+        deadline = time.time() + 4
+        while (not agent.spare or agent.warming) and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual((agent.spare.key, agent.spare_up), ("claude:opus", None))
+
     def test_a_spare_session_is_kept_ready_and_used_for_the_next_new_chat(self):
         agent = self.make([[("text", "Hi.")]])
+        agent._roomy = lambda: False
         agent.start()
         agent.poll(0)
         deadline = time.time() + 4
@@ -743,7 +801,7 @@ class TestTools(unittest.TestCase):
         text = self.text("open_app", name="Calculator")
         self.assertIn("Opened Calculator", text)
         self.assertEqual(len(self.done), before + 1, "an app that is not open is started")
-        self.assertLessEqual(len(slept), 4, "once a new window appears it is not waited for any longer")
+        self.assertLessEqual(sum(slept), 1.8, "once a new window appears it is not waited for any longer")
         voice_tools.time.sleep = real_sleep
         self.assertIn("new blank one", self.text("open_app", name="Outlook"), "an app already open may hold a document too")
 

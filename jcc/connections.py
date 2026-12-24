@@ -90,7 +90,7 @@ def overview(cfg) -> list[dict]:
     chosen = speech.settings(cfg)
     items.append(_item("elevenlabs", "voice", "ElevenLabs voice", "A natural, human-sounding voice for JARVIS. Paid plan.",
                        "ok" if keys["elevenlabs"] else "off", ("Connected" + (" · " + chosen["voice_name"] if chosen.get("voice_name") else "")) if keys["elevenlabs"] else "Not connected",
-                       detail="" if keys["elevenlabs"] else system.words("Without it JARVIS speaks with the voice built into Windows."), key="elevenlabs",
+                       detail="" if keys["elevenlabs"] else system.words("Without it JARVIS speaks with its own voice, or one built into Windows."), key="elevenlabs",
                        check=keys["elevenlabs"], remove=keys["elevenlabs"],
                        how="Choose a plan at elevenlabs.io, create a key under Developers, API Keys, and paste it here."))
     from jcc import sound

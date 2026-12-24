@@ -81,20 +81,23 @@ const SETTINGS = {
   barge: {}, wake: {},
 };
 const MODES = { command: 'turn', confirm: 'turn', dictate: 'turn', barge: 'barge', wake: 'wake', idle: 'idle' };
+const at = n => Date.now() - (sent - n) / 16;                 // a sample on the clock, as a time
 function detector(o = {}) {
   const kind = o.kind || 'command', mode = MODES[kind] || 'turn';
-  let talking = false, began = 0;
+  let talking = false, began = 0, ended = null;           // ended: the turn just handed on, in case it was not over after all
   const me = {
     event(m) {
       if (m.type === 'start' || (m.type === 'soft' && mode === 'barge')) { if (!talking) { talking = true; began = m.at; o.onStart?.(); } }
       else if (m.type === 'wake') { o.onWake?.(m.score); }
       else if (m.type === 'end') {
-        const was = talking; talking = false;
+        const was = talking; talking = false; ended = m.began;
         const sound = m.sound instanceof Int16Array ? m.sound : new Int16Array(m.sound || []);
-        const now = Date.now(), at = n => now - (sent - n) / 16;          // a sample on the clock, as a time
         const when = { faint: false, noisy: false, forced: false, near: false, start: at(m.began), end: at(m.now), named: !!m.named, reason: m.reason };
         if (was || m.named) o.onEnd?.(sound, m.voicedMs || 0, when); else o.onDrop?.();
       }
+      // The first quiet moment: what was said can be written down while it is still being judged whether that was all.
+      else if (m.type === 'pause') { if (talking) o.onPause?.(() => m.sound, { noisy: false, start: at(m.began), end: at(m.now) }); }
+      else if (m.type === 'resume') { if (talking) o.onResume?.(); }
       else if (m.type === 'drop') { if (talking) { talking = false; o.onDrop?.(); } }
     },
     lost() { if (talking) { talking = false; o.onDrop?.(); } },
@@ -113,6 +116,14 @@ function detector(o = {}) {
     if (!worker || state !== 'ready') return;
     take(true); talking = true; began = sent - sound.length;
     worker.postMessage({ type: 'prime', samples: sound.length });
+  };
+  // The turn just handed on stopped in the middle ("find the notes from yesterday,"): it is taken up again from its
+  // first word, with a little longer for the rest to come. False when that is too long ago for its sound to be kept.
+  feed.again = () => {
+    if (!worker || state !== 'ready' || ended === null || sent - ended > mirror.length - 16000) return false;
+    const samples = sent - ended; take(true); talking = true; began = ended; ended = null;
+    worker.postMessage({ type: 'prime', samples, patient: true });
+    return true;
   };
   feed.sofar = () => (talking ? sliceOf(began) : new Int16Array(0));
   feed.room = () => ({ busy: false, noisy: false, truly: false, n: 100 });
@@ -134,11 +145,11 @@ function scribeStart() {
   scribe.onerror = () => { for (const [, [, no]] of waiting) no(new Error('Writing down stopped.')); waiting.clear(); try { scribe.terminate(); } catch {} scribe = null; };
   scribe.postMessage({ type: 'write-load' });
 }
-function write(sound) {
+function write(sound, early) {   // early: begun at a pause; left unfinished if newer words come first
   scribeStart();
   if (!scribe) return Promise.reject(new Error('Writing down on this PC is not ready yet.'));
   const id = ++writes, copy = sound.slice();
-  return new Promise((ok, no) => { waiting.set(id, [ok, no]); scribe.postMessage({ type: 'write', id, sound: copy }, [copy.buffer]); });
+  return new Promise((ok, no) => { waiting.set(id, [ok, no]); scribe.postMessage({ type: 'write', id, sound: copy, early: !!early }, [copy.buffer]); });
 }
 
 // Only one JARVIS window listens for the name at a time (the app window and the small one may both be open): the first

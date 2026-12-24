@@ -32,12 +32,25 @@ if (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'jcc\__init__.py')) -or
     exit 1
 }
 
-# Where the notes vault is, read from the settings before they are removed with the app.
+$data = Join-Path $env:LOCALAPPDATA 'JarvisCommand'
+if ($env:JCC_STATE_DIR) { $data = $env:JCC_STATE_DIR }
+
+# Where the notes vault is, read from the settings before they are removed with the app: the one chosen in JARVIS, else
+# the one the installer was given, else JARVIS's own, beside its data (jcc/config.py).
+$ownVault = $data.TrimEnd('\') + '-notes'
 $vault = ''
 $local = Join-Path $InstallDir 'config\local.toml'
 if (Test-Path -LiteralPath $local) {
     $line = Select-String -LiteralPath $local -Pattern "^\s*vault\s*=\s*'([^']*)'" | Select-Object -First 1
     if ($line) { $vault = $line.Matches[0].Groups[1].Value }
+}
+$picked = $null
+try { $picked = (Get-Content -LiteralPath (Join-Path $data 'vault.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).vault } catch { }
+if ($null -ne $picked) { $vault = [string]$picked }
+if (-not $vault) {
+    $vault = $ownVault
+    $before = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'JARVIS Vault'
+    if ($null -eq $picked -and $data -ieq (Join-Path $env:LOCALAPPDATA 'JarvisCommand') -and -not (Test-Path -LiteralPath $ownVault) -and (Test-Path -LiteralPath (Join-Path $before 'Conversations'))) { $vault = $before }
 }
 if ($vault) {
     $expanded = [Environment]::ExpandEnvironmentVariables($vault)
@@ -48,8 +61,6 @@ if ($vault) {
         exit 1
     }
 }
-$data = Join-Path $env:LOCALAPPDATA 'JarvisCommand'
-if ($env:JCC_STATE_DIR) { $data = $env:JCC_STATE_DIR }
 
 function To-RecycleBin([string]$Folder) {
     Add-Type -AssemblyName Microsoft.VisualBasic
@@ -114,7 +125,8 @@ $kept = @()
 if ($DeleteData -and (Test-Path -LiteralPath $data)) { To-RecycleBin $data; Write-Host "Moved JARVIS's data folder to the Recycle Bin: $data" }
 elseif (Test-Path -LiteralPath $data) { $kept += "  JARVIS's data folder (settings, chats): $data" }
 if ($vault -and $DeleteNotes -and (Test-Path -LiteralPath $vaultFull)) { To-RecycleBin $vaultFull; Write-Host "Moved your notes vault to the Recycle Bin: $vaultFull" }
-elseif ($vault) { $kept += "  Your notes vault:      $vault" }
+elseif (Test-Path -LiteralPath $vaultFull) { $kept += "  Your notes vault:      $vaultFull" }
+if ($ownVault -ine $vaultFull -and (Test-Path -LiteralPath $ownVault)) { $kept += "  JARVIS's own notes:    $ownVault" }
 Write-Host ''
 if ($kept) { Write-Host 'Kept, for you to keep or delete yourself:'; $kept | ForEach-Object { Write-Host $_ } }
 Write-Host '  Keys, if you saved any: Windows Credential Manager, entries starting with "jarvis-command".'
