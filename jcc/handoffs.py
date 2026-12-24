@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 from jcc import project_policy,projects
 from jcc.redact import redact
+from jcc.privacy import withheld
 from jcc.vault import parse_frontmatter
 
 
@@ -23,7 +24,7 @@ def export(cfg,key):
         if path.parent.name not in (key,project.name):continue
         if not eligible(path,cfg.vault):continue
         text=path.read_text('utf-8',errors='replace')[:12000];fm,memory=parse_frontmatter(text)
-        if fm.get('private'):continue
+        if withheld(fm):continue
         source=path.relative_to(cfg.vault).with_suffix('').as_posix();sources.append(source);body.extend(['[['+source+']]','',redact(memory),''])
     if not sources:body.append('No eligible project memory note found. Use Recall to inspect source-linked decisions.')
     jobs=[]
@@ -31,7 +32,7 @@ def export(cfg,key):
         if not eligible(path,cfg.vault) or not re.fullmatch(r'\d{8}-\d{6}-[0-9a-f]{4}',path.stem):continue
         if path.stat().st_size>300000:continue
         fm,_=parse_frontmatter(path.read_text('utf-8',errors='replace'))
-        if fm.get('private') or fm.get('project_key')!=key:continue
+        if withheld(fm) or fm.get('project_key')!=key:continue
         jobs.append((path.stem,fm))
         if len(jobs)==5:break
     body.extend(['','## Recent changes, checks and unresolved work',''])

@@ -226,6 +226,9 @@ class RunTest(EngineTestCase):
                     with shared.lock:
                         shared.together += 1
                         shared.most = max(shared.most, shared.together)
+                    until = time.time() + 4                               # a busy computer can be slow to start the other one
+                    while shared.most < 2 and time.time() < until:
+                        time.sleep(0.01)
                 try:
                     return inner(system, prompt, seat, cwd, agent)
                 finally:

@@ -159,7 +159,9 @@ Import JSON/ZIP files with the details-panel picker or put them in the watched i
 - [Codex account limits](https://learn.chatgpt.com/docs/app-server)
 - [Claude subscription limits](https://code.claude.com/docs/en/statusline)
 """))
-    dashboard = vault.read("Dashboard.md") or "# Dashboard\n"
+    from jcc.setup_vault import OWN_DASHBOARD
+    from jcc.vaults import is_own
+    dashboard = vault.read("Dashboard.md") or (OWN_DASHBOARD if is_own(cfg) else "# Dashboard\n")
     if "[[System/JARVIS Guide]]" not in dashboard:
         vault.write("Dashboard.md", dashboard + "\n\n## JARVIS workspace\n\n"
                     "- [[System/JARVIS Guide]]\n- [[Conversations/Imported/Index|Imported chat history]]\n"
