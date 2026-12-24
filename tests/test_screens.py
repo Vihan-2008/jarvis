@@ -213,6 +213,14 @@ class TestTheAssistantOnTwoScreens(unittest.TestCase):
         self.box.focus_window("outlook")
         self.assertNotIn("screen 1", self.box.see_screen()[0]["text"])
 
+    def test_a_window_is_put_in_its_half(self):
+        self.box.focus_window("outlook")
+        put = []
+        self.box.put_in = lambda handle, place, target: put.append(place) or True
+        for place in ("left", "right", "full", "behind"):
+            self.assertIn(" now.", self.box.move_window(place=place))
+        self.assertEqual(put, ["left", "right", "full", "behind"])
+
     def test_a_window_is_moved_to_another_screen_by_number_or_by_word(self):
         self.box.focus_window("outlook")
         self.assertEqual(self.box.move_window("main"), f'Moved "{self.windows.title(self.film)}" to the main screen.')

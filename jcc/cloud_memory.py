@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from jcc import secrets
 from jcc.lock import InstanceLock
 from jcc.redact import redact
-from jcc.vault import atomic_write
+from jcc.vault import atomic_write, scan
 
 
 def configure(cfg, endpoint, key):
@@ -185,8 +185,8 @@ def sync(cfg, post=None, budget=20):
     try:
         # Index small notes first so project decisions and guides become useful
         # immediately while long historical transcripts continue in batches.
-        for path in sorted(cfg.vault.rglob("*.md"), key=lambda p: (p.stat().st_size, str(p))):
-            rel = path.relative_to(cfg.vault).as_posix()
+        for rel, _ in sorted(scan(cfg.vault).items(), key=lambda row: (row[1][1], row[0])):
+            path = cfg.vault / rel
             text = note_text(path, cfg.vault)
             if text is None:
                 continue
@@ -273,8 +273,9 @@ def wait_after(status, failures):
 
 
 def main():
-    from jcc.config import load
-    cfg = load()
+    from jcc.config import keep_apart, load
+    from jcc.vaults import follow
+    cfg = keep_apart(load())
     lock = InstanceLock(cfg.state_dir / "cloud-worker.lock")
     if not lock.acquire():
         return
@@ -282,6 +283,7 @@ def main():
     try:
         while True:
             try:
+                follow(cfg)
                 status = sync(cfg, budget=UPLOAD_BUDGET)
             except Exception as e:
                 status = {"at": time.time(), "status": "error", "error": redact(str(e))[:200]}

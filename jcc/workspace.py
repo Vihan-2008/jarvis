@@ -35,8 +35,10 @@ def create(cfg: Config, name: str, kind: str = "any") -> dict:
         raise ValueError("Use a project name beginning with a letter (up to 100 characters).")
     if kind not in ("any", "python", "web", "node"):
         raise ValueError("That is not a kind of project JARVIS knows.")
-    if kind == "node" and not shutil.which("node"):
-        raise ValueError("Node.js is not installed. Choose Python or website, or install Node.js first.")
+    from jcc import toolbox
+    toolbox.need("git")
+    if kind == "node":
+        toolbox.need("node")
     lock = InstanceLock(cfg.state_dir / "projects.lock")
     if not lock.acquire():
         raise ValueError("Another project is being created. Try again in a moment.")

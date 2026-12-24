@@ -28,9 +28,11 @@ from __future__ import annotations
 
 from jcc import own_terms
 import os
+import platform
 import re
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlparse
 
 from jcc.redact import redact
@@ -39,7 +41,7 @@ ALLOW, CONFIRM, DENY = "allow", "confirm", "deny"
 # Tools that do not touch the computer itself; they stay available when PC control is switched off.
 WITHOUT_PC = frozenset({"set_timer", "set_reminder", "list_reminders", "cancel_reminder", "weather", "where_to_watch", "remember", "forget", "add_note",
                         "read_web_page", "make_image", "list_projects", "create_project", "build_with_coding_agents", "connector", "use_accounts",
-                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory"})
+                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "chat_history", "pull_up", "draft_email", "show_answer", "customise"})
 
 def _on_mac() -> bool:
     from jcc import system
@@ -62,7 +64,7 @@ LEVELS = ("sending", "edits", "plan", "all", "bypass", "risky")
 QUIET_TOOLS = frozenset({"see_screen", "list_controls", "list_windows", "find_files", "read_file", "read_web_page", "weather", "list_reminders",
                          "list_projects", "wait", "find_videos", "read_clipboard", "scroll", "set_timer", "set_reminder", "cancel_reminder",
                          "set_volume", "set_brightness", "media", "focus_window", "move_window", "where_to_watch", "list_sites", "site_read",
-                         "site_change", "app_help", "point_at", "clear_marks", "read_window"})       # (site_change only makes a preview on this computer: nothing reaches the site)
+                         "site_change", "app_help", "point_at", "clear_marks", "read_window", "pull_up", "draft_email", "show_answer", "customise"})       # (site_change only makes a preview on this computer: nothing reaches the site)
 # What may still be done in Plan mode besides those: looking things up, which changes nothing.
 PLAN_LOOKS = frozenset({"WebSearch", "WebFetch", "list_projects", "see_screen", "find_files", "read_file", "point_at", "clear_marks", "read_window"})
 # Windows where Enter sends what was typed (chat apps and public posts). In a mail window only ctrl+enter sends.
@@ -145,7 +147,7 @@ _READ_ONLY = {
     "measure-object", "measure", "select-object", "select", "where-object", "sort-object", "sort", "group-object", "group",
     "format-table", "ft", "format-list", "fl", "out-string", "select-string", "sls", "findstr", "tree", "echo", "write-output",
     "write-host", "tasklist", "ver", "get-timezone", "get-culture", "get-uptime", "get-history", "split-path", "join-path",
-    "get-acl", "get-itemproperty", "get-itempropertyvalue", "get-random", "get-host", "get-module"}
+    "grep", "head", "tail", "wc", "get-acl", "get-itemproperty", "get-itempropertyvalue", "get-random", "get-host", "get-module"}
 _GIT_READ = {"status", "log", "diff", "show", "branch", "rev-parse", "describe", "ls-files", "blame", "tag", "remote", "stash"}
 _READS_CONTENT = re.compile(r"\b(get-content|gc|cat|type|select-string|sls|findstr|more|get-clipboard|pbpaste|head|tail|less|grep|xclip|xsel)\b", re.I)
 RUNNABLE = re.compile(r"\.(exe|bat|cmd|com|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msix|appx|scr|hta|reg|lnk|url|jar|py|pyw|cpl|dll|gadget|inf|pif|application)$", re.I)
@@ -193,10 +195,42 @@ def _visible(name: str) -> str:
     return " ".join("".join(c for c in str(name) if unicodedata.category(c) not in ("Cf", "Cc")).split())
 
 
+GOES_BY = "\nJARVIS or another AI goes by what this file says."
+# The same files by name, in a command (jcc/phone.py acted_on knows them by path). A name that is put together inside the
+# command is not seen here. "system" is also a word and a usual name for a folder of code: it is the vault's folder where a
+# path starts with it or has the vault's own name before it (_names_one), or where something is put in it.
+_FROM, _TO = r"(?:^|(?<=[\s\"'\\/=(>:,{;&|]))", r"(?=[\\/\s\"',;)}&|]|$)"
+_GOES_BY = re.compile(r"\b(agents?(\.override)?|claude(\.local)?|gemini|inbox|skill|qwen|warp)\.md\b|\bprojects[\\/][^\\/]+[\\/]memory\.md\b"
+                      r"|\bmcp\.json|\.claude\.json|claude_desktop_config|\bopencode\.json|\.(cursor|windsurf|cline)rules|copilot-instructions|\.instructions\.md\b"
+                      rf"|{_FROM}\.(claude|codex|agents|gemini|cursor|git|obsidian|windsurf|kiro|roo|junie){_TO}"
+                      r"|(?:^|(?<=[\s\"'=(>:,{;&|]))(\.\.?[\\/])*system[\\/]|[\\/]\.\.?[\\/]+system[\\/]"
+                      r"|(^|[;|&(){\r\n]|\s/c\s)[ \t]*[\"']?(cd|chdir|sl|pushd|(set|push)-location|copy-item|cp|copy|robocopy|xcopy|move-item|mv|move|"
+                      r"rename-item|ren|new-item|ni|mkdir|md|(set|add)-content|out-file|tee-object)\b[^;|&\r\n]*[\s:]([\"']?)system"
+                      rf"{_TO}", re.I)
+
+
+def _names_one(command: str, vault: str) -> bool:
+    name = re.escape(Path(vault).name) if vault else ""
+    return bool(_GOES_BY.search(command) or name and re.search(rf"{name}[\"']?[\\/]+system{_TO}", command, re.I))
+
+
+def acted_on(path: str, vault: str) -> bool:
+    """Whether JARVIS or another AI goes by what this file says, wherever it is and however its path is written."""
+    from jcc import phone
+    path = os.path.expandvars(str(path))
+    if os.name != "nt":
+        path = path.replace(":", "_")                  # (only Windows gives a colon in a name a meaning: "Call 10:30.md" is a plain note elsewhere)
+    # (also with look-alike letters read as the plain ones, as a Mac does with some)
+    return any(phone.acted_on(one, Path(vault or ".").absolute()) for one in {path, unicodedata.normalize("NFKC", path)})
+
+
 def command_core(command: str) -> bool:
     """Whether a command deletes something, or is of the kind an attack would use. Asked about at every level."""
     text = " ".join(str(command).split())
     return bool(DELETE_COMMAND.search(text) or SYSTEM_COMMAND.search(text))
+
+
+_INTO_FILE = re.compile(r"\s[\"']?--output\b|\b(sort|tree)\b(?!-object).*\s[\"']?-(?!prop|top|bottom)\w{0,3}o", re.I)     # looking, but written to a file
 
 
 def command_kind(command: str) -> str:
@@ -206,9 +240,12 @@ def command_kind(command: str) -> str:
         return "blocked"
     if RISKY_COMMAND.search(text):
         return "risky"
-    if any(mark in text for mark in (">", "{", "$(", "`", "\n")) or re.search(r"\$(?!env:\w+|home\b|pwd\b|null\b|true\b|false\b|_\b)", text, re.I):
+    # What is in quotes is only text; a bracket outside them runs what is in it. Where a quote may not be what it looks like
+    # (in a comment, after a backslash), nothing is taken for quoted.
+    bare = text if re.search("[\u2018-\u201f#]|--%|\\\\[\"']", text) else re.sub(r"\"[^\"]*\"|'[^']*'", "", text)
+    if any(mark in text for mark in (">", "{", "$(", "`")) or "(" in bare or _INTO_FILE.search(text) or re.search(r"\$(?!env:\w+|home\b|pwd\b|null\b|true\b|false\b|_\b)", text, re.I):
         return "normal"
-    for segment in re.split(r"[|;]|&&|\|\|", text):
+    for segment in re.split(r"[|;&\r\n]+", str(command)):
         words = segment.strip().split()
         if not words:
             continue
@@ -226,13 +263,17 @@ def reads_content(command: str) -> bool:
     return bool(_READS_CONTENT.search(str(command)))
 
 
+def _real(path: str) -> str:
+    text = _full(path)
+    if os.sep != "\\":
+        text = text.replace("\\", "/")              # a path written the Windows way is still a path: "..\Private" must not slip past
+    return os.path.realpath(text)
+
+
 def _norm(path: str) -> str:
     try:
         # Lower case on every system: a Mac's disk ignores case too, so "Vault/private" must count as "Vault/Private".
-        text = os.path.expandvars(os.path.expanduser(str(path)))
-        if os.sep != "\\":
-            text = text.replace("\\", "/")          # a path written the Windows way is still a path: "..\Private" must not slip past
-        return os.path.normcase(os.path.realpath(text)).replace("/", "\\").lower()
+        return os.path.normcase(_real(path)).replace("/", "\\").lower()
     except (OSError, ValueError):
         return str(path).lower().replace("/", "\\")
 
@@ -244,34 +285,224 @@ def inside(path: str, folder: str) -> bool:
     return target == base or target.startswith(base + "\\")
 
 
-def path_problem(path: str, vault: str = "", state_dir: str = "") -> str | None:
-    text = str(path)
-    if SECRET_PATH.search(text) or SECRET_PATH.search(_norm(text)):
-        return "JARVIS does not open or change password, key, browser-profile or system files."
-    if vault and inside(text, os.path.join(vault, "Private")):
+def _full(path: str) -> str:
+    """A path with its variables read. One that is whole already is what a tool opens as it stands (Toolbox._path): nothing in it
+    is read a second time, or another file would be judged than the one that is opened."""
+    text = str(path).strip().strip('"')
+    return text if os.path.isabs(text) else os.path.expandvars(os.path.expanduser(text))
+
+
+def _elsewhere(flat: str) -> bool:
+    """Windows' own long form, or a whole disk of a computer by the network. (A share that is only hidden, "homes$", is an ordinary one.)"""
+    parts = flat[2:].split("\\")
+    return flat.startswith("\\\\") and (parts[0] in ("?", ".", "") or len(parts) > 1 and bool(re.fullmatch(r"(?:[a-z]|admin|ipc)\$", parts[1].rstrip(" ."), re.I)))
+
+
+def place(path: str) -> str | None:
+    r"""Where a path really leads: the file is opened for a moment and the system says what was opened (jcc/realfile.py). For
+    one that is not there yet, its nearest folder that is. None where that cannot be told for certain, or where the path is one
+    no program needs: Windows' own long form ("\\?\C:\..."), a disk of a computer by the network ("\\localhost\C$\..."), a part
+    of a file ("note.md::$DATA"), a drive without a folder ("C:note.md")."""
+    from jcc import realfile
+    text = _full(path)
+    try:
+        if os.sep == "\\":
+            flat = text.replace("/", "\\")
+            if _elsewhere(flat) or ":" in flat[2:] or flat[1:2] == ":" and flat[2:3] != "\\":
+                return None
+            text = os.path.abspath(text)               # (Windows itself says what dots and spaces come to, as it does when a file is opened)
+            if _elsewhere(text):
+                return None
+        else:
+            if "\\" in text and ".." in text and os.path.isabs(text):
+                return None                            # (a name may hold a backslash here: which folder ".." leaves is not certain)
+            if not os.path.lexists(text):
+                text = text.replace("\\", "/")          # a path written the Windows way is still a path: "..\Private" must not slip past
+            text = os.path.join(os.getcwd(), text)
+        there, rest = text, []
+        while not os.path.lexists(there):
+            above, name = os.path.split(there)
+            if above == there:
+                return os.path.normpath(text)          # (a drive that is not there)
+            there, rest = above, [name, *rest]
+        if ".." in rest:                               # (out of a folder that is not there, so with no link in it)
+            return place(os.path.normpath(os.path.join(realfile.led(there), *rest)))
+        if os.sep == "\\":
+            rest = [name.rstrip(" .") for name in rest]      # (Windows leaves these out of a name it makes)
+            if "" in rest:
+                return None
+        real = os.path.join(realfile.led(there), *(name for name in rest if name not in ("", ".")))
+    except (OSError, ValueError):
+        return None
+    return None if _elsewhere(real) else real
+
+
+def _part_of(real: str, folder: str) -> list[str] | None:
+    """The folders and the name of a real path below this folder, in small letters, or None when it is not in it."""
+    if not folder:
+        return None
+    target, base = os.path.normcase(real).replace("/", "\\").lower(), _norm(folder).rstrip("\\")
+    if target == base or target.startswith(base + "\\"):
+        return target[len(base):].strip("\\").split("\\")
+    # The same folder can have another name (a shared folder of this computer, a Mac's other ways to its disk): the disk is asked.
+    from jcc.phone import in_vault
+    rel = in_vault(Path(real), Path(folder))
+    return rel.lower().split("/") if rel is not None else None
+
+
+UNSURE = "JARVIS cannot tell for certain which file that path leads to. Write it the ordinary way, in full and with no link in it."
+
+
+def _private_place(real: str, vault: str) -> str | None:
+    """Why an AI may not have what lies at this real path, as far as the notes go."""
+    parts = _part_of(real, vault)
+    if parts is None:
+        return None
+    if "private" in parts:
         return "Notes in your Private folder are never shown to an AI."
-    if state_dir and inside(text, state_dir):
+    from jcc import privacy
+    return "That note is marked private, so it is never shown to an AI." if privacy.marked(real) else None
+
+
+def path_problem(path: str, vault: str = "", state_dir: str = "") -> str | None:
+    text, real = str(path), place(path)
+    if SECRET_PATH.search(text) or SECRET_PATH.search(_norm(text)) or real and SECRET_PATH.search(real):
+        return "JARVIS does not open or change password, key, browser-profile or system files."
+    if real is None:
+        return UNSURE
+    problem = _private_place(real, vault)
+    if problem:
+        return problem
+    if _part_of(real, state_dir) is not None:
         return "JARVIS's own settings folder is off limits."
     return None
+
+
+_QUOTES = str.maketrans("“”„‘’‚‛", "\"" * 3 + "'" * 4)
+_LOOSE, _TIGHT = r"\s\"';|&()<>", r"\s\"';|&()<>,{}=@+\[\]"
+_HELD = 0xE000                                         # (a character that was written so as to be only itself is put here while the words are parted)
+
+
+_CURLY = "“”„‘’‚‛"
+
+
+def _held(char: str) -> str:
+    return chr(0xF8F0 + _CURLY.index(char)) if char in _CURLY else chr(_HELD + ord(char)) if ord(char) < 0x18F0 else char
+
+
+def _let_go(text: str) -> str:
+    return re.sub("[\ue000-\uf8f6]", lambda m: _CURLY[ord(m[0]) - 0xF8F0] if ord(m[0]) >= 0xF8F0 else chr(ord(m[0]) - _HELD), text)
+
+
+def _words(command: str) -> set[str]:
+    """What in a command could be a path: each word, in quotes or not, the words inside what is in quotes, and what follows a
+    colon or a plus ("/in:C:\\a.md", "HEAD:a.md"). It is read in every way a shell might, as only one of them has to be a private note."""
+    windows, found, level = os.sep == "\\", set(), {command}
+    for _ in range(3):
+        quoted = set()
+        for text in level:
+            text = re.sub(r"`(.)" if windows else r"\\(.)", lambda m: _held(m[1]), text)
+            forms = {text}
+            if windows:                                # (a quote mark written twice inside quotes is that mark)
+                forms.add(re.sub("(['‘’‚‛])['‘’‚‛]|([\"“”„])[\"“”„]", lambda m: _held(m[1] or m[2]), text))
+            for form in forms | {form.translate(_QUOTES) for form in forms}:
+                for ends in (_LOOSE, _TIGHT):
+                    for word in re.findall(rf"(?:\"[^\"]*\"|'[^']*'|[^{ends}])+", form):
+                        found.add(re.sub(r"[\"']", "", word))
+                        quoted |= {one or other for one, other in re.findall(r"\"([^\"]*)\"|'([^']*)'", word)}
+        level = {_let_go(text) for text in quoted} - {""}
+        found |= level
+    found = {_let_go(word).strip() for word in found}
+    for word in list(found):
+        found |= {word[at.end():] for at in list(re.finditer("[:+]", word))[:8]}
+    return found - {""}
+
+
+def _here(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    return host in ("localhost", "::1", platform.node().lower()) or host.startswith("127.") or host.endswith(".ipv6-literal.net")
+
+
+NAMED = (" The command has that name in it as a word of its own, and JARVIS cannot tell whether it means the folder or only the word."
+         " If only the word is meant, write it differently, or run the command in another folder.")
+
+
+def _command_problem(command: str, folder: str, vault: str) -> str | None:
+    """The same for the folder a command runs in and the files it names in full or from there. What it works out by itself
+    (with a variable of its own, a wildcard, a script, or by going to another folder first) is not known here."""
+    windows, base = os.sep == "\\", _norm(vault).rstrip("\\")
+    away = windows and not base.startswith("\\\\")     # (no other computer is asked for anything only because a command names it)
+    tail = base[2:] if base[1:2] == ":" else base
+    flat = re.sub(r"[\"'`]", "", (command if windows else re.sub(r"\\(.)", r"\1", command)).translate(_QUOTES)).replace("/", "\\").lower()
+    if re.search(re.escape(re.sub(r"[\"'`]", "", tail.translate(_QUOTES))) + r"\\+private(?!\w)", flat):
+        return "Notes in your Private folder are never shown to an AI."
+    if folder and away and folder.replace("/", "\\").startswith("\\\\"):
+        if _here(folder[2:].replace("/", "\\").split("\\")[0]) or _elsewhere(folder.replace("/", "\\")):
+            return UNSURE
+        here = folder
+    else:
+        here = folder if folder and os.path.isdir(folder) else os.path.expanduser("~")      # (as run_shell takes it)
+        if folder:
+            real = place(folder)
+            problem = UNSURE if real is None else _private_place(real, vault)
+            if problem:
+                return problem
+    only_the_word = None
+    for word in _words(command):
+        bare = word.lower() == "private"
+        word = re.sub(r"^(?:-{1,2}[\w-]+[:=]|(?:[\w.]+\\)?FileSystem::)", "", word, flags=re.I)
+        word = re.sub(r"^file:(?://\w*)?/+", "" if windows else "/", word, flags=re.I)
+        word = re.sub(r"\$env:(\w+)", lambda m: os.environ.get(m[1], m[0]), re.sub(r"\$(?:env:)?home\b", lambda m: os.path.expanduser("~"), word, flags=re.I), flags=re.I)
+        word = os.path.expandvars(os.path.expanduser(word))
+        if not word or "://" in word:
+            continue
+        if windows:
+            word = word.replace("/", "\\")
+            if word.startswith("\\\\"):
+                if _elsewhere(word) and tail in os.path.abspath(word).lower():
+                    return UNSURE
+                if away and not _here(word[2:].split("\\")[0]):
+                    continue
+            elif word[1:2] == ":" and word[2:3] != "\\":
+                word = word[2:]                        # ("C:note.md": from the folder it runs in)
+            stream = word.find(":", 2)
+            word = word[:stream] if stream > 0 else word           # ("note.md::$DATA" is the note)
+        whole = os.path.join(here, word)
+        if away and whole.startswith("\\\\") and not word.startswith("\\\\"):
+            continue
+        if not re.search(r"[\\/]", word) and not os.path.lexists(whole):
+            continue                                   # (no such file, and the folder it would be in was judged)
+        real = place(whole)
+        problem = (UNSURE if tail in word.replace("/", "\\").lower() else None) if real is None else _private_place(real, vault)
+        if problem and not bare:
+            return problem
+        only_the_word = only_the_word or problem
+    return only_the_word and only_the_word + NAMED         # (said only where nothing else in the command is a private note)
 
 
 PLAN_FIRST = ("Plan mode is on: the owner wants a plan before anything is changed, so this was not done. Look around as much as "
               "you need, then write the plan as a short numbered list and end by asking whether to go ahead.")
 
 
+def opens_app(tool: str, args) -> bool:
+    """pull_up starts a program when what it pulls up is one: the same as open_app then, and not only something shown."""
+    return tool == "pull_up" and isinstance(args, dict) and args.get("what") == "app" and args.get("do") in (None, "", "open")
+
+
 def decide(tool: str, args: dict, ctx: Context) -> Decision:
     """The single place where an assistant action is allowed, held for a yes, or refused."""
     decision = _decide(tool, args, ctx)
-    looks = tool in QUIET_TOOLS or tool in PLAN_LOOKS or tool == "use_outlook" or (tool == "use_accounts" and not (args or {}).get("change"))
+    starts = opens_app(tool, args)
+    looks = tool in QUIET_TOOLS and not starts or tool in PLAN_LOOKS or tool == "use_outlook" or (tool == "use_accounts" and not (args or {}).get("change"))
     if ctx.level == "plan" and decision.verdict != DENY and not looks:
         return _deny(PLAN_FIRST)
-    if ctx.level == "all" and decision.verdict == ALLOW and tool not in QUIET_TOOLS:
+    if ctx.level == "all" and decision.verdict == ALLOW and (tool not in QUIET_TOOLS or starts):
         given = args if isinstance(args, dict) else {}
-        what = {"open_app": "open " + str(given.get("name", "that app"))[:40], "open_website": "open that web page", "open_file": "open that file",
+        what = {**dict.fromkeys(("open_app", "pull_up"), "open " + str(given.get("name", "that app"))[:40]), "open_website": "open that web page", "open_file": "open that file",
                 "click": "click there", "click_control": "press “" + (ctx.control or str(given.get("name", "")))[:40] + "”",
                 "type_text": "type that", "type_into": "type that", "press_keys": "press " + str(given.get("keys", "that key"))[:30],
                 "run_command": "run that command", "write_file": "write that file", "play_music": "play that", "play_show": "put that on",
-                "write_email": "write that email", "use_outlook": "look this up in your Outlook"}.get(tool, "use " + tool.replace("_", " "))
+                "write_email": "write that email", "get_ready": "open your apps" if given.get("action") == "run" else "change what “Get everything ready” opens", "use_outlook": "look this up in your Outlook"}.get(tool, "use " + tool.replace("_", " "))
         return _ask("all", f"Shall I {what}?", redact(str(given))[:300])
     return decision
 
@@ -288,11 +519,43 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
     if tool in ("open_app", "list_projects", "create_project", "set_timer", "set_reminder", "list_reminders", "cancel_reminder",
                 "add_note", "scroll", "see_screen", "list_controls", "media", "list_windows", "focus_window", "move_window", "wait", "set_volume",
                 "set_brightness", "lock_pc", "find_files", "read_clipboard", "write_clipboard", "play_music", "play_show", "write_email",
-                "point_at", "clear_marks", "read_window"):       # (point_at and clear_marks only draw a ring: nothing is pressed)
+                "point_at", "clear_marks", "read_window", "undo"):       # (point_at and clear_marks only draw a ring: nothing is pressed;
+            # undo only puts back what JARVIS itself changed a moment ago, and only where that is still as it left it: jcc/undo.py)
         return _allow()
 
     if tool in ("list_sites", "site_read", "site_change"):
         # The owner's connected websites (jcc/sites.py): reading them, and making a change into a preview on this computer.
+        return _allow()
+    if tool == "pull_up":
+        # A panel in JARVIS's own window: the assistant learns that it is shown, never what is in it. The town in a forecast
+        # is the one thing that leaves this computer, so it has the same rule as the weather itself.
+        if careful and ctx.private and args.get("what") == "weather" and args.get("name") and args.get("do") in (None, "", "open"):
+            return _ask("careful", "Shall I send this to an outside service?", str(args.get("name")))
+        return _allow()
+    if tool == "customise":
+        # How JARVIS looks and talks: plain values from short lists (jcc/customise.py), shown at once with a way to undo them. What
+        # it may do and when it asks first are not among them. It stays that way on other days, so it is asked about when
+        # something other than its owner may be behind the request.
+        if careful:
+            what = {"undo": "undo the last change to how I look and talk", "reset": "put how I look and talk back to standard"}.get(str(args.get("do")),
+                                                                                                         "change how I look or talk")
+            return _ask("careful", f"Shall I {what}?", redact(f"{args.get('setting') or ''}: {args.get('value') or ''}")[:200] if args.get("setting") else "", core=True)
+        return _allow()
+    if tool == "camera":
+        # In JARVIS's own window, with a sign while it is on. Putting it on is asked about when something other than its owner
+        # may be behind the request, at every level; looking needs it to be on already.
+        if careful and args.get("do") in (None, "", "open"):
+            return _ask("careful", "Shall I turn your camera on?", "A picture is sent to the AI only when you ask about what it sees.", core=True)
+        return _allow()
+    if tool in ("draft_email", "show_answer"):
+        # A card in JARVIS's own window (jcc/cards.py). Writing on it sends nothing; sending the draft has its own question.
+        return _allow()
+    if tool == "get_ready":
+        # Its owner's own list of apps. Running or showing it is what they set it up for; what is on it stays, and is opened
+        # another day with no question, so a change is asked about when something else may be behind the request.
+        if careful and args.get("action") in ("add", "remove"):
+            change = "add this to" if args.get("action") == "add" else "take this out of"
+            return _ask("careful", f"Shall I {change} what “Get everything ready” opens?", str(args.get("name", "")), core=True)
         return _allow()
     if tool == "app_help":
         # JARVIS's own guides and data map (jcc/app_help.py): read on this computer, nothing sent anywhere.
@@ -317,13 +580,30 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         request = str(args.get("request", ""))
         if args.get("change"):
             return _ask("send", "Shall I do this in your online accounts?", request, core=True)
-        return _ask("careful", "Shall I look this up in your online accounts?", request) if careful else _allow()
+        # (When an app cannot be asked directly, the helper gets the request as it was worded: so that is always shown too.)
+        otherwise = f"\nIf that does not work, a helper looks up: {request}"
+        if isinstance(args.get("mail"), dict):
+            # Gmail is asked with these words, not with the request: so they are what the owner is shown (jcc/online.py, find_mail).
+            find = args["mail"]
+            exact = [f"{label} “{' '.join(str(find[name]).split())[:120]}”" for name, label in (("from", "from"), ("words", "about")) if find.get(name)]
+            exact += ["unread"] if find.get("unread") is True else []
+            exact += [f"from the last {str(find['days'])[:10]} days"] if find.get("days") else []
+            exact = ", ".join(exact) or "the newest in the inbox"
+            whole = args.get("full") is True
+            return _ask("careful", "Shall I read this email in your Gmail?" if whole else "Shall I look for these emails in your Gmail?",
+                        ("The whole text of the newest email: " if whole else "Who, when and the subject of emails: ") + exact + otherwise) if careful else _allow()
+        direct = {"github": "Your open pull requests, reviews asked of you and issues assigned to you, in GitHub.",
+                  "schoolwork": "Your courses, their work and what you have handed in, in Google Classroom."}.get(str(args.get("look") or ""))
+        return _ask("careful", "Shall I look this up in your online accounts?", direct + otherwise if direct else request) if careful else _allow()
 
     if tool == "use_outlook":
         # The owner's mail and calendar in classic Outlook on this PC (jcc/outlook.py): it only reads, and only the accounts
         # the owner switched on. Sending goes through send_email, which is always asked about.
         what = " ".join(str(args.get(key) or "") for key in ("action", "folder", "query", "from_person") if args.get(key))
         return _ask("careful", "Shall I look this up in your Outlook?", what[:300]) if careful else _allow()
+
+    if tool == "chat_history":
+        return _allow()            # (this chat's own earlier messages: what this same AI is told of anyway)
 
     if tool == "recall_memory":
         # The owner's Hindsight memory (jcc/hindsight.py): read only. In a chat that read outside content, what it holds could be
@@ -431,16 +711,23 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
     if tool == "run_command":
         command = str(args.get("command", ""))
         kind = command_kind(command)
-        if kind == "blocked":
+        where = str(args.get("folder") or "")
+        if kind == "blocked" or where and BLOCKED_COMMAND.search(where + "/" + command):
             return _deny("JARVIS does not run commands that touch disks, saved passwords, browser profiles or the system's security.")
+        problem = _command_problem(command, where, ctx.vault) if ctx.vault else None
+        if problem:
+            return _deny(problem)
         low = command.lower().replace("/", "\\")
+        there = f"In the folder {where}\n" if where else ""        # (before the command, which may be long enough to push it out of what is shown)
         for folder, why in ((ctx.state_dir, "JARVIS's own settings"), (ctx.app_dir, "JARVIS's own program")):
-            if folder and folder.lower().replace("/", "\\").rstrip("\\") in low and kind != "read":
-                return _ask("risky", "Shall I run this command?", command + "\nIt touches " + why + ".", core=True)
+            if folder and kind != "read" and (folder.lower().replace("/", "\\").rstrip("\\") in low or os.path.isabs(where) and inside(where, folder)):
+                return _ask("risky", "Shall I run this command?", "It touches " + why + ".\n" + there + command, core=True)
+        goes_by = careful and kind != "read" and (_names_one(command, ctx.vault) or bool(where) and acted_on(where + "/new.md", ctx.vault))
+        said = there + ("JARVIS or another AI goes by what a file it names, or its folder, says.\n" if goes_by else "") + command
         if kind == "risky":
-            return _ask("risky", "Shall I run this command?", command, core=command_core(command))
+            return _ask("risky", "Shall I run this command?", said, core=goes_by or command_core(command))
         if kind == "normal" and careful:
-            return _ask("careful", "Shall I run this command?", command)
+            return _ask("careful", "Shall I run this command?", said, core=goes_by)
         return _allow()
 
     if tool in ("read_file", "write_file", "open_file"):
@@ -461,6 +748,8 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
             return _ask("risky", "Shall I write to this file?", path + "\nPrograms read this file when they start.", core=True)
         if args.get("exists") and not args.get("own"):     # (a file JARVIS itself wrote in this conversation may be rewritten)
             return _ask("risky", f"Shall I replace the file {name}?", path + "\nWhat it holds now would be lost.", core=True, edit=True)
+        if careful and acted_on(path, ctx.vault):          # (what a page says must not become what an AI goes by, not even in a new file)
+            return _ask("careful", f"Shall I {'change' if args.get('exists') else 'create'} the file {name}?", path + GOES_BY, core=True, edit=True)
         if careful:
             return _ask("careful", "Shall I create this file?", path, edit=True)
         return _allow()
@@ -497,6 +786,9 @@ def marks(tool: str, args: dict) -> tuple[bool, bool]:
         return True, False
     if short in ("read_file", "see_screen", "list_controls", "read_clipboard", "list_windows", "read_window", "do_steps"):
         return True, True
+    if short == "camera":
+        look = (args or {}).get("do") == "look"
+        return look, look          # (what is in front of it is its owner's own, and may hold other people's writing)
     if short == "find_files":
         return False, True
     if short == "site_read":

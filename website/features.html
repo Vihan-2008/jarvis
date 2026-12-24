@@ -3,24 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Features · JARVIS</title>
-<meta name="description" content="Every JARVIS feature: voice, working in your apps, coding agents, projects, memory, phone, websites and more, with what each one needs.">
+<title>Every feature of JARVIS, the free AI assistant for PC and Mac</title>
+<meta name="description" content="Everything JARVIS does on Windows and Mac: voice, working in your apps, coding agents, slides and sheets, email, notes, routines and a phone app, with what each needs.">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#05070f">
+<meta name="theme-color" content="#101011">
 <meta name="referrer" content="no-referrer">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="JARVIS">
 <meta property="og:url" content="https://vihan-2008.github.io/jarvis/features.html">
-<meta property="og:title" content="Features · JARVIS">
-<meta property="og:description" content="Every JARVIS feature: voice, working in your apps, coding agents, projects, memory, phone, websites and more, with what each one needs.">
+<meta property="og:title" content="Every feature of JARVIS, the free AI assistant for PC and Mac">
+<meta property="og:description" content="Everything JARVIS does on Windows and Mac: voice, working in your apps, coding agents, slides and sheets, email, notes, routines and a phone app, with what each needs.">
 <meta property="og:image" content="https://vihan-2008.github.io/jarvis/assets/social.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="JARVIS, the AI assistant that works on your computer, beside its hologram face.">
+<meta property="og:image:alt" content="JARVIS, the AI assistant that works on your computer, beside its hologram: a black hole ringed with blue light.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://vihan-2008.github.io/jarvis/features.html">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/site.css">
 <script src="assets/site.js" defer></script>
+<script src="assets/visits.js" defer></script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "JARVIS", "item": "https://vihan-2008.github.io/jarvis/"}, {"@type": "ListItem", "position": 2, "name": "Features", "item": "https://vihan-2008.github.io/jarvis/features.html"}]}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
@@ -73,7 +76,9 @@
     <div><dt>Interrupting</dt><dd>Start speaking and it stops to listen. “Stop” works even while it is talking.</dd></div>
     <div><dt>Knowing who you are talking to</dt><dd>It ignores talk that is not meant for it, and the sound your own computer plays. When it cannot tell, it asks “Was that for me?”</dd></div>
     <div><dt>Speech without a key</dt><dd>Speech is turned into text on your computer after one download of about 70 MB. With a Groq or OpenAI key it uses Whisper instead.</dd></div>
-    <div><dt>Its voice</dt><dd>It speaks with a built-in voice. ElevenLabs voices work too, with your own key.</dd></div>
+    <div><dt>Its own voice</dt><dd><p>JARVIS speaks with a voice of its own, made on your computer. ElevenLabs voices work too, with your own key.</p><p class="needs">English only, after one download of 120 to 230 MB. Other languages use the voices of your system or of Microsoft Edge.</p></dd></div>
+    <div><dt>Answer only my voice</dt><dd>Say five short sentences once, and it ignores most other voices, a TV or a video. It is a filter and not a lock. Off unless you turn it on.</dd></div>
+    <div><dt>Moving with your music</dt><dd>The hologram can move with whatever your computer plays. The sound is only measured, never recorded or sent. Type <kbd>/visualiser</kbd>.</dd></div>
     <div><dt>Dictation</dt><dd><p>Press <kbd>Ctrl Alt D</kbd> on Windows or <kbd>Control Option D</kbd> on Mac, speak, and the words are typed where your cursor is.</p><p class="needs">Needs a Groq or OpenAI key for speech.</p></dd></div>
   </dl>
       </section>
@@ -86,7 +91,10 @@
     <div><dt>Browser commands</dt><dd>New tab, back, reload and other one-key commands happen at once, with no AI involved.</dd></div>
     <div><dt>Type from any app</dt><dd>Press <kbd>Ctrl Alt C</kbd> on Windows or <kbd>Control Option C</kbd> on Mac for a small bar you can type a request into.</dd></div>
     <div><dt>How much it may do alone</dt><dd>In Auto, the usual mode, it asks only before sending or deleting. Manual asks before every change. Bypass turns the asking off, so it also sends without asking. Accept edits and Plan are in between.</dd></div>
+    <div><dt>Holds your other apps</dt><dd><p>Say “open Chrome as a panel” and use the app itself inside JARVIS’s window. Make it bigger, put it away, or take its window back.</p><p class="needs">On Windows. On a Mac the app opens beside JARVIS. Apps that run as administrator open in their own window.</p></dd></div>
+    <div><dt>Live mode</dt><dd><p>JARVIS keeps track of the buttons and boxes in the window in front, so it can act there without looking first. Banking, payment, password and sign-in windows are never read, and a sign on the screen shows while it is on.</p><p class="needs">Off unless you turn it on. With a request about that window, the names of its controls go to the AI you use.</p></dd></div>
     <div><dt>What it never does</dt><dd>Type your passwords or card numbers, or act in banking, payment or password manager windows. No mode changes that. It is also told never to buy anything, and to leave that part to you.</dd></div>
+    <div><dt>Undo that</dt><dd><p>Say it, and JARVIS puts back what it changed for you in the last half hour, such as the text in a box, the volume or a file it wrote.</p><p class="needs">Not for anything sent, paid for or deleted.</p></dd></div>
     <div><dt>Stopping it</dt><dd><kbd>Ctrl Alt Backspace</kbd> on Windows or <kbd>Control Option Delete</kbd> on Mac stops everything. You can also press Esc twice while it works in another app.</dd></div>
   </dl>
       </section>
@@ -126,15 +134,20 @@
         <h2 id="memory-title">Memory</h2>
         <dl class="rows">
     <div><dt>Notes you can read</dt><dd>What it remembers is kept as plain notes in a folder on your computer. Edit or delete them as you like.</dd></div>
-    <div><dt>Private notes</dt><dd><p>Notes in the Private folder are never given to an AI.</p><p class="needs">If you set up a backup of your notes to GitHub, that backup includes the private ones.</p></dd></div>
+    <div><dt>Your own notes</dt><dd>Read, search and change them in JARVIS: type <kbd>/notes</kbd>. One button copies your notes over from Obsidian, with the private ones left out.</dd></div>
+    <div><dt>Learning from corrections</dt><dd>Correct it once and it knows next time. See, change or erase what it learned with <kbd>/learned</kbd>.</dd></div>
+    <div><dt>Deleting a chat</dt><dd>You can bring it back for 24 hours. Then JARVIS erases it from your computer, with what it remembered from it. Reminders, timers and quick notes made in it stay, unless you tick the box to delete them too.</dd></div>
+    <div><dt>Private notes</dt><dd><p>JARVIS leaves notes in the Private folder out of what it gives an AI, and its file tools don't open them for one.</p><p class="needs">Commands and coding agents run as you, so they can reach any file you can. If you set up a backup of your notes to GitHub, that backup includes the private ones.</p></dd></div>
     <div><dt>Hindsight</dt><dd>Connect your own Hindsight server for a longer memory.</dd></div>
   </dl>
       </section>
       <section class="group" id="phone" data-holo="listening" aria-labelledby="phone-title">
         <h2 id="phone-title">Phone</h2>
         <dl class="rows">
-    <div><dt>Chat from your phone</dt><dd><p>Pair a phone with a code and talk to the JARVIS on your computer.</p><p class="needs">Runs in your own free Supabase and Cloudflare accounts. Needs iOS 17 or Chrome 137 or later. Messages are kept there for up to seven days.</p></dd></div>
-    <div><dt>Continue on phone</dt><dd>Leave your desk and carry on with the same chat.</dd></div>
+    <div><dt>An app for iPhone and Android</dt><dd><p>Scan one code, and your phone has the chats of your computer, live answers, and what waits for your yes.</p><p class="needs"><a class="text-link" href="phone/">Get the app</a>. Your computer has to be on for its own chats. Macs need an Apple processor.</p></dd></div>
+    <div><dt>With the computer off</dt><dd><p>The app chats, talks, searches the web and sets reminders by itself. What only the computer can do waits until it is on.</p><p class="needs">Needs an AI key on the phone. Google gives one for free.</p></dd></div>
+    <div><dt>JARVIS Hands</dt><dd><p>A small separate app that lets JARVIS tap and type in your other phone apps. It asks before it uses an app and before it sends anything, and a Stop button stays on the screen.</p><p class="needs">Android only, and off until you turn it on. Apple does not let one app work another.</p></dd></div>
+    <div><dt>Only your phone</dt><dd>You say yes on the computer to each phone, and choose what it may do. The link between them is encrypted.</dd></div>
   </dl>
       </section>
       <section class="group" id="websites" data-holo="code" aria-labelledby="websites-title">
@@ -161,6 +174,9 @@
         <h2 id="extend-title">Skills, mods and assistants</h2>
         <dl class="rows">
     <div><dt>Skills</dt><dd>Add skills others have written. Each is scanned by SkillSpector before it is installed.</dd></div>
+    <div><dt>Built-in playbooks</dt><dd>24 short guides that help it with writing, web pages, code and more. There is nothing to install.</dd></div>
+    <div><dt>Make it yours</dt><dd>Change the colour, the hologram, the text size, the greeting, how it talks, the buttons and the shortcuts, in Settings or by asking.</dd></div>
+    <div><dt>Your own hologram</dt><dd>Describe one, such as “a slow glass ring in teal, with moons”, or choose its shape, material, colours, light and movement while it moves in front of you. Keep as many as 30. No AI is needed.</dd></div>
     <div><dt>Mods</dt><dd>Change how JARVIS looks or works.</dd></div>
     <div><dt>Assistants</dt><dd>Make one with its own instructions for a job you repeat.</dd></div>
   </dl>
@@ -170,14 +186,16 @@
         <dl class="rows">
     <div><dt>Claude and ChatGPT</dt><dd>Sign in through Claude Code and Codex. A free ChatGPT account works. Claude needs a paid plan, such as Pro or Max.</dd></div>
     <div><dt>API keys</dt><dd>OpenAI, Google Gemini, xAI, Perplexity, Groq, DeepSeek, Mistral, OpenRouter, Together, Cerebras, Fireworks, Moonshot and Cohere.</dd></div>
-    <div><dt>On your computer</dt><dd>Ollama and LM Studio.</dd></div>
-    <div><dt>Reaching a limit</dt><dd>JARVIS carries on with another AI that is as capable. If only a weaker one is left, it asks you, or waits until the limit resets.</dd></div>
+    <div><dt>On your computer</dt><dd>The one built in, Ollama and LM Studio.</dd></div>
+    <div><dt>More than one account</dt><dd>Connect a work and a personal account of the same AI. Choose which one new chats use, and each chat keeps its own.</dd></div>
+    <div><dt>Reaching a limit</dt><dd><p>JARVIS carries on with another company’s AI that is as capable. If only a weaker one is left, it asks you, or waits and carries on by itself when the limit resets. You can set who takes over first.</p><p class="needs">It never switches between accounts of the same AI to get past a limit.</p></dd></div>
   </dl>
       </section>
       <section class="group" id="updates" data-holo="code" aria-labelledby="updates-title">
         <h2 id="updates-title">Updates</h2>
         <dl class="rows">
     <div><dt>Signed updates</dt><dd>JARVIS checks GitHub every ten minutes, and you can turn that off. Each update is signed, and the app checks the signature before installing.</dd></div>
+    <div><dt>Moving to a new computer</dt><dd><p>One file, which only your code opens, brings your chats, notes, settings, look and reminders to another computer, Windows or Mac.</p><p class="needs">Sign-ins and keys are never in it, and private notes only if you say so.</p></dd></div>
     <div><dt>Starting with your computer</dt><dd>Off unless you turn it on, in the menu of its icon by the clock (on a Mac, in the menu bar).</dd></div>
   </dl>
       </section>
@@ -187,12 +205,18 @@
 
 <footer class="foot">
   <div class="wrap">
-    <p>Free and open source. This site has no cookies, trackers or analytics. JARVIS is an independent project, not affiliated with any company.</p>
+    <p>Free and open source. No cookies. <a class="text-link" href="privacy.html#website">Visits are counted</a> without knowing who you are. JARVIS is an independent project, not affiliated with any company.</p>
     <nav aria-label="Footer">
       <ul>
+        <li><a href="questions.html">Questions</a></li>
+        <li><a href="voice-control.html">Voice control</a></li>
+        <li><a href="local-ai.html">Local AI</a></li>
+        <li><a href="claude-code-app.html">Claude Code and Codex</a></li>
+        <li><a href="phone/">Phone app</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+        <li><a href="feedback.html">Send feedback</a></li>
         <li><a href="https://github.com/Vihan-2008/jarvis" rel="noopener">Source code</a></li>
         <li><a href="https://github.com/Vihan-2008/jarvis/releases" rel="noopener">Releases</a></li>
-        <li><a href="https://github.com/Vihan-2008/jarvis/issues" rel="noopener">Report a problem</a></li>
       </ul>
     </nav>
   </div>

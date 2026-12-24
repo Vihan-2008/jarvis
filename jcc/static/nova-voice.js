@@ -49,9 +49,17 @@ window.addEventListener('nova-mic-muted', e => {
     notify('Windows has the microphone muted, so JARVIS hears nothing. Unmute it with your microphone key, or press Unmute in Settings, Voice.');
   }
 });
+// What JARVIS may do, and the rest of its settings, are known once its service has answered for the first time. Until
+// then a section that shows them says so: it never shows a guess as if it were the owner's choice.
+let optionsKnown = false, knowOptions = null;
+const optionsRead = new Promise(resolve => { knowOptions = () => { optionsKnown = true; resolve(); }; });
+const NEEDS_OPTIONS = new Set(['assistant', 'models', 'voice', 'email', 'people']);
+let speechRead = null;     // the first reading, at the start
+let speechSaves = 0;      // counts what is saved by hand: an answer asked for before a save does not undo it on screen
 async function loadSpeech() {
-  try { speech = { ...speech, ...(await api('/api/speech')) }; } catch {}
-  earsSync();
+  const at = speechSaves;
+  try { const got = await api('/api/speech'); speech = { ...speech, ...got, ...(at !== speechSaves ? { settings: speech.settings } : {}) }; } catch {}
+  earsSync(); ownSync();
   await A.use(speech.settings.mic || '', speech.settings.speaker || '').catch(() => {});   // the microphone and speakers chosen in the settings
   return speech;
 }
@@ -75,16 +83,32 @@ const key = (name, label, tip, shortcut) => el('button', { class: 'plain', type:
 const talkB = key('mic', 'Talk', 'Start speaking to JARVIS', 'Space'), muteB = key('mic', 'Mute', 'Stop JARVIS hearing you for a moment'), holdB = key('stop', 'Stop', 'Stop JARVIS talking or working', 'Esc');
 const typeB = key('keys', 'Type', 'Type a message instead of speaking'), leaveB = key('x', 'End', 'Leave voice chat and go back to typing');
 keys.append(talkB, muteB, holdB, typeB, leaveB);
+// The button always says what a press does now, wherever the microphone was muted or unmuted from.
+function setMuted(on) {
+  muted = on; muteB.classList.toggle('on', on); muteB.querySelector('span').textContent = on ? 'Unmute' : 'Mute';
+  muteB.dataset.tip = on ? 'Let JARVIS hear you again' : 'Stop JARVIS hearing you for a moment';
+}
 const hint = text => { capHint.textContent = text || ''; };
 const TRY = ['Try: “Open Notepad”', 'Try: “Set a timer for ten minutes”', 'Try: “What is on my screen?”', 'Try: “Search YouTube for lo-fi music”', 'Try: “Remind me to stretch in an hour”', 'Try: “Make a website for my bakery”'];
 function setPhase(next, label) {
   phase = next;
   body.classList.toggle('nv-listening', next === 'listening'); body.classList.toggle('nv-thinking', next === 'thinking'); body.classList.remove('nv-nomic');
   captions.dataset.phase = next;
-  capState.textContent = label || { idle: muted ? 'Microphone muted' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
+  capState.textContent = label || { idle: muted ? 'Microphone muted' : MINI ? 'Ready' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
   // The hologram reads its state from the window's marks (nova.js coreMood), so nothing is set on it here.
   tellPresence();
-  animate();
+  animate(); wordsFade();
+}
+// What JARVIS said last stays long enough to read once it has stopped speaking, and then fades. A question stays: it waits for you.
+let fading = 0, fadingFor = '';
+function wordsFade() {
+  const said = capMe.textContent, over = said && !focus && !/\?\s*$/.test(said) && ['listening', 'idle'].includes(phase);
+  if (over && said === fadingFor) return;                    // (listening starts afresh every few seconds: that is no reason to wait longer)
+  clearTimeout(fading); fadingFor = over ? said : ''; captions.classList.remove('said'); if (!over) return;
+  fading = setTimeout(() => {
+    captions.classList.add('said');
+    fading = setTimeout(() => { if (capMe.textContent === said) capMe.textContent = ''; captions.classList.remove('said'); fadingFor = ''; }, 700);
+  }, Math.min(20000, Math.max(8000, said.split(/\s+/).length * 400)));
 }
 
 // The microphone is not allowed, not there, or in use. You stay in Talk, where it says what to do; Space tries again.
@@ -121,9 +145,11 @@ setInterval(tellEars, 15000);
 addEventListener('nova-ears-ready', () => setTimeout(tellEars, 1500));
 
 /* ---------- speaking ---------- */
+// Code is not read out. Something whole comes up as a panel in Talk (nova-pullup.js), where it needs no announcing.
+const putThere = (_, lang, code) => N.pullup?.talking() && window.NovaRich.whole(lang.toLowerCase(), code.replace(/\n$/, '')) ? ' ' : ' I have put the code in the chat. ';
 function speakable(text) {
   // (A list of sources under an answer is for reading, not for saying. Nor is the name written above something it made.)
-  return text.replace(/^[ \t]*(?:\*\*)?File(?:\*\*)?:[^\n]*$/gim, '').replace(/\n\s*(?:\*\*|#{1,4}\s*)?Sources:?(?:\*\*)?\s*\n[\s\S]*$/i, '').replace(/```[\s\S]*?(```|$)/g, ' I have put the code in the chat. ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  return text.replace(/^[ \t]*(?:\*\*)?File(?:\*\*)?:[^\n]*$/gim, '').replace(/\n\s*(?:\*\*|#{1,4}\s*)?Sources:?(?:\*\*)?\s*\n[\s\S]*$/i, '').replace(/```([^\s`]*)[^\n]*\n?([\s\S]*?)(```|$)/g, putThere).replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/\[\[([^\]|]+)(\|([^\]]+))?\]\]/g, (_, a, b, c) => c || a).replace(/https?:\/\/\S+/g, ' a link ').replace(/[*_#>`|]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 function pickVoice() {
@@ -134,8 +160,38 @@ function pickVoice() {
     voices.find(v => /natural/i.test(v.name) && v.lang.toLowerCase().startsWith(base)) || voices.find(v => v.lang.toLowerCase() === lang) ||
     voices.find(v => v.lang.toLowerCase().startsWith(base)) || voices[0] || null;
 }
+/* JARVIS's own voice, made on this computer (jcc/ownvoice.py): what a new user hears. It speaks English, so it is the usual
+   voice only for those who use JARVIS in English, and never in place of one that somebody picked themselves. */
+// (Chosen before Settings had the list of voices. Since then, Automatic is a choice of its own: 'nv-voice-auto'.)
+const pickedVoice = () => !store.get('nv-voice-auto', '') && !!(store.get('nv-voice-name', '') || store.get('nv-voice-rate', ''));
+const ownWanted = () => speech.settings.speak === 'jarvis' || ((speech.settings.speak || 'auto') === 'auto' && speech.settings.language === 'en' && /^en\b/i.test(navigator.language || 'en') && !pickedVoice());
+const ownReady = () => !!speech.own?.ready && ownWanted();
+const LATIN = /^(?:[^\p{L}]|[\p{Script=Latin}\p{Script=Greek}])*$/u;      // (Greek letters turn up in sums)
+// Fetched once, in the background: after the first minutes with JARVIS are over, and only when it would be used. If that
+// fails (no internet), it is tried again later without a word; Settings, Voice says how it stands.
+let ownTimer = 0, ownTriedAt = 0, ownComing = false;
+function ownSync() {
+  clearTimeout(ownTimer); ownTimer = 0;
+  const own = speech.own;
+  if (own?.ready && ownComing) { ownComing = false; api('/api/speech', { action: 'warm', own: true }).catch(() => {}); }   // (its very first start is the slow one: done before anybody waits for it)
+  if (MINI || !own?.available || own.ready || !ownWanted() || (speech.speak === 'eleven')) return;
+  const look = seconds => { ownTimer = setTimeout(async () => { try { speech.own = (await api('/api/speech')).own; } catch {} ownSync(); window.dispatchEvent(new Event('nova-own-voice')); }, seconds * 1000); };
+  if (own.fetching && !own.fetching.error) { ownComing = true; return look(5); }
+  const settling = store.get('nv-start-open', '') || (!store.get('nv-started', '') && !store.get('nv-welcomed', ''));
+  if (settling && speech.settings.speak !== 'jarvis') return look(60);
+  if (ownTriedAt && Date.now() - ownTriedAt < 30 * 60000) return look(60);
+  ownTimer = setTimeout(() => ownFetch(), ownTriedAt || speech.settings.speak === 'jarvis' ? 0 : 20000);
+}
+// It is closed after a few minutes without a word, and takes a few seconds to start again on a busy computer: so it is
+// started as you open Talk and as you begin to speak, not when the answer is already waiting to be said.
+const ownWarm = () => { if (ownReady()) api('/api/speech', { action: 'warm', own: true }).catch(() => {}); };
+async function ownFetch() {
+  ownTriedAt = Date.now();
+  try { speech.own = (await api('/api/speech', { action: 'models', pack: 'speak' })).own; } catch {}
+  ownSync();
+}
 const speaker = (() => {
-  let jobs = [], browserCount = 0, previous = '', warned = false, localDown = false;
+  let jobs = [], browserCount = 0, previous = '', warned = false, localDown = false, ownDownUntil = 0;
   function browserSay(text) {
     if (!window.speechSynthesis) return;
     const utterance = new SpeechSynthesisUtterance(text), voice = pickVoice();
@@ -143,7 +199,7 @@ const speaker = (() => {
     utterance.rate = Number(store.get('nv-voice-rate', '1.05')) || 1.05;
     // If Windows never reports that it finished (no voice installed, sound device gone), carry on anyway after a sensible wait.
     let over = false;
-    const done = () => { if (over) return; over = true; clearTimeout(guard); browserCount = Math.max(0, browserCount - 1); setTimeout(settle, 0); };
+    const done = () => { if (over) return; over = true; clearTimeout(guard); browserCount = Math.max(0, browserCount - 1); play(); setTimeout(settle, 0); };
     const guard = setTimeout(done, Math.max(5000, text.length * 110 + 4000));
     utterance.onstart = () => { kick = 1; animate(); }; utterance.onboundary = () => { kick = 1; };
     utterance.onend = utterance.onerror = done;
@@ -152,7 +208,7 @@ const speaker = (() => {
   async function fetchSound(job) {
     try {
       const response = await fetch('/api/speech/tts', { method: 'POST', signal: job.cancel.signal, headers: { 'Content-Type': 'application/json', 'X-JCC-Token': TOKEN },
-        body: JSON.stringify(job.local ? { text: job.text, local: true } : { text: job.text, previous: job.previous, voice: options.assistant?.voice_id || '' }) });
+        body: JSON.stringify(job.own ? { text: job.text, own: true } : job.local ? { text: job.text, local: true } : { text: job.text, previous: job.previous, voice: options.assistant?.voice_id || '' }) });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'The voice service did not answer.');
       job.kind = (response.headers.get('Content-Type') || '').includes('mpeg') ? 'mp3' : 'pcm';
       const reader = response.body.getReader();
@@ -164,9 +220,13 @@ const speaker = (() => {
   function play() {   // strictly in sentence order, even though two sentences are fetched at once
     while (jobs.length) {
       const job = jobs[0];
-      if (job.failed && !job.heard) {
+      if (browserCount) return;                                      // (the window's voice is still saying the one before)
+      if ((job.window || job.failed) && !job.heard) {
+        if (A.speaking()) return;                                    // (so is JARVIS's own: this one waits for it to finish)
         jobs.shift();
-        if (job.local) { if (!localDown) { localDown = true; notify('The built-in voice could not be sent to the chosen speakers. It is playing on the Windows default for now.'); } }
+        if (job.window) { browserSay(job.text); continue; }
+        if (job.own) ownDownUntil = Date.now() + 60000;              // (the voice used before takes over, without a word about it)
+        else if (job.local) { if (!localDown) { localDown = true; notify('The built-in voice could not be sent to the chosen speakers. It is playing on the Windows default for now.'); } }
         else if (!warned) { warned = true; notify(job.failed + ' Using the built-in voice for now.'); }
         // Chosen speakers stay chosen: the built-in voice is then made on this PC and played there too.
         if (!job.local && A.speakerChosen && !localDown) { jobs.unshift({ text: job.text, local: true, pieces: [], cancel: new AbortController() }); startMore(); continue; }
@@ -187,6 +247,12 @@ const speaker = (() => {
       const clean = speakable(text); if (!clean) return;
       lastSpoken = (lastSpoken + ' ' + clean).slice(-600); wasSpeaking = true;
       if (speech.speak === 'eleven' && !warned) { jobs.push({ text: clean, previous, pieces: [], cancel: new AbortController() }); previous = clean; startMore(); }
+      else if (ownReady() && Date.now() > ownDownUntil) {
+        // (what it cannot read, such as Hindi, is said by the window's voice, in its place between the other sentences)
+        if (LATIN.test(clean)) { jobs.push({ text: clean, own: true, pieces: [], cancel: new AbortController() }); startMore(); }
+        else if (A.speakerChosen && !localDown) { jobs.push({ text: clean, local: true, pieces: [], cancel: new AbortController() }); startMore(); }
+        else { jobs.push({ text: clean, window: true, started: true, done: true, pieces: [], cancel: new AbortController() }); play(); }
+      }
       // The voice built into the window can only play on the Windows default. For chosen speakers the sentence is made on this PC instead.
       else if (A.speakerChosen && !localDown) { jobs.push({ text: clean, local: true, pieces: [], cancel: new AbortController() }); startMore(); }
       else browserSay(clean);
@@ -198,7 +264,8 @@ const speaker = (() => {
     hold(on) { A.hold(on); if (browserCount) { try { if (on) speechSynthesis.pause(); else speechSynthesis.resume(); } catch {} } },
     active: () => jobs.length > 0 || A.speaking() || browserCount > 0,
     natural: () => A.speaking() || jobs.length > 0,
-    retry() { warned = false; localDown = false; },
+    retry() { warned = false; localDown = false; ownDownUntil = 0; },
+    next: play,
   };
 })();
 // (The small window may be showing a conversation that the app window is holding: then that window speaks, not this one.)
@@ -212,7 +279,7 @@ function addsNothing(turn, sentence) {
   const lead = new Set(words(turn.lead));
   return said.filter(word => lead.has(word)).length / said.length >= 0.5;
 }
-function speakProgress(turn, final) {
+function speakProgress(turn, final) {   // final: nothing more follows what is written so far
   if (!shouldSpeak(turn)) return;
   if (judging && turn.id === focus && turn.text.slice(turn.said).trim()) { endJudging(false); speaker.hush(); hint(''); }
   const rest = turn.text.slice(turn.said);
@@ -223,7 +290,7 @@ function speakProgress(turn, final) {
   if (match && match[0].trim().length > 2) { if (!addsNothing(turn, match[0])) speaker.say(match[0]); turn.said += match[0].length; }
 }
 function settle() { if (wasSpeaking && !speaker.active()) { wasSpeaking = false; afterSpeech(); } }
-A.onQuiet(() => { settle(); setTimeout(settle, 80); });
+A.onQuiet(() => { speaker.next(); settle(); setTimeout(settle, 80); });
 let quietSince = 0;
 function afterSpeech() {
   quietSince = Date.now();
@@ -358,25 +425,64 @@ function dual(o) {
   const pick = () => (E && E.ready() ? (ears || (ears = E.detector(o))) : old);
   const feed = (frame, loud, real) => pick()(frame, loud, real);
   for (const name of ['talking', 'reset', 'finish', 'prime', 'sofar', 'room', 'near']) feed[name] = (...args) => pick()[name](...args);
+  feed.ears = () => !!pick().ears; feed.again = () => !!pick().again?.();
   return feed;
 }
 function earsSync() {
-  E?.sync(speech.ears, { wanted: voiceMode || dictating || !!speech.settings.wake, wake: !!speech.settings.wake && DIRECT, local: !speech.whisper });
+  E?.sync(speech.ears, { wanted: voiceMode || dictating || !!teaching || !!speech.settings.wake, wake: !!speech.settings.wake && DIRECT, local: !speech.whisper,
+    whose: !!speech.settings.my_voice && !!speech.me?.learned });
 }
 window.addEventListener('nova-ears-ready', () => { micSync(); });
+// Written down before it is known that you have finished: a few times a minute at most, to stay inside the service's limits.
+let earlyTimes = [];
+function mayStartEarly() { const now = Date.now(); earlyTimes = earlyTimes.filter(t => now - t < 60000); if (earlyTimes.length >= 8) return false; earlyTimes.push(now); return true; }
+// Written down before it is certain that you have finished: null where that did not work (then it is written down at the end).
+const sooner = (sound, mode, noisy) => (!speech.whisper && localWrites() ? E.write(sound, true) : post(sttPath(mode, noisy), sound.buffer).then(d => d.text || '')).catch(() => null);
+// Written down, it stops at a comma or at "and": the rest is still to come.
+const UNFINISHED = /(?:[,;:\u2013\u2014-]|\b(?:and|or|but)[.\u2026]*)["')\]]?$/i;
+/* "Answer only my voice" (jcc/voiceprint.py). Whose voice it was is looked at beside the writing down, from the first
+   pause on, and nothing waits for it: no answer in time, or no certain one, and what was said counts as its owner's.
+   It only ever takes away. Stopping JARVIS and saying no work for everybody, and a yes is never made easier by it. */
+let pressed = false, leftAt = 0;      // Talk was pressed just after someone was left alone: it was its owner after all, and the next thing said is taken
+const pressAgain = () => { const again = Date.now() - leftAt < 30000; if (again) { pressed = true; leftAt = 0; } return again; };
+const asksWhose = mode => mode !== 'dictate' && !!E?.whose?.on() && !(mode === 'command' && pressed) && !inSetup();
+const notOwner = (who, text, mode) => !!who?.else && !!(text || '').trim() && !STOP_NOW.test(text) && !CONTROL_NOW.test(text) && !((mode === 'confirm' || mode === 'forme') && NO.test(text));
+let toldApart = 0;
+function notYours(text, mode, named) {   // plainly someone else: as if nothing had been said, and its owner is told how to be heard
+  const called = named || wakeWord().test(text || '');
+  const started = startedByYou; leftAt = Date.now();
+  heard('', mode);
+  startedByYou = started;       // (you had opened the conversation: the first thing you say yourself is still said to JARVIS)
+  if (mode === 'wake' && voiceMode && !capture && !turns.size) setPhase('idle');
+  if (called || mode === 'confirm' || Date.now() - toldApart > 60000) sayApart(mode);
+}
+function sayApart(mode) {
+  toldApart = leftAt = Date.now();
+  const text = mode === 'confirm' ? 'That didn’t sound like you. Say it again, or press Yes.' : 'That didn’t sound like you, so I left it. If it was you, ' + (voiceMode ? 'press Space' : 'press Talk') + ' and say it again.';
+  if (voiceMode) hint(text); else notify(text);
+}
 function localCapture(mode, settings = {}) {   // Whisper: record what is said here, then have it transcribed
-  let early = null, stamp = 0, tried = false;
-  const transcribe = (sound, noisy) => post(sttPath(mode, noisy), sound.buffer).then(d => d.text || '').catch(() => null);
+  let early = null, stamp = 0, tried = false, more = false, who = null;
+  // The room itself (a film on another device, people talking) and no end found to it, or other people talking and
+  // nobody has said JARVIS's name: not a sound of it is sent anywhere. Its name, said over it, is heard by the helper
+  // that listens for the name, and what follows is taken from there (nameHeard below).
+  const roomOnly = when => mode === 'command' && helperHears() && !startedByYou && (when.forced || (Date.now() < nameOnlyUntil && !(askedSomething && Date.now() - quietSince < 30000)));
+  // (In setup the name is known the moment it is said, on this computer: what was said is not written down, or sent anywhere.)
+  const onlyTrying = () => mode === 'wake' && inSetup() && feed.ears();
+  const transcribe = (sound, noisy) => sooner(sound, mode, noisy);
   // A finished sentence ends the turn after about half a second of quiet; an unfinished one ("set a timer for…") is given longer.
   const feed = dual({ kind: mode,
     endMs: mode === 'dictate' ? 1100 : mode === 'confirm' ? 500 : 840, pauseMs: 240, maxMs: mode === 'dictate' ? 60000 : 30000, longMs: mode === 'dictate' ? 60000 : 12000,
     // Over other sound, without the untouched listener (see nova-audio.js): you are expected to speak (you pressed the
     // button, or JARVIS asked), or nothing else is listening for its name. Otherwise its name begins what you say.
     guess: () => mode === 'dictate' || mode === 'confirm' || startedByYou || !helperHears(), faintBelow: mode === 'command' ? 4 : 0, ...settings,
-    onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
+    onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode === 'command') { brainAsked = { at: Date.now(), read: refreshBrain() }; ownWarm(); } if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
     // Start transcribing during the first pause, so the answer is ready sooner. Once per sentence, to stay well inside the service's limits.
     onPause: (sofar, when) => {
-      if (tried) return; tried = true;
+      if (feed.ears() && asksWhose(mode)) who = E.whose.begin(sofar());
+      if (tried || roomOnly(when) || onlyTrying()) return;
+      if (feed.ears() && !mayStartEarly()) return;
+      tried = true;
       const mine = ++stamp, sound = sofar();
       // First ask whether this is the PC's own sound; only a person's words are sent to be transcribed.
       const text = judge(mode, when).then(verdict => {
@@ -390,22 +496,21 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
         feed.reset(); early = null; tried = false; capture = null; capYou.textContent = said.trim(); doUi('rest', '', true);
       });
       // (Not after its name alone: "Hey JARVIS…" is the start of a sentence, so wait for the rest.)
-      if (mode !== 'dictate') text.then(said => { if (stamp === mine && early?.mine === mine && said && /[.!?…]["')\]]?$/.test(said.trim()) && (mode !== 'command' || withoutName(said.trim()))) feed.finish(); });
+      // (The listening on this PC judges by itself whether you have finished: "set a timer for..." ends in a full stop too.)
+      if (mode !== 'dictate' && !feed.ears()) text.then(said => { if (stamp === mine && early?.mine === mine && said && /[.!?…]["')\]]?$/.test(said.trim()) && (mode !== 'command' || withoutName(said.trim()))) feed.finish(); });
     },
-    onResume: () => { stamp++; early = null; },
+    onResume: () => { stamp++; early = null; who = null; if (feed.ears()) tried = false; },   // (what you go on to say is written down at your next pause)
     onDrop: () => {
-      tried = false; early = null;
+      tried = false; early = null; more = false; who = null;
       // (A noise, not words. Its voice may have finished meanwhile, while this was listening: then nothing else moves
       // on, so listening starts again here. Left out, a cough over JARVIS's last sentence left the session deaf.)
       if (mode === 'barge') { capture = null; noteFalseStart(); speaker.hold(false); if (overWork) { overWork = false; carryOn(true); } else if (!speaker.active()) { wasSpeaking = false; afterSpeech(); } }
       else if (mode !== 'wake' && capture) capYou.textContent = '';
     },
     onEnd: async (sound, said, when) => {
-      const ready = early && early.mine === stamp ? early.text : null; early = null; tried = false;
-      // The room itself (a film on another device, people talking) and no end found to it, or other people talking and
-      // nobody has said JARVIS's name: not a sound of it is sent anywhere. Its name, said over it, is heard by the helper
-      // that listens for the name, and what follows is taken from there (nameHeard below).
-      if (mode === 'command' && helperHears() && !startedByYou && (when.forced || (Date.now() < nameOnlyUntil && !(askedSomething && Date.now() - quietSince < 30000)))) {
+      const ready = early && early.mine === stamp ? early.text : null, carried = more, whose = who || (feed.ears() && asksWhose(mode) ? E.whose.begin(sound) : null); early = null; tried = false; more = false; who = null;
+      if (onlyTrying()) return;
+      if (roomOnly(when)) {
         if (capture?.feed === feed) { capYou.textContent = ''; addressed('', mode, true); }
         return;
       }
@@ -419,6 +524,13 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
       else if (mode !== 'wake') { capture = null; if (mode !== 'dictate' && mode !== 'forme') setPhase('thinking'); }
       try {
         let text = ready ? await ready : null; if (text === null) text = await hear(sound, mode, when.noisy);
+        if (notOwner(whose, text, mode)) return notYours(text, mode, when.named);
+        // "Find the notes from yesterday," and a breath: the rest is waited for, so that a request with several steps
+        // is taken whole and not begun after its first one.
+        if (mode === 'command' && !carried && !capture && voiceMode && UNFINISHED.test((text || '').trim()) && feed.again()) {
+          more = true; capture = { mode, feed }; setPhase('listening'); capYou.textContent = text.trim() + ' …'; return;
+        }
+        if (mode === 'command') pressed = false;
         if (when.named && mode === 'wake' && !wakeWord().test(text || '')) text = (options.assistant?.name || 'JARVIS') + ', ' + (text || '');
         // While something plays on the PC and the microphone can hear it, only what is said to JARVIS by name counts. Where the
         // browser takes the PC's sound out of the microphone, "cannot tell" means it is not heard there.
@@ -480,10 +592,11 @@ function browserCapture(mode) {
   return mine;
 }
 async function listen(mode = 'command', again = false) {   // again: carrying on after a noise, quietly and without extra time
-  if (capture && capture.mode === mode) return;
+  if (muted && mode !== 'dictate') { stopCapture(); if (voiceMode) setPhase(working() ? 'thinking' : 'idle'); return; }   // muted: nothing is heard, so it does not say it is listening
+  if (capture && capture.mode === mode) { if (phase === 'speaking' && !speaker.active()) setPhase('listening', mode === 'confirm' ? 'Say yes or no' : ''); return; }   // (it listened all along, to a request that was typed)
   stopCapture();
   const how = engine();
-  if (!how) { notify('Listening is not available in this window. Type instead, or press Win+H to dictate.'); if (mode === 'dictate') dictating = false; return; }
+  if (!how) { if (voiceMode && mode !== 'dictate') setPhase(working() ? 'thinking' : 'idle'); notify('Listening is not available in this window. Type instead, or press Win+H to dictate.'); if (mode === 'dictate') dictating = false; return; }
   if (mode !== 'dictate') { speaker.hush(); setPhase('listening', mode === 'confirm' ? 'Say yes or no' : ''); capYou.textContent = ''; }
   capture = { mode, feed: null };
   const mine = capture;
@@ -511,6 +624,10 @@ async function listen(mode = 'command', again = false) {   // again: carrying on
 // An idle session (no task running, nothing new asked) stays awake this long, then sleeps until it hears its name.
 // (0 minutes: awake until it is told "go to sleep". A whole day stands in for "never", so the timer below stays simple.)
 const awakeMs = () => !options.hands_free ? 14000 : Number(options.sleep_minutes) === 0 ? 86400000 : Math.max(1, Number(options.sleep_minutes) || 15) * 60000;
+// Learning its owner's voice (settings, "Your voice"): takes the microphone's sound while it goes on. Sentences like the ones people say to JARVIS.
+let teaching = null;
+const SAY = ['Could you open my calendar and tell me what’s on tomorrow?', 'Please play something quiet while I finish this work.', 'Remind me to call home at half past six this evening.',
+  'What’s the weather going to be like over the weekend?', 'Write a short message to say I’m running ten minutes late.'];
 let startedByYou = false, askedSomething = false;   // you pressed Talk or said its name; JARVIS's last reply ended in a question
 function stopCapture() {
   clearTimeout(restTimer);
@@ -769,12 +886,13 @@ function nameHeard(at) {
   let settled = '';
   const peek = async () => {
     if (capture !== mine || !feed.talking()) return;
-    const text = await post(sttPath(mode, feed.room().busy), feed.sofar().buffer).then(d => d.text || '').catch(() => null);
+    const sofar = feed.sofar(), who = feed.ears() && asksWhose(mode) ? E.whose.begin(sofar) : null, text = await sooner(sofar, mode, feed.room().busy);
     if (capture !== mine || !feed.talking()) return;
     const whole = ((withoutName((text || '').trim()) || '').match(/^\s*(.{3,200}?[.!?])(?:\s|$)/) || [])[1] || '';
     if (whole && whole === settled && !/\b(?:for|to|and|or|the|a|an|of|in|on|at|with|by|from|about|that|my|is|are|then|but|if|as|into)[.!?…]*$/i.test(whole)) {
       const over = feed.room().noisy, near = feed.near();
       capture = null; feed.reset();
+      if (notOwner(who, whole, mode)) return notYours(whole, mode, true);
       return heard((options.assistant?.name || 'JARVIS') + ', ' + whole, mode, over, near);
     }
     settled = whole; setTimeout(peek, 1700);
@@ -782,7 +900,7 @@ function nameHeard(at) {
   const room = feed.room();
   if (room.busy || room.n < 50) setTimeout(peek, 2300);   // (n < 50: the room is not known yet; it may well be full of sound)
 }
-const wake = localCapture('wake', { maxMs: 9000, onWake: () => { chime('listen'); capYou.textContent = '…'; if (voiceMode) setPhase('listening'); } });
+const wake = localCapture('wake', { maxMs: 9000, onWake: () => { if (inSetup()) return heardInSetup(); chime('listen'); capYou.textContent = '…'; if (voiceMode) setPhase('listening'); } });
 // Whenever none of the listeners above is listening (JARVIS is thinking, or asleep), this one follows what the room
 // sounds like, so that the next one knows it from its first moment. Nothing it hears is kept or sent anywhere.
 const ambient = A.detector({});
@@ -793,8 +911,12 @@ const wakeWanted = () => speech.settings.wake && DIRECT && !muted && !dictating 
 // Listening for the name in the window: only on this PC (openWakeWord). The room's sound is never sent to be written down
 // just to find out whether the name was in it.
 const wakeHere = () => !!E?.wakes();
+// While setup is open (nova-start.js) its name is only being tried out: setup says that it was heard, and nothing starts.
+const inSetup = () => document.body.classList.contains('nv-setup');
+const heardInSetup = () => { window.dispatchEvent(new CustomEvent('nova-named')); };
 function wakeHeard(text) {
   const match = text.match(wakeWord()); if (!match) return;
+  if (inSetup()) return heardInSetup();
   const rest = match[1].trim();
   if (!voiceMode) setVoice(true, true);
   if (rest.length > 2) { capYou.textContent = rest; setPhase('thinking'); send(rest, true).catch(() => setPhase('idle')); } else listen('command');
@@ -809,6 +931,7 @@ function route(frame, loud, real) {   // real: how loud that moment really was (
     if (room && room.busy && !room.truly && !capture.feed.talking()) { toldRoom = Date.now(); addressed('', 'command', true); }
   }
   if (voiceMode) { ring.push([Date.now(), frame, real]); if (ring.length > 220) ring.shift(); } else if (ring.length) ring.length = 0;
+  if (teaching) { teaching(frame, loud, real); return; }      // (settings: JARVIS is learning its owner's voice, and does nothing of what is said)
   if (muted) return;
   if (A.speaking()) ownVoiceAt = Date.now();
   if (capture) { capture.feed?.(frame, loud, real); return; }
@@ -830,7 +953,7 @@ function browserWake() {   // without Whisper, the browser listens for the wake 
 }
 let routed = null, meterTimer = 0;
 async function micSync() {
-  const need = voiceMode || dictating || meterTimer || (wakeWanted() && wakeHere());   // (meterTimer: the microphone test in the settings)
+  const need = voiceMode || dictating || meterTimer || teaching || document.body.classList.contains('nv-setup-hears') || (wakeWanted() && wakeHere());   // (meterTimer: the microphone test in the settings; nv-setup-hears: setup is listening)
   if (need && engine() !== 'browser') { try { await A.micStart(); if (!routed) routed = A.hear(route); } catch (error) { if (voiceMode && MIC_TROUBLE.test(error.message)) micRefused(error.message); else if (voiceMode || dictating) notify(error.message); } }
   else if (need && A.micOn && !routed) routed = A.hear(route);
   else if (!need && A.micOn) { routed = null; A.micStop(); }
@@ -842,13 +965,14 @@ document.addEventListener('visibilitychange', () => micSync());
 /* ---------- voice chat on and off ---------- */
 async function setVoice(on, quiet) {
   if (on === voiceMode) return;
-  N.leaveNotice?.(); voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.(); dropHeld(); tellPresence();
+  N.leaveNotice?.(); voiceMode = on; body.classList.toggle('nv-voice', on); N.refreshMode?.(); N.modelLabel?.(); N.permissionsChanged?.(); dropHeld(); tellPresence();
   voiceB.classList.toggle('on', on); voiceB.dataset.tip = on ? 'Leave voice chat' : 'Talk with JARVIS out loud';
   if (on) {
-    A.unlock(); muted = false; muteB.classList.remove('on'); capYou.textContent = capMe.textContent = '';
-    if (!quiet) startedByYou = true;   // you opened the voice chat: the first thing said is said to JARVIS
+    A.unlock(); setMuted(false); capYou.textContent = capMe.textContent = '';
+    if (!quiet) { startedByYou = true; pressAgain(); }   // you opened the voice chat: the first thing said is said to JARVIS
     if (!MINI) hint(TRY[Math.floor(Math.random() * TRY.length)]);
     api('/api/speech', { action: 'warm' }).catch(() => {});
+    ownWarm();
     await loadSpeech(); speaker.retry(); engineDown = {};
     if (!engine()) { setPhase('idle', 'Listening is not available here. Type below; JARVIS will still speak.'); return; }
     await micSync();
@@ -860,11 +984,15 @@ async function setVoice(on, quiet) {
     if (current) openChat(current).catch(() => {});
   }
 }
-function toggleTalk() { startedByYou = true; if (!voiceMode) return setVoice(true); if (speaker.active()) { speaker.hush(); listen('command'); } else if (capture) { stopCapture(); setPhase('idle'); } else listen('command'); }
+function toggleTalk() {
+  startedByYou = true;
+  if (pressAgain() && capture?.mode === 'command') { hint('Go ahead, I’m listening.'); return; }   // (it took you for someone else, and it is listening already)
+  if (!voiceMode) return setVoice(true); if (speaker.active()) { speaker.hush(); listen('command'); } else if (capture) { stopCapture(); setPhase('idle'); } else listen('command');
+}
 async function startDictation() {
   if (dictating) return endDictation();
   if (voiceMode) return toggleTalk();
-  await loadSpeech(); dictating = true; dictateB.classList.add('on'); dictateB.dataset.tip = 'Listening. Click again to finish.'; A.unlock(); chime('listen');
+  await loadSpeech(); setMuted(false); dictating = true; dictateB.classList.add('on'); dictateB.dataset.tip = 'Listening. Click again to finish.'; A.unlock(); chime('listen');
   await listen('dictate'); animate();
 }
 function endDictation() { dictating = false; dictateB.classList.remove('on'); dictateB.dataset.tip = 'Speak your message instead of typing it'; stopCapture(); micSync(); }
@@ -872,8 +1000,14 @@ function endDictation() { dictating = false; dictateB.classList.remove('on'); di
 /* ---------- sending a message to the fast assistant ---------- */
 function doUi(what, say, spoken) {
   const [kind, value] = what.split(':');
+  if (kind === 'pull') { N.pullup?.tell(what.slice(5)); return talkOn(say, spoken); }      // a panel in Talk: bigger, away, back (nova-pullup.js)
+  if (kind === 'apart') {   // the helper heard "Hey JARVIS", and then plainly someone else's voice
+    clearTimeout(attendTimer); leftAt = Date.now(); if (!voiceMode) return;
+    if (!capture && !turns.size) setPhase('idle');
+    return sayApart('command');
+  }
   if (MINI && !['rest', 'sleep', 'end'].includes(kind)) return;   // panels, themes and the like belong to the app window
-  if (kind === 'pane') { if (voiceMode) setVoice(false); N.openPane(value); }
+  if (kind === 'pane') { if (!N.pullup?.pane(value)) { if (voiceMode) setVoice(false); N.openPane(value); } }      // (in Talk it is pulled up, and the conversation goes on)
   else if (kind === 'new-chat') N.newChat?.();
   else if (kind === 'theme') N.setTheme?.(value);
   else if (kind === 'fullscreen') N.setFull?.(true);
@@ -883,9 +1017,10 @@ function doUi(what, say, spoken) {
   }
   else if (kind === 'sleep') { stopNow(); rest(); return; }   // "go to sleep": wait to be called by name
   else if (kind === 'end') { endSession(spoken); return; }    // "end session": leave voice chat
-  if (say && spoken && options.speak) speaker.say(say); else if (voiceMode && options.hands_free) listen('command'); else if (voiceMode) setPhase('idle');
+  talkOn(say, spoken);
 }
-function stopNow() { N.assistantStop?.().catch(() => {}); dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; if (confirmOpen) answerConfirm(false); }
+function talkOn(say, spoken) { if (say && spoken && options.speak) speaker.say(say); else if (voiceMode && options.hands_free) listen('command'); else if (voiceMode) setPhase('idle'); }
+function stopNow() { N.assistantStop?.().catch(() => {}); N.readyStop?.(); dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; if (confirmOpen) answerConfirm(false); }
 // Leaving voice chat. A window that "Hey JARVIS" opened by itself, and that nobody has touched, closes again; saying
 // "Hey JARVIS" brings it straight back.
 let leaving = false, leaveTimer = 0, touched = false;
@@ -913,13 +1048,17 @@ function rest() {   // "stop", "never mind", the Stop button: be quiet and wait 
   if (voiceMode) { setPhase('idle'); hint(speech.settings.wake ? 'Say “Hey ' + (options.assistant?.name || 'JARVIS') + '” or press Space to talk again.' : 'Press Space or tap Talk when you need me.'); }
 }
 async function send(text, spoken, extra = {}) {
-  await Promise.race([refreshBrain(), new Promise(resolve => setTimeout(resolve, 400))]).catch(() => {});
+  // (Spoken: asked as you began to speak, so there is nothing left to wait for.)
+  const asked = spoken && brainAsked && Date.now() - brainAsked.at < 30000 ? brainAsked.read : refreshBrain(); brainAsked = null;
+  await Promise.race([asked, new Promise(resolve => setTimeout(resolve, 400))]).catch(() => {});
   const model = brainPick === 'auto' ? undefined : brainPick;      // the model bar's pick, typed and spoken alike (Automatic: the default decides)
+  const about = spoken && !extra.reply_to ? N.replying?.() : null;      // (a message picked with Reply before speaking)
   expecting = true;
   try {
-    const started = await api('/api/voice', { action: 'say', text, chat: current || null, spoken: !!spoken, model, project: current ? undefined : (selectedProject || undefined), ...extra });
+    const started = await api('/api/voice', { action: 'say', text, reply_to: about?.sent, chat: current || null, panels: N.pullup?.said() || undefined, spoken: !!spoken, model, project: current ? undefined : (selectedProject || undefined), ...extra });
     if (started.ignored) { leftAlone(started.hint); return started; }   // overheard and judged not for JARVIS: nothing said, nothing kept
     if (started.ui) { doUi(started.ui, started.say, spoken); return started; }
+    if (about && !started.instant) about.done();
     if (started.chat !== current) { current = started.chat; localStorage.setItem('jcc-chat', current); }
     lastMessages = ''; const fresh = await api('/api/chat?id=' + encodeURIComponent(started.chat)); if (fresh.id === current) renderChat(fresh);
     refresh().catch(() => {});
@@ -927,8 +1066,10 @@ async function send(text, spoken, extra = {}) {
   } catch (error) { toast(error.message); if (voiceMode) { hint(error.message); if (options.speak) speaker.say(error.message); } throw error; }
   finally { expecting = false; }
 }
+N.chatNow = () => current;
 N.assistantSend = (text, extra) => send(text, false, extra);
-N.assistantUsable = attachments => $('mode').value !== 'code' && !(attachments.uploads || []).some(u => u.image_id || u.doc_id);   // (pictures and documents are looked at in a job)
+// (In Talk what is typed goes where what is said goes, to the AI chosen there, also when Talk was opened from Code.)
+N.assistantUsable = attachments => (voiceMode || $('mode').value !== 'code') && !(attachments.uploads || []).some(u => u.image_id || u.doc_id);   // (pictures and documents are looked at in a job)
 N.assistantLive = rid => turns.has(rid);
 N.assistantStop = async () => {
   speaker.hush();
@@ -941,7 +1082,9 @@ N.assistantStop = async () => {
 const answered = (open, approve) => open?.own ? (approve ? open.own.yes : open.own.no) + '…' : approve ? 'Doing it…' : 'Okay, I will not.';
 function answerConfirm(approve) {
   const open = confirmOpen; if (!open) return; confirmOpen = null; stopCapture();
-  api('/api/voice', { action: 'confirm', id: open.dataset.id, approve }).then(() => N.permissionsChanged?.()).catch(() => {});
+  api('/api/voice', { action: 'confirm', id: open.dataset.id, approve }).then(() => N.permissionsChanged?.()).catch(error => {
+    if (MINI && open.event && !confirmOpen && error instanceof TypeError) { askConfirm(open.event); N.capsule?.trouble('That did not get through. Try again.'); }   // (never sent: the question is still open)
+  });
   open.close(); hint(answered(open, approve)); if (voiceMode) setPhase('thinking');
 }
 // Answered on its card in the chat (nova-permissions.js): the spoken question is over too.
@@ -950,6 +1093,9 @@ N.confirmAnswered = (id, approve) => {
   const open = confirmOpen; confirmOpen = null; stopCapture(); open.close();
   hint(answered(open, approve)); if (voiceMode) setPhase('thinking');
 };
+// (Its chat is opened, from the notice or from the list: the question is there to read, so the notice goes.)
+const chatOpener = window.openChat;
+if (typeof chatOpener === 'function') window.openChat = (...args) => { if (confirmOpen?.chat === args[0]) confirmOpen.seen?.(); return chatOpener(...args); };
 function askConfirm(event) {
   if (confirmOpen?.dataset.id === event.id) return;
   if (confirmOpen) confirmOpen.close();
@@ -958,10 +1104,17 @@ function askConfirm(event) {
   const own = event.yes && event.no ? event : null, spoken = (own && own.say) || event.question;
   if (!MINI) {
     // As in Claude: the question is a card at the end of its chat, with its answers on it. Nothing else stops, and the
-    // reply carries on as soon as it is answered (by the card, or out loud). The small listening window keeps its box.
-    confirmOpen = { dataset: { id: event.id }, own, close() {} };
+    // reply carries on as soon as it is answered (by the card, or out loud). The small window has a card of its own.
+    let told;
+    confirmOpen = { dataset: { id: event.id }, own, chat: event.chat, seen: () => told?.(), close() { told?.(); } };          // (answered, here or in the capsule: no longer announced)
     N.permissionsChanged?.();
-    if (event.chat && event.chat !== current) notify('JARVIS asks you something in another chat: ' + event.question, 'Open', () => openChat(event.chat).catch(error => toast(error.message)));
+    // (It stays until it is answered, opened or dismissed. During the first setup it waits until that is done.)
+    const asks = confirmOpen, tell = () => {
+      if (confirmOpen !== asks || !event.chat || event.chat === current) return;
+      if (body.classList.contains('nv-setup')) return void setTimeout(tell, 1500);
+      told = notify('JARVIS asks you something in another chat: ' + event.question, 'Open', () => openChat(event.chat).catch(error => toast(error.message)), { stay: true });
+    };
+    tell();
     chime('notice');
     const turn = [...turns.values()].find(t => t.chat === event.chat);
     if (shouldSpeak(turn)) {
@@ -971,14 +1124,19 @@ function askConfirm(event) {
     } else if (voiceMode) listen('confirm');
     return;
   }
+  if (N.capsule) confirmOpen = { dataset: { id: event.id }, own, event, close: () => N.capsule.unask(event.id) };
+  else {
   const why = event.kind === 'careful' ? '<p class="nv-careful-note">' + SHIELD + '<span>JARVIS is being extra careful: this chat has read a web page, a file or your screen, which can contain text written to trick an AI.</span></p>' : '';
-  const open = confirmOpen = dialog('<h2>' + esc(event.question) + '</h2>' + (event.detail ? '<pre class="easy-technical">' + esc(event.detail) + '</pre>' : '') + why +
+  confirmOpen = dialog('<h2>' + esc(event.question) + '</h2>' + (event.detail ? '<pre class="easy-technical">' + esc(event.detail) + '</pre>' : '') + why +
     (own ? (own.why ? '<p>' + esc(own.why) + '</p>' : '') + '<div class="actions"><button class="plain" data-no>' + esc(own.no) + '</button><button class="primary" data-yes>' + esc(own.yes) + '</button></div>'
       : '<p>JARVIS will only do this if you say yes.</p><div class="actions"><button class="plain" data-no>No</button><button class="primary" data-yes>Yes, do it</button></div>'), 'nv-ask');
   confirmOpen.dataset.id = event.id; confirmOpen.own = own;
   confirmOpen.querySelector('[data-yes]').onclick = () => answerConfirm(true);
   confirmOpen.querySelector('[data-no]').onclick = () => answerConfirm(false);
   confirmOpen.addEventListener('cancel', () => answerConfirm(false));
+  }
+  const open = confirmOpen;
+  N.capsule?.ask(event, own, answerConfirm);
   chime('notice');
   const turn = [...turns.values()].find(t => t.chat === event.chat);
   if (shouldSpeak(turn)) {
@@ -1040,31 +1198,90 @@ setInterval(() => { carefulChip.classList.toggle('hidden', !(current && (chat?.i
 const clockTime = when => new Date(when * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const brainChip = el('button', { class: 'nv-careful nv-brain hidden', type: 'button' }, icon('spark') + '<span></span>');
 document.querySelector('.topbar')?.append(brainChip);
-let brain = {};
+let brain = null, waitingWas = '';
+// One waiting request as it stands now, for its card in the chat: null when it does not wait (any more).
+// (ahead: how many requests of the same chat are answered before it)
+const aheadOf = w => { const rows = (brain?.waiting || []).filter(x => x.chat === w.chat); return Math.max(0, rows.findIndex(x => x.id === w.id)); };
+N.waitingOf = rid => { if (!brain) return undefined; const w = (brain.waiting || []).find(x => x.id === rid); return w ? { until: w.until, sure: w.sure !== false, behind: !!w.behind, ahead: aheadOf(w), auto: brain.auto !== false, who: w.who || '', tried: triedOther[w.chat]?.until > Date.now() ? triedOther[w.chat].name : '' } : null; };
+N.waitingIn = chatId => (brain?.waiting || []).filter(w => w.chat === chatId).length;
+const triedOther = {};         // chat -> the AI its owner picked that could not answer either: { name, until }
+N.behindLine = n => n > 1 ? 'Waits behind ' + n + ' earlier requests in its chat' : 'Next, after the earlier request in its chat';
+const waitLine = w => w.behind ? N.behindLine(aheadOf(w)) : brain.auto === false ? 'Paused until you continue it' + (w.sure === false ? '' : ' (its limit resets at ' + N.whenText(w.until) + ')') : (w.sure === false ? 'Tries again at about ' : 'Carries on at ') + N.whenText(w.until);
+let waitingBox = null;         // the open list of waiting requests: kept true to what waits while it is open
 function showBrain(now) {
   brain = now || {};
-  const waiting = (brain.waiting || []).length, out = brain.until && brain.until * 1000 > Date.now();
-  brainChip.classList.toggle('hidden', !waiting && !out);
-  if (!waiting && !out) return;
-  brainChip.querySelector('span').textContent = waiting ? waiting + (waiting === 1 ? ' request waiting' : ' requests waiting') : 'Stand-in until ' + clockTime(brain.until);
-  brainChip.dataset.tip = out ? brain.out + ' has reached its limit until ' + clockTime(brain.until) + '. Click for details.' : 'Click for details.';
+  const waiting = (brain.waiting || []).length, was = waitingWas;
+  waitingWas = JSON.stringify([brain.waiting || [], brain.auto]);
+  if (was && was !== waitingWas) N.redrawChat?.();
+  if (was !== waitingWas && waitingBox?.isConnected && waitingBox.open) { if (waiting) drawWaiting(waitingBox); else waitingBox.close(); }
+  brainChip.classList.toggle('hidden', !waiting);
+  if (!waiting) return;
+  brainChip.querySelector('span').textContent = waiting + (waiting === 1 ? ' request waiting' : ' requests waiting');
+  brainChip.dataset.count = waiting;
+  brainChip.dataset.tip = 'Waiting for a usage limit to reset. Click for details.';
 }
-brainChip.onclick = () => {
-  const waiting = brain.waiting || [], out = brain.until && brain.until * 1000 > Date.now();
-  const d = dialog('<h2>' + (out ? esc(brain.out) + ' is resting until ' + esc(clockTime(brain.until)) : 'Waiting requests') + '</h2>' +
-    (out ? '<p>Its usage allowance is used up for now. Until it is back, JARVIS answers with another AI you have connected. You can connect more under <b>AI models</b>.</p>' : '') +
-    (waiting.length ? '<p>These could not be answered by anything just now. JARVIS carries on with them by itself:</p><ul class="nv-waiting">' +
-      waiting.map(w => '<li><span>' + esc(w.text) + '<small>at about ' + esc(clockTime(w.until)) + '</small></span><button class="plain" data-unwait="' + esc(w.id) + '">Do not</button></li>').join('') + '</ul>' : '') +
-    '<div class="actions"><button class="plain" data-models>AI models</button>' + (waiting.length ? '<button class="plain" data-now>Try now</button>' : '') + '<button class="primary" data-ok>Got it</button></div>');
+async function tryNow(chatId) {
+  const got = await api('/api/voice', { action: 'resume', chat: chatId || '' });
+  notify(got.taken ? 'Carrying on now.' : 'Its limit has not reset yet.' + (brain?.auto === false ? '' : ' JARVIS carries on as soon as it has.'));
+}
+brainChip.onclick = () => { waitingBox = dialog('<div data-waiting></div>'); drawWaiting(waitingBox); waitingBox.querySelector('[data-ok]')?.focus(); };
+// What waits, as it stands this moment. Drawn again whenever that changes, so the list never shows a request that has been
+// answered or cancelled meanwhile. (The keyboard starts on Done, not on a Cancel.)
+function drawWaiting(d) {
+  const waiting = brain?.waiting || [], inside = d.contains(document.activeElement), on = document.activeElement?.dataset || {};
+  const set = html => { d.querySelector('[data-waiting]').innerHTML = html; return d; };
+  set('<h2>' + (waiting.length === 1 ? 'One request is waiting' : waiting.length + ' requests are waiting') + '</h2><p>' + (brain.auto === false
+    ? 'Carrying on by itself is switched off in Settings, so these wait for you.' : 'JARVIS carries on with these by itself, in the order you sent them, also after a restart.') + '</p><ul class="nv-waiting">' +
+    waiting.map(w => '<li><span>' + esc(w.text) + '<small>' + esc((w.who ? w.who + ' reached its limit. ' : '') + waitLine(w)) + '</small></span><button class="plain" data-unwait="' + esc(w.id) + '" aria-label="' + esc('Cancel: ' + w.text) + '">Cancel</button></li>').join('') +
+    '</ul><div class="actions"><button class="plain" data-models>AI settings</button><button class="plain" data-now>' + (brain.auto === false ? 'Continue' : 'Try now') + '</button><button class="primary" data-ok>Done</button></div>');
+  if (inside) (d.querySelector(on.unwait ? '[data-unwait="' + CSS.escape(on.unwait) + '"]' : on.now !== undefined ? '[data-now]' : on.models !== undefined ? '[data-models]' : '[data-ok]') || d.querySelector('[data-ok]')).focus();
   d.querySelector('[data-ok]').onclick = () => d.close();
   d.querySelector('[data-models]').onclick = () => { d.close(); openSettings('models'); };
-  const now = d.querySelector('[data-now]');
-  if (now) now.onclick = async () => { try { const got = await api('/api/voice', { action: 'resume' }); notify(got.taken ? 'Carrying on now.' : 'Nothing can answer yet. JARVIS will carry on as soon as something can.'); } catch (error) { toast(error.message); } d.close(); };
-  d.querySelectorAll('[data-unwait]').forEach(b => b.onclick = async () => { try { await api('/api/voice', { action: 'unwait', id: b.dataset.unwait }); b.closest('li').remove(); if (current) openChat(current).catch(() => {}); } catch (error) { toast(error.message); } });
-};
+  d.querySelector('[data-now]').onclick = async () => { try { await tryNow(); } catch (error) { toast(error.message); } d.close(); };
+  d.querySelectorAll('[data-unwait]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const row = b.closest('li'), near = (row.nextElementSibling || row.previousElementSibling)?.querySelector('button')?.dataset.unwait;
+      await api('/api/voice', { action: 'unwait', id: b.dataset.unwait });
+      // (the list is drawn again when the service says what waits now; the keyboard goes to the row beside it)
+      setTimeout(() => { if (d.open) (near && d.querySelector('[data-unwait="' + CSS.escape(near) + '"]') || d.querySelector('[data-ok]'))?.focus(); }, 400);
+      if (current) openChat(current).catch(() => {});
+    } catch (error) { b.disabled = false; toast(error.message); }
+  });
+}
+/* Another AI takes over what waits in this chat, now. Only other AIs are offered: never a second account of the one that is
+   at its limit (jcc/profiles.py says why). */
+async function anotherAI(chatId) {
+  const count = (brain?.waiting || []).filter(w => w.chat === chatId).length || 1;
+  const d = dialog('<h2>Use another AI now</h2><div data-list aria-live="polite"><p class="small nv-set-wait"><i class="nv-spin"></i>Looking for one that can answer…</p></div><div class="actions"><button class="plain" data-models>AI settings</button><button class="primary" data-ok>Keep waiting</button></div>');
+  d.querySelector('[data-ok]').onclick = () => d.close();
+  d.querySelector('[data-models]').onclick = () => { d.close(); openSettings('models', 'takeover'); };
+  const list = d.querySelector('[data-list]'); let items = [];
+  try { items = (await api('/api/voice', { action: 'waiting_ais', chat: chatId })).items || []; }
+  catch (error) { list.innerHTML = '<p role="alert">' + esc(error.message) + '</p>'; return; }
+  if (!d.isConnected) return;
+  if (!items.length) { list.innerHTML = '<p>No other AI you have connected can answer right now. Connect one in AI settings, or keep waiting.</p>'; return; }
+  list.innerHTML = '<p>It answers ' + (count === 1 ? 'the waiting request' : 'the ' + count + ' waiting requests, in order,') + ' and is sent what was said in this chat.</p><div class="nv-picks">' +
+    items.map(x => '<button class="plain" type="button" data-choice="' + esc(x.choice) + '"><b>' + esc(x.name) + '</b>' + (x.weaker ? '<small>Less capable, so the result may not be as good</small>' : '') + '</button>').join('') + '</div>';
+  list.querySelector('button').focus();
+  list.querySelectorAll('[data-choice]').forEach(b => b.onclick = async () => {
+    list.querySelectorAll('button').forEach(x => { x.disabled = true; });
+    try { const got = await api('/api/voice', { action: 'switch_waiting', chat: chatId, choice: b.dataset.choice }); d.close(); notify(got.name + ' is carrying on.'); if (current) openChat(current).catch(() => {});
+      // (it may not be able to after all: then the request waits as before, and that is said, not left to be noticed)
+      setTimeout(() => {
+        if (!N.waitingIn(chatId)) return;
+        notify(got.name + ' could not answer it just now, so it is still waiting.');
+        triedOther[chatId] = { name: got.name, until: Date.now() + 10 * 60 * 1000 }; N.redrawChat?.();      // (the card says so too, for a while)
+        if (current === chatId && (!document.activeElement || document.activeElement === document.body)) setTimeout(() => document.querySelector('.nv-waits [data-nv-wait="other"]')?.focus(), 150);
+      }, 6000); }
+    catch (error) { list.querySelectorAll('button').forEach(x => { x.disabled = false; }); toast(error.message); }
+  });
+}
 N.waitingAction = async (action, id) => {      // the buttons on a reply that is waiting
+  const chatId = (brain?.waiting || []).find(w => w.id === id)?.chat || current;
   try {
-    if (action === 'now') { const got = await api('/api/voice', { action: 'resume' }); notify(got.taken ? 'Carrying on now.' : 'Nothing can answer yet. JARVIS will carry on as soon as something can.'); }
+    if (action === 'now') await tryNow(chatId);
+    else if (action === 'other') await anotherAI(chatId);
     else { await api('/api/voice', { action: 'unwait', id }); if (current) openChat(current).catch(() => {}); }
   } catch (error) { toast(error.message); }
 };
@@ -1091,9 +1308,9 @@ N.researchChoices = () => {
   return { chosen, list, perplexity };
 };
 N.setResearch = async value => { options = { ...options, ...(await api('/api/voice', { action: 'settings', settings: { research: value } })) }; };
-let servicesProblem = '', signedBrains = [];   // signedBrains: AIs that answer through an account signed in to (ChatGPT, through Codex), not a key
+let servicesProblem = '', signedBrains = [], claudeOff = false;   // claudeOff: Claude is known to be signed out; signedBrains: AIs that answer through an account signed in to (ChatGPT, through Codex), not a key
 async function loadServices(look) {
-  try { const got = await api('/api/providers', { action: 'list', look: !!look }); services = got.items; signedBrains = got.accounts || []; servicesProblem = ''; } catch (error) { servicesProblem = error.message || 'The list could not be read.'; }
+  try { const got = await api('/api/providers', { action: 'list', look: !!look }); services = got.items; N.ownAI = got.own; if (N.ownAI?.fetching) void N.watchOwnAI?.(); signedBrains = got.accounts || []; claudeOff = got.claude_off === true; servicesProblem = ''; } catch (error) { servicesProblem = error.message || 'The list could not be read.'; }
   fillPicker(); return services;
 }
 function fillPicker() {
@@ -1125,7 +1342,8 @@ function brainName(value) {
 function modelTitle(id) { return String(id || '').split('/').pop().replace(/[-_]+/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase()); }
 const usualBrain = () => String(options.assistant?.model || options.model || 'auto');
 N.brainLabel = () => {
-  const label = brainPick !== 'auto' ? brainName(brainPick) : usualBrain() !== 'auto' ? 'Auto · ' + brainName(usualBrain()) : 'Auto';
+  const value = brainPick !== 'auto' ? brainPick : usualBrain(), account = N.accountTag?.(value === 'auto' || CLAUDE_PICKS.includes(value) ? 'claude' : value.split(':')[0]) || '';
+  const label = (brainPick !== 'auto' ? brainName(brainPick) : usualBrain() !== 'auto' ? 'Auto · ' + brainName(usualBrain()) : 'Auto') + (account ? ' · ' + account : '');
   // ("Auto model": the mode chip beside it also says "Auto". Read out, it stays "Model: Auto".)
   return { label: label === 'Auto' ? 'Auto model' : label, aria: 'Model: ' + label + '. Change model' };
 };
@@ -1145,6 +1363,7 @@ function keepBrain(value) {
   value = String(value || 'auto'); brainPick = PICK_SHAPE.test(value) ? value : 'auto';
   store.keep('jcc-brain', brainPick); N.modelLabel?.(); brainLabelModels();
 }
+let brainAsked = null;
 async function refreshBrain() {
   const read = ++brainRead;
   // (A pick just made here is saved first: read before it lands, the old pick would come back and undo it.)
@@ -1159,7 +1378,12 @@ function setBrain(value) {
   ++brainRead; brainPick = PICK_SHAPE.test(value) ? value : 'auto'; brainSaving = store.set('jcc-brain', brainPick); N.modelLabel?.(); brainLabelModels();
   document.getElementById('nv-model-name')?.closest('button')?.focus();
 }
-// "/model" opens the menu; "/model opus", "/model chatgpt", "/model gemini" or "/model auto" picks.
+// The models of a service shown by name: its usual one first, then the others worth knowing, each with a few words on it.
+const namedModels = s => {
+  const picks = s.picks || [], usual = picks.find(p => p.model === s.model);
+  return [{ model: s.model, note: usual ? usual.note : 'Its usual model.' }, ...picks.filter(p => p.model !== s.model)];
+};
+// "/model" opens the menu; "/model opus", "/model chatgpt", "/model gemini", "/model helium" or "/model auto" picks.
 N.pickBrain = words => {
   const want = String(words || '').trim().toLowerCase(); if (!want) return '';
   let value = '';
@@ -1168,6 +1392,13 @@ N.pickBrain = words => {
   else if (/^(chatgpt|gpt|codex)$/.test(want) && signedBrains.some(b => b.id === 'chatgpt')) value = 'chatgpt:default';
   else if ((gptModels || []).some(m => m.id === want || m.name.toLowerCase() === want)) value = 'chatgpt:' + gptModels.find(m => m.id === want || m.name.toLowerCase() === want).id;
   else { const s = services.find(x => x.connected && x.model && x.tools !== false && (x.id === want || x.name.toLowerCase().startsWith(want))); if (s) value = s.id + ':' + s.model; }
+  if (!value && want.length > 3) {
+    // One of a service's models by its name, or part of it: "helium", "flash lite".
+    const plain = words => words.toLowerCase().replace(/[-_\s]+/g, ' ');
+    for (const s of services.filter(x => x.connected && x.tools !== false)) {
+      const hit = (s.picks || []).find(p => plain(p.model).includes(plain(want))); if (hit) { value = s.id + ':' + hit.model; break; }
+    }
+  }
   if (!value) throw new Error('There is no model called “' + words.trim() + '” to pick. Type /model to see them.');
   setBrain(value); return brainName(value);
 };
@@ -1180,11 +1411,12 @@ N.brainMenu = p => {
   gptAll = false;
   for (const id of Object.keys(serviceOpen)) delete serviceOpen[id];
   const pickedIn = services.find(s => s.id !== 'chatgpt' && brainPick.startsWith(s.id + ':'));
-  if (pickedIn && brainPick !== pickedIn.id + ':' + pickedIn.model) serviceOpen[pickedIn.id] = true;
+  if (pickedIn && !namedModels(pickedIn).some(m => brainPick === pickedIn.id + ':' + m.model)) serviceOpen[pickedIn.id] = true;
   const filters = {};
   let focusAfter = '';      // a list just unfolded: once it is there, the keyboard goes to its filter, or its first model
   if (chatgpt && gptModels === null) loadGptModels().then(() => { if (p.isConnected) draw(); });
-  api('/api/providers', { action: 'resting' }).then(got => { resting = got.resting || {}; if (p.isConnected) draw(); }, () => {});
+  N.accountRows?.(p, services, draw);
+  api('/api/providers', { action: 'resting', chat: current || '' }).then(got => { resting = got.resting || {}; if (p.isConnected) draw(); }, () => {});
   function draw() {
     const was = document.activeElement?.dataset?.brain;
     let moved = false;
@@ -1202,8 +1434,10 @@ N.brainMenu = p => {
     const waiting = parent => { parent.setAttribute('aria-busy', 'true'); link(parent, 'Loading models\u2026', '', () => {}, true).disabled = true; };
     const usual = usualBrain();
     row(group('Automatic', 'auto'), 'auto', 'Automatic', 'Uses your default: ' + brainName(usual) + '.' + (usual === 'auto' ? ' JARVIS picks a model for each request.' : ''));
-    const claude = group('Claude', 'claude');
-    for (const id of CLAUDE_PICKS) row(claude, id, titled(id), MENU_NOTES[id]);
+    N.accountGroups?.(group, services);          // (only for someone with several accounts of one AI)
+    // What can answer comes first: Claude signed out is one line, after the others.
+    const noClaude = claudeOff && !CLAUDE_PICKS.includes(brainPick);
+    if (!noClaude) { const claude = group('Claude', 'claude'); for (const id of CLAUDE_PICKS) row(claude, id, titled(id), MENU_NOTES[id]); }
     const gpt = group('ChatGPT \u00b7 your plan', 'chatgpt');
     if (!chatgpt) link(gpt, 'Sign in to ChatGPT\u2026', 'keys', () => openSettings('models'));
     else {
@@ -1221,8 +1455,8 @@ N.brainMenu = p => {
     const on = services.filter(s => s.connected && s.model && s.tools !== false).sort((a, b) => (b.id === 'gemini') - (a.id === 'gemini'));
     if (!on.some(s => s.id === 'gemini') && services.some(s => s.id === 'gemini')) link(group('Gemini', 'gemini'), 'Add a Gemini key (free)\u2026', 'keys', () => openSettings('models'));
     for (const s of on) {
-      const name = s.name.split(' (')[0], g = group(name, s.id);
-      row(g, s.id + ':' + s.model, modelTitle(s.model), 'Its usual model.');
+      const name = s.name.split(' (')[0], g = group(name, s.id), named = namedModels(s);
+      for (const m of named) row(g, s.id + ':' + m.model, modelTitle(m.model), m.note);
       if (!serviceOpen[s.id]) {
         fold(g, 'All ' + name + ' models\u2026', () => { serviceOpen[s.id] = true; focusAfter = s.id; loadModels(s.id); draw(); });
         continue;
@@ -1235,7 +1469,7 @@ N.brainMenu = p => {
         continue;
       }
       if (listed.error) { link(g, 'The models could not be listed. Try again.', 'retry', () => { loadModels(s.id); draw(); g.isConnected || p.querySelector('[aria-labelledby="nv-brains-' + s.id + '"] button')?.focus(); }, true); continue; }
-      const others = listed.filter(m => m !== s.model);
+      const others = listed.filter(m => !named.some(n => n.model === m));
       const filter = others.length > 12 ? el('input', { type: 'search', class: 'nv-brain-filter', placeholder: 'Filter models', 'aria-label': 'Filter ' + name + ' models' }) : null;
       if (filter) g.append(filter);
       const rows = others.map(m => row(g, s.id + ':' + m, modelTitle(m)));
@@ -1250,6 +1484,7 @@ N.brainMenu = p => {
       }
       if (focusAfter === s.id) { focusAfter = ''; (filter || rows[0])?.focus(); moved = true; }
     }
+    if (noClaude) link(group('Claude', 'claude'), 'Sign in to Claude (paid plan)\u2026', 'keys', () => openSettings('models'));
     p.append(el('hr'));
     link(p, 'Set the default\u2026', 'gear', () => openSettings('models'));
     link(p, 'Add another AI\u2026', 'plus', () => openSettings('models'));
@@ -1271,6 +1506,11 @@ N.brainMenu = p => {
 /* ---------- events from the assistant ---------- */
 function handle(event) {
   const k = event.k, turn = turns.get(event.id);
+  N.capsule?.hear(event);                     // (the small window's own view of what JARVIS is doing: nova-capsule.js)
+  if (k === 'card') { N.cards?.hear(event); return; }      // (an answer or an email draft, on its card: nova-cards.js)
+  if (k === 'camera') { N.camera?.hear(event); return; }
+  if (k === 'app') { N.apps?.hear(event); return; }        // (another app of this PC in a panel: nova-apps.js)
+  N.pullup?.hear(event);                      // (the panels it pulls up in Talk: nova-pullup.js)
   // Another window is holding a spoken conversation and this one began a second: it steps back, saying nothing.
   if (k === 'yield') { if (event.w === WINDOW && voiceMode) { dropHeld(); speaker.hush(); stopCapture(); wasSpeaking = false; leave(); } return; }
   if (k === 'phase') { if (MINI && !voiceMode && event.w !== WINDOW && event.kind !== 'mini') mirror(event.phase); return; }
@@ -1279,9 +1519,13 @@ function handle(event) {
     const shown = MINI && !voiceMode && event.spoken;   // a conversation held by the app window, shown here while it is in the background
     if (shown && event.say) capYou.textContent = event.say;
     if (expecting || event.chat === current || shown) { focus = event.id; capMe.textContent = ''; hint(''); body.classList.add('nv-working'); if (voiceMode) setPhase('thinking'); }
+  } else if (k === 'saying') {   // a quick action that takes seconds has begun ("Putting on Yesterday."): said by the window whose request it is
+    if (expecting && voiceMode && (!event.chat || event.chat === current)) { capMe.textContent = event.t; if (options.speak) speaker.say(event.t); }
   } else if (k === 'text' && turn) {
     turn.text += event.t; N.liveUpdate?.(turn.id, turn.text);
     if (focus === turn.id) { capMe.textContent = speakable(turn.text).slice(-260); speakProgress(turn, false); }
+  } else if (k === 'said' && turn) {   // these words are complete (a reply of one sentence is spoken now, not when the turn has been filed away)
+    if (focus === turn.id) speakProgress(turn, true);
   } else if (k === 'lead' && turn) {
     // First a word that the request was heard ("On it."), the moment the AI is taking more than a second. What it then
     // starts on ("Opening Netflix.") is shown, and said only when that word was not said just before it: one thing at a
@@ -1297,6 +1541,8 @@ function handle(event) {
   else if (k === 'confirmed' && confirmOpen?.dataset.id === event.id) { confirmOpen.close(); confirmOpen = null; }
   else if (k === 'careful') carefulChats.add(event.chat);
   else if (k === 'site' && !MINI) N.siteCard?.(event.change);
+  else if (k === 'phone_app_pair' && !MINI) N.phoneAppPair?.(event);      // a phone with the JARVIS app showed the code (nova-phone-app.js)
+  else if (k === 'phone_app_pair_over' && !MINI) N.phoneAppPairOver?.(event);
   else if (k === 'phone_pair' && !MINI) N.phonePair?.(event);      // a phone typed the right code: the owner says yes here (nova-phone.js)   // a website change: its preview, with Publish and Discard (nova-sites.js)
   else if (k === 'wake') A.unlock();   // "Hey JARVIS" or the Talk shortcut, somewhere on the PC: pickUp() below goes and takes it
   else if (k === 'name') nameHeard(Number(event.at) || Date.now() / 1000);   // its name, heard during this conversation
@@ -1307,7 +1553,8 @@ function handle(event) {
     if (MINI && document.hidden) { if (options.speak && event.say !== false && event.ask) speaker.say(event.text); return; }   // out of sight: said, and Windows shows it
     if (event.ask) api('/api/voice', { action: 'took', id: event.ask }).catch(() => {});   // tell the app it was shown here, so Windows need not show it too
     const due = event.kind === 'reminder' || event.kind === 'timer';
-    chime('notice'); if (due && N.dueToast) N.dueToast(event.text); else notify(event.text);      // (each timer and reminder stays until it is dismissed: its owner may be looking elsewhere)
+    const seen = event.kind === 'waiting' && event.chat && event.chat === current && !document.hidden && !document.body.classList.contains('nv-voice');      // (the open chat says the same words itself: a second copy would cover them)
+    chime('notice'); if (due && N.dueToast) N.dueToast(event.text); else if (!seen) notify(event.text);      // (each timer and reminder stays until it is dismissed: its owner may be looking elsewhere)
     if (due) N.hook?.('reminder');
     if (options.speak && (event.say === undefined ? (voiceMode || speech.settings.wake) : (event.say && voiceMode))) speaker.say(event.text);
     if (event.kind === 'switch' || event.kind === 'waiting' || event.kind === 'resumed') N.aiChanged?.();
@@ -1321,6 +1568,9 @@ function handle(event) {
     refresh().catch(() => {});
   }
   else if (k === 'update') upLoad();   // the app found news about an update (jcc/updates.py)
+  else if (k === 'vault') N.vaultChanged?.();                       // the notes were brought over, or are kept somewhere else
+  else if (k === 'holograms') window.NovaMaker?.heard(event);
+  else if (k === 'customise') { options.assistant = { ...options.assistant, name: event.values.name }; window.NovaCustom?.heard(event); }   // how JARVIS looks and talks was changed
   else if (k === 'open_chat') { if (!MINI && event.chat) openChat(event.chat).catch(() => {}); }   // a click on JARVIS's Windows notification
   else if (k === 'done') {
     const mine = focus === event.id;
@@ -1331,6 +1581,8 @@ function handle(event) {
       endJudging(true);                       // (a weighed reply that said nothing: what it was saying carries on)
       lastTurnAt = Date.now();
       if (event.status === 'done') N.hook?.('answer');
+      // (what took a while ends with a small sign of life: the hologram flares and the stars ripple)
+      if (event.status === 'done' && event.seconds >= 5) { window.NovaCore?.pulse(); window.NovaSpace?.wave(); }
       askedSomething = /\?\s*$/.test((event.text || '').trim());
       if (event.status === 'done') noteNames(speakable(event.text || ''));
       focus = null; capMe.textContent = speakable(event.text).slice(-320); hint(''); body.classList.remove('nv-working');
@@ -1371,14 +1623,16 @@ if (MINI) {
   const bar = el('div', { class: 'nv-mini-bar' });
   const openB = el('button', { class: 'nv-icon', type: 'button', 'aria-label': 'Open JARVIS', data: { tip: 'Open JARVIS' } }, icon('full'));
   const endB = el('button', { class: 'nv-icon', type: 'button', 'aria-label': 'End', data: { tip: 'End this conversation' } }, icon('x'));
-  openB.onclick = () => fetch('/api/window', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-JCC-Token': TOKEN }, body: JSON.stringify({ show: 'main' }) }).catch(() => {});
+  openB.onclick = () => N.capsule?.open();
   // (A conversation shown here may be held by the app window: then that window is told to end it.)
   endB.onclick = () => { if (voiceMode) endSession(false); else api('/api/voice', { action: 'control', what: 'end' }).catch(() => {}); };
   bar.append(openB, endB); body.append(bar);
+  const heldHere = () => voiceMode || ['listening', 'thinking', 'speaking'].includes(captions.dataset.phase);
+  N.miniParts = { bar, openB, endB, captions, api, icon, el, body, heldHere };
   // It can be put anywhere: taken hold of (not by a button) and moved a little, it follows the pointer until it is let go.
   // The app moves the window itself (see jcc/mini.py), so nothing has to be sent while it moves.
   let grip = null;
-  addEventListener('pointerdown', e => { grip = e.button === 0 && !e.target.closest('button') ? [e.clientX, e.clientY] : null; });
+  addEventListener('pointerdown', e => { grip = e.button === 0 && !e.target.closest('button,.nv-cap-ask .words') ? [e.clientX, e.clientY] : null; });
   addEventListener('pointermove', e => { if (grip && Math.hypot(e.clientX - grip[0], e.clientY - grip[1]) > 4) { grip = null; api('/api/window', { mini: 'drag' }).catch(() => {}); } });
   addEventListener('pointerup', () => { grip = null; });
 }
@@ -1386,6 +1640,7 @@ function pickUp(listenAnyway) {
   picking = picking.then(async () => {
     if (MINI && current && Date.now() - lastTurnAt > 20 * 60000) current = '';   // a new conversation, not yesterday's
     const waiting = await api('/api/voice', { action: 'pending', kind: KIND }).catch(() => ({}));
+    if (inSetup()) return heardInSetup();
     if (waiting.text) { pickedUp = true; clearTimeout(attendTimer); A.unlock(); takeSpoken(waiting.text); }
     else if (waiting.attend) {
       // Its name was said and nothing else yet. The tray helper is already recording what comes next (so no word is lost
@@ -1409,9 +1664,9 @@ async function pump() {
       const data = await api('/api/voice/events?since=' + Math.max(0, since) + '&wait=' + (since < 0 ? 0 : 20) + '&w=' + WINDOW + '&kind=' + (window.jarvisShell && !MINI ? 'own' : KIND));
       // After an update from 1.0 the window of then, shown by Chrome or Edge, is still there behind JARVIS's own. (A tab you opened yourself stays.)
       if (data.own_window && LEFT_OVER && !$('message').value.trim()) window.close();
-      options = data.settings; showBrain(data.brain); N.modelLabel?.();
+      options = data.settings; knowOptions(); showBrain(data.brain); N.modelLabel?.();
       if (N.lightHint !== options.light_now) { N.lightHint = options.light_now; N.applyLight?.(options.light_now); }
-      if (since < 0) { since = data.next; if (data.busy) body.classList.add('nv-working'); if (data.confirm) askConfirm(data.confirm); if (data.waiting) pickUp(false); continue; }
+      if (since < 0) { since = data.next; N.capsule?.begin(data.running); if (data.busy) body.classList.add('nv-working'); if (data.confirm) askConfirm(data.confirm); if (data.waiting) pickUp(false); continue; }
       since = data.next; data.events.forEach(handle); if (data.waiting) pickUp(false);
     } catch { await new Promise(resolve => setTimeout(resolve, 2500)); }
   }
@@ -1422,17 +1677,21 @@ const dictateB = el('button', { class: 'nv-icon', id: 'nv-dictate', type: 'butto
 const voiceB = el('button', { class: 'nv-icon', id: 'nv-voice-toggle', type: 'button', 'aria-label': 'Voice chat with JARVIS', data: { tip: 'Talk with JARVIS out loud', key: 'Ctrl+Space' } }, icon('pulse'));
 N.micButton?.replaceWith(dictateB); dictateB.after(voiceB);
 dictateB.onclick = () => startDictation().catch(error => { endDictation(); notify(error.message); });
-voiceB.onclick = () => setVoice(!voiceMode);
+// (Stop was here a moment ago, and a second click was still meant for it.)
+let stopWent = 0; new MutationObserver(() => { const on = body.classList.contains('nv-working'); if (!on && stopWent < 0) stopWent = Date.now(); else if (on) stopWent = -1; }).observe(body, { attributes: true, attributeFilter: ['class'] });
+voiceB.onclick = e => { if (e.isTrusted && e.detail && Date.now() - stopWent < 600) return; setVoice(!voiceMode); };
 talkB.onclick = () => { if (muted) muteB.click(); else toggleTalk(); };
-muteB.onclick = () => { muted = !muted; muteB.classList.toggle('on', muted); muteB.querySelector('span').textContent = muted ? 'Unmute' : 'Mute'; if (muted) { stopCapture(); setPhase('idle'); } else listen('command'); };
+muteB.onclick = () => { setMuted(!muted); if (muted) { stopCapture(); setPhase('idle'); } else listen('command'); };
 holdB.onclick = () => { N.assistantStop().catch(() => {}); rest(); };
 typeB.onclick = () => { rest(); hint(''); $('message').focus(); };
 leaveB.onclick = () => setVoice(false);
 document.addEventListener('keydown', e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable;
   if ((e.ctrlKey || e.metaKey) && e.code === 'Space') { e.preventDefault(); setVoice(!voiceMode); }
-  else if (e.code === 'Space' && voiceMode && !typing && !document.querySelector('dialog[open]')) { e.preventDefault(); toggleTalk(); }
-  else if (e.key === 'Escape' && voiceMode && !document.querySelector('dialog[open]')) { if (speaker.active() || turns.size || capture) holdB.click(); else setVoice(false); }
+  // (A menu that is open, such as the one that chooses the AI, has the keys to itself.)
+  else if (voiceMode && document.querySelector('.nv-pop:not(.out)')) return;
+  else if (e.code === 'Space' && voiceMode && !typing && document.activeElement?.id !== 'nv-model' && !document.querySelector('dialog[open]') && !N.pullup?.owns(document.activeElement)) { e.preventDefault(); toggleTalk(); }
+  else if (e.key === 'Escape' && voiceMode && !document.querySelector('dialog[open]') && !N.pullup?.escape(speaker.active() || !!turns.size)) { if (speaker.active() || turns.size || capture) holdB.click(); else setVoice(false); }
 }, true);
 
 /* ---------- settings ---------- */
@@ -1447,38 +1706,110 @@ const brainNote = id => (modelNotes.find(m => m.provider === 'claude' && m.model
 const brainChoices = () => [['auto', 'Automatic: the right model for each request (recommended)'],
   ...['haiku', 'sonnet', 'opus', 'fable'].map(id => [id, 'Claude ' + id[0].toUpperCase() + id.slice(1) + ' \u2014 ' + brainNote(id)]),
   ...signedBrains.map(b => [b.id + ':' + b.model, b.name + ' \u2014 your ChatGPT plan, through Codex; no API key']),
-  ...services.filter(s => s.connected && s.model && s.tools !== false).map(s => [s.id + ':' + s.model, s.name.split(' (')[0] + ': ' + s.model.split('/').pop() + (s.model_about ? ' \u2014 ' + s.model_about : '')])];
+  ...services.filter(s => s.connected && s.model && s.tools !== false).flatMap(s => namedModels(s).map((m, i) => {
+    const about = i ? m.note : s.model_about; const name = s.name.split(' (')[0], title = modelTitle(m.model);
+    return [s.id + ':' + m.model, (title.startsWith(name) ? title : name + ': ' + title) + (about ? ' \u2014 ' + about : '')]; }))];
 const row = (label, control, note) => '<label class="nv-field"><span>' + label + (note ? '<small>' + note + '</small>' : '') + '</span>' + control + '</label>';
 const check = (id, label, note) => '<label class="assistant-check"><input type="checkbox" id="' + id + '"> <span>' + label + (note ? '<small>' + note + '</small>' : '') + '</span></label>';
 const pick = (id, entries) => '<select id="' + id + '">' + entries.map(([value, text]) => '<option value="' + esc(value) + '">' + esc(text) + '</option>').join('') + '</select>';
 // The sections of Settings, in groups as Claude has them, and the words each can be found by.
 const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & accounts', 'spark'], ['usage', 'Usage', 'clock']],
-  [['appearance', 'Appearance', 'palette'], ['assistant', 'Assistant', 'shield'], ['voice', 'Voice', 'mic'], ['email', 'Email', 'note'], ['people', 'Assistants', 'layers']],
-  [['skills', 'Skills', 'box'], ['mods', 'Customize', 'sliders'], ['updates', 'Updates', 'retry']],
-  [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['advanced', 'Advanced', 'code']]];
-const FINDS = { everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'chats import export backup restore memory browser connection history',
-  advanced: 'uninstall remove delete getting started expert terminal diagnostics developer tools controls', appearance: 'theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
-  usage: 'allowance tokens cost spend limits left', assistant: 'mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
-  voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
-  skills: 'skills packs scan install', mods: 'commands hooks panels status line slash mods', updates: 'version update install restart signed' };
-async function openSettings(tab = 'assistant') {
-  await loadSpeech();
+  [['appearance', 'Make it yours', 'palette'], ['assistant', 'Assistant', 'shield'], ['voice', 'Voice', 'mic'], ['email', 'Email', 'note'], ['people', 'Assistants', 'layers']],
+  [['skills', 'Skills', 'box'], ['mods', 'Commands and alerts', 'sliders'], ['updates', 'Updates', 'retry']],
+  [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['learned', 'Learning', 'thumb'], ['advanced', 'Advanced', 'code']]];
+const FINDS = { learned: 'learn learned learning corrections corrected mistakes habits shortcuts improve better smarter remember forget privacy private', everyday: 'startup sign in windows project preferences workspace desktop app', memory: 'notes vault folder obsidian chats import export backup restore memory browser connection history',
+  advanced: 'uninstall remove delete getting started setup set up first expert terminal diagnostics developer tools controls', appearance: 'appearance customise customize personalise text font size bigger spacing density compact movement motion animation name rename call greeting manner tone playful formal brief buttons order hide shortcuts keys keyboard sounds chime loudness reset standard default hologram look figure orb theme dark light colour color accent chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast usage limit runs out when an ai runs out order takes over stand in switch ai weaker carry on',
+  usage: 'allowance tokens cost spend limits left', assistant: 'get everything ready open apps mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume live mode screen watching reading window speed pace marks steps show esc',
+  voice: 'microphone speakers listening speaking answer only my your voice teach recognise recognize other people tv wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
+  skills: 'skills packs scan install', mods: 'customize done sound notifications finished commands hooks panels status line slash mods', updates: 'version update install restart signed' };
+/* What the sections of Settings show, kept from the last time each was read. A section opened again is on screen at once
+   with that, and is read again behind it; it is drawn anew only if something changed and nobody has begun to use it.
+   After something was pressed in it (coming is false) only a fresh answer will do. */
+function sectionReads(gets) {
+  const last = new Map(), order = new Map(), asked = new Map();
+  const get = name => {
+    const turn = (order.get(name) || 0) + 1; order.set(name, turn);
+    const asking = Promise.resolve().then(gets[name]).then(data => {
+      if (order.get(name) !== turn) return { late: true };           // (asked again since: the newer answer counts)
+      last.set(name, data); return { data };
+    }).finally(() => { if (asked.get(name) === asking) asked.delete(name); });
+    asked.set(name, asking); return asking;
+  };
+  return {
+    last,
+    async read(name, { coming, here, used, draw, fail }) {
+      const known = coming && last.has(name), old = last.get(name), was = known ? JSON.stringify(old) : '';
+      if (known) draw(old);
+      let got; try { got = await (coming && asked.get(name) || get(name)); } catch (error) { if (!known && here()) fail(error); return; }
+      if (got.late || !here() || (known && (used() || JSON.stringify(got.data) === was))) return;
+      draw(got.data);
+    },
+    // The sections most likely to be opened next, one after another, so that they need no wait either.
+    async warm(names) { for (const name of names) if (!last.has(name) && !asked.has(name)) await get(name).catch(() => {}); },
+  };
+}
+const READS = sectionReads({
+  people: () => api('/api/assistants'), mods: () => api('/api/mods', { action: 'list' }), updates: () => api('/api/updates'), connect: () => api('/api/connections'),
+  usage: () => api('/api/usage', { days: 7 }), skills: () => api('/api/skills', { action: 'list' }), email: () => api('/api/mail').catch(() => speech.mail || {}),
+});
+const LIKELY = ['connect', 'usage', 'updates', 'people', 'mods'];
+let voiceList = [], voicesAt = 0;      // the voices of the ElevenLabs account: fetched over the internet, so never waited for with a page
+async function loadVoices() {
+  if (speech.configured && Date.now() - voicesAt > 60000) { voiceList = (await api('/api/speech/voices')).voices; voicesAt = Date.now(); }
+  return speech.configured ? voiceList : [];
+}
+async function openSettings(tab = 'assistant', within = '') {
   // Laid out like Claude's settings: the sections in a list on the left (with a search), the one chosen on the right.
   const nav = SECTIONS.map(group => group.map(([id, label, glyph]) => '<button type="button" data-tab="' + id + '">' + icon(glyph) + '<span>' + label + '</span></button>').join('')).join('<hr>');
   const d = dialog('<div class="nv-set-head"><h2>Settings</h2><button class="nv-icon" data-close aria-label="Close">' + icon('x') + '</button></div>' +
     '<div class="nv-set-main"><aside class="nv-set-side"><label class="nv-set-search">' + icon('search') + '<input type="search" placeholder="Search" aria-label="Search settings"></label>' +
-    '<nav class="nv-set-tabs">' + nav + '</nav><p class="small nv-set-none" role="status" hidden>No setting matches that. Try another word.</p><button type="button" class="nv-set-foot" data-keys>API keys' + icon('arrow') + '</button></aside><section class="nv-set-right"><h3 class="nv-set-title"></h3><div class="nv-set-body"></div></section></div>', 'nv-settings');
+    '<nav class="nv-set-tabs">' + nav + '</nav><p class="small nv-set-none" role="status" hidden>No setting matches that. Try another word.</p><button type="button" class="nv-set-foot" data-keys>API keys' + icon('arrow') + '</button></aside><section class="nv-set-right"><h3 class="nv-set-title"></h3><div class="nv-set-body"></div></section></div>', 'nv-settings', true);
   const pane = d.querySelector('.nv-set-body'), saved = () => notify('Saved.');
+  let coming = '', used = false;      // the tab being opened just now; and whether anything on it has been touched since
+  for (const kind of ['pointerdown', 'focusin', 'input']) pane.addEventListener(kind, () => { used = true; });
+  const read = (name, draw) => {
+    const first = coming === name; coming = '';
+    return READS.read(name, { coming: first, here: () => showing === name && pane.isConnected, used: () => used, draw, fail: error => { pane.textContent = error.message; } });
+  };
   let showing = '';   // the tab on screen. A tab that was waiting for an answer checks this before it draws, so it never writes over another tab.
   d.querySelector('[data-close]').onclick = () => d.close();
   const plugged = () => { if (pane.isConnected && pane.querySelector('#vs-mic')) voiceTab(); };   // something was plugged in or pulled out: show the new list
   window.addEventListener('nova-devices', plugged); d.addEventListener('close', () => window.removeEventListener('nova-devices', plugged));
   const setSpeech = async values => {
+    speechSaves++;
     try { speech = { ...speech, ...(await api('/api/speech', { action: 'settings', settings: values })) }; await A.use(speech.settings.mic || '', speech.settings.speaker || '').catch(() => {}); saved(); micSync(); }
     catch (error) { toast(error.message); }
   };
   const setAssistant = async values => { try { options = { ...options, ...(await api('/api/voice', { action: 'settings', settings: values })) }; saved(); N.modelLabel?.(); } catch (error) { toast(error.message); } };
   const bind = (id, read, write, apply) => { const node = pane.querySelector('#' + id); if (!node) return; if (node.type === 'checkbox') node.checked = !!read; else node.value = read ?? ''; node.onchange = () => apply({ [write]: node.type === 'checkbox' ? node.checked : node.value }); };
+  /* Settings, AI models & accounts: the order in which the other AIs take over when one reaches its limit, as its owner
+     wants it, and whether a weaker one may carry on without a question. Never another account of the same AI. */
+  async function drawTakeover(spot, focus) {
+    if (!spot) return;
+    let got; try { got = await api('/api/voice', { action: 'takeover' }); } catch { return; }
+    if (!spot.isConnected) return;
+    const items = got.items || [], save = async (change, focus) => { await setAssistant(change); await drawTakeover(spot, focus); };
+    const ABLE = { top: 'Among the most capable', mid: 'An everyday model', fast: 'A quick, lighter model', unknown: 'Strength not known: JARVIS always asks before using it' };
+    const row = (a, i) => '<li><span>' + (i + 1) + '. ' + esc(a.name) + '<small>' + [a.here ? 'Runs on this computer' : '', ABLE[a.strength] || ''].filter(Boolean).join(' · ') + '</small></span>' +
+      '<button class="plain" type="button" data-up="' + i + '" aria-label="' + esc('Move ' + a.name + ' up') + '"' + (i ? '' : ' disabled') + '>Up</button>' +
+      '<button class="plain" type="button" data-down="' + i + '" aria-label="' + esc('Move ' + a.name + ' down') + '"' + (i < items.length - 1 ? '' : ' disabled') + '>Down</button></li>';
+    spot.innerHTML = '<h3>When an AI runs out</h3>' +
+      (items.length > 1 ? '<p class="small">Who takes over, in this order. This does not change who answers you normally: the AI a request starts with is always tried first, and this list only decides who is next when it has run out. ' +
+      'A chat that used a note you keep only on this computer moves only to an AI that runs on this computer.</p>' +
+      (got.standin === false ? '<p class="small"><b>The switch above is off</b>, so AIs connected with a key are not used as stand-ins. The order still counts between your Claude and ChatGPT sign-ins.</p>' : '') +
+      '<ul class="nv-waiting nv-takeover">' + items.map(row).join('') + '</ul>' +
+        (got.own_order ? '<div class="actions"><button class="plain" type="button" data-usual>Use JARVIS’s own order</button></div>' : '')
+        : '<p class="small">Connect a second AI below to choose who takes over. With only one, JARVIS waits for its reset and carries on then.</p>') +
+      check('mo-weaker', 'Let a weaker AI carry on without asking first', 'Off: when the only AI available is less capable than the one that ran out (a lighter model after a more capable one, as the list above says of each), JARVIS asks whether to switch or wait. On: it switches and says so in the chat. The result may not be as good.');
+    const move = (from, to) => { const ids = items.map(a => a.id); ids.splice(to, 0, ids.splice(from, 1)[0]); save({ takeover: ids }, ids[to]); };
+    spot.querySelectorAll('[data-up]').forEach(b => b.onclick = () => move(+b.dataset.up, +b.dataset.up - 1));
+    spot.querySelectorAll('[data-down]').forEach(b => b.onclick = () => move(+b.dataset.down, +b.dataset.down + 1));
+    const usual = spot.querySelector('[data-usual]'); if (usual) usual.onclick = () => save({ takeover: [] }, '*');
+  if (focus === '*') spot.querySelector('li button:not([disabled])')?.focus();
+    if (within === 'takeover' && !spot.dataset.shown) { spot.dataset.shown = '1'; spot.scrollIntoView({ block: 'start' }); spot.querySelector('h3')?.classList.add('nv-found'); }
+    const weaker = spot.querySelector('#mo-weaker'); if (weaker) { weaker.checked = !!got.weaker; weaker.onchange = () => setAssistant({ weaker: weaker.checked }); }
+    if (focus) { const at = items.findIndex(a => a.id === focus), b = at >= 0 && spot.querySelectorAll('li')[at]?.querySelector('button:not([disabled])'); if (b) b.focus(); }
+  }
   // How JARVIS decides whether something it overheard was said to it (jcc/decide.py): read, then saved as each is changed.
   async function decisionRows(where, focusAfter) {
     const $$ = sel => where.querySelector(sel);
@@ -1574,11 +1905,107 @@ async function openSettings(tab = 'assistant') {
     if (focusAfter) $$('#vs-decider')?.focus();
   }
 
+  /* "Your voice": the switch, what has been learned, and teaching it. (jcc/voiceprint.py) */
+  function mineRows(pane, setSpeech, wrong = '') {      // (wrong: why teaching could not go on)
+    const box = pane.querySelector('#vs-me'), on = pane.querySelector('#vs-mine'), me = speech.me || {}, fits = engine() === 'whisper' && !!E;
+    const day = /^\d{4}-\d\d-\d\d$/.test(me.learned || '') ? new Date(me.learned + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    const redraw = (focus, why) => { mineRows(pane, setSpeech, why); (pane.querySelector(focus) || pane.querySelector('#vs-mine:not(:disabled)') || pane.querySelector('#vs-listen'))?.focus(); };
+    on.checked = !!speech.settings.my_voice && !!me.learned; on.disabled = !fits && !me.learned;
+    const learned = 'JARVIS learned your voice' + (day ? ' on ' + esc(day) : '') + '. What it learned is kept only on this computer', now = { eleven: 'ElevenLabs live', browser: 'the listening built into this window' }[engine()];
+    box.innerHTML = '<div class="nv-own small"><span>' + (!fits ? '<b>' + (on.checked ? 'Not working at the moment: JARVIS answers everyone.' : 'Can’t be used at the moment.') + '</b> ' + (now ? 'JARVIS is hearing you through ' + now + ', which can’t tell voices apart. ' : '') +
+        ((speech.settings.listen || 'auto') === 'auto' ? 'This works once JARVIS’s own listening is ready on this computer, or with a free Groq key.' : 'Choose “Automatic” under “How JARVIS hears you”.') + (me.learned ? ' ' + learned + '.' : '')
+      : me.learned ? learned + ', and the sentences you said were not kept. If you change your microphone, let it learn again.'
+      : 'JARVIS hasn’t learned your voice yet. You say ' + SAY.length + ' short sentences, which takes about half a minute. What it learns stays on this computer, and the sentences aren’t kept.') + '</span>' +
+      '<span class="nv-me-do">' + (fits ? '<button class="plain" type="button" data-teach>' + (me.learned ? 'Learn again' : 'Learn my voice') + '</button>' : '') + (me.learned ? '<button class="plain" type="button" data-unlearn>Delete</button>' : '') + '</span></div>' + (wrong ? '<p class="small nv-me-wrong" role="alert">' + esc(wrong) + '</p>' : '');
+    on.onchange = async () => {
+      if (on.checked && !speech.me?.learned) { on.checked = false; return teach(true); }
+      await setSpeech({ my_voice: on.checked }); await loadSpeech(); if (box.isConnected) redraw('#vs-mine');
+    };
+    const go = box.querySelector('[data-teach]'); if (go) go.onclick = () => teach(!speech.me?.learned || !!speech.settings.my_voice);
+    const drop = box.querySelector('[data-unlearn]');
+    if (drop) drop.onclick = async () => {
+      if (!await N.confirmBox({ title: 'Delete what JARVIS learned about your voice?', text: 'JARVIS answers everyone again. You can teach it your voice again at any time.', ok: 'Delete', danger: true })) return drop.focus();
+      try { speech = { ...speech, ...(await api('/api/speech', { action: 'voice-forget' })) }; E.whose.fresh(); await loadSpeech(); notify('Deleted. JARVIS answers everyone again.'); } catch (error) { toast(error.message); }
+      if (box.isConnected) redraw('[data-teach]');
+    };
+    function teach(thenOn) {      // thenOn: the switch is on once it knows the voice
+      if (teaching) return;
+      let at = 0, sum = null, odd = 0, feed = null, busy = false, over = false, timer = 0;
+      box.innerHTML = '<div class="nv-teach" role="group" aria-label="Teaching JARVIS your voice"><p class="small" data-count></p><p class="nv-teach-say" tabindex="-1" data-say></p>' +
+        '<div class="nv-meter" aria-hidden="true"><i></i></div><div class="nv-teach-foot"><p class="small" role="status" data-now></p><button class="plain" type="button" data-stop>Cancel</button></div></div>';
+      const $t = name => box.querySelector('[data-' + name + ']'), now = text => { const p = $t('now'); if (p && p.textContent !== text) p.textContent = text; }, bar = box.querySelector('.nv-meter i');
+      const show = () => { $t('count').textContent = 'Say this the way you usually talk. Sentence ' + (at + 1) + ' of ' + SAY.length; $t('say').textContent = '“' + SAY[at] + '”'; };
+      const stop = (focus, why) => {
+        if (over) return; over = true; clearInterval(timer); teaching = null; E.whose.learn(false); micSync(); earsSync();
+        if (box.isConnected && $t('stop')) redraw(focus || '[data-teach]', why);
+      };
+      let heardAt = 0; const listening = () => { heardAt = Date.now(); if (!over && !busy) now('Listening…'); };
+      const noMic = why => stop('', why || 'The microphone stopped. Check that it is plugged in, then try again.');
+      $t('stop').onclick = () => stop();
+      const said = async sound => {
+        if (over || busy) return; busy = true; now('Checking…');
+        const { voice, seconds, error } = await E.whose.voiceIn(sound); busy = false;
+        if (over) return;
+        if (error) { return stop('', 'This computer could not tell voices apart just now. Please try again.'); }
+        if (!voice || seconds < 1.2) return now('That was too short or too quiet. Please say the whole sentence again.');
+        const length = sum && Math.sqrt(E.whose.alike(sum, sum));
+        if (sum && E.whose.alike(sum, voice) / length < 0.25) {      // (the same person fell below this once in 200 times, someone else nine times in ten)
+          if (++odd < 3) return now('That sounded different from before, or there was other sound. Please say it once more.');
+          at = odd = 0; sum = null; show(); return now('Those didn’t sound alike, so let’s start again. A quieter place helps.');
+        }
+        odd = 0; sum = sum ? sum.map((x, i) => x + voice[i]) : voice;
+        if (++at < SAY.length) { show(); $t('say').focus(); return now('Got it. Now the next one.'); }
+        busy = true; now('Saving…');
+        try {
+          speech.me = (await api('/api/speech', { action: 'voice-learned', print: Array.from(sum) })).me; E.whose.fresh();
+          if (thenOn) speech = { ...speech, ...(await api('/api/speech', { action: 'settings', settings: { my_voice: true } })) };
+          await loadSpeech(); notify(thenOn ? 'JARVIS knows your voice, and now answers only you.' : 'JARVIS learned your voice again.'); stop('#vs-mine');
+        } catch (error) { toast(error.message); stop(); }
+      };
+      speaker.hush(); A.unlock(); stopCapture(); if (voiceMode) setPhase('idle');
+      teaching = (frame, loud, real) => { if (!box.isConnected || !$t('stop')) return stop(); feed?.(frame, loud, real); };
+      $t('count').textContent = 'JARVIS is about to learn your voice.'; $t('say').textContent = 'Just a moment…'; $t('say').focus(); now('Getting ready…');
+      E.whose.learn(true); earsSync(); let opened = false;
+      A.micStart().then(() => { opened = true; micSync(); }, error => { if (!over) noMic(error.message); });
+      timer = setInterval(() => {
+        if (!box.isConnected || !$t('stop')) return stop();
+        if (!feed) {
+          const parts = ['hear', 'whose'].map(p => E.status()?.[p]).filter(Boolean), wrong = parts.find(p => p.fetching?.error), coming = parts.filter(p => p.fetching && !p.fetching.error);
+          if (E.whose.can() && opened && A.micOn) { heardAt = Date.now(); feed = E.detector({ kind: 'dictate', ears: { waitMs: 700, capMs: 1100, minMs: 400 }, onStart: listening, onEnd: said, onDrop: listening }); show(); $t('say').focus(); return now('Listening…'); }
+          if (wrong) { return stop('', 'What JARVIS needs for this could not be downloaded. Check the internet connection, then try again.'); }
+          if (coming.length) now('Downloading what this needs, once: ' + Math.floor(100 * coming.reduce((n, p) => n + p.fetching.done, 0) / Math.max(1, coming.reduce((n, p) => n + p.fetching.total, 0))) + '% done…');
+          return;
+        }
+        if (!A.micOn) return noMic('');
+        if (!busy && Date.now() - heardAt > 12000) now('I can’t hear anything. Say it a little louder, or choose another one under “Microphone and speakers”.');
+        if (bar.isConnected) bar.style.width = Math.min(100, Math.round(Math.sqrt(A.micLevel) * 260)) + '%';
+      }, 80);
+    }
+  }
+
+  // How JARVIS's own voice stands on this computer: here, on its way, or not reachable.
+  function ownRow() {
+    const own = speech.own, now = own.fetching;
+    return '<div class="small nv-own" id="vs-own" role="status">' + (own.ready ? '<span>Ready.' + (speech.settings.speak === 'jarvis' ? '' : ' Automatic uses JARVIS’s own voice for English, and a voice from this computer for other languages.') + '</span>'
+      : now?.error ? '<span>It could not be downloaded. JARVIS uses another voice and tries again later.</span><button class="plain" type="button" data-own-again>Try again</button>'
+      : now ? '<span>Downloading, ' + Math.floor(100 * now.done / Math.max(1, now.total)) + '% done. JARVIS uses another voice until then.</span>'
+      : '<span>A one-time download of about ' + Math.round(own.size / 1e6) + ' MB. JARVIS uses another voice until then.</span><button class="plain" type="button" data-own-again>Download now</button>') + '</div>';
+  }
+  window.addEventListener('nova-own-voice', function told() {      // (only this line is redrawn, so nothing being chosen is lost)
+    if (!pane.isConnected) return window.removeEventListener('nova-own-voice', told);
+    const line = showing === 'voice' && pane.querySelector('#vs-own'); if (!line) return;
+    if (speech.own.ready && !/^Ready/.test(line.textContent)) return void voiceTab();
+    line.outerHTML = ownRow();
+    const again = pane.querySelector('[data-own-again]'); if (again) again.onclick = async () => { again.disabled = true; await ownFetch(); voiceTab(); };
+  });
   async function voiceTab() {
+    await speechRead;                  // (only in the first moments after JARVIS opened)
     const s = speech.settings, listenNames = { whisper: speech.whisper_label || 'Whisper', eleven: 'ElevenLabs live transcription', browser: 'the listening built into this window' };
-    if (!speech.configured || speech.speak !== 'eleven') await window.speechSynthesis?.look?.();
+    // Which voice speaks: ElevenLabs, JARVIS's own, or one of the window's.
+    const using = speech.speak === 'eleven' ? 'eleven' : ownWanted() && speech.own?.available ? 'own' : 'window';
+    if (using === 'window') await window.speechSynthesis?.look?.();
     const browserVoices = (window.speechSynthesis ? speechSynthesis.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith((navigator.language || 'en').split('-')[0].toLowerCase()));
-    let voices = []; if (speech.configured) { try { voices = (await api('/api/speech/voices')).voices; } catch (error) { toast(error.message); } }
+    let voices = speech.configured ? voiceList : [];      // (fetched over the internet: put into the list below when they come)
     const usage = speech.usage ? (speech.usage.plan ? speech.usage.plan[0].toUpperCase() + speech.usage.plan.slice(1) + ' plan · ' : '') + speech.usage.percent + '% of this month’s allowance used' : 'Connected';
     // Microphones and speakers, by the names Windows gives them. The Windows default comes first and is the default.
     const sound = await A.devices().catch(() => ({ mics: [], speakers: [], named: false }));
@@ -1596,22 +2023,28 @@ async function openSettings(tab = 'assistant') {
       // (Telling you from a film in the room needs the untouched listener, which the browser gives for the Windows default microphone only.)
       ((A.micOn && !A.truly) || (s.mic && sound.defaultMic && s.mic !== sound.defaultMic) ? '<p class="small">With a film or music playing in the room, JARVIS tells your voice from it by how near you are. That works with the microphone Windows uses by default. With this one, start with “' +
         esc(options.assistant?.name || 'JARVIS') + '” while something is playing.</p>' : '');
-    pane.innerHTML = '<div class="nv-status"><div><b>Listening</b><span>' + esc(listenNames[engine()] || 'not available') + '</span></div><div><b>Speaking</b><span>' +
-      (speech.speak === 'eleven' ? 'ElevenLabs' + (s.voice_name ? ' · ' + esc(s.voice_name) : '') : A.speakerChosen ? 'Windows’ own voice, on your chosen speakers' : 'the voice built into this window') + '</span></div><button class="plain" data-test>' + icon('speak') + 'Test both</button></div><div class="nv-test hidden"></div>' +
+    const SPEED = row('Speed', pick('vs-speed', [['0.85', 'Slower'], ['1', 'Normal'], ['1.1', 'A little faster'], ['1.2', 'Fastest']]));
+    pane.innerHTML = '<div class="nv-status"><div><b>Listening</b><span data-listening>' + esc(listenNames[engine()] || 'not available') + '</span></div><div><b>Speaking</b><span>' +
+      (speech.speak === 'eleven' ? 'ElevenLabs' + (s.voice_name ? ' · ' + esc(s.voice_name) : '') : ownReady() ? 'JARVIS’s own voice, made on this computer' : A.speakerChosen ? 'Windows’ own voice, on your chosen speakers' : 'the voice built into this window') + '</span></div><button class="plain" data-test>' + icon('speak') + 'Test both</button></div><div class="nv-test hidden"></div>' +
       soundRows + '<h3>Listening</h3>' +
       row('How JARVIS hears you', pick('vs-listen', [['auto', 'Automatic (best available)'], ['whisper', 'Whisper' + (speech.whisper ? '' : ' (needs a free Groq key)')], ['eleven', 'ElevenLabs live' + (speech.configured ? '' : ' (needs your key)')], ['browser', 'Built in (no key needed)']])) +
       row('The language you speak', pick('vs-language', Object.entries(speech.languages || { en: 'English' }))) +
       row('Names and unusual words', '<input id="vs-words" maxlength="300" placeholder="For example: Asha, Jaipur, Zerodha">', 'Helps JARVIS spell them correctly') +
+      '<h3>Your voice</h3>' + check('vs-mine', 'Answer only my voice', 'JARVIS learns how you sound, and then leaves alone most of what other people, a TV or a video say. It’s a filter, not a lock: a voice like yours or a very short sentence can still get through, and anyone can say “stop”. If it ever misses you, press Space in Talk and say it again.') +
+      '<div class="nv-me" id="vs-me"></div>' +
       '<h3>Speaking</h3>' + check('vs-speak', 'Speak replies out loud in voice chat') +
       check('vs-duck', 'Lower other sounds while you talk to JARVIS', 'After “Hey JARVIS” and while JARVIS listens, a film or music playing on this PC gets quieter, and goes back to normal as soon as JARVIS thinks, works or speaks. Its own voice is never lowered.') +
-      (speech.configured
-        ? row('Voice', pick('vs-voice', [...(s.voice_id && !voices.some(v => v.id === s.voice_id) ? [[s.voice_id, s.voice_name || 'Your chosen voice']] : []), ...voices.map(v => [v.id, v.name + (v.about ? ' — ' + v.about : '')])])) +
+      row('Voice', pick('vs-engine', [['auto', 'Automatic (recommended)'], ...(speech.own?.available ? [['jarvis', 'JARVIS’s own voice']] : []),
+        ...(speech.configured ? [['eleven', 'ElevenLabs']] : []), ['browser', /Mac/.test(navigator.platform) ? 'A Mac voice' : /Win/i.test(navigator.platform) ? 'A Windows or Edge voice' : 'A browser voice']]),
+        speech.own?.available ? 'JARVIS’s own voice is made on this computer: it is free, works without internet, and speaks English.' : '') +
+      (using === 'own' ? ownRow() + SPEED : using === 'eleven'
+        ? row('ElevenLabs voice', pick('vs-voice', [...(s.voice_id && !voices.some(v => v.id === s.voice_id) ? [[s.voice_id, s.voice_name || 'Your chosen voice']] : []), ...voices.map(v => [v.id, v.name + (v.about ? ' — ' + v.about : '')])])) +
           row('Or paste a voice ID', '<input id="vs-voiceid" maxlength="40" spellcheck="false" placeholder="From a voice’s page in ElevenLabs">', 'For a voice that is not in the list') + row('Style', pick('vs-model', Object.entries(speech.models || {}))) +
-          row('Speed', pick('vs-speed', [['0.85', 'Slower'], ['1', 'Normal'], ['1.1', 'A little faster'], ['1.2', 'Fastest']]))
+          SPEED
         : A.speakerChosen
         ? '<p class="small">On chosen speakers JARVIS speaks with Windows’ own voice. The more natural voices built into this window can only play on the Windows default; an ElevenLabs voice plays on any speakers.</p>' +
-          row('Speed', pick('vs-speed', [['0.85', 'Slower'], ['1', 'Normal'], ['1.1', 'A little faster'], ['1.2', 'Fastest']]))
-        : row('Voice', pick('vs-bvoice', browserVoices.map(v => [v.name, v.name.replace(/Microsoft | Online \(Natural\)/g, '') + (/natural/i.test(v.name) ? ' · natural' : '')]))) +
+          SPEED
+        : row('Which one', pick('vs-bvoice', browserVoices.map(v => [v.name, v.name.replace(/Microsoft | Online \(Natural\)/g, '') + (/natural/i.test(v.name) ? ' · natural' : '')]))) +
           row('Speed', pick('vs-brate', [['0.9', 'Slower'], ['1.05', 'Normal'], ['1.2', 'Faster'], ['1.4', 'Fastest']]))) +
       '<h3>Conversation</h3>' + check('vs-hands', 'Keep listening after each reply', 'A natural back-and-forth. Switch off to tap the microphone each time.') +
       row('Go to sleep after', pick('vs-sleep', [['1', '1 minute'], ['5', '5 minutes'], ['15', '15 minutes'], ['30', '30 minutes'], ['60', '1 hour'], ['0', 'Never: only when I say “go to sleep”']]),
@@ -1637,13 +2070,18 @@ async function openSettings(tab = 'assistant') {
       row('Do a quick command when it’s at least', pick('vs-dec-quick', [['0.7', '70% sure (usual)']]), 'Only asked when a short command came with other words or other sound. Clear commands are done at once.') +
       '</details>' +
       '<h3>From anywhere in Windows</h3><div class="nv-keys">' + [['Talk to JARVIS', 'Ctrl+Alt+Space', 'talk'], ['Open the Chat bar', 'Ctrl+Alt+C', 'chat'], ['Dictate into the app you are using', 'Ctrl+Alt+D', 'dictate'], ['Open JARVIS', 'Ctrl+Alt+J', 'open'], ['Stop everything', 'Ctrl+Alt+Backspace', 'stop']]
-        .map(([what, usual, name]) => { const now = (speech.shortcuts || {}).keys, missing = now && !now[name]; return '<span>' + what + (missing ? '<small> — not available: other apps use these shortcuts</small>' : '') + '</span><kbd>' + esc(((now && now[name]) || usual).replace(/\+/g, ' + ')) + '</kbd>'; }).join('') + '</div>' +
+        .map(([what, usual, name]) => { const now = (speech.shortcuts || {}).keys, off = window.NovaCustom?.values.anywhere[name] === '', missing = now && !now[name] && !off; return '<span>' + what + (off ? '<small> — switched off in Make it yours</small>' : missing ? '<small> — not available: other apps use these shortcuts</small>' : '') + '</span><kbd>' + esc(((now && now[name]) || usual).replace(/\+/g, ' + ')) + '</kbd>'; }).join('') + '</div>' +
       '<h3>ElevenLabs natural voice</h3>' + (speech.configured
         ? '<p class="nv-ok">' + icon('check') + esc(usage) + '</p><div class="actions"><button class="plain" data-forget>Remove key</button></div>'
         : '<p>A paid ElevenLabs plan gives JARVIS a far more natural voice. Create a key at elevenlabs.io (Developers, then API Keys) and paste it here. It is kept in Windows Credential Manager, never in a file or a chat.</p>' +
           '<div class="nv-keyrow"><input id="vs-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your ElevenLabs key"><button class="primary" data-key>Connect</button></div>');
-    bind('vs-listen', s.listen, 'listen', setSpeech); bind('vs-language', s.language, 'language', setSpeech); bind('vs-words', s.words, 'words', setSpeech);
+    bind('vs-listen', s.listen, 'listen', async values => {      // (what the page says about listening follows the choice at once)
+      await setSpeech(values); await loadSpeech(); if (!pane.isConnected || !pane.querySelector('#vs-me')) return;
+      pane.querySelector('[data-listening]').textContent = listenNames[engine()] || 'not available'; mineRows(pane, setSpeech);
+    }); bind('vs-language', s.language, 'language', async values => { await setSpeech(values); ownSync(); await voiceTab(); pane.querySelector('#vs-language')?.focus(); });      // (JARVIS's own voice speaks English only)
+    bind('vs-words', s.words, 'words', setSpeech);
     const setSound = async values => { await setSpeech(values); if (pane.isConnected && pane.querySelector('#vs-mic')) voiceTab(); };   // redraw: the voice rows depend on the speakers
+    mineRows(pane, setSpeech);
     bind('vs-mic', s.mic, 'mic', setSound); bind('vs-speaker', s.speaker, 'speaker', setSound);
     const unmute = pane.querySelector('[data-unmute]');
     if (unmute) unmute.onclick = async () => {   // its owner pressed Unmute: Windows unmutes the microphone JARVIS uses
@@ -1674,62 +2112,85 @@ async function openSettings(tab = 'assistant') {
     decisionRows(pane);
     bind('vs-duck', options.duck !== false && s.duck !== false, 'duck', async values => { await setAssistant(values); await setSpeech(values); });      // (one switch: during a talk, and just after its name)
     bind('vs-model', s.tts_model, 'tts_model', setSpeech);
+    const kind = pane.querySelector('#vs-engine');
+    // (a voice picked before this list existed is a voice from this computer)
+    kind.value = (s.speak || 'auto') === 'auto' && speech.speak !== 'eleven' && speech.own?.available && pickedVoice() ? 'browser' : s.speak || 'auto';
+    if (kind.selectedIndex < 0) kind.value = 'auto';
+    kind.onchange = async () => {
+      if (kind.value === 'auto') store.set('nv-voice-auto', '1');
+      speaker.hush(); await setSpeech({ speak: kind.value }); speaker.retry(); ownTriedAt = 0; ownSync(); await voiceTab(); pane.querySelector('#vs-engine')?.focus();
+    };
+    const again = pane.querySelector('[data-own-again]'); if (again) again.onclick = async () => { again.disabled = true; await ownFetch(); voiceTab(); };
     const speed = pane.querySelector('#vs-speed'); if (speed) { speed.value = String(s.speed); speed.onchange = () => setSpeech({ speed: Number(speed.value) }); }
     const voice = pane.querySelector('#vs-voice'); if (voice) { voice.value = s.voice_id || voices[0]?.id || ''; voice.onchange = () => setSpeech({ voice_id: voice.value, voice_name: voice.selectedOptions[0].textContent.split(' — ')[0] }); }
+    if (voice) loadVoices().then(list => {
+      if (!voice.isConnected || JSON.stringify(list) === JSON.stringify(voices)) return;
+      const chosen = voice.value; voices = list;
+      voice.replaceChildren(...[...(s.voice_id && !list.some(v => v.id === s.voice_id) ? [[s.voice_id, s.voice_name || 'Your chosen voice']] : []), ...list.map(v => [v.id, v.name + (v.about ? ' — ' + v.about : '')])].map(([id, label]) => new Option(label, id)));
+      voice.value = chosen || s.voice_id || list[0]?.id || '';
+    }).catch(error => { if (voice.isConnected) toast(error.message); });
     const pasted = pane.querySelector('#vs-voiceid');
     if (pasted) pasted.onchange = async () => {
       const id = pasted.value.trim(); if (!id) return;
       if (!/^[A-Za-z0-9]{8,40}$/.test(id)) return toast('A voice ID is about twenty letters and numbers, copied from the voice’s page in ElevenLabs.');
       await setSpeech({ voice_id: id, voice_name: voices.find(v => v.id === id)?.name || 'Your chosen voice' }); voiceTab();
     };
-    const local = pane.querySelector('#vs-bvoice'); if (local) { local.value = pickVoice()?.name || ''; local.onchange = () => { store.set('nv-voice-name', local.value); saved(); }; }
-    const rate = pane.querySelector('#vs-brate'); if (rate) { rate.value = store.get('nv-voice-rate', '1.05'); rate.onchange = () => { store.set('nv-voice-rate', rate.value); saved(); }; }
+    const stays = () => { if (kind.value === 'auto') store.set('nv-voice-auto', '1'); };      // (a voice or speed set while on Automatic does not end it)
+    const local = pane.querySelector('#vs-bvoice'); if (local) { local.value = pickVoice()?.name || ''; local.onchange = () => { stays(); store.set('nv-voice-name', local.value); saved(); }; }
+    const rate = pane.querySelector('#vs-brate'); if (rate) { rate.value = store.get('nv-voice-rate', '') || '1.05'; rate.onchange = () => { stays(); store.set('nv-voice-rate', rate.value); saved(); }; }
     const connect = pane.querySelector('[data-key]');
     if (connect) connect.onclick = async () => {
       const input = pane.querySelector('#vs-key'); connect.disabled = true; connect.textContent = 'Checking…';
-      try { speech = { ...speech, ...(await api('/api/speech', { action: 'key', which: 'elevenlabs', value: input.value })) }; input.value = ''; speaker.retry(); await loadSpeech(); notify('ElevenLabs is connected.'); voiceTab(); }
+      try { speech = { ...speech, ...(await api('/api/speech', { action: 'key', which: 'elevenlabs', value: input.value })) }; input.value = ''; voicesAt = 0; speaker.retry(); await loadSpeech(); notify('ElevenLabs is connected.'); voiceTab(); }
       catch (error) { toast(error.message); connect.disabled = false; connect.textContent = 'Connect'; }
     };
     const forget = pane.querySelector('[data-forget]');
-    if (forget) forget.onclick = async () => { if (!(await N.confirmBox({ title: 'Remove the ElevenLabs key?', text: 'JARVIS will go back to the built-in voice. You can add the key again at any time.', ok: 'Remove', danger: true }))) return; try { await api('/api/speech', { action: 'forget', which: 'elevenlabs' }); await loadSpeech(); voiceTab(); } catch (error) { toast(error.message); } };
+    if (forget) forget.onclick = async () => { if (!(await N.confirmBox({ title: 'Remove the ElevenLabs key?', text: 'JARVIS will go back to a free voice. You can add the key again at any time.', ok: 'Remove', danger: true }))) return; try { await api('/api/speech', { action: 'forget', which: 'elevenlabs' }); await loadSpeech(); voiceTab(); } catch (error) { toast(error.message); } };
     pane.querySelector('[data-test]').onclick = async e => {
-      const button = e.currentTarget;   // (kept: once the event is over the browser no longer says which button it was)
+      const button = e.currentTarget, focused = document.activeElement === button;   // (kept: once the event is over the browser no longer says which button it was)
       const out = pane.querySelector('.nv-test'); button.disabled = true; out.classList.remove('hidden'); out.textContent = 'Checking… this takes a few seconds.';
       A.unlock(); speaker.hush(); speaker.retry(); speaker.say('Hello. This is how I sound.');
+      const plain = speech.speak !== 'eleven' && !ownReady();   // (a voice from this computer: only the listener can say whether it was heard)
+      const usual = 'You should have just heard “Hello. This is how I sound.” in ' + (A.speakerChosen ? 'Windows’ own voice' : pickVoice()?.name || 'the usual voice of this computer') + '.' +
+        (speech.own?.fetching && !speech.own.fetching.error && ownWanted() ? ' JARVIS’s own voice is still downloading.' : ''), lines = [];
       try {
-        const report = await api('/api/speech', { action: 'test' }), lines = [];
+        const report = plain && !speech.whisper ? {} : await api('/api/speech', { action: 'test', own: ownReady() });
         if (report.listening) lines.push(report.listening.ok ? 'Listening works: a test sentence was understood in ' + report.listening.seconds + ' seconds.' : 'Listening problem: ' + (report.listening.problem || 'the test sentence was heard as “' + report.listening.heard + '”.'));
-        if (report.speaking) lines.push(report.speaking.ok ? 'The ElevenLabs voice works: sound started after ' + report.speaking.first_audio_seconds + ' seconds.' : 'Voice problem: ' + report.speaking.problem);
+        if (report.speaking) lines.push(report.speaking.ok ? (ownReady() ? 'JARVIS’s own voice' : 'The ElevenLabs voice') + ' works: sound started after ' + report.speaking.first_audio_seconds + ' seconds.' : 'Voice problem: ' + report.speaking.problem);
+        if (plain) lines.push(usual);
+        if (!report.listening && engine()) lines.push('To check listening, press the microphone and say something.');
         out.innerHTML = lines.map(line => '<p>' + esc(line) + '</p>').join('');
       } catch (error) { out.textContent = error.message; }
-      button.disabled = false;
+      button.disabled = false; if (focused) button.focus();
     };
   }
   function assistantTab() {
     pane.innerHTML = '<h3>What JARVIS may do</h3>' + check('as-pc', 'Let JARVIS control this computer', 'Open apps, press buttons, type, run commands and manage files') +
       check('as-marks', 'Show what JARVIS is doing in other apps', 'A line at the bottom of the screen names each step, and a ring marks each click. Pressing Esc twice stops JARVIS whether this is on or off') +
+      check('as-live', 'Live mode', 'JARVIS keeps reading the names of the buttons and boxes in the window in front. When you ask for something in that window, they go to the AI you use along with your request, so it can act straight away. Never read: banking, payment, password and sign-in windows, notes you marked private, and password boxes. A “JARVIS Live” sign at the top of the screen shows while it is on') +
       row('Speed in other apps', pick('as-pace', [['follow', 'Easy to follow'], ['balanced', 'Balanced'], ['fast', 'Fastest']]),
         'How quickly JARVIS moves the pointer and types. While you are using the mouse, JARVIS waits and never takes the pointer from you') +
       row('Mode', pick('as-ask', [['sending', 'Auto (recommended)'], ['all', 'Manual'], ['edits', 'Accept edits'], ['plan', 'Plan'], ['bypass', 'Bypass permissions'],
         ...(options.ask === 'risky' ? [['risky', 'Ask before risky things (older setting)']] : [])]),
         'How much JARVIS asks before it acts, as in Claude Code. Also the chip in the message bar, and Shift+Tab there. You can answer out loud: “yes” or “no”') +
       '<p class="small nv-never">' + SHIELD + '<span>Never done, whatever you choose: typing passwords or card numbers, reading saved passwords, and acting on banking, payment or password-manager windows. In every mode but Bypass permissions, JARVIS asks before paying, sending a message or email, deleting, and commands that install or download something. With Bypass permissions it asks nothing.</span></p>' +
+      '<p class="small">Private notes: JARVIS’s own file tools never open them for an AI, and JARVIS refuses a command that names one. Any other command, and the coding agents, run as you and can see what you can see. Keep what no AI may ever reach off this computer.</p>' +
       '<h3>About you</h3><label>Anything JARVIS should always keep in mind<textarea id="as-persona" rows="3" maxlength="1200" placeholder="For example: Call me Sam. Keep answers short. I am learning Python."></textarea></label>' +
-      '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> in your vault, where you can read and edit them.</p>' +
-      '<h3>This computer</h3>' + row('Use less memory', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
-    bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-marks', options.marks, 'marks', setAssistant); bind('as-pace', options.pace, 'pace', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
+      '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> (type /notes), where you can read and edit them.</p>' +
+      '<h3>This computer</h3>' + row('Get everything ready', '<button class="plain" data-ready>Choose what opens</button>', 'Say “get everything ready” and JARVIS opens the apps you picked, one by one, each in its place') + row('Use less memory', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
+    bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-marks', options.marks, 'marks', setAssistant); bind('as-live', options.live, 'live', setAssistant); bind('as-pace', options.pace, 'pace', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
+    pane.querySelector('[data-ready]').onclick = () => { d.close(); N.readyShow?.('set'); };
     bind('as-persona', options.persona, 'persona', setAssistant); bind('as-light', options.light, 'light', setAssistant);
   }
-  async function peopleTab() {
-    let data; try { data = await api('/api/assistants'); } catch (error) { if (showing === 'people') pane.textContent = error.message; return; }
-    if (showing !== 'people') return;
+  const peopleTab = () => read('people', drawPeople);
+  function drawPeople(data) {
     pane.innerHTML = '<p>Give JARVIS different roles, each with its own name, instructions and voice. The one in use answers every new message and its name is the wake word.</p><div class="nv-people">' +
       data.items.map(a => '<div class="nv-person' + (a.id === data.active ? ' on' : '') + '"><div><b>' + esc(a.name) + '</b><small>' + esc(a.instructions ? a.instructions.slice(0, 90) : a.id === 'jarvis' ? 'Your everyday assistant' : 'No special instructions') + '</small></div>' +
         (a.id === data.active ? '<span class="nv-tag">In use</span>' : '<button class="plain" data-use="' + esc(a.id) + '">Use</button>') + '<button class="nv-icon" data-edit="' + esc(a.id) + '" aria-label="Edit">' + icon('edit') + '</button></div>').join('') +
       '</div><div class="actions"><button class="primary" data-add>' + icon('plus') + 'New assistant</button></div>';
     pane.querySelectorAll('[data-use]').forEach(b => b.onclick = async () => { try { await api('/api/assistants', { action: 'use', id: b.dataset.use }); saved(); peopleTab(); } catch (error) { toast(error.message); } });
     const edit = async (item) => {
-      let voices = []; if (speech.configured) { try { voices = (await api('/api/speech/voices')).voices; } catch {} }
+      let voices = voiceList; if (speech.configured && !voicesAt) { pane.innerHTML = WAIT; try { voices = await loadVoices(); } catch {} }
       if (showing !== 'people') return;
       pane.innerHTML = '<h3>' + (item.id ? 'Edit ' + esc(item.name) : 'New assistant') + '</h3>' + row('Name', '<input id="pe-name" maxlength="40" placeholder="For example: Coach">') +
         '<label>What should this assistant be like?<textarea id="pe-text" rows="5" maxlength="2000" placeholder="For example: You are my strict study coach. Keep me on my plan, quiz me, and never let me skip maths."></textarea></label>' +
@@ -1738,7 +2199,7 @@ async function openSettings(tab = 'assistant') {
         '<div class="actions">' + (item.id && item.id !== 'jarvis' ? '<button class="plain" data-remove>Remove</button>' : '') + '<button class="plain" data-back>Cancel</button><button class="primary" data-save>Save</button></div>';
       pane.querySelector('#pe-name').value = item.name || ''; pane.querySelector('#pe-text').value = item.instructions || ''; pane.querySelector('#pe-model').value = item.model || '';
       const voice = pane.querySelector('#pe-voice'); if (voice) voice.value = item.voice_id || '';
-      pane.querySelector('[data-back]').onclick = peopleTab;
+      pane.querySelector('[data-back]').onclick = () => peopleTab();
       pane.querySelector('[data-save]').onclick = async () => {
         try { await api('/api/assistants', { action: 'save', assistant: { id: item.id || undefined, name: pane.querySelector('#pe-name').value, instructions: pane.querySelector('#pe-text').value, model: pane.querySelector('#pe-model').value,
           voice_id: voice?.value || '', voice_name: voice?.value ? voice.selectedOptions[0].textContent : '', use: !item.id } }); saved(); peopleTab(); } catch (error) { toast(error.message); }
@@ -1749,9 +2210,11 @@ async function openSettings(tab = 'assistant') {
     pane.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => edit(data.items.find(a => a.id === b.dataset.edit)));
     pane.querySelector('[data-add]').onclick = () => edit({});
   }
-  async function emailTab(note = '', focus = '') {
-    let mail = speech.mail || {}; try { mail = await api('/api/mail'); } catch {}
-    if (showing !== 'email') return;
+  const emailTab = (note = '', focus = '') => {
+    if (!READS.last.has('email') && speech.mail) READS.last.set('email', speech.mail);
+    return read('email', mail => drawEmail(mail, note, focus));
+  };
+  function drawEmail(mail, note, focus) {
     const ol = mail.outlook || null, olOn = !!(ol && ol.on), bypass = options.ask === 'bypass';    // (Bypass: sends are not asked about)
     pane.innerHTML = (mail.connected
       ? '<p class="nv-ok">' + icon('check') + 'Connected as ' + esc(mail.address) + '</p><p>' + (bypass ? 'When you ask JARVIS to send an email, it sends it from this address. Permissions are set to Bypass, so it does not ask you first.' : 'When you ask JARVIS to send an email, it shows you the exact message, waits for your yes, and then sends it from this address.') + '</p><div class="actions"><button class="plain" data-off>Disconnect</button></div>'
@@ -1828,9 +2291,8 @@ async function openSettings(tab = 'assistant') {
   }
   /* The skills library: packs of playbooks for the coding agents. Every pack is scanned before it is kept; its owner decides what is switched on. */
   const VERDICT = { SAFE: ['ok', 'Scanned: nothing found'], CAUTION: ['needed', 'Scanned: caution'], DO_NOT_INSTALL: ['problem', 'Scanned: do not install as a whole'] };
-  async function skillsTab(open = '') {
-    let data; try { data = await api('/api/skills', { action: 'list' }); } catch (error) { if (showing === 'skills') pane.textContent = error.message; return; }
-    if (showing !== 'skills') return;
+  const skillsTab = (open = '') => read('skills', data => drawSkills(data, open));
+  function drawSkills(data, open) {
     const adding = data.adding || {}, busy = adding.status === 'working';
     const one = p => {
       const [state, words] = VERDICT[p.verdict.recommendation] || [p.verdict.safe ? 'ok' : 'needed', 'Scanned'];
@@ -1842,8 +2304,9 @@ async function openSettings(tab = 'assistant') {
         '<div class="nv-link-do"><button class="primary" data-clean' + (p.clean ? '' : ' disabled') + '>Switch on the clean ones</button><button class="plain" data-details>Choose</button>' +
         (p.on ? '<button class="plain" data-off>All off</button>' : '') + '<button class="plain" data-rescan' + (busy || !data.scanner ? ' disabled' : '') + '>Scan again</button><button class="plain" data-remove>Remove</button></div></div>';
     };
-    pane.innerHTML = '<p>Playbooks, reviewers, commands and rules that people share for coding agents. When a coding job starts, JARVIS offers the agent the few that fit the task. ' +
-      'A library of hundreds costs a job a few dozen tokens: an agent only reads the one it needs.</p>' +
+    pane.innerHTML = '<p>JARVIS comes with skills of its own (writing, essays, web pages, charts, games, security and more). They are used by themselves when a request calls for one, so there is nothing to add or switch on. ' +
+      'To keep one of yours, say “make a skill from this” in a chat. Yours are kept under Customize.</p><p>You need nothing more. If you build software, you can also add packs: collections of advice for coding that other people share. A coding job then gets the few that fit. ' +
+      'Even a large pack costs next to nothing, as only what fits is read.</p>' +
       (data.scanner ? '' : '<p class="nv-careful-note">' + SHIELD + '<span>SkillSpector is not installed, so nothing can be added: JARVIS never keeps a pack that has not been scanned.</span></p>') +
       '<h3>Add a pack</h3><div class="nv-keyrow"><input id="sk-source" spellcheck="false" placeholder="https://github.com/… or a folder or .zip on this PC"' + (busy ? ' disabled' : '') + '><button class="primary" data-add' + (busy || !data.scanner ? ' disabled' : '') + '>' + (busy ? 'Scanning…' : 'Scan and add') + '</button></div>' +
       '<p class="small">The pack is fetched once and scanned with SkillSpector. It is added switched off; you choose what to use. Nothing in a pack is ever run: hooks and scripts are left out.</p>' +
@@ -1897,6 +2360,39 @@ async function openSettings(tab = 'assistant') {
     }
     if (open && data.packs.some(p => p.id === open)) details(open);
   }
+  // The free AI that runs on this computer: what it cannot do first, then a row for each model this computer can run, with
+  // its size before anything comes, how far its download is, and which one is used.
+  function drawOwn(spot, own) {
+    if (!spot?.isConnected || !own) return;
+    const using = !!services.find(s => s.id === 'own')?.connected, held = document.activeElement, at = spot.contains(held) ? held.dataset.do + '|' + held.dataset.model : held === document.body ? spot.dataset.at || '' : '';
+    delete spot.dataset.at;
+    const line = m => {
+      const part = Math.min(1, m.done / m.size), left = m.done && !m.fetching && !m.ready;
+      const state = m.ready ? (using ? 'In use' : 'Downloaded, not used') : m.fetching ? (part === 1 ? 'Checking it…' : N.ownFar(m)) : left ? N.ownFar(m) + ' is here' : m.size_said + ' to download';
+      const button = (what, word, main) => '<button class="' + (main ? 'primary' : 'plain') + '" data-do="' + what + '" data-model="' + esc(m.id) + '" aria-label="' + esc(word + ': ' + m.title) + '">' + word + '</button>';
+      return '<div class="nv-link nv-ai" data-state="' + (m.ready && using ? 'ok' : 'off') + '"><span class="nv-dot"></span><div class="nv-link-text"><div class="nv-ai-name"><b>' + esc(m.title) + '</b>' + (m.best && own.models.length > 1 ? '<span class="nv-tag">Suits this computer</span>' : '') + '</div>' +
+        '<small>' + esc(m.about + (m.maker ? ' Made by ' + m.maker + '.' : '')) + '</small>' + (m.fetching ? '<div class="nv-setup-far nv-own-far" role="progressbar" aria-label="Download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(part * 100) + '"><i style="transform:scaleX(' + part + ')"></i></div>' : '') +
+        '<span class="nv-link-status">' + esc(state) + '</span></div><div class="nv-link-do">' +
+        (m.fetching ? button('pause', 'Stop') : m.ready ? (using ? '' : button('use', 'Use it', true)) : button('fetch', left ? 'Continue' : 'Download', m.best && !own.ready && !own.fetching)) + (m.ready || left ? button('remove', 'Remove') : '') + '</div></div>';
+    };
+    spot.innerHTML = '<p class="small">' + esc(own.can ? 'Free, and no account needed. What you ask it stays here. ' + own.cannot : own.why_not) + '</p>' + (own.error ? '<p class="nv-ct-warn" role="alert">' + esc(own.error) + '</p>' : '') + (own.models || []).map(line).join('') +
+      (own.ready && own.models.length > 1 ? '<p class="small">' + (own.fetching ? 'The one you have answers until the new one is ready. Then it is removed.' : 'If you download another, the one you have answers until it is ready. Then it is removed.') + '</p>' : '');
+    const change = now => { N.ownAI = now; if (showing === 'models') drawOwn(spot, now); };
+    spot.querySelectorAll('[data-do]').forEach(button => button.onclick = async () => {
+      const what = button.dataset.do, m = own.models.find(x => x.id === button.dataset.model);
+      if (what === 'remove' && !(await N.confirmBox({ title: m.ready ? 'Remove the AI from this computer?' : 'Remove what has come of it?', text: 'It frees ' + (m.ready ? m.size_said : N.ownFar(m).split(' of ')[0] + ' GB') + '. You can download it again at any time.', ok: 'Remove', danger: true }))) return;
+      spot.dataset.at = what + '|' + m.id;                  // (a button that is switched off lets go of the keyboard: it is given back once this is drawn again)
+      button.disabled = true; if (what === 'remove') button.textContent = 'Removing…';
+      try {
+        if (what === 'use') { await api('/api/providers', { action: 'connect', id: 'own', key: '', address: '', name: '' }); return void refreshModels(); }
+        change(await api('/api/providers', { action: 'own', do: what, model: m.id })); if (what === 'remove') return void refreshModels();
+      } catch (error) { button.disabled = false; if (what === 'remove') button.textContent = 'Remove'; return toast(error.message); }
+      if (what === 'fetch') void N.watchOwnAI(watch);
+    });
+    if (at) { const [what, id] = at.split('|'), row = [...spot.querySelectorAll('[data-do]')].filter(b => b.dataset.model === id); (row.find(b => b.dataset.do === what) || row[0] || spot.querySelector('[data-do]'))?.focus(); }
+    const watch = now => { if (!spot.isConnected) return; change(now); if (now.came) void refreshModels(); };
+    if (own.fetching && !spot.dataset.watched) { spot.dataset.watched = '1'; void N.watchOwnAI(watch); }
+  }
   /* Which AI answers, and the other AI services that can stand in for it. */
   async function modelsTab(opened = '') {
     // Drawn at once from what is already known. Then the list is read again, with a look for model servers running on
@@ -1922,37 +2418,42 @@ async function openSettings(tab = 'assistant') {
     let rows = [];
     try { rows = (await api('/api/accounts', { action: 'status', fresh: !!fresh })).accounts; } catch (error) { spot.innerHTML = '<p class="small">' + esc(error.message) + '</p>'; return; }
     if (!spot.isConnected) return;
-    spot.innerHTML = rows.map(a => '<div class="nv-field nv-account" data-account="' + esc(a.id) + '"><span>' + esc(a.name) + '<small>' + esc(a.about) + '</small>' +
+    spot.innerHTML = rows.map(a => '<div class="nv-field nv-account" data-account="' + esc(a.id) + '"><span>' + esc(a.name + (a.account_name ? ' · ' + a.account_name : '')) + '<small>' + esc(a.about) + '</small>' +
       '<small class="nv-account-state ' + (a.signed_in && !a.note ? 'ok' : '') + '">' + (a.signed_in ? 'Signed in' + (a.how ? ' ' + esc(a.how) : '') + (a.plan ? ' · ' + esc(a.plan[0].toUpperCase() + a.plan.slice(1)) + ' plan, as of your last sign-in' : '') : a.installed ? 'Not signed in' : a.can_install ? 'Not installed yet' : esc(a.install)) + '</small>' +
       (a.note ? '<small class="nv-account-note">' + esc(a.note) + '</small>' : '') +
       (a.plan && !a.note ? '<small>Changed your plan since? Sign out and sign in again so ' + (a.id === 'claude' ? 'Claude Code' : 'Codex') + ' picks it up.</small>' : '') + '</span>' +
       '<div class="nv-account-do">' + (!a.installed ? (a.can_install ? '<button class="primary" type="button" data-install>Install and sign in</button>' : '') : a.signed_in ? '<button class="plain" type="button" data-sign-out>Sign out</button>' : '<button class="primary" type="button" data-sign-in>Sign in</button>') +
       (a.installed ? '<button class="plain" type="button" data-recheck>Check</button>' : '') + '</div></div>').join('');
     for (const line of spot.querySelectorAll('[data-account]')) {
-      const id = line.dataset.account, name = rows.find(a => a.id === id)?.name || id;
+      const id = line.dataset.account, found = rows.find(a => a.id === id), name = (found?.name || id) + (found?.account_name ? ' “' + found.account_name + '”' : ''), account = found?.account || '';
       const inB = line.querySelector('[data-sign-in]'), outB = line.querySelector('[data-sign-out]'), again = line.querySelector('[data-recheck]'), getB = line.querySelector('[data-install]');
-      // Shown here once the sign-in is done, however long it took (N.watchAccount, nova-start.js).
-      const arrived = async () => { if (await N.watchAccount?.(id, () => spot.isConnected)) { drawAccounts(spot, false); loadServices(false); } };
+      // Shown here once the sign-in has ended, however long it took (N.watchSignIn, nova-start.js).
+      const arrived = async button => {
+        const end = await N.watchSignIn?.(id, () => spot.isConnected && button.isConnected, null, account); if (!end) return;
+        if (end.state === 'done') { drawAccounts(spot, false); loadServices(false); return; }
+        if (end.why) toast(end.why);
+        button.textContent = 'Try again';
+      };
       if (getB) getB.onclick = async () => {
         getB.disabled = true;
         try {
-          await api('/api/accounts', { action: 'install', id });
-          notify('Installing ' + (id === 'claude' ? 'Claude Code' : 'Codex') + ' in the window that opened, from its maker’s own site. Then sign in to ' + name + ' on the page it opens in your browser.');
-          arrived(); getB.disabled = false; getB.textContent = 'Start again';
+          await api('/api/accounts', { action: 'install', id, account });
+          notify('Installing ' + (id === 'claude' ? 'Claude Code' : 'Codex') + ' from its maker’s own site. Then sign in to ' + name + ' on the page that opens in your browser.');
+          arrived(getB); getB.disabled = false; getB.textContent = 'Start again';
         } catch (error) { toast(error.message); getB.disabled = false; }
       };
       if (inB) inB.onclick = async () => {
         inB.disabled = true;
         try {
-          await api('/api/accounts', { action: 'sign_in', id });
-          notify('Sign in to ' + name + ' on the page that opened in your browser. This shows it once it is done.');
-          arrived(); inB.disabled = false; inB.textContent = 'Start again';
+          await api('/api/accounts', { action: 'sign_in', id, account });
+          notify('Sign in to ' + name + ' on the page that opens in your browser. This shows it once it is done.');
+          arrived(inB); inB.disabled = false; inB.textContent = 'Start again';
         } catch (error) { toast(error.message); inB.disabled = false; }
       };
       if (outB) outB.onclick = async () => {
         if (!(await N.confirmBox({ title: 'Sign out of ' + name + '?', text: 'JARVIS (and the ' + (id === 'claude' ? 'Claude Code' : 'Codex') + ' app itself) can no longer use your ' + name + ' subscription until you sign in again.', ok: 'Sign out', danger: true }))) return;
         outB.disabled = true;
-        try { await api('/api/accounts', { action: 'sign_out', id }); notify('Signed out of ' + name + '.'); } catch (error) { toast(error.message); }
+        try { await api('/api/accounts', { action: 'sign_out', id, account }); notify('Signed out of ' + name + '.'); } catch (error) { toast(error.message); }
         drawAccounts(spot, true);
       };
       if (again) again.onclick = () => { again.disabled = true; drawAccounts(spot, true); };
@@ -1967,19 +2468,23 @@ async function openSettings(tab = 'assistant') {
       (s.local ? '' : '<input data-key type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key here" aria-label="Key for ' + esc(s.name) + '">') + '<button class="primary" data-save>' + (s.local ? 'Look for it' : 'Save') + '</button></div></div>' +
       '<div class="nv-link-do">' + (s.connected ? '<button class="plain" data-off>Disconnect</button>' : '<button class="primary" data-connect>' + (s.local ? 'Check' : 'Connect') + '</button>') +
       (s.get && !s.connected ? '<a class="plain" href="' + esc(s.get) + '" target="_blank" rel="noopener">' + (s.local ? 'Get it' : 'Get a key') + '</a>' : '') + '</div></div>';
-    const on = services.filter(s => s.connected), rest = services.filter(s => !s.connected);
+    const keyed = services.filter(s => s.id !== 'own'), on = keyed.filter(s => s.connected), rest = keyed.filter(s => !s.connected);
     pane.innerHTML = '<h3>Accounts</h3><p class="small">Sign in with your own subscription: no key needed. Each one signs in on its own page, in your browser.</p><div class="nv-accounts" data-accounts><p class="small nv-set-wait"><i class="nv-spin"></i>Asking each one whether it is signed in…</p></div>' +
+      '<h3>Several accounts of one AI</h3><div data-several></div><h3>On this computer</h3><div data-own></div>' +
       '<h3>Who answers</h3>' + row('JARVIS’s brain', pick('mo-model', brainChoices()), 'For talking, quick questions and controlling the PC. Building software has its own choice, next to the message box.') +
-      check('mo-standin', 'When that AI reaches its usage limit, carry on with another one', 'The same request simply continues with the next AI you connected with a key. Your Claude and ChatGPT sign-ins are always tried first. It switches back by itself when the limit is over.') +
+      check('mo-standin', 'When that AI reaches its usage limit, carry on with another one', 'The same request simply continues with another AI you have connected, in the order below. It switches back by itself when the limit is over. Off: only your Claude and ChatGPT sign-ins stand in for each other.') +
+      '<div data-takeover></div>' +
       '<h3>Model for each kind of task</h3><div class="nv-task-models-here" data-task-models></div>' +
-      check('mo-resume', 'If nothing can answer, carry on by itself as soon as something can', 'The request waits, and is picked up where it stopped. You are told when it happens.') +
+      check('mo-resume', 'Carry on by itself after a usage limit', 'A request that has to wait, and anything you send in that chat meanwhile, is answered in order once the limit resets, also after a restart. Sending, deleting or paying is asked about again.') +
       '<h3>API keys: connected</h3>' + (on.length ? on.map(one).join('') : '<p class="small">None yet. Connect at least one so that JARVIS can keep going when Claude’s allowance runs out. Groq and Gemini have free keys.</p>') +
       '<h3>API keys: more AI services</h3>' + (looking ? '<p class="small nv-set-wait"><i class="nv-spin"></i>Looking for models running on this PC…</p>' : '') + rest.map(one).join('') +
       '<p class="small">A key is kept in Windows Credential Manager on this PC and sent only to the service it belongs to. JARVIS never buys anything: paid services charge your own account with them.</p>';
-    bind('mo-model', options.model, 'model', setAssistant); bind('mo-standin', options.standin !== false, 'standin', setAssistant); bind('mo-resume', options.resume !== false, 'resume', setAssistant);
-    drawAccounts(pane.querySelector('[data-accounts]'));
+    drawTakeover(pane.querySelector('[data-takeover]'));
+    bind('mo-model', options.model, 'model', setAssistant); bind('mo-standin', options.standin !== false, 'standin', async change => { await setAssistant(change); drawTakeover(pane.querySelector('[data-takeover]')); }); bind('mo-resume', options.resume !== false, 'resume', setAssistant);
+    drawAccounts(pane.querySelector('[data-accounts]')); N.severalAccounts?.(pane.querySelector('[data-several]'), services, () => drawAccounts(pane.querySelector('[data-accounts]'))); drawOwn(pane.querySelector('[data-own]'), N.ownAI);
     const taskSpot = pane.querySelector('[data-task-models]'); if (taskSpot && N.taskModelsInto) N.taskModelsInto(taskSpot);
-    for (const line of pane.querySelectorAll('.nv-ai')) {
+    // (The AI on this computer has a row of its own, with its own buttons: drawOwn. Only those with an id are services.)
+    for (const line of pane.querySelectorAll('.nv-ai[data-id]')) {
       const id = line.dataset.id, service = services.find(s => s.id === id), box = line.querySelector('.nv-keyrow'), save = line.querySelector('[data-save]');
       const connect = line.querySelector('[data-connect]'), off = line.querySelector('[data-off]'), model = line.querySelector('[data-model]');
       if (connect) connect.onclick = () => { if (service.local) return save.click(); box.classList.remove('hidden'); connect.remove(); box.querySelector('input').focus(); };
@@ -2011,11 +2516,9 @@ async function openSettings(tab = 'assistant') {
     }
   }
   /* Mods: the owner's own commands, what happens when, panels beside the chat, and the status line (jcc/mods.py). */
-  async function modsTab() {
-    let data;
-    try { data = await api('/api/mods', { action: 'list' }); } catch (error) { if (showing === 'mods') pane.textContent = error.message; return; }
-    if (showing !== 'mods') return;
-    const act = async (payload, done) => { try { await api('/api/mods', payload); await N.loadMods?.(); if (done) notify(done); if (showing === 'mods') modsTab(); } catch (error) { toast(error.message); } };
+  const modsTab = () => state ? read('mods', drawMods) : untilState();
+  function drawMods(data) {
+    const act = async (payload, done) => { try { await api('/api/mods', payload); await N.loadMods?.(); if (done) notify(done); if (showing === 'mods') modsTab(); } catch (error) { notify(error.message); } };
     const choices = (map, chosen) => Object.entries(map).map(([value, label]) => '<option value="' + value + '"' + (value === chosen ? ' selected' : '') + '>' + esc(label[0].toUpperCase() + label.slice(1)) + '</option>').join('');
     const command = c => '<div class="nv-link nv-mod" data-command="' + esc(c.name) + '" data-state="ok"><span class="nv-dot"></span><div class="nv-link-text"><b>/' + esc(c.name) + '</b><small>' + esc(c.about || c.text.slice(0, 110)) +
       '</small></div><div class="nv-link-do"><button class="plain" data-edit>Change</button><button class="plain" data-remove>Remove</button></div></div>';
@@ -2023,15 +2526,14 @@ async function openSettings(tab = 'assistant') {
       '</b><small>' + esc(h.text) + '</small></div><div class="nv-link-do"><button class="plain" data-switch>' + (h.on ? 'Switch off' : 'Switch on') + '</button><button class="plain" data-remove>Remove</button></div></div>';
     const panel = p => '<div class="nv-link nv-mod" data-panel="' + p.id + '" data-state="ok"><span class="nv-dot"></span><div class="nv-link-text"><b>' + esc(p.name) + '</b><small>Beside the chat, among the panels</small></div>' +
       '<div class="nv-link-do"><button class="plain" data-open>Open</button><button class="plain" data-remove>Remove</button></div></div>';
-    const prefs = state?.learning?.settings || (await api('/api/state').catch(() => null))?.learning?.settings || {};
-    if (showing !== 'mods') return;
+    const prefs = state?.learning?.settings || {};
     pane.innerHTML = '<h3>When JARVIS finishes</h3>' + check('md-done-sound', 'Play a sound when a task finishes', 'A short two-note chime. Quick answers stay silent.') +
       check('md-done-alert', 'Show a Windows notification when JARVIS is not in front', 'Says that a task finished, not what it was.') +
       check('md-done-name', 'Name the chat in the notification', 'Shows the chat’s first words. Anyone who can see your screen can read them.') +
-      '<h3>Commands</h3><p class="small">Type / in the message box and pick one. A command stands for a longer request. Write $ARGUMENTS where whatever you type after its name should go.</p>' +
+      '<h3 id="md-own">Your skills and commands</h3><p class="small">Type / in the message box and pick one. Each stands for a longer request. Say “make a skill from this” in a chat to have JARVIS write one, or write it here. Put $ARGUMENTS where what you type after its name should go.</p>' +
       (data.commands.map(command).join('') || '<p class="small">None of your own yet.</p>') +
       '<div class="nv-mod-form"><div class="nv-mod-row"><input id="md-name" maxlength="31" placeholder="name (one word)" spellcheck="false" aria-label="The command\'s name"><input id="md-about" maxlength="160" placeholder="What it does (shown in the list)" aria-label="What it does"></div>' +
-      '<textarea id="md-text" rows="3" maxlength="6000" aria-label="What JARVIS should do" placeholder="What JARVIS should do. For example: Summarise what I did today from my notes, in three short points. $ARGUMENTS"></textarea><button class="primary" id="md-save">Save command</button></div>' +
+      '<textarea id="md-text" rows="3" maxlength="6000" aria-label="What JARVIS should do" placeholder="What JARVIS should do. For example: Summarise what I did today from my notes, in three short points. $ARGUMENTS"></textarea><button class="primary" id="md-save">Save</button></div>' +
       (data.packs.length ? '<p class="small">' + data.packs.length + ' more from your switched-on skill packs: ' + data.packs.slice(0, 12).map(c => '/' + esc(c.name)).join(', ') + (data.packs.length > 12 ? '…' : '') + '</p>' : '') +
       '<h3>When something happens</h3>' + (data.hooks.map(hook).join('') || '<p class="small">Nothing set up yet. For example: when a coding job is finished, say “Your build is ready.”</p>') +
       '<div class="nv-mod-form"><div class="nv-mod-row"><select id="md-when" aria-label="When">' + choices(data.when) + '</select><select id="md-do" aria-label="What happens">' + choices(data.do) + '</select></div>' +
@@ -2042,10 +2544,17 @@ async function openSettings(tab = 'assistant') {
       '<p class="small">Mods are kept on this PC. A hook can show a note, say something or run one of your commands. It cannot run programs.</p>';
     const field = id => pane.querySelector('#' + id);
     field('md-save').onclick = () => { if (!field('md-name').value.trim()) return field('md-name').focus(); if (!field('md-text').value.trim()) return field('md-text').focus();
-      act({ action: 'command', name: field('md-name').value, about: field('md-about').value, text: field('md-text').value }, 'Saved. Type /' + field('md-name').value.trim().replace(/^\//, '').toLowerCase() + ' to use it.'); };
+      keepCommand(field('md-name').value.trim().replace(/^\//, '').toLowerCase()); };
+    if (N.showOwn) { N.showOwn = false; field('md-own').scrollIntoView({ block: 'start' }); }
+    let changing = '';      // the one whose Change was pressed: under a new name it moves, and is not kept twice
+    const keepCommand = async name => {
+      const there = name !== changing && data.commands.find(c => c.name === name);
+      if (there && !(await N.confirmBox({ title: 'Replace /' + name + '?', text: 'You already have a skill or command with this name. The new text takes its place.', ok: 'Replace' }))) return;
+      act({ action: 'command', name, about: field('md-about').value, text: field('md-text').value, was: changing }, 'Saved. Type /' + name + ' to use it.');
+    };
     for (const line of pane.querySelectorAll('[data-command]')) {
       const found = data.commands.find(c => c.name === line.dataset.command);
-      line.querySelector('[data-edit]').onclick = () => { field('md-name').value = found.name; field('md-about').value = found.about; field('md-text').value = found.text; field('md-text').focus(); };
+      line.querySelector('[data-edit]').onclick = () => { changing = found.name; field('md-name').value = found.name; field('md-about').value = found.about; field('md-text').value = found.text; field('md-text').focus(); };
       line.querySelector('[data-remove]').onclick = async () => { if (await N.confirmBox({ title: 'Remove /' + found.name + '?', text: 'You can add it again at any time.', ok: 'Remove', danger: true })) act({ action: 'uncommand', name: found.name }); };
     }
     field('md-hook-save').onclick = () => { if (!field('md-hook').value.trim()) return field('md-hook').focus(); act({ action: 'hook', when: field('md-when').value, do: field('md-do').value, text: field('md-hook').value }); };
@@ -2072,10 +2581,8 @@ async function openSettings(tab = 'assistant') {
   }
   /* What has been used: each account's allowance, the voice, the other AI services, and JARVIS's own answers. */
   // Updates (jcc/updates.py): which version this is, whether a newer one is out, how updates happen, and installing now.
-  async function updatesTab() {
-    let u;
-    try { u = await api('/api/updates'); } catch (error) { if (showing === 'updates') pane.textContent = error.message; return; }
-    if (showing !== 'updates') return;
+  const updatesTab = () => read('updates', drawUpdates);
+  function drawUpdates(u) {
     const when = at => at ? new Date(at * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
     const result = u.result || {};
     let said;
@@ -2117,10 +2624,11 @@ async function openSettings(tab = 'assistant') {
       if (showing === 'updates') updatesTab();
     };
   }
-  async function usageTab(again) {
-    let data;
-    try { data = await api('/api/usage', { days: 7, refresh: again === true }); } catch (error) { if (showing === 'usage') pane.textContent = error.message; return; }
-    if (showing !== 'usage') return;
+  const usageTab = async again => {
+    if (again === true) { try { await api('/api/usage', { days: 7, refresh: true }); } catch (error) { return void toast(error.message); } }      // (the accounts are read behind it)
+    return read('usage', drawUsage);
+  };
+  function drawUsage(data) {
     const number = n => Number(n || 0).toLocaleString(), when = at => at ? new Date(at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
     const day = at => at ? new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' }) : '';
     const bar = (label, used, note) => { const part = Math.max(0, Math.min(100, Number(used) || 0)); return '<div class="nv-use"><div class="nv-use-top"><b>' + esc(label) + '</b><span>' + esc(note) + '</span></div>' +
@@ -2156,22 +2664,75 @@ async function openSettings(tab = 'assistant') {
       '<button class="plain" data-again' + (data.reading ? ' disabled' : '') + '>' + icon('retry') + (data.reading ? 'Reading…' : 'Read again') + '</button></div>' +
       '<h3>Your accounts</h3>' + account('Claude', data.accounts?.claude) + account('Codex (ChatGPT)', data.accounts?.codex) +
       '<h3>Voice</h3>' + (voice ? bar('ElevenLabs' + (voice.plan ? ' · ' + voice.plan[0].toUpperCase() + voice.plan.slice(1) + ' plan' : ''), voice.percent,
-        number(voice.used) + ' of ' + number(voice.limit) + ' characters this month' + (voice.renews ? ' · new allowance ' + day(voice.renews) : '')) : '<p class="small">ElevenLabs is not connected, or its key may not read the allowance.</p>') +
+        number(voice.used) + ' of ' + number(voice.limit) + ' characters this month' + (voice.renews ? ' · new allowance ' + day(voice.renews) : '')) : '<p class="small">' + (data.voice_reading ? 'Reading ElevenLabs…' : 'ElevenLabs is not connected, or its key may not read the allowance.') + '</p>') +
       '<h3>Research with Perplexity</h3>' + (linked || asked ? '<p class="nv-use-line"><b>' + number(asked) + (asked === 1 ? ' report' : ' reports') + '</b> in the last ' + data.days + ' days' +
         (spent ? ', <b>$' + spent.toFixed(spent < 1 ? 3 : 2) + '</b> as Perplexity reported for each one' : '') + '.</p><p class="small">Perplexity charges your own account with it for each answer. It does not tell an app like JARVIS what is left on that account: ' +
         '<a href="https://www.perplexity.ai/account/api" target="_blank" rel="noopener">see it on Perplexity’s own page</a>.</p>'
         : '<p class="small">Not connected. Research is done by Claude with its web search. <button class="link" data-open-models>Connect Perplexity</button> for wider searches with sources.</p>') +
       (freeRows ? '<h3>Free allowances JARVIS keeps to</h3>' + freeRows + '<p class="small">Used for small jobs behind the scenes (sorting requests, listening). JARVIS stops at these numbers so that a free key is never overrun.</p>' : '') +
       '<h3>JARVIS’s own answers, last ' + data.days + ' days</h3>' + table;
-    pane.querySelector('[data-again]').onclick = () => { usageTab(true); setTimeout(() => { if (showing === 'usage' && pane.isConnected) usageTab(); }, 6000); };
+    pane.querySelector('[data-again]').onclick = e => { const b = e.currentTarget; b.disabled = true; b.lastChild.textContent = 'Reading…'; usageTab(true); setTimeout(() => { if (showing === 'usage' && pane.isConnected) usageTab(); }, 6000); };
     const models = pane.querySelector('[data-open-models]'); if (models) models.onclick = () => show('models');
-    if (data.reading) setTimeout(() => { if (showing === 'usage' && pane.isConnected) usageTab(); }, 3000);
+    if (data.reading || data.voice_reading) setTimeout(() => { if (showing === 'usage' && pane.isConnected) usageTab(); }, 3000);
+  }
+  /* What JARVIS has learned from its owner (jcc/improve.py): to see, change, switch off and erase. */
+  async function learnedTab(given, focus) {
+    let data = given;
+    if (!data) {
+      try { data = await api('/api/learned', { action: 'show' }); }
+      catch (error) {
+        if (showing !== 'learned') return;
+        pane.innerHTML = '<p class="small">JARVIS couldn’t read what it has learned. <button class="plain" type="button" data-retry>Try again</button></p>';
+        pane.querySelector('[data-retry]').onclick = () => learnedTab();
+        return;
+      }
+    }
+    if (showing !== 'learned') return;
+    const act = async (payload, done, focusAfter) => { try { const now = await api('/api/learned', payload); if (done) notify(done); if (showing === 'learned') learnedTab(now, focusAfter); return true; } catch (error) { toast(error.message); return false; } };
+    const count = (n, one, many) => Number(n).toLocaleString() + ' ' + (n === 1 ? one : many);
+    const span = s => s.answers ? count(s.answers, 'answer', 'answers') + ', ' + (s.wrong ? count(s.wrong, 'needed correcting', 'needed correcting') : 'none needed correcting') : 'No answers yet';
+    const speed = s => s.first ? '<small>First words after ' + esc(String(s.first)) + '\u00a0seconds</small>' : '';
+    const used = n => n ? ' · used ' + (n === 1 ? 'once' : n + ' times') : '';
+    const lesson = r => '<div class="nv-link" data-lesson="' + r.id + '"><div class="nv-link-text"><b>' + esc(r.asked) + '</b><small>' + (r.edited ? '' : 'You said: ') + esc(r.said) +
+      '</small><small>' + esc(new Date(r.at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' }) + used(r.used)) + '</small></div>' +
+      '<div class="nv-link-do"><button class="plain" type="button" data-change aria-label="Change what JARVIS does for “' + esc(r.asked) + '”">Change</button><button class="plain" type="button" data-drop aria-label="Forget “' + esc(r.asked) + '”">Forget</button></div></div>';
+    const shortcut = (r, i) => '<div class="nv-link" data-shortcut="' + i + '"><div class="nv-link-text"><b>“' + esc(r.phrase) + '”</b><small>' + esc(r.does + used(r.used)) + '</small></div>' +
+      '<div class="nv-link-do"><button class="plain" type="button" data-drop aria-label="Forget the shortcut “' + esc(r.phrase) + '”">Forget</button></div></div>';
+    const some = data.lessons.length || data.shortcuts.length || data.recent.answers || data.before.answers;
+    pane.innerHTML = check('ln-on', 'Learn from how I use JARVIS', 'JARVIS remembers what you correct, and what you ask for again and again.' + (data.on ? '' : ' While this is off, it learns nothing new and uses nothing below.')) +
+      '<div class="nv-status nv-learned"><div><b>Last 30 days</b><span>' + esc(span(data.recent)) + '</span>' + speed(data.recent) + '</div><div><b>The 30 days before</b><span>' + esc(span(data.before)) + '</span>' + speed(data.before) + '</div></div>' +
+      '<h3>From your corrections</h3>' + (data.lessons.map(lesson).join('') || '<p class="small">Nothing yet. When JARVIS gets something wrong, say what you meant, such as “no, in the Spotify app”. Next time it will know.</p>') +
+      '<h3>Shortcuts</h3>' + (data.shortcuts.map(shortcut).join('') || '<p class="small">Nothing yet. Ask three times in the same words to open or play the same thing, and JARVIS then does it at once, without asking an AI.</p>') +
+      (data.models.length ? '<h3>Given to a stronger model</h3>' + data.models.map(m => '<p class="small">Requests about ' + esc(m.kind) + ' go to Claude Sonnet: the quick model needed correcting ' + (m.wrong === 1 ? 'once' : m.wrong + ' times') + ' in ' + count(m.n, 'answer', 'answers') +
+        '.</p>').join('') + '<p class="small">Sonnet uses more of your plan. JARVIS tries the quick model again after a month. This applies only while the model is set to Automatic.</p>' : '') +
+      '<h3>Privacy</h3><p class="small">All of this is kept only on this computer. It isn’t sent to the makers of JARVIS, to cloud memory or to your phone. When what you ask looks like something you corrected, that correction goes with your message to the AI that answers it. Deleting a chat also deletes what was learned in it.</p>' +
+      '<div class="nv-set-row"><span><b>Forget everything</b><small>Erases your corrections, the shortcuts and the numbers above.</small></span><button class="plain nv-danger" type="button" data-forget' + (some ? '' : ' disabled') + '>Forget everything…</button></div>';
+    const box = pane.querySelector('#ln-on'); box.checked = data.on;
+    box.onchange = async () => { const on = box.checked; if (!await act({ action: on ? 'on' : 'off' }, on ? 'Learning is on.' : 'Learning is off.', '#ln-on')) box.checked = !on; };
+    for (const line of pane.querySelectorAll('[data-lesson]')) {
+      const found = data.lessons.find(r => String(r.id) === line.dataset.lesson);
+      line.querySelector('[data-drop]').onclick = () => act({ action: 'drop', id: found.id }, 'Forgotten.', 'h3');
+      line.querySelector('[data-change]').onclick = () => {
+        const text = line.querySelector('.nv-link-text'), tools = line.querySelector('.nv-link-do');
+        text.innerHTML = '<b>' + esc(found.asked) + '</b><div class="nv-keyrow"><input maxlength="240" aria-label="What JARVIS should do"><button class="primary" type="button">Save</button><button class="plain" type="button">Cancel</button></div>';
+        tools.hidden = true;
+        const input = text.querySelector('input'), [save, cancel] = text.querySelectorAll('button'), back = '[data-lesson="' + found.id + '"] [data-change]';
+        input.value = found.said; input.focus(); input.select();
+        save.onclick = async () => { if (!input.value.trim()) return input.focus(); save.disabled = true; if (!await act({ action: 'change', id: found.id, said: input.value }, 'Saved.', back)) save.disabled = false; };
+        cancel.onclick = () => learnedTab(data, back);
+        input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); save.click(); } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel.click(); } };
+      };
+    }
+    for (const line of pane.querySelectorAll('[data-shortcut]')) line.querySelector('[data-drop]').onclick = () => act({ action: 'drop_shortcut', phrase: data.shortcuts[line.dataset.shortcut].phrase }, 'Forgotten.', 'h3');
+    pane.querySelector('[data-forget]').onclick = async () => { if (await N.confirmBox({ title: 'Forget everything JARVIS has learned?', text: 'Your corrections, the shortcuts and the numbers are erased from this computer. This can’t be undone. Your chats and notes stay.', ok: 'Forget everything', danger: true })) act({ action: 'forget_all' }, 'Everything it learned is erased.', '#ln-on'); };
+    if (focus) { const node = pane.querySelector(focus); if (node) { if (node.tagName === 'H3') node.tabIndex = -1; node.focus({ preventScroll: focus === 'h3' }); } }     // (the keyboard stays where it was)
   }
   /* Everything JARVIS can be connected to, in one place: what is working, what is not, and how to connect the rest. */
-  async function connectTab(checked = {}, busy = new Set()) {
-    let data;
-    try { data = await api('/api/connections'); } catch (error) { if (showing === 'connect') pane.textContent = error.message; return; }
-    if (showing !== 'connect') return;
+  const connectTab = (checked = {}, busy = new Set()) => {
+    if (busy.size && READS.last.has('connect') && showing === 'connect') drawConnect(READS.last.get('connect'), checked, busy);      // ("Checking…" the moment it is pressed)
+    return read('connect', data => drawConnect(data, checked, busy));
+  };
+  function drawConnect(data, checked, busy) {
     const total = data.summary, words = { ok: 'Connected', off: 'Not connected', needed: 'Needed', problem: 'Needs attention' };
     const head = total.problems.length ? total.problems.join(', ') + (total.problems.length > 1 ? ' need' : ' needs') + ' attention.'
       : total.needed.length ? 'Still to connect: ' + total.needed.join(', ') + '.' : 'Everything JARVIS needs is connected.';
@@ -2204,7 +2765,7 @@ async function openSettings(tab = 'assistant') {
       if (save) save.onclick = async () => {
         const input = box.querySelector('input'); if (!input.value.trim()) return input.focus();
         save.disabled = true; save.textContent = 'Checking…';
-        try { speech = { ...speech, ...(await api('/api/speech', { action: 'key', which: item.key, value: input.value })) }; input.value = ''; speaker.retry(); engineDown = {}; await loadSpeech(); notify(item.name + ' is connected.'); delete checked[id]; connectTab(checked, busy); }
+        try { speech = { ...speech, ...(await api('/api/speech', { action: 'key', which: item.key, value: input.value })) }; input.value = ''; voicesAt = 0; speaker.retry(); engineDown = {}; await loadSpeech(); notify(item.name + ' is connected.'); delete checked[id]; connectTab(checked, busy); }
         catch (error) { toast(error.message); save.disabled = false; save.textContent = 'Save'; }
       };
       if (box) box.querySelector('input').onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); save.click(); } };
@@ -2227,24 +2788,50 @@ async function openSettings(tab = 'assistant') {
     if (busy.size) { all.disabled = true; all.lastChild.textContent = 'Checking…'; }
     all.onclick = () => { for (const item of data.items) if (item.check && !busy.has(item.id)) run(item.id); };
   }
-  // Appearance, as in Claude: the theme, and how much of its work JARVIS shows in a chat.
-  function appearanceTab() {
-    const seg = (name, value, choices) => '<div class="nv-segrow" role="radiogroup" data-seg="' + name + '">' + choices.map(([v, label]) => '<button type="button" role="radio" data-v="' + v + '" class="' + (v === value ? 'on' : '') + '" aria-checked="' + (v === value) + '">' + label + '</button>').join('') + '</div>';
-    const rowHtml = (label, note, control) => '<div class="nv-field"><span>' + label + '<small>' + note + '</small></span>' + control + '</div>';
-    pane.innerHTML = rowHtml('Theme', 'Follow Windows, or always light or dark.', seg('theme', N.store.get('nv-theme', 'system'), [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']])) +
-      rowHtml('Default chat view', 'Normal shows each piece of work as one line you can open; Verbose shows every step.', seg('transcript', N.store.get('nv-transcript', 'normal'), [['normal', 'Normal'], ['verbose', 'Verbose']]));
-    pane.querySelectorAll('[data-seg]').forEach(group => group.querySelectorAll('button').forEach(b => b.onclick = () => {
-      group.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
-      if (group.dataset.seg === 'theme') N.setTheme(b.dataset.v); else { N.store.set('nv-transcript', b.dataset.v); N.refreshMode?.(); }
-      saved();
-    }));
+  // The holograms to choose from, each with its still picture. The one on screen stays until the new one is ready.
+  function holograms(grid) {
+    const core = window.NovaCore, face = document.querySelector('#nv-stage canvas'), light = () => document.documentElement.dataset.theme === 'light';
+    if (!core) return;
+    grid.innerHTML = core.all.map(one => '<button type="button" role="radio" data-holo-id="' + one.id + '"><img src="' + esc(core.picture(one.id, light())) + '" width="112" height="112" loading="lazy" alt=""><span>' + esc(one.name) + '</span><small></small></button>').join('');
+    const buttons = [...grid.children], theme = new MutationObserver(() => { for (const b of buttons) b.querySelector('img').src = core.picture(b.dataset.holoId, light()); });
+    const over = () => { theme.disconnect(); face?.removeEventListener('hologram', draw); face?.removeEventListener('nohologram', draw); removeEventListener('nv-holograms', anew); };
+    const anew = () => { over(); if (grid.isConnected) holograms(grid); };      // (one its owner made was saved or deleted)
+    const draw = () => {
+      if (!grid.isConnected) return over();
+      for (const b of buttons) {
+        const on = b.dataset.holoId === core.id, waits = on && core.ok && core.shown !== core.id;
+        b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('waits', waits);
+        b.querySelector('small').textContent = waits ? 'Getting it ready…' : on && !core.ok ? 'Shown as a picture on this computer' : core.all.find(one => one.id === b.dataset.holoId)?.line || '';
+      }
+      grid.dispatchEvent(new Event('drawn'));
+    };
+    const pick = b => { if (b.dataset.holoId !== core.id) { N.store.set('nv-hologram', b.dataset.holoId); core.choose(b.dataset.holoId); saved(); } draw(); };
+    buttons.forEach((b, i) => {
+      b.onclick = () => pick(b);
+      b.onkeydown = event => {
+        const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key], to = by ? buttons[(i + by + buttons.length) % buttons.length] : event.key === 'Home' ? buttons[0] : event.key === 'End' ? buttons.at(-1) : null;
+        if (to) { event.preventDefault(); to.focus(); pick(to); }
+      };
+    });
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    face?.addEventListener('hologram', draw); face?.addEventListener('nohologram', draw); addEventListener('nv-holograms', anew); draw();
   }
+  // Make it yours: how JARVIS looks, talks and is laid out (nova-custom.js).
+  const appearanceTab = () => window.NovaCustom.open(pane, { holograms, go: show, dialog: d, part: within });
   // The older settings, shown in place: their own part of the page is lent to this section while it is on screen.
   const lent = { node: null, home: null, next: null };
   const giveBack = () => { if (!lent.node) return; lent.home?.insertBefore(lent.node, lent.next && lent.next.parentNode === lent.home ? lent.next : null); lent.node = null; };
   d.addEventListener('close', giveBack);
+  // A section that needs to know how things are, before JARVIS has said it: shown as soon as it has. (It is on its way
+  // already, so it is not asked for again.)
+  const untilState = () => {
+    pane.innerHTML = STARTING; const mine = showing;
+    const look = () => { if (showing !== mine || !pane.isConnected) return; if (state) show(mine); else setTimeout(look, 200); };
+    setTimeout(look, 200);
+  };
   const olderTab = (section, before) => () => {
     giveBack();
+    if (!state) return untilState();
     const node = document.getElementById('settings-body'), dlg = document.getElementById('settings-dialog');
     if (!node || !dlg || typeof window.openSettings !== 'function') { pane.innerHTML = '<p class="small">These settings could not be shown. Close Settings and open it again.</p>'; return; }
     lent.node = node; lent.home = node.parentNode; lent.next = node.nextSibling;
@@ -2284,33 +2871,64 @@ async function openSettings(tab = 'assistant') {
       } catch (error) { yes.disabled = false; yes.textContent = 'Uninstall'; toast(error.message); }
     };
   }
-  const tabs = { everyday: olderTab('app'), memory: olderTab('memory'), advanced: advancedTab, connect: connectTab, voice: voiceTab, models: modelsTab, skills: skillsTab, mods: modsTab, usage: usageTab, assistant: assistantTab, people: peopleTab, email: emailTab,
+  const WAIT = '<p class="small nv-set-wait"><i class="nv-spin"></i>One moment…</p>', STARTING = '<p class="small nv-set-wait" role="status"><i class="nv-spin"></i>JARVIS is still starting. This fills in by itself.</p>';
+  const tabs = { everyday: olderTab('app'), memory: olderTab('memory'), advanced: advancedTab, connect: connectTab, voice: voiceTab, models: modelsTab, skills: skillsTab, mods: modsTab, usage: usageTab, learned: learnedTab, assistant: assistantTab, people: peopleTab, email: emailTab,
     updates: updatesTab, appearance: appearanceTab };
   // A tab that has to ask for something says so while it waits: no tab is ever simply empty.
   const show = name => {
     giveBack();                // (a section that borrows the older settings page borrows it again)
-    showing = name; d.querySelectorAll('.nv-set-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); pane.replaceChildren(); pane.scrollTop = 0;
+    showing = name; d.querySelectorAll('.nv-set-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); pane.replaceChildren(); pane.scrollTop = 0; used = false; coming = name;
     d.querySelector('.nv-set-tabs .on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    pane.classList.remove('nv-swap'); void pane.offsetWidth; pane.classList.add('nv-swap');
-    d.querySelector('.nv-set-title').textContent = (SECTIONS.flat().find(([id]) => id === name) || [, ''])[1]; tabs[name]();
-    setTimeout(() => { if (showing === name && pane.isConnected && !pane.firstChild) pane.innerHTML = '<p class="small nv-set-wait"><i class="nv-spin"></i>One moment…</p>'; }, 250);
+    if (d.open) { pane.classList.remove('nv-swap'); void pane.offsetWidth; pane.classList.add('nv-swap'); }     // (opening, the whole window comes in)
+    d.querySelector('.nv-set-title').textContent = (SECTIONS.flat().find(([id]) => id === name) || [, ''])[1];
+    if (!optionsKnown && NEEDS_OPTIONS.has(name)) {
+      pane.innerHTML = STARTING; optionsRead.then(() => { if (showing === name && pane.isConnected && pane.querySelector('.nv-set-wait')) show(name); }); return;
+    }
+    tabs[name](); coming = '';
+    setTimeout(() => { if (showing === name && pane.isConnected && !pane.firstChild) pane.innerHTML = WAIT; }, 120);
   };
   d.querySelectorAll('.nv-set-tabs button').forEach(b => b.onclick = () => show(b.dataset.tab));
   d.querySelector('[data-keys]').onclick = () => show('models');         // (keys are added there, under the accounts)
   // Search: the sections whose name or settings match what is typed; Enter opens the first of them.
   const search = d.querySelector('.nv-set-search input');
+  let found = 0;
   search.oninput = () => {
     const q = search.value.trim().toLowerCase();
-    d.querySelectorAll('.nv-set-tabs button').forEach(b => { const [id, label] = SECTIONS.flat().find(([x]) => x === b.dataset.tab); b.classList.toggle('hidden', !!q && !(label + ' ' + (FINDS[id] || '')).toLowerCase().includes(q)); });
+    d.querySelectorAll('.nv-set-tabs button').forEach(b => { const [id, label] = SECTIONS.flat().find(([x]) => x === b.dataset.tab); b.classList.toggle('hidden', !!q && !q.split(/\s+/).every(word => (label + ' ' + (FINDS[id] || '')).toLowerCase().includes(word))); });      // (every word, in any order)
     d.querySelectorAll('.nv-set-tabs hr').forEach(hr => hr.classList.toggle('hidden', !!q));
-    d.querySelector('.nv-set-none').hidden = !!d.querySelector('.nv-set-tabs button:not(.hidden)');
+    const first = d.querySelector('.nv-set-tabs button:not(.hidden)'); d.querySelector('.nv-set-none').hidden = !!first;
+    // (what was found is on screen as soon as typing rests)
+    clearTimeout(found); if (q && first && !first.classList.contains('on')) found = setTimeout(() => { if (d.open && search.value.trim().toLowerCase() === q) { show(first.dataset.tab); seek(q); } }, 180);
+    else if (q && first) seek(q);
+  };
+  // What was searched for is brought into view on its page and marked for a moment: the heading or the setting whose own
+  // words hold every word typed. (A page is drawn a moment after it is shown, so it is looked for a few times.)
+  let seeking = 0;
+  const seek = q => {
+    const words = q.split(/\s+/).filter(Boolean), mine = ++seeking; let tries = 0;
+    const look = () => {
+      if (mine !== seeking || !d.open || search.value.trim().toLowerCase() !== q) return;
+      const hit = [...pane.querySelectorAll('h3, .assistant-check > span, label > b, .nv-row b')].find(node => { const text = node.textContent.toLowerCase(); return words.every(word => text.includes(word)); });
+      if (hit) { pane.querySelectorAll('.nv-found').forEach(node => node.classList.remove('nv-found')); hit.classList.add('nv-found'); hit.scrollIntoView({ block: 'center' }); }
+      else if (++tries < 12) setTimeout(look, 300);
+    };
+    setTimeout(look, 250);
   };
   search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('.nv-set-tabs button:not(.hidden)')?.click(); } };
   show(tabs[tab] ? tab : tab === 'usage' ? 'usage' : 'assistant');
-  const here = d.querySelector('.nv-set-tabs .on'); here?.focus({ preventScroll: true });   // (the keyboard starts at the section on screen, not at Close)
+  const here = d.querySelector('.nv-set-tabs .on'); if (here) here.autofocus = true;
+  d.showModal(); here?.scrollIntoView({ block: 'nearest', inline: 'center' }); if (document.activeElement !== here) here?.focus({ preventScroll: true });   // (the keyboard starts at the section on screen, not at Close)
+  // On screen already, from what was known. What may have changed since is read now, and the likeliest sections with it.
+  const before = JSON.stringify(speech);
+  loadSpeech().then(() => { if (d.open && optionsKnown && showing === 'voice' && !used && JSON.stringify(speech) !== before) voiceTab(); });
+  READS.warm(LIKELY);
 }
+N.micSync = () => micSync();
+N.hearName = async () => { speech = { ...speech, ...(await api('/api/speech', { action: 'settings', settings: { wake: true } })) }; await micSync(); };      // (setup: listen for "Hey JARVIS")
 N.voiceSettings = openSettings; N.setVoice = setVoice;
 N.voiceState = () => ({ phase, voiceMode, engine: engine(), listening: capture?.mode || '', turns: turns.size, focus: !!focus, speaking: speaker.active(), natural: speaker.natural(), muted, dictating, asking: !!confirmOpen }); N.speakText = text => { A.unlock(); speaker.hush(); speaker.say(text); };
+N.sayNext = text => { if (voiceMode && !turns.size) capMe.textContent = text; if (options.speak && !muted) speaker.say(text); };      // (after what is being said, not instead of it)
+N.hydratePictures = root => hydrate(root);
 
 /* ---------- recordings attached to a chat are written out as text ---------- */
 N.transcribe = async file => {
@@ -2332,7 +2950,9 @@ if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
 setPhase('idle'); pump();
 // The helper starts listening a few seconds after a window opens. Asked again then: if it could not (no recogniser on
 // this PC), the window listens for its name itself.
-loadSpeech().then(() => { micSync(); if (speech.shortcuts?.wake_waits) setTimeout(() => loadSpeech().then(() => micSync()), 9000); });
+// Once JARVIS has been open a little while, so that the first press on Usage or Connections has something to show.
+if (!body.classList.contains('nv-mini')) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => READS.warm(LIKELY)), 8000);
+speechRead = loadSpeech(); speechRead.then(() => { micSync(); if (speech.shortcuts?.wake_waits) setTimeout(() => loadSpeech().then(() => micSync()), 9000); });
 
 /* ---------- the Update button (jcc/updates.py finds and checks updates; this shows them) ---------- */
 // A small button in the top bar while there is something to do about an update, with a card under it. The app itself

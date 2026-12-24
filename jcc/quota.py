@@ -9,13 +9,14 @@ import threading
 import time
 from datetime import datetime
 
+from jcc import profiles
 from jcc.agents import resolve_command
 from jcc.config import Config
 from jcc.vault import atomic_write, read_json
 
 
-def _exchange(argv, initialize, request, match):
-    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+def _exchange(argv, initialize, request, match, env=None):
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
                             text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     lines = queue.Queue()
     def read():
@@ -66,7 +67,7 @@ def read_codex() -> dict:
         raise RuntimeError("Codex is not installed.")
     data = _exchange([exe, "app-server", "--listen", "stdio://"],
         {"id": "init", "method": "initialize", "params": {"clientInfo": {"name": "jarvis_usage", "version": "1.0.0"}}},
-        {"id": "usage", "method": "account/rateLimits/read"}, lambda line, key: line.get("id") == key)
+        {"id": "usage", "method": "account/rateLimits/read"}, lambda line, key: line.get("id") == key, env=profiles.tool_env("codex"))
     if data.get("error"):
         raise RuntimeError("Codex could not read account limits. Check its saved login.")
     result = data.get("result", {})
@@ -92,7 +93,7 @@ def read_claude() -> dict:
                       "--setting-sources", ""],
         {"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}},
         {"type": "control_request", "request_id": "usage", "request": {"subtype": "get_usage"}},
-        lambda line, key: line.get("type") == "control_response" and line.get("response", {}).get("request_id") == key)
+        lambda line, key: line.get("type") == "control_response" and line.get("response", {}).get("request_id") == key, env=profiles.tool_env("claude"))
     response = data.get("response", {})
     if response.get("subtype") == "error":
         raise RuntimeError("This Claude Code version does not expose a usage reading.")
@@ -126,7 +127,7 @@ def refresh(cfg: Config, only: str | None = None) -> dict:
     for name, reader in (("codex", read_codex), ("claude", read_claude)):
         if only and name != only:
             continue
-        path = cfg.state_dir / f"quota-{name}.json"
+        path = profiles.quota_file(cfg.state_dir, name)
         old = read_json(path, {})
         try:
             value = reader()
@@ -138,12 +139,12 @@ def refresh(cfg: Config, only: str | None = None) -> dict:
 
 
 def snapshot(cfg: Config) -> dict:
-    return {name: read_json(cfg.state_dir / f"quota-{name}.json", {}) or {"windows": [], "error": "Waiting for first reading."}
+    return {name: read_json(profiles.quota_file(cfg.state_dir, name), {}) or {"windows": [], "error": "Waiting for first reading."}
             for name in ("codex", "claude")}
 
 
 def blocked(cfg: Config, provider: str, model: str = "") -> str | None:
-    path = cfg.state_dir / f"quota-{provider}.json"
+    path = profiles.quota_file(cfg.state_dir, provider)
     if not path.exists():
         return None
     reading = read_json(path, {})

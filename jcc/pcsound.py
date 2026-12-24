@@ -210,6 +210,16 @@ class Monitor:
             return None
         return sum(1 for level in recent if level > QUIET) >= 5
 
+    def live(self, every: float = 0.033, most: float = 1800.0):
+        """How loud the PC is, a line for each moment, for as long as someone reads it (at most half an hour at a time)."""
+        ends, sent = self.clock() + most, 0.0
+        while self.clock() < ends:
+            self.want(5.0)
+            fresh = [level for when, level in list(self.samples)[-8:] if when > sent]
+            sent = self.samples[-1][0] if self.samples else sent
+            yield b"%.4f\n" % (max(fresh) if fresh else 0.0)
+            time.sleep(every)
+
     def playing_now(self, seconds: float = 1.0) -> bool:
         """Is the PC playing something right now?"""
         self.want()

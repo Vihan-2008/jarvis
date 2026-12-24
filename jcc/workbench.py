@@ -124,7 +124,7 @@ class Workbench:
         parts = path.relative_to(root).parts
         if any(p.startswith(".") or p.lower() in ("node_modules", "__pycache__", "venv", "credentials", "id_rsa") for p in parts) or path.name.lower() == "server.json":
             raise ValueError("Hidden, generated and credential files are excluded.")
-        from jcc.privacy import safe_path
+        from jcc.privacy import safe_path, withheld
         if not safe_path(path,root):raise ValueError("Private and credential files are excluded.")
         if path.is_file():
             if path.stat().st_size > 500000:
@@ -134,7 +134,7 @@ class Workbench:
             except UnicodeDecodeError:
                 raise ValueError("Preview supports text files only.") from None
             from jcc.vault import parse_frontmatter
-            if parse_frontmatter(text)[0].get("private"):raise ValueError("This file is marked private.")
+            if withheld(parse_frontmatter(text)[0]):raise ValueError("This file is marked private.")
             return {"project": project, "path": rel, "text": redact(text)}
         if not path.is_dir():
             raise ValueError("Folder not found.")
