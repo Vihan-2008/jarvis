@@ -48,6 +48,15 @@ class TestCommands(EngineTestCase):
         self.assertEqual(mods.delete_command(self.cfg, "/tidy")["commands"], [])
         self.assertEqual(mods.expand(self.cfg, "/tidy x"), ("/tidy x", ""))
 
+    def test_a_renamed_command_moves_and_is_not_kept_twice(self):
+        mods.save_command(self.cfg, "tidy", "", "Tidy this text.")
+        mods.save_command(self.cfg, "standup", "", "What I did today.")
+        mods.save_command(self.cfg, "neat", "", "Tidy this text.", "tidy")
+        self.assertEqual(sorted(c["name"] for c in mods.load(self.cfg)["commands"]), ["neat", "standup"])
+        with self.assertRaises(ValueError):
+            mods.save_command(self.cfg, "two words", "", "Tidy this text.", "neat")
+        self.assertIn("neat", [c["name"] for c in mods.load(self.cfg)["commands"]], "a name that is refused loses nothing")
+
     def test_a_key_pasted_into_a_command_is_not_kept(self):
         mods.save_command(self.cfg, "deploy", "", "Deploy with the key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH")
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", json.dumps(mods.load(self.cfg)))

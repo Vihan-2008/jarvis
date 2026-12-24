@@ -1,8 +1,5 @@
 /* Projects: the manager, its projects, their threads and the agents at work (jcc/hq.py, nova-hq.js).
    Design: docs/design/projects-hq/spec.md. Every class here carries the nv-hq- prefix; the view is shown only with body.nv-projects. */
-:root{--h-projects:#ffc46b}
-:root[data-theme="light"]{--h-projects:#8a5a00}
-body.nv-projects:not([data-holo]),body.nv-projects[data-holo="idle"]{--holo:var(--h-projects)}
 #nv-hq,#nv-hq-side{--holo-t:.7s}
 #nv-hq{display:none}
 body.nv-projects #nv-hq{position:absolute;inset:var(--top-h) 0 0 0;z-index:6;display:flex;flex-direction:column;align-items:center;background:var(--bg);container:nvhq/inline-size}
@@ -24,10 +21,8 @@ body.nv-projects #sidebar>:not(.brand):not(#nv-hq-side):not(.sidebar-footer){dis
 .nv-hq-who{display:flex;align-items:center;gap:8px;margin-bottom:6px;font:500 13px var(--font);color:var(--ink-3)}
 .nv-hq-who i{width:7px;height:7px;border-radius:50%;background:var(--holo);box-shadow:0 0 10px 1px var(--holo)}
 .nv-hq-cwrap{flex:none;width:100%;padding:0 24px 22px;display:flex;flex-direction:column;align-items:center}
-.nv-hq-composer{position:relative;width:100%;max-width:var(--col);display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 16px;border:1px solid transparent;border-radius:var(--r-lg);
-  background:linear-gradient(var(--bg-2),var(--bg-2)) padding-box,linear-gradient(180deg,color-mix(in srgb,var(--holo) 70%,var(--line-2)),var(--line) 70%) border-box;
-  box-shadow:0 22px 50px -28px color-mix(in srgb,var(--holo) 60%,transparent)}
-.nv-hq-composer:focus-within{box-shadow:0 22px 60px -22px var(--holo),0 0 0 3px color-mix(in srgb,var(--holo) 16%,transparent)}
+.nv-hq-composer{position:relative;width:100%;max-width:var(--col);display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 16px;border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow-sm);transition:border-color var(--fast)}
+.nv-hq-composer:focus-within{border-color:color-mix(in srgb,var(--ink) 38%,transparent)}
 .nv-hq-composer textarea{flex:1;min-height:40px;max-height:160px;padding:9px 0;border:0;outline:0;background:none;resize:none;color:var(--ink);font:15px/1.5 var(--font);caret-color:var(--holo)}
 .nv-hq-composer textarea::placeholder{color:var(--ink-3)}
 .nv-hq-send{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:12px;background:var(--ink);color:var(--bg);cursor:pointer}
@@ -43,7 +38,7 @@ body.nv-projects #sidebar>:not(.brand):not(#nv-hq-side):not(.sidebar-footer){dis
 .nv-hq-answer input{flex:1;height:36px;padding:0 12px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--bg-2);color:var(--ink)}
 .nv-hq-key{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:6px 16px;border:1px solid var(--line-2);border-radius:999px;background:var(--surface);color:var(--ink);font-size:14px;white-space:nowrap;transition:background var(--fast),border-color var(--fast),transform var(--fast)}
 .nv-hq-key:hover{background:var(--surface-2)}
-.nv-hq-key:active{transform:scale(.97)}
+
 .nv-hq-key svg.i{width:15px;height:15px}
 .nv-hq-key.main{background:var(--ink);color:var(--bg);border-color:transparent;font-weight:600}
 .nv-hq-key.small{min-height:30px;padding:3px 12px;font-size:13px}
@@ -165,7 +160,6 @@ button.nv-hq-chip:hover{color:var(--ink);background:var(--surface)}
 .nv-hq-lead{display:flex;align-items:center;gap:18px}
 .nv-hq-fig{position:relative;width:92px;height:92px;flex:none}
 .nv-hq-fig canvas{width:100%;height:100%;display:block}
-.nv-hq-fig::after{content:"";position:absolute;left:10%;right:10%;bottom:0;height:10%;border-radius:50%;background:radial-gradient(ellipse,color-mix(in srgb,var(--holo) 40%,transparent),transparent 70%)}
 .nv-hq-lead h1{font-size:30px;font-weight:300;line-height:1.2;letter-spacing:.01em;text-wrap:balance}
 .nv-hq-lead p{margin-top:6px;color:var(--ink-2);max-width:62ch}
 .nv-hq-sec{display:flex;flex-direction:column;gap:10px}
@@ -297,7 +291,6 @@ button.nv-hq-chip:hover{color:var(--ink);background:var(--surface)}
 .nv-hq-lanes>summary::after{margin-left:0}
 .nv-hq-lanes>summary:not(:has(.cap))::after{margin-left:auto}
 button.nv-hq-chip{height:30px;padding:0 12px;color:var(--ink);background:var(--surface);cursor:pointer}
-:root[data-theme="light"] .nv-hq-composer{background:linear-gradient(var(--surface),var(--surface)) padding-box,linear-gradient(180deg,color-mix(in srgb,var(--holo) 70%,var(--line-2)),var(--line) 70%) border-box}
 .nv-hq-node .tw{box-sizing:content-box;padding:8px;margin:-8px}
 .nv-hq-seat select{width:100%}
 .nv-hq-proj.thread{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 92px}
@@ -313,9 +306,7 @@ body.nv-projects #chat-title{visibility:hidden}
 .nv-hq-back i{color:var(--ink-3);font-style:normal}
 
 /* ---------- Depth, as in the rest of the window (nova.css, DEPTH): tone instead of outlines, and words in the app's own type ---------- */
-.nv-hq-composer,:root[data-theme="light"] .nv-hq-composer{background:linear-gradient(var(--surface),var(--surface)) padding-box,linear-gradient(180deg,color-mix(in srgb,var(--holo) 52%,var(--line-2)),var(--line) 75%) border-box;box-shadow:var(--shadow-sm)}
-.nv-hq-composer:focus-within{box-shadow:var(--shadow-sm),0 0 0 3px color-mix(in srgb,var(--holo) 13%,transparent)}
-.nv-hq-msg.you{border:0;padding:11px 16px;border-radius:20px 20px 6px 20px;background:var(--surface-2)}
+.nv-hq-msg.you{border:0;padding:11px 16px;border-radius:var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg);background:var(--surface-2)}
 .nv-hq-plan,.nv-hq-lanes,.nv-hq-list,.nv-hq-custom{border:0;border-radius:18px}
 .nv-hq-key,button.nv-hq-chip{border-color:transparent;border-radius:var(--r-sm);background:var(--surface-3)}
 .nv-hq-key:hover,button.nv-hq-chip:hover{background:color-mix(in srgb,var(--surface-3) 82%,var(--ink))}
@@ -338,7 +329,6 @@ body.nv-projects #chat-title{visibility:hidden}
 .nv-hq-lead{gap:26px}
 .nv-hq-fig{width:168px;height:168px}
 .nv-hq-empty .nv-hq-fig{width:220px;height:220px}
-.nv-hq-fig::before{content:"";position:absolute;inset:0;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--holo) 20%,transparent),transparent)}
 .nv-hq-fig canvas{position:relative}
 .nv-hq-lead h1,.nv-hq-empty h1{font-size:32px;font-weight:600;letter-spacing:-.01em}
 .nv-hq-lead p{font-size:15.5px}

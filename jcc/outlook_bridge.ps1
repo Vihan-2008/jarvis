@@ -174,6 +174,8 @@ try {
             $account = Account $ask.account
             $mail = $ol.CreateItem(0)
             $mail.To = [string]$ask.to
+            if ($ask.cc) { $mail.CC = [string]$ask.cc }
+            if ($ask.bcc) { $mail.BCC = [string]$ask.bcc }
             $mail.Subject = [string]$ask.subject
             $mail.Body = [string]$ask.body
             [void]$mail.GetType().InvokeMember('SendUsingAccount', [Reflection.BindingFlags]::SetProperty, $null, $mail, @($account))
