@@ -4,9 +4,9 @@
    of its windows (jcc/shell.py); it holds no chats, no keys and no settings. It is started by the JARVIS shortcut or
    JARVIS.app directly, or by jcc/desktop.py, and starts the service itself when that is not running. */
 'use strict';
-const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Notification, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
 const fs = require('fs'), path = require('path'), { spawn, spawnSync } = require('child_process');
-const place = require('./place'), { Service } = require('./service');
+const place = require('./place'), where = require('./where'), { Service } = require('./service');
 
 const ROOT = path.resolve(__dirname, '..', '..'), MAC = process.platform === 'darwin', WINDOWS = process.platform === 'win32';
 const BAR = 52;                            // the page's own top bar (--top-h in nova.css), which the window's buttons lie over
@@ -28,7 +28,9 @@ let state = given(process.argv, 'state'), port = Number(given(process.argv, 'por
 let refused = '';
 const opened = !state;                    // opened by its owner (from its icon), not by jcc/desktop.py
 if (opened) {
-  try { ({ state = '', port = 0, refused = '' } = JSON.parse(String(python(['-m', 'jcc.desktop', '--where'], { wait: true }).stdout).trim())); } catch { state = ''; }
+  const usual = where(ROOT);
+  if (usual) ({ state, port } = usual);
+  else try { ({ state = '', port = 0, refused = '' } = JSON.parse(String(python(['-m', 'jcc.desktop', '--where'], { wait: true }).stdout).trim())); } catch { state = ''; }
 }
 if (!state || !path.isAbsolute(state)) {
   dialog.showErrorBox('JARVIS could not start', refused || 'Its files were not found in ' + ROOT + '. Run the JARVIS installer again.');
@@ -67,6 +69,7 @@ const alive = window => !!window && !window.isDestroyed();
 const areas = () => { const first = screen.getPrimaryDisplay(); return [first, ...screen.getAllDisplays().filter(d => d.id !== first.id)].map(d => d.workArea); };
 const prefs = () => readJson(path.join(state, 'window-prefs.json'));
 const isLight = () => { const theme = prefs()['nv-theme'] || 'system'; return theme === 'light' || (theme === 'system' && !nativeTheme.shouldUseDarkColors); };
+const ground = () => (isLight() ? '#f3f3f1' : '#060608');                  // --space in nova.css: nothing changes colour when the page comes
 const icon = () => (WINDOWS && fs.existsSync(path.join(ROOT, 'jarvis.ico')) ? path.join(ROOT, 'jarvis.ico') : undefined);
 const web = kind => ({ preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
   webviewTag: false, spellcheck: MAC, additionalArguments: ['--jarvis-kind=' + kind] });
@@ -83,20 +86,26 @@ function showMain({ listen = false, quiet = false } = {}) {
   }
   const spot = place.main(readJson(path.join(state, 'window.json')), areas());
   const window = windows.main = new BrowserWindow({ x: spot.x, y: spot.y, width: spot.width, height: spot.height, minWidth: 460, minHeight: 360, show: false,
-    title: TITLE, icon: icon(), backgroundColor: isLight() ? '#eef1f7' : '#05070f', autoHideMenuBar: false,
+    title: TITLE, icon: icon(), backgroundColor: ground(), autoHideMenuBar: false,
     titleBarStyle: 'hidden', titleBarOverlay: MAC ? { height: BAR } : { color: '#00000000', symbolColor: isLight() ? '#55556a' : '#a8a8b8', height: BAR },
     trafficLightPosition: { x: 18, y: 19 }, webPreferences: web('main') });
   if (MAC) { app.setActivationPolicy('regular'); app.dock?.show(); }
   if (WINDOWS) window.setMenuBarVisibility(false);
   if (spot.max) window.maximize();
   watch(window, 'main');
-  window.once('ready-to-show', () => { if (quiet) window.showInactive(); else { window.show(); window.focus(); if (MAC) app.focus({ steal: true }); } });
-  const fullNow = on => { window.webContents.send('full', on); tellSoon(); };
+  const both = (...what) => { window.webContents.send(...what); window.cover?.webContents.send(...what); };
+  const fullNow = on => { both('full', on); tellSoon(); };
   window.on('enter-full-screen', () => fullNow(true)); window.on('leave-full-screen', () => fullNow(false));
-  for (const what of ['focus', 'blur']) window.on(what, () => { window.webContents.send('active', what === 'focus'); tellSoon(); button(); });
+  for (const what of ['focus', 'blur']) window.on(what, () => { both('active', what === 'focus'); tellSoon(); button(); });
   for (const what of ['show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize', 'resize', 'move']) window.on(what, () => { tellSoon(); if (/mini|restore/.test(what)) button(); if (/hide|minimize/.test(what)) noCamera(); });
   window.on('closed', () => { windows.main = null; if (MAC && !quitting) { app.setActivationPolicy('accessory'); app.dock?.hide(); } tellSoon(); idle(); });
-  if (known) load(window, home + (listen ? '?listen' : '')); else { window.later = listen ? '?listen' : ''; waiting(window); }
+  cover(window, () => {
+    if (MAC && app.isHidden()) { tucked = true; return; }                // (put away meanwhile with Cmd+H: it comes with the others)
+    if (quiet) window.showInactive(); else { window.show(); window.focus(); window.cover?.webContents.focus(); if (MAC) app.focus({ steal: true }); }
+  });
+  // (A page that never says that it is ready is shown as it is.)
+  window.webContents.on('did-finish-load', () => setTimeout(() => { if (alive(window)) lift(window); }, 5000));
+  if (known) load(window, home + (listen ? '?listen' : '')); else { window.starting = true; window.later = listen ? '?listen' : ''; }
 }
 // Out of sight or locked, the camera goes off (nova-camera.js); it is put on again only when asked.
 // (A function, not a const: begin() above names it before this line has run.)
@@ -105,7 +114,53 @@ function load(window, address) { window.webContents.loadURL(address).catch(() =>
 /* While JARVIS is starting, or when it is not running: a quiet page of this program's own. */
 function waiting(window) {
   window.starting = true;
-  window.webContents.loadFile(path.join(__dirname, 'starting.html'), { query: { light: isLight() ? '1' : '', problem } }).catch(() => {});
+  if (window.cover) window.cover.webContents.executeJavaScript('cover.wrong(' + JSON.stringify(problem) + ')').catch(() => {}); else cover(window);
+}
+/* The cover: from its first moment the window shows the page as it was last seen, with a message box that works
+   (starting.js), over the real page, which gets ready underneath. */
+function cover(window, shown) {
+  const view = window.cover = new WebContentsView({ webPreferences: web('cover') }), page = view.webContents;
+  view.setBackgroundColor('#00000000');
+  const fit = () => { if (alive(window)) { const { width, height } = window.getContentBounds(); view.setBounds({ x: 0, y: 0, width, height }); } };
+  window.contentView.addChildView(view); fit();
+  window.on('resize', fit); page.once('destroyed', () => { if (alive(window)) window.removeListener('resize', fit); });
+  page.setWindowOpenHandler(() => ({ action: 'deny' }));
+  page.on('will-navigate', event => event.preventDefault());
+  page.on('render-process-gone', () => uncover(window, view));
+  let told = false; const once = () => { if (told || !alive(window)) return; told = true; shown?.(); if (!shown && window.isFocused()) page.focus(); };
+  page.once('did-finish-load', once); setTimeout(once, 1500);            // (whatever becomes of it, the window comes)
+  window.setBackgroundColor(ground());
+  page.loadFile(path.join(__dirname, 'starting.html')).catch(() => {});
+}
+function uncover(window, view) {
+  if (!alive(window) || window.cover !== view) return;
+  window.cover = null; window.contentView.removeChildView(view);
+  try { view.webContents.close(); } catch {}
+}
+/* The page is ready. It gets what was typed, then the keyboard, then what was typed in between; then the cover goes. */
+async function lift(window) {
+  const view = window.cover;
+  if (!view || view.lifting || window.starting) return;
+  view.lifting = true;
+  const page = window.webContents, ask = (from, what) => Promise.race([from.executeJavaScript(what).catch(() => null), wait(20000)]);
+  const give = async last => { const typed = await ask(view.webContents, 'cover.take(' + last + ')'); return typed ? ask(page, 'window.jarvisTyped?.(' + JSON.stringify(typed) + ',' + last + ')') : null; };
+  await give(false);
+  if (!alive(window) || window.cover !== view) return;
+  if (window.isFocused()) page.focus();
+  // (Kept for the next start until the page says it has it.)
+  const given = give(true).then(got => { if (got === true) wrote(''); return got; });
+  await Promise.race([given, wait(1500)]);
+  await wait(130);
+  // A key that was on its way to the cover while the keyboard changed hands.
+  const late = alive(window) && window.cover === view ? await Promise.race([ask(view.webContents, 'cover.late()'), wait(400)]) : '';
+  if (late) await Promise.race([ask(page, 'window.jarvisTyped?.late(' + JSON.stringify(late) + ')').then(got => { if (got === true) wrote(''); }), wait(400)]);
+  uncover(window, view);
+}
+const typedFile = () => path.join(profile, 'typed.txt'), lookFile = () => path.join(profile, 'cover.json');
+let writing = 0;
+function wrote(text) {                                                   // (kept, so that it is still there if JARVIS does not start)
+  clearTimeout(writing);
+  writing = setTimeout(() => { if (text) fs.writeFile(typedFile(), text, () => {}); else fs.rm(typedFile(), { force: true }, () => {}); }, text ? 150 : 0);
 }
 
 /* ---- the small windows ---- */
@@ -114,7 +169,7 @@ function ensure(kind) {
   const mini = kind === 'mini', spot = mini ? place.panel(areas()[0], gap, panelHigh) : place.bar(areas()[0]);
   const window = windows[kind] = new BrowserWindow({ ...spot, show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, alwaysOnTop: true, focusable: !mini, acceptFirstMouse: true, title: mini ? 'JARVIS · Listening' : 'JARVIS · Chat bar', icon: icon(),
-    ...(mini ? { transparent: true, backgroundColor: '#00000000', hasShadow: false } : { backgroundColor: isLight() ? '#eef1f7' : '#05070f' }), ...(MAC ? { type: 'panel', hiddenInMissionControl: true } : {}), webPreferences: web(kind) });
+    ...(mini ? { transparent: true, backgroundColor: '#00000000', hasShadow: false } : { backgroundColor: ground() }), ...(MAC ? { type: 'panel', hiddenInMissionControl: true } : {}), webPreferences: web(kind) });
   window.setAlwaysOnTop(true, 'screen-saver');
   if (mini) window.setContentProtection(true);                           // not in the pictures JARVIS takes of the screen
   if (MAC) window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
@@ -398,7 +453,12 @@ function begin() {
   app.on('did-become-active', () => { if (tucked) { tucked = false; showMain(); } });      // (Cmd+Tab brings back a window put away in put())
   app.on('window-all-closed', () => idle());
   app.on('before-quit', () => { quitting = true; });
-  ipcMain.on('retry', event => { if (alive(windows.main) && event.sender === windows.main.webContents) { starting = 0; start(); waiting(windows.main); } });
+  const main = event => alive(windows.main) && event.sender === windows.main.webContents, covering = event => alive(windows.main) && event.sender === windows.main.cover?.webContents;
+  ipcMain.on('cover', event => { event.returnValue = covering(event) ? { look: readJson(lookFile()), light: isLight(), typed: read(typedFile()), problem } : {}; });
+  ipcMain.on('cover-typed', (event, text) => { if (covering(event)) wrote(String(text).slice(0, 200000)); });
+  ipcMain.on('ready', event => { if (main(event)) lift(windows.main); });
+  ipcMain.on('keep', (event, look) => { if (main(event) && look.length < 600000) fs.writeFile(lookFile(), look, () => {}); });
+  ipcMain.on('retry', event => { if (covering(event)) { starting = 0; start(); waiting(windows.main); } });
   ipcMain.on('press', (event, what) => {
     const window = windows.main;
     if (!alive(window) || event.sender !== window.webContents) return;

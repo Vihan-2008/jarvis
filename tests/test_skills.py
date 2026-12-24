@@ -321,7 +321,7 @@ class TestScanningInParts(SkillsCase):
         clean = {"risk_assessment": {"score": 0, "recommendation": "SAFE"}, "execution_successful": True, "analysis_completeness": {"is_complete": True}, "issues": []}
         scan = lambda data, deep=False: skills.scan(self.pack, deep, run=lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps(data)), exe="skillspector")["safe"]
         self.assertTrue(scan(clean))
-        for worse in ({"execution_successful": False}, {"analysis_completeness": {"is_complete": False}}, {"risk_assessment": {"score": 47, "recommendation": "CAUTION"}},
+        for worse in ({"execution_successful": False}, {"analysis_completeness": {"is_complete": False}}, {"analysis_completeness": {"is_complete": True, "partially_inspected_files": 1}}, {"risk_assessment": {"score": 47, "recommendation": "CAUTION"}},
                       {"issues": [{"severity": "HIGH"}]}, {"safe_to_install": False}):
             self.assertFalse(scan({**clean, **worse}), worse)
         self.assertFalse(scan(clean, deep=True))

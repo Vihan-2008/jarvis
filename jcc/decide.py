@@ -690,6 +690,9 @@ class Decider:
 
 
 # ---------------------------------------------------------------------- the decision log
+FILES = threading.RLock()                    # the two files, for everything in this program that writes them
+
+
 class DecisionLog:
     """decisions.jsonl in the state folder: one line per decision ({"id", "at", "kind", ...}) and one per outcome added
     later; lines older than KEEP_DAYS are pruned once a day. The owner's corrections go to decisions-labels.jsonl, each
@@ -697,7 +700,7 @@ class DecisionLog:
     and stay until reset (at most LABELS_KEEP). Local only."""
 
     def __init__(self, cfg):
-        self.cfg, self.lock, self.pruned = cfg, threading.RLock(), 0.0
+        self.cfg, self.lock, self.pruned = cfg, FILES, 0.0
         self.counter, self.migrated = 0, False
 
     @property

@@ -137,6 +137,7 @@ class TestNothingIsForgotten(Talk, AssistantCase):
         self.assertIn("The user stopped this before it was finished", words(self.procs[-1]))
 
     def test_the_other_brain_hears_of_everything_said_meanwhile(self):
+        self.enterContext(mock.patch.object(assistant, "limits", lambda cfg: (3, 1800)))      # (also on a computer with little memory)
         agent = self.make([], [])
         chat = self.ask(agent, "hello there")
         for i in range(14):           # (more than the dozen it used to keep)
@@ -147,6 +148,35 @@ class TestNothingIsForgotten(Talk, AssistantCase):
             self.assertIn(f"question {i} for the strong model", told)
         self.ask(agent, "and once more", chat)
         self.assertNotIn("question 13", words(self.procs[0]), "told once")
+
+    def test_an_answer_that_could_not_be_saved_is_told_all_the_same_and_saved_later(self):
+        for fresh in (False, True):
+            with self.subTest(new_session=fresh):
+                self.procs.clear()
+                agent = self.make([], [], [])
+                chat = self.ask(agent, "hello there")
+                real, held = Chats.update, [True]
+
+                def update(chats, cid, **what):
+                    if held[0] and (what.get("message") or {}).get("status") == "done":
+                        raise PermissionError("the file is in use")
+                    return real(chats, cid, **what)
+                with mock.patch.object(Chats, "update", update):
+                    self.ask(agent, "the parcel comes on Friday", chat, model="sonnet")
+                    self.ask(agent, "and it is a blue one", chat, model="sonnet")
+                    if fresh:
+                        for session in [agent.sessions[chat], *agent.alt.values()]:
+                            session.close()
+                    self.ask(agent, "when does it come", chat)
+                    told = words(self.procs[-1 if fresh else 0])
+                    self.assertIn("parcel comes on Friday", told)
+                    self.assertIn("a blue one", told)
+                    held[0] = False
+                    until = time.time() + 10
+                    while agent.unsaved and time.time() < until:
+                        time.sleep(0.05)
+                rows = Chats(self.cfg).get(chat)["messages"]
+                self.assertEqual({m["status"] for m in rows if m["role"] == "assistant"}, {"done"}, "nothing is left as still running")
 
     def test_a_failed_answer_is_told_again(self):
         agent = self.make([], [])
@@ -183,8 +213,9 @@ class TestOtherServices(Talk, BrainCase):
         self.assertEqual(sum("Earlier in this conversation" in str(m.get("content")) for m in sent), 1)
 
     def test_gemini_remembers_and_carries_its_own_talk_on(self):
-        secrets.store("gemini", "AIza_test_key_for_the_standin_00000000")          # (the tests' own keys, never the computer's: tests/__init__.py)
-        self.addCleanup(secrets.delete, "gemini")
+        # Only ever the tests' own keys, never the computer's. (Not mock.patch.dict: undone after tearDown, it would bring back the key tearDown removed.)
+        secrets._memory["gemini"] = "AIza_test_key_for_the_standin_00000000"
+        self.addCleanup(secrets._memory.pop, "gemini", None)
         model = providers.CATALOG["gemini"].get("model") or "gemini-3.1-flash-lite"
         providers._models["gemini"] = (time.time(), [model])
         agent = self.agent([])

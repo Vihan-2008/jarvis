@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from jcc.config import Config, keep_apart, load
-from jcc.history import mirror_chat
+from jcc.history import erased_here, mirror_chat
 from jcc.lock import InstanceLock
 from jcc.vault import Vault, atomic_write, render_note
 
@@ -107,6 +107,9 @@ def sync(cfg: Config, roots: list[tuple[str, Path]] | None = None) -> dict:
             if messages and own_assistant(messages):
                 ledger[str(path)] = sig
                 continue
+            if messages and erased_here(cfg, source, path.stem):
+                ledger[str(path)] = sig                # (deleted by its owner: not brought in again)
+                continue
             if messages:
                 import hashlib
                 key = hashlib.sha256((source + path.stem).encode()).hexdigest()[:24]
@@ -115,7 +118,8 @@ def sync(cfg: Config, roots: list[tuple[str, Path]] | None = None) -> dict:
                 if existing:
                     from jcc.vault import parse_frontmatter
                     fm, _ = parse_frontmatter(existing)
-                    if fm.get("private"):
+                    from jcc.privacy import withheld
+                    if withheld(fm):
                         ledger[str(path)] = sig
                         continue
                 title = next((m["content"].splitlines()[0][:100] for m in messages if m["role"] == "user"), "Local conversation")

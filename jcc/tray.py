@@ -43,10 +43,24 @@ CHOICES = {HOTKEY_OPEN: [("Ctrl+Alt+J", ord("J"))], HOTKEY_STOP: [("Ctrl+Alt+Bac
 NAMES = {HOTKEY_OPEN: "open", HOTKEY_STOP: "stop", HOTKEY_TALK: "talk", HOTKEY_DICTATE: "dictate", HOTKEY_CHAT: "chat"}
 
 
-def claim(register) -> dict:
+def choices_for(chosen: dict) -> dict:
+    """Each shortcut's choices, with the key its owner picked (Settings, Make it yours) before the usual ones; none for one
+    they switched off. The emergency stop is always the same."""
+    from jcc.customise import ANYWHERE
+    picked = {}
+    for ident, usual in CHOICES.items():
+        key = chosen.get(NAMES[ident], ANYWHERE.get(NAMES[ident])) if ident != HOTKEY_STOP else None
+        mine = [] if key is None or key == ANYWHERE[NAMES[ident]] else [("Ctrl+Alt+" + key, 0x20 if key == "Space" else ord(key))] if key else None
+        picked[ident] = [] if mine is None else mine + [one for one in usual if one not in mine]
+    # (A key picked for one is not taken by another that falls back to it.)
+    wanted = {ident: rows[0][1] for ident, rows in picked.items() if rows}
+    return {ident: [row for row in rows if not any(key == row[1] and other != ident for other, key in wanted.items())] for ident, rows in picked.items()}
+
+
+def claim(register, choices=None) -> dict:
     """Register each shortcut with the first of its choices that is free. Returns {id: label} for those that worked."""
     active = {}
-    for ident, choices in CHOICES.items():
+    for ident, choices in (CHOICES if choices is None else choices).items():
         for label, key in choices:
             if register(ident, key):
                 active[ident] = label
@@ -406,7 +420,7 @@ def listen_only(cfg, once: bool = False, pause: float = 4.0, make_ears=None, mak
     ears = (make_ears or Ears)(cfg, lambda text: say(cfg, text), notice, beep=beep,
                                busy=lambda: in_conversation(cfg), control=lambda word: ask_service(cfg, "control", word),
                                attend=lambda: attend(cfg), listen=lambda: nudge(cfg), sound=pcsound.shared,
-                               name_said=lambda at: ask_service(cfg, "name", str(at)))
+                               name_said=lambda at: ask_service(cfg, "name", str(at)), apart=lambda: ask_service(cfg, "apart"))
     if make_ears is None:
         restore_volume(cfg)
     if make_dictation is None:
@@ -570,7 +584,7 @@ def main() -> int:
     try:
         ears = Ears(cfg, lambda text: say(cfg, text), balloon, beep=beep, busy=lambda: in_conversation(cfg),
                     control=lambda word: ask_service(cfg, "control", word), attend=lambda: attend(cfg), listen=lambda: nudge(cfg), sound=pcsound.shared,
-                    name_said=lambda at: ask_service(cfg, "name", str(at)))
+                    name_said=lambda at: ask_service(cfg, "name", str(at)), apart=lambda: ask_service(cfg, "apart"))
     except Exception as problem:  # noqa: BLE001 - "Hey JARVIS" is optional; the icon must show regardless
         print("the wake-word listener could not be set up:", problem, file=sys.stderr, flush=True)
         ears = _NoEars("The listener for “Hey JARVIS” could not start. Quit JARVIS and open it again.")
@@ -587,6 +601,31 @@ def main() -> int:
             "tray": tray_added, **{NAMES[ident] + "_hotkey": ident in active for ident in NAMES},
             "keys": {NAMES[ident]: label for ident, label in active.items()}, "wake": bool(state["wake"]), "wake_waits": ears.waiting,
             "wake_problem": ears.problem or ears.note, "wake_mic": ears.microphone(), "wake_engine": ears.engine}), "utf-8")
+
+    chosen_keys: dict | None = None      # the shortcuts its owner picked, as they were last registered; None: no shortcuts here
+
+    def chosen() -> dict:
+        from jcc import customise
+        try:
+            return customise.anywhere(cfg)
+        except Exception:  # noqa: BLE001 - settings that cannot be read leave the usual shortcuts
+            return {}
+
+    def take_key(ident, key) -> bool:
+        return bool(user32.RegisterHotKey(window, ident, 0x0001 | 0x0002 | 0x4000, key))
+
+    def keep_keys() -> None:
+        """Shortcuts picked in Settings work at once. The emergency stop is never let go of, not even for a moment."""
+        nonlocal chosen_keys
+        now = chosen() if chosen_keys is not None else None
+        if not now or now == chosen_keys:
+            return
+        chosen_keys = now
+        for ident in [one for one in active if one != HOTKEY_STOP]:
+            user32.UnregisterHotKey(window, ident)
+            del active[ident]
+        active.update(claim(take_key, {ident: rows for ident, rows in choices_for(now).items() if ident != HOTKEY_STOP}))
+        write_status()
 
     def keep_ears() -> None:
         try:
@@ -668,6 +707,7 @@ def main() -> int:
             keep_ears()         # and show what has finished; and the icon, if the taskbar was not ready for it before
             if options["tray"] and not tray_added:
                 add_icon()
+            keep_keys()
             deliver()
             return 0
         if message == taskbar_created and taskbar_created:   # Explorer started again: its tray is empty, so the icon is added anew
@@ -734,8 +774,8 @@ def main() -> int:
         data.szTip = "JARVIS — click to open (Ctrl+Alt+J)"
         add_icon()
     if options["hotkey"]:
-        active.update(claim(lambda ident, key: bool(user32.RegisterHotKey(window, ident, 0x0001 | 0x0002 | 0x4000, key))))
-    registered = list(active)
+        chosen_keys = chosen()
+        active.update(claim(take_key, choices_for(chosen_keys)))
     keep_ears()
     write_status()
     user32.SetTimer(window, 1, 4000, None)
@@ -746,7 +786,7 @@ def main() -> int:
         user32.TranslateMessage(ctypes.byref(message))
         user32.DispatchMessageW(ctypes.byref(message))
     ears.stop()
-    for ident in registered:
+    for ident in active:
         user32.UnregisterHotKey(window, ident)
     lock.release()
     return 0

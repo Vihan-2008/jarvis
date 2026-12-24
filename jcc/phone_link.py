@@ -34,13 +34,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from jcc import phone as page
+from jcc import phone_rooms
 from jcc import secrets
 from jcc.redact import redact
 from jcc.vault import atomic_write
 
 PROTOCOL = 1
 ALPN = b"jarvis/phone/1"
-CAPS = ("chats", "say", "watch", "answer", "stop", "files", "keys", "facts", "keep")
+CAPS = ("notes", "note", "files", "routines", "jobs", "job", "chats", "list", "gone", "change", "say", "watch", "answer", "stop", "files", "keys", "facts", "keep")
 PHONES = "phones.json"
 JOBS = "phone-jobs.json"
 SECRET = "phone-link"
@@ -48,6 +49,7 @@ LINK_PAGE = "https://vihan-2008.github.io/jarvis/phone/"
 CODE_MINUTES = 10
 YES_SECONDS = 180
 WRONG_MOST = 5
+PARTS = 64                     # the list of chats goes to a phone in so many parts, and only those that changed
 HEAD_MOST = 1_000_000          # one request's JSON
 STRANGER_MOST = 4_096          # ...from a phone that is not paired
 FILES_MOST = 25_000_000        # one request's files, together
@@ -236,7 +238,7 @@ class Jobs:
 # ---------------------------------------------------------------------- what a request from a phone may do
 
 # The computer's camera, its apps being laid out, and what is put on its screen: for whoever sits there, whatever a phone may do.
-SHOWN_HERE = frozenset({"camera", "get_ready", "pull_up", "draft_email", "show_answer"})
+SHOWN_HERE = frozenset({"camera", "customise", "get_ready", "pull_up", "draft_email", "show_answer"})
 
 
 def rule(tool: str, args: dict, decision, vault: Path, chat: str, level: str) -> tuple[str, str] | None:
@@ -261,11 +263,10 @@ def rule(tool: str, args: dict, decision, vault: Path, chat: str, level: str) ->
             return "deny", "Notes are not searched through this connector for a phone request, so private notes stay out. Use the file tools instead."
     if short in page.VAULT_TOOLS:
         for key in ("path", "file", "folder", "where", "directory"):
-            rel = page._vault_rel(str(args.get(key) or ""), vault)
-            if rel is None or rel.startswith("Conversations/") and _open_chat(vault, rel):
-                continue
-            if page.private_rel(vault, rel, chat):
+            if args.get(key) and page.kept_here(args[key], vault, chat) and not _open_chat(vault, args[key]):
                 return "deny", "That is in the private notes, which a phone request does not read. Say it was left out."
+    if short == "write_file" and page.acted_on(args.get("path") or "", vault):
+        return "deny", page.NOT_WRITTEN
     found = _only_here(tool, args, decision)
     if found:
         return "computer", found
@@ -274,10 +275,21 @@ def rule(tool: str, args: dict, decision, vault: Path, chat: str, level: str) ->
     return None
 
 
-def _open_chat(vault: Path, rel: str) -> bool:
-    from jcc.privacy import note
-    path = vault / rel
-    return path.is_file() and note(path, vault, cloud=True, headers_only=True) is not None
+def _open_chat(vault: Path, asked) -> bool:
+    """Whether this is another chat, and one that a phone may see from beginning to end."""
+    from jcc import privacy
+    from jcc.vault import header as whole
+    path, root = page.real_path(asked, vault), Path(vault).resolve()
+    if not path or path.parent != root / "Conversations" or not path.is_file():
+        return False
+    header = privacy.chat_metadata(path, root)
+    if header is None or header.get("kept_from") or header.get("parent") or privacy.chat_stays_here(header, root):
+        return False
+    try:                                    # (nor one with a coding report in it: which notes that agent read is not asked here)
+        return not any((root / "Jobs" / f"{m.get('receipt')}.md").is_file() for m in whole(path).get("messages") or [] if isinstance(m, dict) and m.get("receipt") and not m.get("fast"))
+    except (OSError, ValueError):
+        return False
+
 
 
 _GONE_FOR_GOOD = re.compile(r"\b(delete\w*|remove\w*|erase\w*|discard\w*|trash|uninstall\w*|format|reset|wipe\w*|pay|purchase|buy|transfer)\b", re.I)
@@ -318,6 +330,8 @@ def in_full(tool: str, args: dict, decision) -> str:
     short, detail = tool.split("__")[-1], str(getattr(decision, "detail", ""))
     if short == "run_command":
         return str(args.get("command") or "")
+    if short == "write_file":
+        return str(args.get("path") or "") + "\n\n" + str(args.get("content") or "")
     asked = args.get("input") if short == "connector" else args if tool.startswith("mcp__") and not tool.startswith("mcp__jarvis__") else None
     return json.dumps(asked, ensure_ascii=False, indent=1, default=str) if asked else detail
 
@@ -345,6 +359,10 @@ def handed(cfg, row: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------------- the requests
+
+CARRY_ON_THERE = "This chat used a note that stays on your computer. Carry on there, or start a new chat here."
+USED_KEPT = "This part used a note that stays on your computer."
+
 
 class Refused(Exception):
     """Said to the phone as {"error": code, "text": a plain sentence}."""
@@ -442,6 +460,8 @@ class Hub:
         return {"name": waiting["name"]}
 
     # ------------------------------------------------------------------ who may ask what
+    ROOMS = {"notes": phone_rooms.notes, "note": phone_rooms.note, "files": phone_rooms.files, "routines": phone_rooms.routines, "jobs": phone_rooms.jobs, "job": phone_rooms.job}      # (what else a phone may see: jcc/phone_rooms.py)
+
     def serve(self, who: str, request: dict, files: list[bytes], gone):
         """Yields the answer's lines. Everything but pairing needs a paired phone, looked up afresh for each request."""
         try:
@@ -456,12 +476,14 @@ class Hub:
                 yield self.hello(who, request)
             elif op == "watch":
                 yield from self.watch(who, request, gone)
+            elif op == "list":
+                yield from self.listing(request)
             else:
-                call = {"chats": self.chats, "chat": self.chat, "say": self.say, "answer": self.answer, "stop": self.stop,
-                        "keys": self.keys, "facts": self.facts, "keep": self.keep, "leave": self.leave}.get(str(op))
+                call = {"chats": self.chats, "gone": self.gone, "change": self.change, "chat": self.chat, "say": self.say, "answer": self.answer, "stop": self.stop,
+                        "keys": self.keys, "facts": self.facts, "keep": self.keep, "leave": self.leave, **self.ROOMS}.get(str(op))
                 if not call:
                     raise Refused("unknown", "This computer's JARVIS is older than the app. Update it to use this.")
-                yield call(who, row, request, files)
+                yield call(self, row, request) if op in self.ROOMS else call(who, row, request, files)
         except Refused as no:
             yield {"error": no.code, "text": no.text}
         except ValueError as problem:
@@ -484,33 +506,93 @@ class Hub:
 
     def _visible(self, chat_id: str) -> bool:
         from jcc.chats import CHAT_ID
-        chats = self._chats()
-        return bool(CHAT_ID.fullmatch(chat_id)) and not chats.withheld(chat_id) and not chats.is_deleted(chat_id)
+        return bool(CHAT_ID.fullmatch(chat_id)) and not self._kept_back(chat_id)
+
+    def _kept_back(self, chat_id: str) -> bool:
+        """Deleted, not there, marked private, or kept out of the cloud by its owner: none of these is for a phone."""
+        from jcc import phone_rooms, privacy
+        chats, path = self._chats(), self.cfg.vault / "Conversations" / (chat_id + ".md")
+        if chats.is_deleted(chat_id) or not path.exists() or chats.withheld(chat_id):
+            return True
+        header = privacy.chat_metadata(path, self.cfg.vault) or {}
+        return privacy.chat_stays_here(header, self.cfg.vault) or self.assistant.kept_from(chat_id) == phone_rooms.ALL
+
+    def _listed(self) -> list[dict]:
+        from jcc import phone_rooms
+        return [c for c in self._chats().list() if not c.get("stays_here") and c.get("kept_from") != phone_rooms.ALL
+                and not (c.get("parent") and phone_rooms.kept_from(self.cfg, str(c["parent"])))]
 
     def chats(self, who, row, request, files) -> dict:
         want = " ".join(str(request.get("find") or "").lower().split())[:100]
         start, most = max(0, _int(request.get("from"))), min(200, max(1, _int(request.get("most"), 60)))
-        rows = [c for c in self._chats().list() if c.get("workspace") and not c.get("parent")]
+        rows = [c for c in self._listed() if c.get("workspace") and not c.get("parent")]
         if want:
             rows = [c for c in rows if want in str(c.get("title") or "").lower()]
         return {"chats": [{"id": c["id"], "title": redact(str(c.get("title") or "New chat"))[:120], "updated": c.get("updated") or 0,
                            "project": c.get("project") or "", "busy": c["id"] in self.assistant.turns} for c in rows[start:start + most]],
-                "more": len(rows) > start + most}
+                "more": len(rows) > start + most,
+                # Deleted here in the last three months: the phone takes its copy away too, however long the list is.
+                "gone": [] if want or start else sorted(self._chats().deleted_ids(time.time() - 90 * 86400), reverse=True)[:2000]}
+
+    def listing(self, request: dict):
+        """Every chat and project there is, as far as the phone does not have it already. The chats lie in PARTS parts, each with
+        a mark that changes when anything in it does. The phone says which marks it has, and only the other parts are sent."""
+        from jcc import workspace
+        have = request.get("have") if isinstance(request.get("have"), list) else []
+        workspace.refresh(self.cfg)
+        parts: list[list[dict]] = [[] for _ in range(PARTS)]
+        for c in self._listed():
+            parts[int(c["id"][-2:], 16) % PARTS].append({
+                "id": c["id"], "title": str(c.get("title") or "New chat"), "updated": c.get("updated") or 0, "project": c.get("project") or "",
+                "parent": c.get("parent") or "", "source": str(c.get("source") or ""), "older": not c.get("workspace")})
+        yield {"projects": [{"key": k, "name": redact(p.name)[:100]} for k, p in self.cfg.projects.items()]}
+        for number, rows in enumerate(parts):
+            rows.sort(key=lambda c: c["id"])
+            mark = hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16]
+            if number >= len(have) or have[number] != mark:
+                yield {"part": number, "mark": mark, "chats": [{**c, "title": redact(c["title"])[:120], "source": redact(c["source"])[:60]} for c in rows]}
+
+    def change(self, who, row, request, files) -> dict:
+        """A new name for a chat, or into and out of the archive. Nothing is deleted from a phone."""
+        chat_id, title, archived = str(request.get("chat") or ""), request.get("title"), request.get("archived")
+        if not chat_id or not self._visible(chat_id):
+            raise Refused("gone", "That chat is not on your computer any more.")
+        if title is not None and not (isinstance(title, str) and title.strip()) or archived is not None and not isinstance(archived, bool):
+            raise Refused("malformed", "That change could not be read.")
+        made = self._chats().update(chat_id, title=title, archived=archived)
+        return {"title": made["title"], "archived": made.get("archived") is True}
+
+    def gone(self, who, row, request, files) -> dict:
+        """Which of the chats a phone still holds it may not hold any more: deleted here, or marked private since."""
+        from jcc.chats import CHAT_ID
+        ids = request.get("ids")
+        if not isinstance(ids, list) or len(ids) > 10_000:
+            raise Refused("malformed", "That list could not be read.")
+        if not (self.cfg.vault / "Conversations").is_dir():                   # (a drive that is not there now is not every chat deleted)
+            raise Refused("failed", "Your computer cannot read its chats right now.")
+        shown = {c["id"] for c in self._listed()}
+        return {"gone": [i for i in ids if isinstance(i, str) and i not in shown and (not CHAT_ID.fullmatch(i) or self._kept_back(i))]}
 
     def chat(self, who, row, request, files) -> dict:
         chat_id = str(request.get("id") or "")
         chats = self._chats()
-        if chats.is_deleted(chat_id):
-            raise Refused("gone", "This chat was deleted on your computer.")
-        got = chats.get(chat_id)                  # (a private one is refused here)
+        if not self._visible(chat_id):            # (deleted, or marked private: the phone lets go of its copy)
+            raise Refused("gone", "This chat is not on your computer any more.")
+        got = chats.get(chat_id)
         shown = [m for m in got.get("messages", []) if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+        kept = self.assistant.kept_from(chat_id)
+        if kept:                                  # (an answer that is not found any more: nothing is known to be free of it)
+            at = next((i for i, m in enumerate(shown) if m["role"] == "assistant" and m.get("receipt") == kept), 0)
+            shown = [*shown[:at], {"role": "assistant", "content": USED_KEPT, "at": shown[at].get("at") if shown else 0, "receipt": "kept", "status": "done"}]
         before = _int(request.get("before"), len(shown))
         end = max(0, min(before, len(shown)))
         first = max(0, end - min(100, max(1, _int(request.get("most"), 40))))
+        about = lambda m: m["reply_to"] if isinstance(m.get("reply_to"), dict) and m["reply_to"].get("text") else None    # noqa: E731
         return {"id": chat_id, "title": redact(str(got.get("title") or ""))[:120], "project": got.get("project") or "", "from": first,
                 "busy": chat_id in self.assistant.turns,
                 "messages": [{"role": m["role"], "text": redact(str(m.get("content") or ""))[:60_000], "at": m.get("at") or 0,
-                              "id": str(m.get("receipt") or ""), "status": str(m.get("status") or ""), "model": str(m.get("model") or "")}
+                              "id": str(m.get("receipt") or ""), "status": str(m.get("status") or ""), "model": str(m.get("model") or ""),
+                              **({"about": {"role": "user" if about(m).get("role") == "user" else "assistant", "text": redact(str(about(m)["text"]))[:600]}} if about(m) else {})}
                              for m in shown[first:end]]}
 
     def say(self, who, row, request, files) -> dict:
@@ -519,6 +601,8 @@ class Hub:
             raise Refused("malformed", "That message could not be read.")
         if chat_id and not self._visible(chat_id):
             raise Refused("gone", "That chat is not on your computer any more.")
+        if chat_id and self.assistant.kept_from(chat_id):      # (the AI answering in it has read that note)
+            raise Refused("no", CARRY_ON_THERE)
         if not text.strip() and not files:
             raise Refused("malformed", "Say or type something first.")
         key = who[:16] + ":" + ident
@@ -530,7 +614,9 @@ class Hub:
             text = text.strip() or "(The owner sent files from the phone.)"
             if text.startswith("/"):
                 text = " " + text                 # (the owner's own /commands run only from the computer)
-            made = self.assistant.say(text, chat_id=chat_id or None, attached=attached, phone=row.get("level", "chat"), phone_key=who)
+            made = self.assistant.say(text, chat_id=chat_id or None, attached=attached, phone=row.get("level", "chat"), phone_key=who,
+                                      project=None if chat_id else self._project(request.get("project")),
+                                      reply_to=self._about(chat_id, request.get("reply_to")))
         except ValueError as problem:
             self.jobs.forget(key)                 # not run: the phone may send it again
             busy = "still answering" in str(problem) or "already answering" in str(problem)
@@ -539,9 +625,28 @@ class Hub:
             self.jobs.forget(key)
             raise
         self.jobs.done(key, chat=made["chat"], turn=made["id"])
+        if files:
+            page.belongs_to(self.cfg, ident, made["chat"])
         if not still(self.cfg, who, row.get("level", "chat")):     # (removed, or allowed less, while this was being started)
             halt(self.assistant, who)
         return {"chat": made["chat"], "turn": made["id"]}
+
+    def _project(self, key) -> str | None:
+        from jcc import workspace
+        if not isinstance(key, str) or not key:
+            return None
+        workspace.refresh(self.cfg)
+        return key if key in self.cfg.projects else None
+
+    def _about(self, chat_id: str, wanted) -> dict | None:
+        """The message a phone's message is a reply to. The phone counts only the messages it is shown, and says no words of its own."""
+        if not chat_id or not isinstance(wanted, dict) or wanted.get("role") not in ("user", "assistant"):
+            return None
+        if wanted.get("receipt"):
+            return {"role": wanted["role"], "receipt": str(wanted["receipt"])[:200]}
+        shown = [i for i, m in enumerate(self._chats().get(chat_id).get("messages", [])) if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+        at = wanted.get("index")
+        return {"role": wanted["role"], "index": shown[at]} if isinstance(at, int) and not isinstance(at, bool) and 0 <= at < len(shown) else None
 
     def _attach(self, ident: str, names, files: list[bytes]) -> str:
         """The files that came with a message, saved here; what text files say is handed over as information only."""
@@ -565,6 +670,8 @@ class Hub:
         ident, rows = str(request.get("id") or ""), request.get("messages")
         if not page.ID.fullmatch(ident) or not isinstance(rows, list) or len(rows) > 2000:
             raise Refused("malformed", "That chat could not be read.")
+        if request.get("chat"):
+            return self._carry(str(request["chat"]), rows)
         with self.lock:
             kept = dict((paired(self.cfg, who) or {}).get("kept") or {})
             known = kept.get(ident) or {}
@@ -575,7 +682,7 @@ class Hub:
                 except ValueError:
                     return {"chat": "", "gone": True}     # deleted or made private here: it is not brought back
             else:
-                chat_id = chats.create(_name(request.get("title")) if request.get("title") else "New chat")["id"]
+                chat_id = chats.create(_name(request.get("title")) if request.get("title") else "New chat", self._project(request.get("project")))["id"]
                 chats.update(chat_id, careful={"exposed": True, "private": False})     # (another AI's answers are in it)
             have = _int(known.get("have"))
             for m in rows[have:]:
@@ -588,12 +695,37 @@ class Hub:
             _change(self.cfg, who, kept=dict(list(kept.items())[-500:]))
         return {"chat": chat_id, "have": have}
 
+    def _carry(self, chat_id: str, rows: list) -> dict:
+        """What was said on the phone in a chat of this computer's while it was off, added to the end of that chat. Each
+        message has a number of its own, so one that arrives twice is there once."""
+        with self.lock:
+            chats = self._chats()
+            if not self._visible(chat_id):
+                raise Refused("gone", "That chat is not on your computer any more.")
+            if chat_id in self.assistant.turns:
+                raise Refused("busy", "JARVIS is still answering in this chat.")
+            got = chats.get(chat_id)
+            known = {m.get("phone_id") for m in got.get("messages", []) if isinstance(m, dict)}
+            for m in rows:
+                if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or not page.ID.fullmatch(str(m.get("id") or "")):
+                    raise Refused("malformed", "That chat could not be read.")
+            new = [m for m in rows if m["id"] not in known and str(m.get("text") or "").strip()]
+            if new:                               # (another AI's answers are in it: careful from here on)
+                self.assistant.mark(chat_id, exposed=True)
+            for m in new:
+                if m["id"] in known:
+                    continue
+                known.add(m["id"])
+                chats.update(chat_id, archived=False, message={"role": m["role"], "content": str(m["text"])[:60_000], "at": _when(m.get("at"), self.clock()),
+                                                               "offline": True, "phone_id": m["id"]})
+        return {"chat": chat_id, "added": len(new)}
+
     # ------------------------------------------------------------------ questions, stopping
     def answer(self, who, row, request, files) -> dict:
         """The owner's yes or no on the phone, to exactly the question it was shown."""
         ident, yes = str(request.get("id") or ""), request.get("yes") is True
         entry = self.assistant.pending.get(ident)
-        if not entry or not self._visible(str(entry.get("chat") or "")):
+        if not entry or not self._visible(str(entry.get("chat") or "")) or self.assistant.kept_from(str(entry.get("chat") or "")):
             raise Refused("over", "That question is no longer waiting.")
         if yes and not self._approvable(entry, row):
             raise Refused("computer", "Only your computer can say yes to this one.")
@@ -618,7 +750,7 @@ class Hub:
 
     def facts(self, who, row, request, files) -> dict:
         from jcc import memory
-        return {"facts": redact("\n".join(memory.facts(self.cfg)))[:20_000]}
+        return {"facts": redact("\n".join(memory.for_phones(self.cfg)))[:20_000]}
 
     def leave(self, who, row, request, files) -> dict:
         self.remove(who)
@@ -646,7 +778,7 @@ class Hub:
             allowed: dict[str, bool] = {}
             yield {"k": "open", "run": self.run, "at": seen, "fresh": not fresh,
                    "busy": [c for c in turns.values() if self._may_see(c, allowed)],
-                   "asks": [self._question(e, who) for e in list(a.pending.values()) if self._may_see(str(e.get("chat") or ""), allowed)]}
+                   "asks": [self._question(e, who) for e in list(a.pending.values()) if self._may_see(str(e.get("chat") or ""), allowed) and not a.kept_from(str(e.get("chat") or ""))]}
             quiet = self.clock()
             while not gone.is_set():
                 with a.changed:
@@ -702,6 +834,8 @@ class Hub:
         if kind in ("start", "text", "step", "done", "confirm"):
             if not self._may_see(chat_id, allowed):
                 return None
+            if kind in ("text", "step", "done", "confirm") and self.assistant.kept_from(chat_id):
+                return {"k": "done", "turn": str(event.get("id") or ""), "chat": chat_id, "status": str(event.get("status") or ""), "text": USED_KEPT} if kind == "done" else None
             if kind == "confirm":
                 entry = self.assistant.pending.get(str(event.get("id")))
                 return self._question(entry, who) if entry else None

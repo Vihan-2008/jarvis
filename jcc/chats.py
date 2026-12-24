@@ -114,6 +114,52 @@ def replying(about: dict | None) -> str:
     return "The user's request is a reply to this earlier message of the chat:\n<quoted>\n" + str(about["text"]) + "\n</quoted>\n\n" if about else ""
 
 
+def with_held(rows: list[dict], held) -> list[dict]:
+    """The messages of a chat with those answers in place that are not written into its note yet (Assistant._keep)."""
+    for late in held:
+        rows = [{**m, **late} if m.get("receipt") == late["receipt"] and m["role"] == late["role"] else m for m in rows]
+    return rows
+
+
+def mark_of(cfg, cid: str) -> dict | None:
+    """What is written down about a deleted chat (jcc/erase.py); {} for one that is only out of sight, None for a chat that is not deleted."""
+    if not CHAT_ID.fullmatch(str(cid or "")):
+        return None
+    path = cfg.state_dir / "deleted-chats" / cid
+    for attempt in range(6):
+        try:
+            text = path.read_text("utf-8")
+            break
+        except FileNotFoundError:
+            return None
+        except PermissionError:                 # (being replaced at this very moment)
+            if attempt == 5:
+                raise
+            time.sleep(0.03 * (attempt + 1))
+    try:
+        found = json.loads(text) if text.strip() else {}
+    except ValueError:
+        found = {}
+    return found if isinstance(found, dict) else {}
+
+
+def write_mark(cfg, cid: str, mark: dict) -> None:
+    from jcc.vault import atomic_write
+    atomic_write(cfg.state_dir / "deleted-chats" / cid, json.dumps(mark))
+    if mark.get("state") == "erased":
+        _TEXTS.pop(str(cfg.vault / "Conversations" / (cid + ".md")), None)
+        _SEEN.pop(str(cfg.vault / "Conversations" / (cid + ".md")), None)
+
+
+def erased(cfg, cid: str) -> bool:
+    """Whether a chat was deleted for good, or is just being: nothing may write it again."""
+    return (mark_of(cfg, cid) or {}).get("state") in ("erasing", "erased")
+
+
+class Busy(ValueError):
+    """The chat is being written by something else and did not come free in time. (Nothing is wrong with it: try again.)"""
+
+
 class _Folders:
     """When each note in a folder last changed, learned from one listing of the folder instead of one question per note."""
 
@@ -169,8 +215,8 @@ def _metadata(path: Path, signature: str, vault: Path, folders: _Folders):
 
 # The list of chats is kept between starts (conversation-index.json), with what each note said when it was last read. There
 # can be thousands of them, in a synced folder: opening every one before the window showed anything took minutes.
-LISTED = ("id", "title", "project", "updated", "source", "source_id", "archived", "parent")
-READ_AS = 1                      # how the header of a chat is read. One more when that or the privacy rules change: all are then read again
+LISTED = ("id", "title", "project", "updated", "source", "source_id", "archived", "parent", "kept_from")
+READ_AS = 3                      # how the header of a chat is read. One more when that or the privacy rules change: all are then read again
 SAVE_EVERY = 20                  # seconds between two savings of the list, while chats are only added or changed
 _LISTS: dict[str, "_List"] = {}  # the list of each index file, for the whole program
 _LISTS_LOCK = threading.Lock()
@@ -271,6 +317,8 @@ class Chats:
         return _metadata(path, f"{status.st_mtime_ns}:{status.st_size}", self.cfg.vault, _Folders(self.cfg.vault)) is None
 
     def save(self, chat: dict) -> None:
+        if erased(self.cfg, chat["id"]):
+            raise ValueError("This chat has been deleted for good.")
         chat['has_local_work']=any(m.get('receipt') for m in chat['messages'])
         body = [f"# {chat['title']}", "", f"Project: {chat.get('project') or 'General'}", ""]
         if chat.get("project"):
@@ -281,8 +329,9 @@ class Chats:
                 body += [f"[[{receipts.receipt_rel(m['receipt']).removesuffix('.md')}|Job details]] · {m.get('status', '')}", ""]
         self.vault.write(f"Conversations/{chat['id']}.md", render_note(chat, "\n".join(body)))
 
-    def create(self, title: str = "New chat", project: str | None = None, parent: str | None = None) -> dict:
-        """A new chat. parent: the Master chat it belongs to (a piece of work the agents do for a request made there)."""
+    def create(self, title: str = "New chat", project: str | None = None, parent: str | None = None, by_agent: bool = False) -> dict:
+        """A new chat. parent: the Master chat it belongs to (a piece of work the agents do for a request made there).
+        by_agent: its name and first words come from an AI that has read the project."""
         if project and project not in self.cfg.projects:
             raise ValueError("Project not found.")
         if parent is not None and not CHAT_ID.fullmatch(str(parent)):
@@ -291,14 +340,23 @@ class Chats:
                 "project": project, "updated": time.time(), "messages": []}
         if parent:
             chat["parent"] = parent
+        if by_agent and project:
+            from jcc import phone_rooms
+            if phone_rooms.project_keeps(self.cfg, project):
+                chat["kept_from"] = phone_rooms.ALL
         self.save(chat)
         return chat
 
-    def deleted_ids(self):
-        folder = self.cfg.state_dir / "deleted-chats"
-        return {p.name for p in folder.glob("*") if CHAT_ID.fullmatch(p.name)}
+    def deleted_ids(self, since: float = 0):
+        """The chats that are deleted; since: only those whose mark was made or changed after that time."""
+        try:
+            with os.scandir(self.cfg.state_dir / "deleted-chats") as found:
+                return {p.name for p in found if CHAT_ID.fullmatch(p.name) and (not since or p.stat().st_mtime >= since)}
+        except FileNotFoundError:
+            return set()
 
     def set_deleted(self, cid, deleted):
+        """Put a chat out of sight, or back. Nothing is erased by this: its owner's Delete is jcc/erase.py."""
         if not CHAT_ID.fullmatch(cid):
             raise ValueError("Invalid chat.")
         folder = self.cfg.state_dir / "deleted-chats"
@@ -313,6 +371,8 @@ class Chats:
             except (OSError, ValueError, improve.sqlite3.Error):
                 pass
         else:
+            if erased(self.cfg, cid):
+                raise ValueError("This chat has been deleted for good, so it cannot be brought back.")
             marker.unlink(missing_ok=True)
         return {"id": cid, "deleted": deleted}
 
@@ -381,6 +441,7 @@ class Chats:
 
     def _row(self, stem: str, stamp: tuple[int, int], cached: dict, folders: _Folders) -> tuple[dict, dict] | None:
         """One chat as it is listed, and what is kept of it. None: it may not be shown."""
+        from jcc.privacy import chat_stays_here
         signature = f"{stamp[0]}:{stamp[1]}"
         kept = cached.get(stem) if (cached.get(stem) or {}).get("signature") == signature else {}
         linked, row = kept.get("linked"), kept.get("row")
@@ -394,6 +455,7 @@ class Chats:
             local = kept["has_local_work"] if "has_local_work" in kept else any(m.get("receipt") for m in self.get(stem).get("messages", []))
         row = {k: metadata.get(k) for k in LISTED}
         row["workspace"] = not metadata.get("archived") and (metadata.get("pinned") or not metadata.get("source") or bool(metadata.get("project")) or bool(local))
+        row["stays_here"] = chat_stays_here(metadata, self.cfg.vault)          # (kept out of the cloud: not for a phone either)
         kept = {"signature": signature, "has_local_work": bool(local)}
         if not metadata.get("linked_on"):
             linked = str(metadata.get("imported_note") or "")
@@ -423,10 +485,13 @@ class Chats:
         index.keep(current)
         return sorted(out, key=lambda c: c.get("updated") or 0, reverse=True)
 
-    def update(self, cid: str, *, project=None, title=None, message=None, archived=None, careful=None, summary=None) -> dict:
+    def update(self, cid: str, *, project=None, title=None, message=None, archived=None, careful=None, summary=None, kept_from=None) -> dict:
         lock = InstanceLock(self.cfg.state_dir / f"chat-{cid}.lock")
         if not CHAT_ID.fullmatch(cid):
             raise ValueError("Invalid chat.")
+        if message and not kept_from:
+            from jcc import phone_rooms
+            kept_from = message.get("receipt") if phone_rooms.kept_report(self.cfg, message) else None
         acquired = False
         for _ in range(100):
             if lock.acquire():
@@ -434,7 +499,7 @@ class Chats:
                 break
             time.sleep(0.05)
         if not acquired:
-            raise ValueError("Chat is being updated. Try again.")
+            raise Busy("Chat is being updated. Try again.")
         try:
             chat = self.get(cid)
             if project is not None:
@@ -447,6 +512,9 @@ class Chats:
                 chat["title"] = redact(str(title).strip()[:100] or "New chat")
             if isinstance(careful, dict):
                 chat["careful"], chat["own_data"] = careful.get("exposed") is True, careful.get("private") is True
+            if kept_from and not chat.get("kept_from"):
+                # The first answer made with a note that stays on this computer: from there on this chat is not for a phone.
+                chat["kept_from"] = str(kept_from)
             if isinstance(summary, dict):
                 # A compacted conversation: what was said up to message number `upto`, in a few lines. The messages stay.
                 chat["summary"], chat["summary_upto"] = redact(str(summary.get("text", "")))[:6000], int(summary.get("upto") or 0)
@@ -480,7 +548,12 @@ class Chats:
                 self.update(chat["parent"], message={"role": "assistant", "receipt": message["receipt"], "job": True, "child": cid,
                                                      **{k: message[k] for k in ("status", "agent", "model") if message.get(k)},
                                                      **({"stopped": bool(message["stopped"])} if "stopped" in message else {}),
-                                                     "content": content or "Working."})
+                                                     "content": content or "Working."}, kept_from=message["receipt"] if chat.get("kept_from") else None)
+            except (OSError, ValueError):
+                pass
+        elif kept_from and chat.get("parent"):
+            try:
+                self.update(chat["parent"], kept_from=kept_from)
             except (OSError, ValueError):
                 pass
         return chat
@@ -517,11 +590,11 @@ class Chats:
         finally:
             lock.discard()
 
-    def context(self, cid: str, until: str | None = None, most: int = RECORD) -> str:
+    def context(self, cid: str, until: str | None = None, most: int = RECORD, held=()) -> str:
         """What was said in a chat, for an AI that was not there: word for word as far back as `most` characters go, and
         before that a line for each message. until: only what came before the message with this receipt."""
         chat = self.get(cid)
-        messages = chat["messages"]
+        messages = with_held(chat["messages"], held)
         if until:
             end = next((i for i, m in enumerate(messages) if m.get("receipt") == until and m["role"] == "user"), len(messages))
             messages = messages[:end]

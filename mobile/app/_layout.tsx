@@ -3,7 +3,7 @@ import * as Notifications from 'expo-notifications';
 import * as SystemUI from 'expo-system-ui';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, View } from 'react-native';
+import { Appearance, AppState, Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { connect } from '../src/computer.ts';
@@ -37,9 +37,10 @@ function Locked({ onOpen }: { onOpen: () => void }) {
 }
 
 export default function Layout() {
-  const t = useTheme(), lock = useStore(settings, s => s.lock);
+  const t = useTheme(), lock = useStore(settings, s => s.lock), chosen = useStore(settings, s => s.theme);
   const [open, setOpen] = useState(!settings.now.lock), left = useRef(0);
   useEffect(() => { connect(); }, []);
+  useEffect(() => { Appearance.setColorScheme(chosen === 'system' ? 'unspecified' : chosen); }, [chosen]);      // (the phone's own question boxes and keyboard, too)
   useEffect(() => { SystemUI.setBackgroundColorAsync(t.bg).catch(() => {}); }, [t.bg]);
   useEffect(() => {
     const on = AppState.addEventListener('change', s => {
@@ -55,10 +56,10 @@ export default function Layout() {
       <KeyboardProvider>
         <StatusBar style={t.dark ? 'light' : 'dark'} />
         <View style={{ flex: 1 }} importantForAccessibility={shut ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={shut}>
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}>
+          <Stack screenOptions={{ headerShown: false, animation: Platform.OS === 'android' ? 'ios_from_right' : 'default', fullScreenGestureEnabled: true, contentStyle: { backgroundColor: t.bg } }}>
             <Stack.Screen name="(main)" />
             <Stack.Screen name="voice" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
-            <Stack.Screen name="pair" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="pair" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
           </Stack>
         </View>
         {shut ? <Locked onOpen={() => setOpen(true)} /> : null}

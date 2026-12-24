@@ -1,5 +1,5 @@
 /* Singularity: light really is bent here. Each pixel sends a ray past the hole and lets its pull curve it. */
-NovaCore.add({ id: 'singularity', tilt: 0.2, turn: 0.45, nod: 0.3, glow: 0.3, scale: 0.8, wide: 1,
+NovaCore.add({ id: 'singularity', tilt: 0.2, turn: 0.45, nod: 0.3, glow: 0.3, scale: 0.8, wide: 1, pull: 0.5,
   make(g) {
     const hole = g.full(`
 float ring(float a,float per){return n3(vec3(a,per,0.0));}
@@ -20,7 +20,6 @@ vec4 matter(vec3 c,vec3 toward,float seed,float inner,float outer,float fast){
   float hear=pow(0.5+0.5*sin(r*3.6+uT*7.0),3.0)*uListen*(0.35+1.3*uVoice);
   float i=(lum*(0.1+0.62*heat)+grain*(0.7+0.9*heat)+stream*0.7+hear*0.5)*edge*beam*(1.0-0.45*uListen);
   return vec4(col*i*1.25,clamp(lum*0.7+0.1,0.0,0.85)*edge);}
-float stars(vec3 d){vec3 q=d*80.0,i=floor(q); float h=h2(i.xy+i.z*7.31); vec3 f=fract(q)-0.5; return step(0.985,h)*exp(-dot(f,f)*26.0)*(0.4+h1(h*99.0));}
 void main(){
   float fall=clamp(uSleep*1.04,0.0,1.0),S=0.2*mix(0.05,1.0,uBorn*uBorn*(3.0-2.0*uBorn))*pow(1.0-fall,1.4); vec2 q=vP/uFit; vec3 col=vec3(0.0); float al=0.0;
   vec2 px=(gl_FragCoord.xy-uRes*0.5); float one=exp(-dot(px,px)/(1.6+260.0*fall*(1.0-fall)*4.0)); 
@@ -37,8 +36,8 @@ void main(){
         if(uThink>0.02){ for(int k=0;k<3;k++){ vec3 n=k==0?n1:k==1?n2:n3_; float a0=dot(p,n),a1=dot(np,n); if(a0*a1<0.0){ vec3 c=mix(p,np,a0/(a0-a1)),x=normalize(cross(n,vec3(0.0,0.0,1.0))),y=cross(n,x); float o=k==0?3.6:k==1?4.9:6.2;
             m=matter(vec3(dot(c,x),0.0,dot(c,y)),-v,30.0+float(k)*11.0,o,o+1.15,(k==1?-2.6:3.4)); m*=uThink; m.rgb=(m.rgb*2.2+m.a*(k==1?vec3(0.5,0.25,1.0):vec3(0.1,0.6,1.0))*0.9); col+=(1.0-al)*m.rgb; al+=(1.0-al)*m.a*0.6;}}}
         p=np; }
-      if(al<0.98) col+=vec3(0.55,0.9,1.0)*exp(-pow((cl-1.6)/0.07,2.0))*0.4*(1.0-al); if(al<0.98) col+=vec3(0.7,0.85,1.0)*stars(normalize(v))*(1.0-al)*0.9;
-    } else col+=vec3(0.7,0.85,1.0)*stars(rd)*0.9;
+      if(al<0.98) col+=vec3(0.55,0.9,1.0)*exp(-pow((cl-1.6)/0.07,2.0))*0.4*(1.0-al); 
+    }
     col*=uBorn; }
   col+=vec3(1.0)*one*(up(0.55,0.95,fall)*1.6); o=vec4(col,al*step(0.0025,S)*uBorn);}`, 'singularity');
     const beam = g.dots(`void main(){float i=float(gl_VertexID),h=h1(i),r=h1(i+3.3); float k=fract(h+uT*(0.34+0.3*r)); vec3 b=vec3(uAim,0.0),a=normalize(b)*0.5; vec3 d=normalize(b-a),s=vec3(-d.y,d.x,0.0);

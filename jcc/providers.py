@@ -628,6 +628,17 @@ def thinks(ident: str, model: str) -> bool:
     return ident == "gemini" and model.lower().rsplit("/", 1)[-1].startswith("gemini-")
 
 
+def small(ident: str, model: str = "") -> bool:
+    """A small model on this computer, which must choose a tool or "just answer" before it speaks (jcc/standin.py). Left to
+    itself it types answers into whatever window is open, or says it did what it never did. One whose name does not
+    tell its size counts as small."""
+    entry = CATALOG.get(ident, {})
+    if entry.get("small"):
+        return True
+    from jcc.model_notes import _size
+    return bool(entry.get("local")) and _size(str(model).lower()) in ("tiny", "small", "")
+
+
 def _body(ident: str, model: str, messages: list[dict], tools: list[dict] | None, max_tokens: int, temperature: float, effort: str, plainly: bool, choice: str = "") -> dict:
     """What is sent. plainly: without the parts a service may not know."""
     body: dict = {"model": model, "messages": [_clean(message) for message in messages], "stream": True, "max_tokens": max_tokens}

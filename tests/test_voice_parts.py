@@ -962,16 +962,19 @@ class TestPeer(unittest.TestCase):
         with socket.socket() as spare:
             spare.bind(("127.0.0.1", 0))
             port = spare.getsockname()[1]
-            quickest = 9.0
-            for _ in range(3):                                      # (the computer may be busy: the best of three counts)
-                began = time.monotonic()
-                with self.assertRaises(OSError):
-                    peer.connect(port, 5)
-                quickest = min(quickest, time.monotonic() - began)
-            self.assertLess(quickest, 0.4)
-            with patch.object(desktop, "URL", f"http://127.0.0.1:{port}/"):
-                self.assertFalse(desktop.ready())
-            spare.listen()
+        # (Given back first: a Mac says nothing at all about a port that a program holds without listening on it.)
+        quickest = 9.0
+        for _ in range(3):                                          # (the computer may be busy: the best of three counts)
+            began = time.monotonic()
+            with self.assertRaises(OSError):
+                peer.connect(port, 5)
+            quickest = min(quickest, time.monotonic() - began)
+        self.assertLess(quickest, 0.4)
+        with patch.object(desktop, "URL", f"http://127.0.0.1:{port}/"):
+            self.assertFalse(desktop.ready())
+        with socket.socket() as there:
+            there.bind(("127.0.0.1", port))
+            there.listen()
             line = peer.connect(port, 5)
             self.assertEqual(line.getpeername(), ("127.0.0.1", port))
             line.close()

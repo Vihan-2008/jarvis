@@ -64,7 +64,7 @@ test('the microphone stays open while setup listens, even before "Hey JARVIS" is
   const voice = fs.readFileSync(path.join(__dirname, '../jcc/static/nova-voice.js'), 'utf8').replace(/\r\n/g, '\n'), from = voice.indexOf('async function micSync()'), code = voice.slice(from, voice.indexOf('\n}\n', from) + 3);
   for (const [setup, on] of [[true, true], [false, false]]) {
     const A = { micOn: true, micStart: async () => { A.micOn = true; }, micStop: () => { A.micOn = false; }, hear: () => () => {} };
-    const context = { A, document: { body: { classList: { contains: name => setup && name === 'nv-setup-hears' } } }, voiceMode: false, dictating: false, meterTimer: 0, routed: null, wakeLoop: null,
+    const context = { A, document: { body: { classList: { contains: name => setup && name === 'nv-setup-hears' } } }, voiceMode: false, dictating: false, meterTimer: 0, teaching: null, routed: null, wakeLoop: null,
       wakeWanted: () => true, wakeHere: () => false, engine: () => 'whisper', route() {}, browserWake() {}, tellWaiting() {}, notify() {} };
     vm.createContext(context); await vm.runInContext(code + ';micSync()', context);
     assert.equal(A.micOn, on);

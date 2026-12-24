@@ -1,5 +1,5 @@
 /** Answers are written in Markdown. This reads the part of it that answers use into blocks the app draws itself. */
-export type Span = { text: string; bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean; link?: string };
+export type Span = { text: string; bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean; link?: string; note?: { name: string; label: string } };
 export type Block =
   | { kind: 'text'; spans: Span[] }
   | { kind: 'head'; level: number; spans: Span[] }
@@ -9,7 +9,7 @@ export type Block =
   | { kind: 'table'; rows: Span[][][] }
   | { kind: 'rule' };
 
-const INLINE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|\*\*(?=\S)([^\n]+?)\*\*|__(?=\S)([^\n]+?)__|~~([^\n]+?)~~|(?<![\w*])\*(?=[^\s*])([^*\n]+?)\*(?!\w)|(?<!\w)_(?=[^\s_])([^_\n]+?)_(?!\w)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/;
+const INLINE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|\*\*(?=\S)([^\n]+?)\*\*|__(?=\S)([^\n]+?)__|~~([^\n]+?)~~|(?<![\w*])\*(?=[^\s*])([^*\n]+?)\*(?!\w)|(?<!\w)_(?=[^\s_])([^_\n]+?)_(?!\w)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\[\[([^\[\]\n]+)\]\]/;
 
 /** Only web, mail and phone addresses may be opened from an answer. */
 export const safeLink = (url: string) => (/^(https?:\/\/|mailto:|tel:)/i.test(url) ? url : '');
@@ -25,7 +25,8 @@ export function spans(text: string, style: Omit<Span, 'text'> = {}): Span[] {
     else if (m[4] !== undefined || m[5] !== undefined) out.push(...spans(m[4] ?? m[5], { ...style, bold: true }));
     else if (m[6] !== undefined) out.push(...spans(m[6], { ...style, strike: true }));
     else if (m[7] !== undefined || m[8] !== undefined) out.push(...spans(m[7] ?? m[8], { ...style, italic: true }));
-    else out.push({ ...style, text: m[9], link: style.link ?? m[9] });
+    else if (m[9] !== undefined) out.push({ ...style, text: m[9], link: style.link ?? m[9] });
+    else { const [name, label] = m[10].split('|'); out.push({ ...style, text: m[0], note: { name: name.split('#')[0].trim(), label: (label ?? name).trim() } }); }      // (only a note shows it as a link: elsewhere it is what was written)
     text = text.slice(m.index + m[0].length);
   }
   return out;
@@ -115,3 +116,6 @@ export function sentences(text: string, over: boolean): { ready: string[]; rest:
   if (over && rest.trim()) { ready.push(rest); rest = ''; }
   return { ready: ready.filter(r => /[\p{L}\p{N}]/u.test(r)), rest };
 }
+
+/** The words alone, on one line: how a message is shown where it is only mentioned. */
+export const plainWords = (text: string) => blocks(text).map(b => (b.kind === 'code' ? b.text : b.kind === 'table' ? b.rows.flat(2).map(s => s.text).join(' ') : 'spans' in b ? b.spans.map(s => s.text).join('') : '')).join(' ').replace(/\s+/g, ' ').trim();

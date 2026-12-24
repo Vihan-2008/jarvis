@@ -39,7 +39,7 @@ ALLOW, CONFIRM, DENY = "allow", "confirm", "deny"
 # Tools that do not touch the computer itself; they stay available when PC control is switched off.
 WITHOUT_PC = frozenset({"set_timer", "set_reminder", "list_reminders", "cancel_reminder", "weather", "where_to_watch", "remember", "forget", "add_note",
                         "read_web_page", "make_image", "list_projects", "create_project", "build_with_coding_agents", "connector", "use_accounts",
-                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "chat_history", "pull_up", "draft_email", "show_answer"})
+                        "use_outlook", "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "chat_history", "pull_up", "draft_email", "show_answer", "customise"})
 
 def _on_mac() -> bool:
     from jcc import system
@@ -62,7 +62,7 @@ LEVELS = ("sending", "edits", "plan", "all", "bypass", "risky")
 QUIET_TOOLS = frozenset({"see_screen", "list_controls", "list_windows", "find_files", "read_file", "read_web_page", "weather", "list_reminders",
                          "list_projects", "wait", "find_videos", "read_clipboard", "scroll", "set_timer", "set_reminder", "cancel_reminder",
                          "set_volume", "set_brightness", "media", "focus_window", "move_window", "where_to_watch", "list_sites", "site_read",
-                         "site_change", "app_help", "point_at", "clear_marks", "read_window", "pull_up", "draft_email", "show_answer"})       # (site_change only makes a preview on this computer: nothing reaches the site)
+                         "site_change", "app_help", "point_at", "clear_marks", "read_window", "pull_up", "draft_email", "show_answer", "customise"})       # (site_change only makes a preview on this computer: nothing reaches the site)
 # What may still be done in Plan mode besides those: looking things up, which changes nothing.
 PLAN_LOOKS = frozenset({"WebSearch", "WebFetch", "list_projects", "see_screen", "find_files", "read_file", "point_at", "clear_marks", "read_window"})
 # Windows where Enter sends what was typed (chat apps and public posts). In a mail window only ctrl+enter sends.
@@ -226,13 +226,17 @@ def reads_content(command: str) -> bool:
     return bool(_READS_CONTENT.search(str(command)))
 
 
+def _real(path: str) -> str:
+    text = os.path.expandvars(os.path.expanduser(str(path)))
+    if os.sep != "\\":
+        text = text.replace("\\", "/")              # a path written the Windows way is still a path: "..\Private" must not slip past
+    return os.path.realpath(text)
+
+
 def _norm(path: str) -> str:
     try:
         # Lower case on every system: a Mac's disk ignores case too, so "Vault/private" must count as "Vault/Private".
-        text = os.path.expandvars(os.path.expanduser(str(path)))
-        if os.sep != "\\":
-            text = text.replace("\\", "/")          # a path written the Windows way is still a path: "..\Private" must not slip past
-        return os.path.normcase(os.path.realpath(text)).replace("/", "\\").lower()
+        return os.path.normcase(_real(path)).replace("/", "\\").lower()
     except (OSError, ValueError):
         return str(path).lower().replace("/", "\\")
 
@@ -248,8 +252,12 @@ def path_problem(path: str, vault: str = "", state_dir: str = "") -> str | None:
     text = str(path)
     if SECRET_PATH.search(text) or SECRET_PATH.search(_norm(text)):
         return "JARVIS does not open or change password, key, browser-profile or system files."
-    if vault and inside(text, os.path.join(vault, "Private")):
-        return "Notes in your Private folder are never shown to an AI."
+    if vault and inside(text, vault):
+        if "private" in _norm(text)[len(_norm(vault).rstrip("\\")):].split("\\"):
+            return "Notes in your Private folder are never shown to an AI."
+        from jcc import privacy
+        if privacy.marked(_real(text)):
+            return "That note is marked private, so it is never shown to an AI."
     if state_dir and inside(text, state_dir):
         return "JARVIS's own settings folder is off limits."
     return None
@@ -299,6 +307,15 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         # is the one thing that leaves this computer, so it has the same rule as the weather itself.
         if careful and ctx.private and args.get("what") == "weather" and args.get("name") and args.get("do") in (None, "", "open"):
             return _ask("careful", "Shall I send this to an outside service?", str(args.get("name")))
+        return _allow()
+    if tool == "customise":
+        # How JARVIS looks and talks: plain values from short lists (jcc/customise.py), shown at once with a way to undo them. What
+        # it may do and when it asks first are not among them. It stays that way on other days, so it is asked about when
+        # something other than its owner may be behind the request.
+        if careful:
+            what = {"undo": "undo the last change to how I look and talk", "reset": "put how I look and talk back to standard"}.get(str(args.get("do")),
+                                                                                                         "change how I look or talk")
+            return _ask("careful", f"Shall I {what}?", redact(f"{args.get('setting') or ''}: {args.get('value') or ''}")[:200] if args.get("setting") else "", core=True)
         return _allow()
     if tool == "camera":
         # In JARVIS's own window, with a sign while it is on. Putting it on is asked about when something other than its owner

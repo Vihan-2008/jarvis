@@ -36,6 +36,24 @@ class TestNovaApi(GuiTestCase):
             self.assertIn(marker, body, path)
         self.assertEqual(self.raw("/vendor/../gui.py")[0], 404)
 
+    def test_the_feedback_form_is_a_sealed_page_that_knows_nothing_of_the_app(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/feedback", headers={"Host": f"127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        body, policy = r.read().decode("utf-8"), r.getheader("Content-Security-Policy")
+        c.close()
+        self.assertEqual((r.status, r.getheader("X-Frame-Options")), (200, "SAMEORIGIN"))
+        rules = {part.split()[0]: part.split()[1:] for part in policy.split(";")}
+        self.assertEqual(rules["sandbox"], ["allow-scripts", "allow-forms"])            # (no allow-same-origin: that would open the app to it)
+        self.assertEqual(rules["connect-src"], ["https://vihan-2008.github.io", "https://api.web3forms.com"])
+        self.assertEqual(rules["default-src"], ["'none'"])
+        nonce = rules["script-src"][0].strip("'").removeprefix("nonce-")
+        self.assertEqual(body.count(f'nonce="{nonce}"'), 2)
+        self.assertNotIn(self.state.token, body)
+        self.assertNotRegex(body, "__[A-Z]+__")
+        self.assertNotEqual(self.raw("/feedback")[2], body)                             # (each one has a nonce of its own)
+        self.assertIn("N.feedback = open", self.raw("/nova-feedback.js")[2])
+
     def test_every_hologram_is_served_with_its_pictures(self):
         """The list in nova-core.js, the drawings and their pictures belong together; without one of them a choice in Settings
         would leave the stage empty."""

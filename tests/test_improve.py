@@ -1,6 +1,7 @@
 """What JARVIS learns from its owner (jcc/improve.py), and that it stays on this computer."""
 import json
 import socket
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -118,6 +119,31 @@ class TestImprover(EngineTestCase):
         self.one.rate(self.ask("no, in the Spotify app", "Playing in Spotify."), "needs_work")
         self.ask("tell me a joke")
         self.assertEqual(self.one.lessons, [])
+
+    def test_what_counted_early_goes_again_when_it_did_not_work(self):
+        def corrected(chat):
+            self.ask("put on some jazz", "Jazz is on YouTube.", chat=chat)
+            answer = self.ask("no, in the Spotify app", "Playing in Spotify.", chat=chat)
+            self.one.heard(None, "put on some jazz")                          # (asked again in a new chat, at once)
+            self.assertEqual([row["said"] for row in self.one.lessons], ["no, in the Spotify app"])
+            return answer
+        corrected("c1")
+        self.ask("no, on the kitchen speaker", chat="c1")                      # back in the first chat: still not right
+        self.assertEqual(self.one.lessons, [])
+        self.ask("tell me a joke", chat="c1")
+        self.assertEqual([(row["asked"], row["said"]) for row in self.one.lessons], [("put on some jazz", "no, in the Spotify app; then: no, on the kitchen speaker")])
+        self.one.forget_all()
+        self.one.rate(corrected("c2"), "needs_work")
+        self.ask("tell me a joke", chat="c2")
+        self.one.heard("c3", "what time is it")
+        self.assertEqual(self.one.lessons, [])
+        corrected("c4")
+        self.ask("tell me a joke", chat="c4")                                  # it did work: one lesson, not two
+        self.assertEqual(len(self.one.lessons), 1)
+        self.one.settle()
+        self.assertEqual([row["id"] for row in improve.Improver(self.cfg).lessons], [self.one.lessons[0]["id"]])
+        self.one.drop_lesson(self.one.lessons[0]["id"])
+        self.assertEqual(improve.Improver(self.cfg).lessons, [])
 
     def test_which_answer_is_the_latest(self):
         first = self.ask("put on some jazz")
@@ -310,6 +336,22 @@ class TestInTheAssistant(AssistantCase):
     def sent(self):
         return [line["message"]["content"] if isinstance(line["message"]["content"], str) else line["message"]["content"][0]["text"] for proc in self.procs for line in proc.sent]
 
+    def test_a_correction_counts_at_once_however_slow_the_disk(self):
+        for new_chat in (False, True):
+            with self.subTest(new_chat=new_chat):
+                agent = self.make(*[[[("text", "Done.")]] * 6 for _ in range(4)])
+                hold, write = threading.Event(), agent.improver.store.write
+                with mock.patch.object(agent.improver.store, "write", lambda *steps: (hold.wait(20), write(*steps))[1]):       # (nothing is saved yet)
+                    first = self.say(agent, "bring me the class timetable")
+                    self.say(agent, "no, the Excel one", first["chat"])
+                    self.say(agent, "bring me the class timetable", None if new_chat else first["chat"])
+                    told = self.sent()[-1]
+                    hold.set()
+                    agent.improver.settle()
+                self.assertIn("no, the Excel one", told)
+                self.assertEqual([row["said"] for row in improve.Improver(self.cfg).lessons], ["no, the Excel one"])
+                agent.improver.forget_all()
+
     def test_a_remembered_fact_and_a_correction_both_arrive(self):
         from jcc import memory
         agent = self.make(*[[[("text", "Done.")]] * 6 for _ in range(4)])
@@ -336,6 +378,7 @@ class TestInTheAssistant(AssistantCase):
             self.say(agent, "tell me a joke", first["chat"])
             agent.improver.settle()
             self.say(agent, "bring me the class timetable")
+            agent.improver.settle()      # (what it still writes is written before the files are read)
         told = improve._HINT.strip()[:30]
         self.assertTrue(any(told in line for line in self.sent()))
         self.assertIn("bring me the class timetable", [call.args[1] for call in saved.call_args_list])

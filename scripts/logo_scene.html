@@ -1,36 +1,58 @@
-<!doctype html><body style="margin:0;background:#c9ccd3"><canvas id=c width=1024 height=1024 style="display:block"></canvas><script>
-const q=new URLSearchParams(location.search),n=+q.get('n')||1,day=+q.get('day')||0;const gl=c.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true,alpha:false});
-const F=`#version 300 es
-precision highp float;out vec4 o;uniform int N;uniform float W;
-float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
-mat2 R(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
-const float FL=-.92;
-/* the lettering of the name: square ends, a flat-sided bowl */
-float J2(vec2 p){float r=.40,h=.155;vec2 q=p-vec2(.0,-.36);if(q.y<0.)return abs(length(q)-r)-h;float st=max(abs(q.x-r)-h,q.y-1.20),lip=max(abs(q.x+r)-h,q.y-.10);return min(st,lip);}
-float map(vec3 p){float bev=.035;
- if(N==1){float d=J2(p.xy);vec2 w=vec2(d,abs(p.z)-.15)+bev;return min(max(w.x,w.y),0.)+length(max(w,0.))-bev;}
- /* N 2: the front of a ring on the floor, and a post that rises from it */
- vec3 q=p-vec3(-.0,FL+.10,0.);float a=length(q.xz);vec2 e=vec2(abs(a-.60)-.135,abs(q.y)-.10);e.x=max(e.x,-q.z-.0);vec2 w=e+bev;float ring=min(max(w.x,w.y),0.)+length(max(w,0.))-bev;
- vec3 b=abs(p-vec3(.60,FL+.93,.0))-vec3(.135,.93,.10)+bev;float post=min(max(b.x,max(b.y,b.z)),0.)+length(max(b,0.))-bev;return min(ring,post);}
-vec3 nor(vec3 p){vec2 e=vec2(.0012,0);return normalize(vec3(map(p+e.xyy)-map(p-e.xyy),map(p+e.yxy)-map(p-e.yxy),map(p+e.yyx)-map(p-e.yyx)));}
-float march(vec3 ro,vec3 rd){float t=0.;for(int i=0;i<150;i++){float h=map(ro+rd*t);if(h<.0006)return t;t+=h*.9;if(t>12.)break;}return 99.;}
-float bump(float x,float w){return exp(-x*x/(w*w));}
-uniform int C;uniform int T; /* 1: the rings carry the colours of listening and thinking */
-vec3 rings(vec2 p){float r=length(p);vec3 I=vec3(.36,.52,1.),A=C==1?vec3(.10,.85,.66):I,B=C==1?vec3(.50,.34,1.):I;vec3 c=vec3(0);
- float s=N==1?1.:1.;if(T==1)return I*bump(r-.72,.055)*1.5+I*bump(r-.72,.2)*.4+I*exp(-r*r*2.2)*.4;c+=I*bump(r-.52*s,.020)*1.5+I*bump(r-.52*s,.12)*.32;c+=A*bump(r-.92*s,.018)*1.15+A*bump(r-.92*s,.12)*.22;c+=B*bump(r-1.34*s,.016)*.85+B*bump(r-1.34*s,.12)*.15;c+=I*exp(-r*r*2.2)*.34;return c;}
-vec3 env(vec3 d){vec3 c=mix(vec3(.05,.08,.22),vec3(.16,.22,.42),smoothstep(-.4,1.,d.y));c+=vec3(1.)*smoothstep(.55,.9,dot(d,normalize(vec3(-.45,.8,.5))))*1.5;c+=vec3(.5,.65,1.)*smoothstep(.16,.0,abs(d.x-.75))*smoothstep(-.6,.3,d.y)*.9;return c;}
-vec3 body(vec3 p,vec3 rd){vec3 n=nor(p),L=normalize(vec3(-.45,.75,.65));float f=pow(1.-max(0.,dot(-rd,n)),4.);float h=clamp((p.y-FL)/1.8,0.,1.);
- vec3 base=mix(vec3(.30,.46,1.),vec3(.94,.965,1.),smoothstep(.0,.62,h));vec3 c=base*(.34+.98*max(0.,dot(n,L)))+env(reflect(rd,n))*(.16+.6*f);
- c+=vec3(.30,.48,1.)*exp(-(p.y-FL)*3.2)*(.55-.35*n.y);return c;}
-vec3 shade(vec2 uv){vec3 bg=mix(vec3(.0035,.0055,.016),vec3(.020,.034,.105),smoothstep(-.9,1.,uv.y));
- float a=N==1?-.30:.0,b=N==1?.24:.40;vec3 ro=vec3(0,0.,7.),rd=normalize(vec3(uv*(N==1?1.32:1.42)+vec2(0,N==1?-.05:-.02),-7.));rd.yz*=R(b);ro.yz*=R(b);rd.xz*=R(a);ro.xz*=R(a);
- float t=march(ro,rd);float tf=(FL-ro.y)/rd.y;vec3 c=bg;
- if(t<12.&&(tf<0.||t<tf))return body(ro+rd*t,rd);
- if(tf>0.){vec3 p=ro+rd*tf;float r=length(p.xz);float fade=exp(-r*r*.16);c=mix(bg,vec3(.008,.013,.045),fade*.8)+rings(p.xz)*fade;vec3 q=reflect(rd,vec3(0,1,0));float tr=march(p+q*.004,q);if(tr<12.){vec3 h=p+q*tr;c=mix(c,body(h,q),.42*exp(-(h.y-FL)*2.2));}
-  float sh=clamp(map(p+vec3(0,.05,0))/.22,0.,1.);c*=.55+.45*sh;}
- return c;}
-void main(){vec2 px=gl_FragCoord.xy;float z=T==1?.80:1.;vec2 mv=T==1?vec2(0.,-.02):vec2(0.);vec3 c=vec3(0);for(int i=0;i<9;i++){vec2 s=(vec2(i%3,i/3)+.5)/3.;c+=min(shade((((px+s-.5)/W*2.-1.)*z+mv)),1.3);}c/=9.;c=pow(clamp(c/(1.+max(c.r,max(c.g,c.b))*.04),0.,1.),vec3(1./2.1));o=vec4(c,1);}`;
-const V=`#version 300 es
-void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0,1);}`;
-const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,V],[gl.FRAGMENT_SHADER,F]]){const h=gl.createShader(t);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))document.body.innerHTML='<pre>'+gl.getShaderInfoLog(h);gl.attachShader(p,h);}
-gl.linkProgram(p);gl.useProgram(p);gl.uniform1i(gl.getUniformLocation(p,'N'),n);gl.uniform1i(gl.getUniformLocation(p,'C'),day);gl.uniform1i(gl.getUniformLocation(p,'T'),+q.get('t')||0);gl.uniform1f(gl.getUniformLocation(p,'W'),1024);gl.drawArrays(gl.TRIANGLES,0,3);</script>
+<!doctype html><meta charset="utf-8"><title>JARVIS: the logo</title>
+<style>html,body{margin:0;background:#000}canvas{display:block;width:1024px;height:1024px}</style><canvas id="c" width="1024" height="1024"></canvas>
+<script>
+/* The logo as a thing: a ball made of layers of light, over the ring that projects it. ?small: closer, with fewer layers.
+   scripts/logo_pictures.py photographs it. */
+const small = location.search.includes('small'), gl = document.getElementById('c').getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+const VS = '#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0,1);}';
+const FS = `#version 300 es
+precision highp float; out vec4 o; uniform vec2 jit; uniform float weight;
+const bool SMALL=${small};
+const vec3 BLUE=vec3(.16,.42,1.);
+const float R=1., FLOOR=-1.30;
+// the layers: from the top; [y0,y1]
+const int N=SMALL?3:4;
+vec2 lay(int i){ return SMALL ? (i==0?vec2(.20,1.): i==1?vec2(-.40,-.02): vec2(-1.,-.62)) : (i==0?vec2(.40,1.): i==1?vec2(-.09,.27): i==2?vec2(-.55,-.22): vec2(-1.,-.68)); }
+float ball(vec3 p,int i){ vec2 l=lay(i); if(i==0)l.y=1.4; if(i==N-1)l.x=-1.4; float s=length(p)-R; float r=.016; vec2 q=vec2(s,max(l.x-p.y,p.y-l.y)); vec2 k=q+r; return min(max(k.x,k.y),0.)+length(max(k,0.))-r; }
+float map(vec3 p){ float d=1e9; for(int i=0;i<N;i++) d=min(d,ball(p,i)); return d; }
+vec3 nor(vec3 p){ vec2 e=vec2(.0008,0); return normalize(vec3(map(p+e.xyy)-map(p-e.xyy),map(p+e.yxy)-map(p-e.yxy),map(p+e.yyx)-map(p-e.yyx))); }
+float march(vec3 ro,vec3 rd){ float t=0.; for(int i=0;i<180;i++){ float d=map(ro+rd*t); if(d<.0004) return t; t+=d*.8; if(t>14.) break; } return -1.; }
+const float ringR=SMALL?1.42:1.50;
+void main(){
+  vec2 u=(gl_FragCoord.xy+jit-512.)/512.;
+  float zoom=SMALL?1.72:1.92; u*=zoom; u.y-=SMALL?.26:.26;
+  float a=SMALL?.24:.25; vec3 ro=vec3(0,sin(a),cos(a))*9., f=normalize(-ro), r=vec3(1,0,0), up=cross(r,f);
+  float fl=9.; vec3 rd=normalize(f*fl+r*u.x+up*u.y);
+  // the ground: space, a little lighter towards the light
+  vec2 g=(gl_FragCoord.xy)/1024.; vec3 col=mix(vec3(.012,.013,.018),vec3(.052,.060,.082),smoothstep(0.,1.1,1.-length((g-vec2(.5,.40))*vec2(1.15,1.))));
+  // the projector on its floor
+  float tf=(FLOOR-ro.y)/rd.y; vec3 fp=ro+rd*tf;
+  float rr=length(fp.xz), w=SMALL?.085:.042; float core=smoothstep(w,w*.35,abs(rr-ringR));
+  col+=BLUE*(.55*exp(-abs(rr-ringR)*(SMALL?5.5:4.2)))+BLUE*.20*exp(-rr*rr*.55);
+  col=mix(col,vec3(.80,.90,1.)*1.25,core);
+  // the light standing in the air between the two
+  vec3 beam=vec3(0); for(int i=0;i<48;i++){ float y=mix(FLOOR,.2,(float(i)+.5)/48.); float t=(y-ro.y)/rd.y; vec3 p=ro+rd*t; float rad=mix(ringR,.75,smoothstep(FLOOR,.0,y)); float q=length(p.xz)/rad; beam+=BLUE*exp(-pow(q,6.))*exp(-(y-FLOOR)*1.5); }
+  col+=beam*.006;
+  float t=march(ro,rd);
+  if(t>0.){
+    vec3 p=ro+rd*t, n=nor(p), v=-rd; float fr=pow(1.-clamp(dot(n,v),0.,1.),2.6);
+    float h=0.; for(int i=0;i<N;i++){ vec2 l=lay(i); if(p.y>l.x-.03&&p.y<l.y+.03) h=clamp((p.y-l.x)/(l.y-l.x),0.,1.); }
+    float face=clamp(dot(n,v),0.,1.), low=clamp((1.-p.y)/2.,0.,1.);
+    // a layer of light: white along its foot, clear blue above, and brighter again where it is seen edge on
+    vec3 foot=mix(vec3(1.,1.,1.),vec3(.80,.90,1.),low), clear=mix(vec3(.30,.55,1.),vec3(.10,.30,.92),low);
+    vec3 c=mix(foot,clear,smoothstep(-.05,SMALL?1.35:1.,h));
+    c=mix(c,vec3(.62,.80,1.),.75*pow(1.-face,2.6)); c+=vec3(.6,.8,1.)*.25*pow(1.-face,7.);
+    c+=vec3(.75,.88,1.)*.16*smoothstep(.55,1.,dot(reflect(rd,n),normalize(vec3(-.40,.80,.45))));
+    float inside=smoothstep(.99,.95,length(p)), flat_=abs(n.y)*inside;    // a cut, looked down into
+    c=mix(c,vec3(.03,.07,.22)+BLUE*.30*smoothstep(.35,1.,length(p.xz)),flat_);
+    col=c;
+  } else { // the glow of the gaps seen past the ball
+    float b=1e9,tt=8.; for(int i=0;i<40;i++){ vec3 p=ro+rd*tt; b=min(b,map(p)); tt+=.06; } col+=BLUE*.20*exp(-b*4.2); }
+    o=vec4(pow(clamp(col,0.,1.),vec3(.86)),1.)*weight;
+}`;
+const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) document.title = gl.getShaderInfoLog(x); return x; };
+const P = gl.createProgram(); gl.attachShader(P, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(P, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(P); gl.useProgram(P);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.enable(gl.BLEND); const n = 4, W = gl.getUniformLocation(P, 'weight'), J = gl.getUniformLocation(P, 'jit');
+for (let i = 0; i < n * n; i++) { const k = i + 1; gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(W, 1 / k); gl.uniform2f(J, (i % n + .5) / n - .5, ((i / n | 0) + .5) / n - .5); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+</script>

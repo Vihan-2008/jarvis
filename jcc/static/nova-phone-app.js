@@ -9,7 +9,7 @@ const say = text => (typeof toast === 'function' ? toast(text) : notify(text));
 const oldCard = N.phoneCommand;
 const LEVEL = { chat: 'Chats only', computer: 'Can use this computer' };
 const LEVELS = [
-  ['computer', 'Chats and this computer', 'Open apps, find files and use the screen. Commands ask first, on the phone or here. Paying, deleting and installing can only be approved here.'],
+  ['computer', 'Chats and this computer', 'Open apps, find files and use the screen, read and write your notes, and see your projects, routines and code jobs. Commands ask first, on the phone or here. Private notes stay here. Paying, deleting and installing can only be approved here.'],
   ['chat', 'Chats only', 'Ask and read from the phone. It cannot open or change anything on this computer without a yes here.']];
 let card = null, adding = null, asking = null, serial = 0;
 

@@ -7,7 +7,7 @@ import { pickModel, service, SERVICES } from '../../src/core/ai.ts';
 import { dropKey, keys, setKey, setSetting, settings } from '../../src/data.ts';
 import { useStore } from '../../src/store.ts';
 import { Button, Group, Notice, Page, Row, Words } from '../../src/ui/bits.tsx';
-import { mono, useTheme } from '../../src/ui/theme.ts';
+import { marked, mono, useTheme } from '../../src/ui/theme.ts';
 
 export default function Ai() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -59,8 +59,8 @@ function One({ id }: { id: string }) {
       <Button kind="plain" icon="open" title={`Get a key from ${of.name}`} onPress={() => { Linking.openURL(of.get).catch(() => {}); }} />
       <View style={{ gap: 8 }}>
         <Words kind="small" style={{ fontWeight: '600' }}>Paste the key</Words>
-        <TextInput value={key} onChangeText={setText} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false} accessibilityLabel={`${of.name} key`} returnKeyType="done" onSubmitEditing={() => { if (key.trim()) save(); }}
-          style={{ minHeight: 52, borderRadius: 14, borderWidth: 1, borderColor: problem ? t.bad : t.edge, backgroundColor: t.surface, color: t.ink, paddingHorizontal: 14, fontSize: 16, fontFamily: mono }} />
+        <TextInput {...marked(t)} value={key} onChangeText={setText} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false} accessibilityLabel={`${of.name} key`} returnKeyType="done" onSubmitEditing={() => { if (key.trim()) save(); }}
+          style={{ minHeight: 52, borderRadius: 12, borderWidth: 1, borderColor: problem ? t.bad : t.edge, backgroundColor: t.surface, color: t.ink, paddingHorizontal: 14, fontSize: 16, fontFamily: mono }} />
         {problem ? <Words kind="small" tone="bad" accessibilityLiveRegion="polite">{problem}</Words> : <Words kind="small" tone="faint">It is kept in this phone’s secure storage and sent only to {of.name}.</Words>}
       </View>
     </Page>

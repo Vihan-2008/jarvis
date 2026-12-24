@@ -214,7 +214,8 @@ def scan(folder: Path, deep: bool = False, run=subprocess.run, exe: str | None =
     # Its command line does not say "safe_to_install" (only its server does): then safe is a complete scan that ends in SAFE
     # without a serious finding. Anything less, or a deep scan that does not say it, stays the owner's to decide.
     safe = data.get("safe_to_install") is True or (
-        "safe_to_install" not in data and not deep and done_part.get("is_complete") is True and data.get("execution_successful") is True
+        "safe_to_install" not in data and not deep and done_part.get("is_complete") is True and not done_part.get("entirely_uninspected_files")
+        and not done_part.get("partially_inspected_files") and data.get("execution_successful") is True
         and str(risk.get("recommendation") or "").upper() == "SAFE" and not any(f["severity"] in ("HIGH", "CRITICAL") for f in findings))
     return {"score": int(data.get("risk_score") if data.get("risk_score") is not None else risk.get("score") or 0),
             "recommendation": str(data.get("recommendation") or risk.get("recommendation") or "").upper()[:30],

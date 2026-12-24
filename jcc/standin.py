@@ -60,6 +60,8 @@ PICKS = [{"type": "function", "function": {"name": name, "description": what, "p
     ("just_answer", "Nothing has to be done, or everything is done: answer in words. For questions, sums, facts, explaining, writing, rewriting and conversation."),
     ("stay_silent", "Only for a [heard] message that was said to somebody else."))]
 
+# Words with which somebody asks for something to be kept, or tells about themselves.
+KEEP = re.compile(r"remember|forget|keep in mind|note (?:that|down)|make a note|save|from now on|always|never|prefer|call me|\b(?:i|i'm|my|we|our)\b", re.I)
 MARK = "[not for me]"
 
 
@@ -80,6 +82,33 @@ def tidy(text: str) -> str:
 def first_sentence(text: str) -> str:
     found = re.match(r"(.{20,}?[.!?])(?:\s|$)", " ".join(str(text).split()))
     return found.group(1) if found else " ".join(str(text).split())
+
+
+TAG = re.compile(r"(?:^|\n|Now: )(\[(?:typed|spoken|heard)\] )")
+
+ROOM = 13_000                     # bytes of talk the AI on this computer has room for, beside its instructions, tools and answer (ownai: -c 8192)
+
+
+def fit(messages: list[dict]) -> list[dict]:
+    """The instructions and as much of the latest talk as there is room for, or the program refuses the whole request. A
+    message too long by itself keeps its start and its end."""
+    def size(message: dict) -> int:
+        return len(json.dumps({k: v for k, v in message.items() if k != "role"}, ensure_ascii=False).encode("utf-8"))
+
+    def cut(message: dict) -> dict:
+        text = str(message.get("content") or "")
+        share = ROOM * 2 // 3 * len(text) // max(1, len(text.encode("utf-8")))      # (in characters: some alphabets take three bytes each)
+        if len(text) <= share:
+            return message
+        return {**message, "content": text[:share // 2] + "\n… (left out here: too long) …\n" + text[-share // 2:]}
+    head, rest = messages[0], [cut(m) for m in messages[1:]]
+    starts = [i for i, m in enumerate(rest) if m.get("role") == "user"]
+    for at in starts:
+        if sum(size(m) for m in rest[at:]) <= ROOM:
+            return [head, *rest[at:]]
+    # One request with long reports: the newest report stays whole, the ones before it are cut short.
+    now = rest[starts[-1]:] if starts else rest
+    return [head, *({**m, "content": str(m.get("content") or "")[:400] + " …"} if m.get("role") == "tool" and m is not now[-1] and size(m) > 1500 else m for m in now)]
 
 
 def shape(tools: list[dict], lean: bool) -> list[dict]:
@@ -202,6 +231,8 @@ class ApiSession:
     """One conversation with a stand-in model. Looks like a Claude Code session to the assistant."""
 
     engine = "api"
+    picks = False
+    said = ""
 
     def __init__(self, cfg, provider: str, model: str, system: str, ident: str, helper=None, stream=None, shelf: dict | None = None):
         """shelf: where the list of tools is kept between chats. With it there, the first question of a new chat is asked
@@ -211,7 +242,7 @@ class ApiSession:
         self.make_helper, self.helper, self.stream = helper, None, stream or providers.stream
         entry = providers.CATALOG.get(provider, {})
         self.lean = bool(entry.get("lean")) or bool(entry.get("free")) and not entry.get("roomy")
-        self.picks = bool(entry.get("small"))                # it must choose before it speaks (SMALL)
+        self.picks = providers.small(provider, model)        # it must choose before it speaks (SMALL)
         self.messages: list[dict] = [{"role": "system", "content": system}]
         self.tools: list[dict] | None = None
         self.turns, self.used, self.signature, self.key = 0, time.time(), None, provider + ":" + model
@@ -264,8 +295,20 @@ class ApiSession:
         if helper:
             helper.close()
 
+    def _made_up(self, name: str, arguments: dict) -> bool:
+        """An email to an address that nobody gave it: a small model asked for "a note to Mira" thinks up mira@example.com."""
+        found = re.findall(r"[^\s<>,;:\"']+@[^\s<>,;:\"']+", str(arguments.get("to") or "")) if self.picks and name == "send_email" else []
+        given = " ".join(str(m.get("content") or "") for m in self.messages if m.get("role") != "assistant").lower() if found else ""
+        return any(address.lower() not in given for address in found)
+
+    def _unasked(self, name: str, arguments: dict) -> bool:
+        """Something a small model does with a text it was only asked to write: it saves it as a memory, or makes an email of it."""
+        return name == "remember" and not KEEP.search(self.said) or self._made_up(name, arguments) and not re.search(r"mail|send", self.said, re.I)
+
     def _use(self, name: str, arguments: dict) -> str:
         """Carry out one tool and give back its report."""
+        if self._made_up(name, arguments):
+            return "Nothing was sent: the user never gave that address. Ask them for it."
         if self.starting:
             self.starting.join(20)
             self.starting = None
@@ -309,7 +352,7 @@ class ApiSession:
             if message.get("role") == "tool" and index < last_user and len(str(message.get("content", ""))) > 400:
                 message = {**message, "content": str(message["content"])[:400] + " …"}
             out.append(message)
-        return out
+        return fit(out) if self.picks else out
 
     def events(self, prompt: str) -> Iterator[dict]:
         self.turns, self.used = self.turns + 1, time.time()
@@ -325,14 +368,16 @@ class ApiSession:
             if self.picks and "\n\n(Now: " in prompt:         # (a small model repeats what comes last: the time and the screen go first)
                 said, _, now = prompt.rpartition("\n\n(Now: ")
                 prompt = "(Now: " + now + "\n\n" + said
-            said = said.rpartition("\n\nNow: [")[2] if said.startswith("Earlier in this conversation") else said      # (only the request, without the talk before it)
+            tag = next(reversed(list(TAG.finditer(said))), None)       # (only the request, without the talk and the reports before it)
+            said = said[tag.start(1):] if tag else said
+            self.said = said
             self._mend()
             self.messages.append({"role": "user", "content": prompt})
-            waited, choice, told = False, "required" if self.picks and self.tools else "", set()
+            waited, choice, told, bare = False, "required" if self.picks and self.tools else "", set(), False
             for _ in range(ROUNDS):
                 text, calls, held, flowing = "", [], "", False
                 try:
-                    for piece in self.stream(self.cfg, self.provider, self.model, self._window(), tools=self.tools or None,
+                    for piece in self.stream(self.cfg, self.provider, self.model, self._window(), tools=None if bare else self.tools or None,
                                              max_tokens=900 if self.lean else 2000, stop=self.stopped, **effort,
                                              **({"choice": choice, "timeout": 180.0} if choice else {})):
                         if "text" in piece:
@@ -369,7 +414,7 @@ class ApiSession:
                         yield _event({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": MARK}})
                         self.messages.append({"role": "assistant", "content": MARK})
                         break
-                    calls = [c for c in calls if c["name"] not in ("just_answer", "stay_silent")]
+                    calls = [c for c in calls if c["name"] not in ("just_answer", "stay_silent") and not self._unasked(c["name"], c["arguments"])]
                     if not calls:
                         done = self.messages[-1].get("role") == "tool"
                         self.messages += [{"role": "assistant", "tool_calls": [{"id": "answer", "type": "function", "function": {"name": "just_answer", "arguments": "{}"}}]},
@@ -377,6 +422,13 @@ class ApiSession:
                                            else "Nothing was done on the computer. " + (f"The user's message was: {said.strip()}\n\n" if len(said) < 1500 else "") + "Reply to it now, in words. If it asks for something "
                                            "written, changed or translated, give the finished text itself, written for the user to send or use."}]
                         choice = "none"
+                        continue
+                elif choice == "none" and calls:
+                    # It was told to answer in words and asks for a tool all the same (Ollama does not pass that on). That is
+                    # never carried out; one that said nothing beside it is asked once more, without any tools.
+                    calls = []
+                    if not text and not bare:
+                        bare = True
                         continue
                 if held and not calls:
                     if not flowing:                          # a short answer, still in hand as a whole: tidied before it is shown or said

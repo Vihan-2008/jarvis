@@ -34,6 +34,12 @@ if "JCC_OBSIDIAN_HOME" not in os.environ:
     os.environ["JCC_OBSIDIAN_HOME"] = _vaults
     atexit.register(shutil.rmtree, _vaults, ignore_errors=True)
 
+# Deleting a chat also deletes what Claude Code and Codex recorded of its work: tests have pretend records, never the real ones.
+if "JCC_AGENT_HOMES" not in os.environ:
+    _homes = tempfile.mkdtemp(prefix="jcc-test-agents-")
+    os.environ["JCC_AGENT_HOMES"] = _homes
+    atexit.register(shutil.rmtree, _homes, ignore_errors=True)
+
 
 def _agents_present() -> None:
     """Tests that start a job stand in for the coding agent itself, so they must not depend on whether Claude Code or

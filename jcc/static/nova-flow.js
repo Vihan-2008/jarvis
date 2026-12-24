@@ -102,7 +102,7 @@ window.NovaFlow = (() => {
     if (calm() || !node.animate) return;
     const from = Math.min(150, Math.max(24, box.getBoundingClientRect().bottom - node.getBoundingClientRect().top));
     node.animate([{ transform: 'translateY(' + from + 'px) scale(.97)', opacity: 0 }, { opacity: 1, offset: 0.35 }, { transform: 'none', opacity: 1 }],
-      { duration: 460, easing: 'cubic-bezier(.2,.9,.25,1)' });
+      { duration: 520, easing: window.NovaMotion?.pop || 'cubic-bezier(.2,.9,.25,1)' });
   }
   return { paint, steps, glide, sent, stop, get gliding() { return !!going; } };
 })();

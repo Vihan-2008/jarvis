@@ -109,7 +109,8 @@ class Reminders:
         self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
         atomic_write(self.path, json.dumps(rows))
 
-    def add(self, text: str, due: float, kind: str = "reminder") -> dict:
+    def add(self, text: str, due: float, kind: str = "reminder", kept: bool = False) -> dict:
+        """kept: set in a chat that used a note that stays on this computer, so a phone is not told of it."""
         text = redact(" ".join(str(text).split()))[:200] or ("Timer" if kind == "timer" else "Reminder")
         if not isinstance(due, (int, float)) or due <= time.time() - 1 or due > time.time() + 366 * 86400:
             raise ValueError("Choose a time in the coming year.")
@@ -118,20 +119,22 @@ class Reminders:
             if len(rows) >= MAX_ITEMS:
                 raise ValueError("There are already fifty timers and reminders. Cancel some first.")
             item = {"id": secrets.token_hex(4), "text": text, "due": float(due), "kind": "timer" if kind == "timer" else "reminder",
-                    "made": time.time()}
+                    "made": time.time(), **({"kept": True} if kept else {})}
             self._save(sorted([*rows, item], key=lambda r: r["due"]))
         return item
 
-    def listing(self) -> list[dict]:
+    def listing(self, phone: bool = False) -> list[dict]:
+        """All of them, or those a phone may know of."""
         with self.lock:
-            return self._load()
+            return [r for r in self._load() if not (phone and r.get("kept"))]
 
-    def cancel(self, ident: str = "", text: str = "", kind: str = "") -> int:
-        """Cancel one by its id, those whose text has these words, or all of them; with a kind, only timers or only reminders."""
+    def cancel(self, ident: str = "", text: str = "", kind: str = "", phone: bool = False) -> int:
+        """Cancel one by its id, those whose text has these words, or all of them; with a kind, only timers or only reminders.
+        phone: only among those a phone may know of."""
         with self.lock:
             rows = self._load()
             low = text.lower().strip()
-            keep = [r for r in rows if (kind and r.get("kind") != kind) or not (r["id"] == ident or (low and low in r["text"].lower()) or (not ident and not low))]
+            keep = [r for r in rows if phone and r.get("kept") or (kind and r.get("kind") != kind) or not (r["id"] == ident or (low and low in r["text"].lower()) or (not ident and not low))]
             self._save(keep)
             return len(rows) - len(keep)
 

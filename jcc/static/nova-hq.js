@@ -21,6 +21,7 @@ const tab = el('button', { type: 'button', role: 'tab', 'aria-selected': 'false'
 modes.append(tab);
 modes.setAttribute('aria-label', 'Talk, Chat, Code or Projects');
 modes.style.setProperty('--n', String(modes.querySelectorAll('button').length));
+window.NovaCustom?.modes();      // (it may be one its owner has hidden)
 const view = el('section', { id: 'nv-hq', 'aria-label': 'Projects' });
 document.querySelector('main.center').append(view);
 const side = el('nav', { id: 'nv-hq-side', 'aria-label': 'Projects' });

@@ -4,7 +4,7 @@
 body.nv-pulled #nv-under{display:block}
 /* The page lies over it, but only what can be pressed there takes the pointer. */
 body.nv-cam-up main.center{pointer-events:none}
-body.nv-cam-up main.center :is(.topbar,.composer,.nv-voice-keys button,#nv-captions button,a){pointer-events:auto}
+body.nv-cam-up main.center :is(.topbar,.composer,.nv-asks,.nv-voice-keys button,#nv-captions button,a){pointer-events:auto}
 .nv-pull.cam{--fill:#1b1b1a;--edge:rgba(255,255,255,.1);opacity:1;transform:none;will-change:auto;backface-visibility:visible;transition:left .7s var(--pull),top .7s var(--pull),width .7s var(--pull),height .7s var(--pull);animation:nv-cam-in .3s ease}
 :root[data-theme=light] .nv-pull.cam{--fill:#fff}
 .nv-pull.cam:is(.in,.in:hover,.in:focus-within){transform:none}

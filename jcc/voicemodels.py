@@ -7,6 +7,7 @@ Speaking: JARVIS's own voice, a small program and its model (jcc/ownvoice.py). L
 - openWakeWord's "hey jarvis": was the name said (code Apache 2.0; its makers license the model files CC BY-NC-SA 4.0,
   free for non-commercial use, so JARVIS never ships them: each person's JARVIS fetches them from where they are published).
 - Moonshine: writes down what was said, on this PC, for anyone without a transcription key (Useful Sensors, MIT).
+- CAM++: whose voice it was, for those who switch on "Answer only my voice" (WeSpeaker, trained on VoxCeleb; Apache 2.0).
 
 None of them is in the installer. Each file is fetched from where its makers publish it, at a fixed version, and kept
 only if its size and SHA-256 are the known ones, so a changed or damaged download is never used. They live in the state
@@ -29,6 +30,7 @@ SILERO = "https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d6
 TURN = "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/"
 WAKE = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/"
 MOON = "https://huggingface.co/onnx-community/moonshine-base-ONNX/resolve/b1e9b6aae3c3c7298f10c3798393fdf38e8fbbad/"
+WHOSE = "https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus/resolve/acf623ad8ca746e50baa432255cf8fc57c669c45/"
 POCKET = "https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.1/"          # (code MIT)
 POCKET_MODEL = "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/"      # (CC BY 4.0)
 
@@ -45,6 +47,7 @@ FILES: dict[str, tuple[str, int, str]] = {
     "moonshine-encoder.onnx": (MOON + "onnx/encoder_model_int8.onnx", 20488801, "4edb38db96b52ddee5a3b25d2211bb6394f9a9a2d95f67bce0e8c861da018a4d"),
     "moonshine-decoder.onnx": (MOON + "onnx/decoder_model_merged_int8.onnx", 42427261, "45febab0347ffbe1326459e092ae20a2cfda10ca33ab018b3c299247284de61b"),
     "moonshine-tokenizer.json": (MOON + "tokenizer.json", 3761754, "7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f"),
+    "campplus.onnx": (WHOSE + "voxceleb_CAM++.onnx", 29292449, "b50810498b5bcf5773d086f6993d344476bd0c88b566a41e8d801aaf8461efad"),
     "pocket-tts-windows.zip": (POCKET + "pocket-tts-3.3.0-x86_64-pc-windows-msvc.zip", 7914990, "98753041f2e65744b989776f87bccb93f1f574a08afe1890c5427ec94cd6309c"),
     "pocket-tts-mac-arm.tar.gz": (POCKET + "pocket-tts-3.3.0-aarch64-apple-darwin.tar.gz", 7696220, "ee9ca6c7c000ee72c5846e3a8ba01d08f56636d94a614d2259c3f12b8fd69afa"),
     "pocket-tts-mac-intel.tar.gz": (POCKET + "pocket-tts-3.3.0-x86_64-apple-darwin.tar.gz", 8376592, "f04baa94d4fc47a689cc9f11ca2b0ba869dc002f9e78e15d387c6ecaeb1d654b"),
@@ -70,6 +73,7 @@ PACKS: dict[str, tuple[str, ...]] = {
     "hear": ("ort.wasm.min.js", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm", "silero_vad.onnx", "smart-turn-v3.2-cpu.onnx"),
     "wake": ("melspectrogram.onnx", "embedding_model.onnx", "hey_jarvis_v0.1.onnx"),
     "write": ("moonshine-encoder.onnx", "moonshine-decoder.onnx", "moonshine-tokenizer.json"),     # writing down, without a key
+    "whose": ("campplus.onnx",),                 # telling its owner's voice from others (jcc/voiceprint.py)
     # JARVIS's own voice: one of the two, chosen by jcc/ownvoice.py for this computer.
     "speak-large": (*_speaking_program(), "speak-large-model.safetensors", "speak-large-tokenizer.json") if _speaking_program() else (),
     "speak-small": (*_speaking_program(), "speak-small-model.safetensors", "speak-small-tokenizer.model") if _speaking_program() else (),

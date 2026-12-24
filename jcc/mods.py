@@ -74,6 +74,7 @@ BUILTIN = (("work", "What is running, waiting for you and finished, here in the 
            ("update", "Look for a new version of JARVIS now, and install it"),
            ("updates", "Updates"),
            ("mods", "Change these commands, hooks, panels and the status line"),
+           ("feedback", "Report a problem or send an idea to the maker of JARVIS"),
            ("help", "List every command"))
 WHEN = {"open": "JARVIS is opened", "answer": "an answer is finished", "job": "a coding job is finished", "reminder": "a timer or reminder is due"}
 DO = {"toast": "show a note", "say": "say it aloud", "command": "run a command"}
@@ -128,7 +129,8 @@ def listing(cfg) -> dict:
 
 
 # ---------------------------------------------------------------------- commands
-def save_command(cfg, name, about, text) -> dict:
+def save_command(cfg, name, about, text, was: str = "") -> dict:
+    """was: the name it had until now, when it is one that is being renamed."""
     name = str(name or "").strip().lstrip("/").lower()
     if not NAME.fullmatch(name):
         raise ModError("A command's name is one word: letters, numbers and dashes (for example: standup).")
@@ -138,7 +140,7 @@ def save_command(cfg, name, about, text) -> dict:
     if not text:
         raise ModError("Write what the command should ask JARVIS to do.")
     mods = load(cfg)
-    rest = [c for c in mods["commands"] if c["name"] != name]
+    rest = [c for c in mods["commands"] if c["name"] not in (name, was)]
     if len(rest) >= MOST["commands"]:
         raise ModError("That is as many commands as JARVIS keeps. Remove one first.")
     mods["commands"] = sorted(rest + [{"name": name, "about": _text(about, 160), "text": text}], key=lambda c: c["name"])

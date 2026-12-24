@@ -157,6 +157,29 @@ def _quietly(cfg):
         pass                                     # (the next search goes on from there)
 
 
+def _deleted(cfg):
+    """The notes of deleted chats: out of every search from the moment they are deleted, though they can still be brought back."""
+    from jcc.chats import Chats
+    return {f'Conversations/{cid}.md' for cid in Chats(cfg).deleted_ids()}
+
+
+def purge(cfg):
+    """Take what is gone from the vault out of the index file itself. A database keeps the words of a removed row in its
+    free space, and a full-text index until its parts are merged: both are written anew."""
+    if not (cfg.state_dir / FILE).is_file():
+        return
+    with _READING:
+        db = _open(cfg)
+        try:
+            follow(db, cfg.vault, whole=True)
+            db.execute("insert into passages(passages) values('optimize')")
+            db.commit()
+            db.execute('vacuum')
+            db.execute('pragma wal_checkpoint(truncate)')
+        finally:
+            db.close()
+
+
 def words_of(query):
     return [w for w in dict.fromkeys(re.findall(r'\w[\w-]{2,}|\d{2}', str(query).lower())) if w not in STOP][:12]
 
@@ -174,9 +197,9 @@ def passages(cfg, query, project=None, limit=3, allowed=None):
         where, args = (' and files.path like ? escape ?', [expression, 'Projects/' + re.sub(r'([\\%_])', r'\\\1', project) + '/%', '\\']) if project else ('', [expression])
         rows = db.execute('select files.path, passages.content from passages join files on files.id = passages.rowid/10000 '
                           'where passages match ?' + where + ' order by bm25(passages, 3.0, 1.0) limit 60', args)
-        found, paths = [], set()
+        found, paths, deleted = [], set(), _deleted(cfg)
         for rel, content in rows:
-            if rel in paths or allowed and not allowed(rel):
+            if rel in deleted or rel in paths or allowed and not allowed(rel):
                 continue
             # Recheck privacy now, even when a cached file signature is unchanged.
             path = cfg.vault / rel
@@ -211,8 +234,9 @@ def linking(cfg, rel, limit=50):
     db = _open(cfg)
     try:
         _follow(cfg, db)
+        deleted = _deleted(cfg)
         return [row[0] for row in db.execute('select distinct path from links join files on files.id = links.source where target=? and path<>? '
-                                             'order by path limit ?', (link(rel), rel, limit))]
+                                             'order by path limit ?', (link(rel), rel, limit)) if row[0] not in deleted]
     finally:
         db.close()
 

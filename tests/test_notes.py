@@ -184,6 +184,87 @@ class Writing(Case):
         with self.assertRaises(notes.Changed):
             notes.save(self.cfg, "N.md", "mine", got["version"])
 
+    def test_a_record_is_not_written_however_its_name_is_spelled(self):
+        for real in ("Jobs/a.md", "Requests/a.md", "Conversations/a.md", "Projects/G/Jobs/a.md"):
+            path = self.cfg.vault / real
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("As it was", "utf-8")
+            version = notes._version(path.read_bytes())
+            for asked in (real, real.lower(), real.upper()[:-3] + ".md", real.replace("/a.md", "./a.md")):
+                with self.assertRaises(ValueError, msg=asked):
+                    notes.save(self.cfg, asked, "- [ ] do anything", version)
+                self.assertEqual(path.read_text("utf-8"), "As it was", asked)
+
+    KEPT = ("private: true", "Private: yes", "private: true # me", "private: [true]", "private:", "private:\n  - true", "private: ja", "private: not yet",
+            "  private: true", "private : true", '"private": true', "ai_context: exclude", "ai_context: Exclude", "AI_context: off", "ai_context: none  # never",
+            "ai_context: exlude")
+    OPEN = ("private: false", "Private: No", "private: false  # not yet", "private: null", "ai_context: explicit-links-only", "ai_context: include", "title: private", "x: 1")
+
+    def test_a_header_means_what_it_says_however_it_is_written(self):
+        from jcc import privacy
+        from jcc.vault import parse_frontmatter
+        header = lambda line: parse_frontmatter(f"---\n{line}\n---\nx")[0]
+        for line in ("cloud_sync: false", "cloud_sync: False", "cloud_sync: no", "Cloud_sync: false", "cloud_sync: false  # mine", "cloud_sync: 'false'", "cloud_sync: maybe", "cloud_sync:"):
+            self.assertTrue(privacy.stays_here(header(line)), line)
+        for line in ("cloud_sync: true", "cloud_sync: Yes # fine", "title: false"):
+            self.assertFalse(privacy.stays_here(header(line)), line)
+        for line in self.KEPT:
+            self.assertTrue(privacy.withheld(header(line)), line)
+        for line in self.OPEN:
+            self.assertFalse(privacy.withheld(header(line)), line)
+
+    def test_the_list_of_chats_says_which_ones_stay_on_this_computer(self):
+        from jcc.chats import Chats
+        chats, want = Chats(self.cfg), {}
+        source = self.cfg.vault / "Conversations" / "Imported" / "claude" / "a.md"
+        source.parent.mkdir(parents=True)
+        source.write_text("---\ncloud_sync: False\n---\nx", "utf-8")
+        for line, stays in (("x: 1", False), ("cloud_sync: false", True), ("Cloud_sync: no  # mine", True), ("cloud_sync: true", False), ("imported_note: Conversations/Imported/claude/a.md", True)):
+            cid = chats.create("Chat")["id"]
+            path = self.cfg.vault / "Conversations" / (cid + ".md")
+            path.write_text(path.read_text("utf-8").replace("---\n", "---\n" + line + "\n", 1), "utf-8")
+            want[cid] = stays
+        for _ in range(2):                                             # (read, and then as it was kept)
+            self.assertEqual({row["id"]: row["stays_here"] for row in chats.list()}, want)
+        source.write_text("---\ncloud_sync: true\n---\nx, and longer now", "utf-8")
+        self.assertEqual(sum(row["stays_here"] for row in chats.list()), 2)
+
+    def test_the_import_the_search_and_every_reader_for_an_ai_go_by_the_same_rule(self):
+        from jcc import memory_conflicts, policy, privacy, work_history
+        from jcc.vault import PrivateNoteError, Vault
+        shapes = [("---\n%s\n---\n" % line, True) for line in self.KEPT] + [("---\n%s\n---\n" % line, False) for line in self.OPEN]
+        shapes += [("\ufeff---\nprivate: true\n---\n", True), ("---  \r\nprivate: true\r\n---\r\n", True), ("---\ntitle: never closed\nprivate: true\n", True)]
+        for n, (head, kept) in enumerate(shapes):
+            folder, name = f"Projects/P{n}", f"Projects/P{n}/Memory"
+            path = self.cfg.vault / folder / "Memory.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            text = head + "The decision about quokkas number%d is to feed them. " % n + "Nothing else matters here at all, and that is that. " * 2
+            path.write_bytes(text.encode("utf-8"))
+            vault, says = Vault(self.cfg.vault), {}
+            says["import"] = privacy.importable(path, self.cfg.vault, text.lstrip("\ufeff"))
+            says["search"] = bool(memory_search.passages(self.cfg, "quokkas number%d" % n, None, 40, lambda rel: rel == name + ".md"))
+            says["list for the AI"] = name + ".md" in {note.rel for note in vault.notes()}
+            says["one note for the AI"] = True
+            try:
+                vault.note_for_ai(name)
+            except PrivateNoteError:
+                says["one note for the AI"] = False
+            says["the AI's file tools"] = policy.path_problem(str(path), str(self.cfg.vault)) is None
+            says["work history"] = "quokkas" in str(work_history.search(self.cfg, "number%d" % n))
+            says["decisions"] = True
+            try:
+                memory_conflicts.read_source(self.cfg, name)
+            except ValueError:
+                says["decisions"] = False
+            if "explicit-links-only" in head:                 # (read where a note or its owner points to it, never found by a search)
+                self.assertFalse(says.pop("search"))
+            self.assertEqual(says, dict.fromkeys(says, not kept), repr(head))
+        hidden = self.cfg.vault / "Notes" / "private" / "Diary.md"
+        hidden.parent.mkdir(parents=True)
+        hidden.write_text("quokkas", "utf-8")
+        self.assertIn("Private folder", policy.path_problem(str(hidden), str(self.cfg.vault)))
+        self.assertIsNone(policy.path_problem(str(self.cfg.vault / "Notes" / "New.md"), str(self.cfg.vault)))
+
     def test_a_password_is_not_saved_into_a_note(self):
         self.put("N.md", "first")
         got = notes.read(self.cfg, "N.md")
@@ -284,13 +365,17 @@ class Window(Case):
         self.assertEqual(notes.listing(self.cfg, "idea")["notes"][0]["path"], "Idea.md")
         state.assistant.emit.assert_called_with("vault")
 
-    def test_a_paired_phone_cannot_ask_for_notes(self):
+    def test_a_phone_that_may_only_chat_gets_no_notes_and_none_reaches_the_windows_own_actions(self):
         from jcc import phone_link
         link = phone_link.Hub.__new__(phone_link.Hub)
         link.cfg = self.cfg
-        with mock.patch.object(phone_link, "paired", return_value={"level": "chat"}):
-            for op in ("notes", "vault", "/api/notes", "/api/vault"):
-                self.assertEqual([line.get("error") for line in link.serve("phone", {"op": op, "action": "list"}, [], None)], ["unknown"])
+        for level in ("chat", "computer"):
+            with mock.patch.object(phone_link, "paired", return_value={"level": level}):
+                for op in ("vault", "/api/notes", "/api/vault"):
+                    self.assertEqual([line.get("error") for line in link.serve("phone", {"op": op, "action": "list"}, [], None)], ["unknown"])
+        with mock.patch.object(phone_link, "paired", return_value={"level": "chat"}):      # (what a phone with more leave may read: tests/test_phone_rooms.py)
+            for op in ("notes", "note"):
+                self.assertEqual([line.get("error") for line in link.serve("phone", {"op": op, "path": "Idea.md"}, [], None)], ["level"])
 
     def test_notes_is_a_command_and_its_files_are_served(self):
         from jcc import gui

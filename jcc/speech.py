@@ -50,6 +50,7 @@ LANGUAGES = {"en": "English", "auto": "Any language (automatic)", "hi": "Hindi",
 DEFAULTS = {"voice_id": "", "voice_name": "", "tts_model": "eleven_v4_turbo", "stt_model": "scribe_v3_live", "speed": 1.0,
             "listen": "auto", "speak": "auto", "language": "en", "words": "", "wake": True, "barge_in": True, "sounds": True,
             "duck": True,                    # turn the PC's own sound down while JARVIS listens after its name, so a film does not drown the request
+            "my_voice": False,               # answer only the voice it has learned (jcc/voiceprint.py)
             "mic": "", "speaker": ""}          # the names of a chosen microphone and speakers; "" is the Windows default
 PREFERRED_VOICES = ("George", "Daniel", "Brian", "Will", "Roger", "Chris", "Eric", "Sarah", "Alice", "Matilda")
 PCM_RATE, MIC_RATE = 24000, 16000
@@ -101,7 +102,7 @@ def _apply(current: dict, values: dict, strict: bool) -> None:
             current["language"] = value
         elif name == "words" and isinstance(value, str):
             current["words"] = redact(" ".join(value.split()))[:300]
-        elif name in ("wake", "barge_in", "sounds", "duck") and isinstance(value, bool):
+        elif name in ("wake", "barge_in", "sounds", "duck", "my_voice") and isinstance(value, bool):
             current[name] = value
         elif name in ("mic", "speaker") and isinstance(value, str):
             from jcc.sound import plain

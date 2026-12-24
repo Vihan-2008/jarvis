@@ -6,7 +6,7 @@
   "scripts": {
     "start": "expo start",
     "check": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types test/*.test.ts"
+    "test": "node --test --experimental-transform-types test/*.test.ts"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

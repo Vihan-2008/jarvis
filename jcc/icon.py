@@ -1,4 +1,5 @@
-"""JARVIS's logo: the J of its lettering on the rings of light its hologram stands on. The hologram can be changed; the logo stays.
+"""JARVIS's logo: a ball made of layers of light, floating over the ring that projects it. That is what a hologram is,
+whichever one is chosen in Settings: the hologram can be changed, the logo stays.
 
 The pictures are in jcc/logo, one for each size that matters, each drawn for its size (scripts/logo_pictures.py). Here they
 get their shape, with nothing but Python itself:
@@ -10,7 +11,7 @@ get their shape, with nothing but Python itself:
   shape  'tile'  a rounded square that fills the picture (Windows, the tray, the website)
          'mac'   the same with the margin a Mac icon has around it
          'full'  a square to its edges: phones cut their own shape out of it
-         'light' and 'dark'  the J alone, with no background, for a light or a dark page
+         'light' and 'dark'  the mark alone, with no background, for a light or a dark page
 """
 from __future__ import annotations
 
@@ -24,9 +25,13 @@ ART = Path(__file__).with_name("logo")
 DRAWN = (16, 20, 24, 32, 40, 48, 64, 256, 824, 1024)
 SIZES = DRAWN[:-2]                                    # what a Windows icon file holds
 CORNER, MARGIN = 0.225, 100 / 1024                    # of the tile's width; of a Mac icon's
-INKS = {"dark": ((255, 255, 255), (143, 176, 255)), "light": ((18, 26, 51), (47, 79, 214))}          # the J alone: its top, its foot
-# The J alone, on a 64 by 64 sheet: the middle of its bowl, the bowl's radius, half its line, where its top is, how high its hook reaches.
-CX, CY, BOWL, HALF, TOP, HOOK = 32.0, 41.0, 13.5, 5.2, 4.7, 3.5
+INKS = {"dark": ((255, 255, 255), (127, 178, 255)), "light": ((22, 22, 23), (31, 95, 207))}          # the mark alone: its top, its foot
+# The mark alone, on a 64 by 64 sheet. The ball: its middle and radius. It is cut level, and seen from a little above, so a
+# cut is the front half of an ellipse. The layers: where each begins and ends (None: at the ball's own edge).
+CX, CY, BALL, TILT = 32.0, 24.5, 19.0, 0.25
+LAYERS = ((None, 15.0), (18.2, 24.5), (27.7, 33.0), (36.2, None))
+# The ring: its middle, how wide and how high it is outside and inside, and the air it keeps from the ball.
+RING, OUTER, INNER, AIR = 49.5, (28.5, 9.5), (24.5, 6.6), 2.6
 
 
 @functools.lru_cache(maxsize=4)
@@ -110,23 +115,69 @@ def pixels(size: int, shape: str = "tile") -> bytearray:
     return out
 
 
+def _cut(level: float) -> tuple[float, float]:
+    """How wide a cut through the ball at this height is, and how far its front edge hangs down."""
+    wide = (BALL ** 2 - (level - CY) ** 2) ** 0.5
+    return wide, wide * TILT
+
+
+def _front(level: float, x: float) -> float:
+    wide, high = _cut(level)
+    return level + high * max(0.0, 1 - ((x - CX) / wide) ** 2) ** 0.5
+
+
+def marked(x: float, y: float) -> bool:
+    """Whether the mark covers this point of the 64 by 64 sheet."""
+    far = ((x - CX) ** 2 + (y - CY) ** 2) ** 0.5
+    if far <= BALL:
+        return any((a is None or y >= _front(a, x)) and (b is None or y <= _front(b, x)) for a, b in LAYERS)
+    outside, inside = (((x - CX) / w) ** 2 + ((y - RING) / h) ** 2 for w, h in (OUTER, INNER))
+    return far >= BALL + AIR and outside <= 1 <= inside
+
+
 def _alone(size: int, shape: str) -> bytearray:
     unit, (first, last), out = 64 / size, INKS[shape], bytearray(size * size * 4)
+    more = 3 if size > 256 else 6                                          # points looked at in each pixel, both ways
+    steps = [(i + 0.5) / more for i in range(more)]
     for row in range(size):
-        y = (row + 0.5) * unit
-        along = min(1.0, max(0.0, (y - TOP) / (CY + BOWL + HALF - TOP)))
+        along = min(1.0, max(0.0, ((row + 0.5) * unit - CY + BALL) / (RING + OUTER[1] - CY + BALL)))
         colour = [round(a + (b - a) * along) for a, b in zip(first, last)]
         for column in range(size):
-            x = (column + 0.5) * unit
-            if y > CY:
-                far = abs(((x - CX) ** 2 + (y - CY) ** 2) ** 0.5 - BOWL) - HALF
-            else:
-                far = min(max(abs(x - CX - BOWL) - HALF, TOP - y), max(abs(x - CX + BOWL) - HALF, CY - HOOK - y))
-            alpha = min(1.0, max(0.0, 0.5 - far / unit))
-            if alpha:
+            seen = sum(marked((column + a) * unit, (row + b) * unit) for a in steps for b in steps)
+            if seen:
                 at = (row * size + column) * 4
-                out[at:at + 4] = bytes((*colour, round(alpha * 255)))
+                out[at:at + 4] = bytes((*colour, round(seen / more ** 2 * 255)))
     return out
+
+
+def outline() -> str:
+    """The mark as the path of an SVG, on the same sheet."""
+    def at(value: float) -> str:
+        return f"{value:.2f}".rstrip("0").rstrip(".")
+    parts, ball = [], f"{at(BALL)} {at(BALL)} 0 0"
+    for top, foot in LAYERS:
+        if top is None:
+            wide, high = _cut(foot)
+            parts.append(f"M{at(CX - wide)} {at(foot)}A{ball} 1 {at(CX + wide)} {at(foot)}A{at(wide)} {at(high)} 0 0 1 {at(CX - wide)} {at(foot)}z")
+        elif foot is None:
+            wide, high = _cut(top)
+            parts.append(f"M{at(CX - wide)} {at(top)}A{at(wide)} {at(high)} 0 0 0 {at(CX + wide)} {at(top)}A{ball} 1 {at(CX - wide)} {at(top)}z")
+        else:
+            (one, hang), (two, drop) = _cut(top), _cut(foot)
+            parts.append(f"M{at(CX - one)} {at(top)}A{at(one)} {at(hang)} 0 0 0 {at(CX + one)} {at(top)}A{ball} 1 {at(CX + two)} {at(foot)}"
+                         f"A{at(two)} {at(drop)} 0 0 1 {at(CX - two)} {at(foot)}A{ball} 1 {at(CX - one)} {at(top)}z")
+
+    def meets(size: tuple[float, float]) -> tuple[float, float]:           # where the ring stops, short of the ball
+        low, high = 0.0, size[0]
+        for _ in range(60):
+            x = (low + high) / 2
+            y = RING - size[1] * (1 - (x / size[0]) ** 2) ** 0.5
+            low, high = (x, high) if x * x + (y - CY) ** 2 < (BALL + AIR) ** 2 else (low, x)
+        return low, RING - size[1] * (1 - (low / size[0]) ** 2) ** 0.5
+    (a, up), (b, down) = meets(OUTER), meets(INNER)
+    parts.append(f"M{at(CX - a)} {at(up)}A{at(OUTER[0])} {at(OUTER[1])} 0 1 0 {at(CX + a)} {at(up)}L{at(CX + b)} {at(down)}"
+                 f"A{at(INNER[0])} {at(INNER[1])} 0 1 1 {at(CX - b)} {at(down)}z")
+    return "".join(parts)
 
 
 def _bitmap(size: int) -> bytes:
@@ -173,14 +224,13 @@ def png(size: int = 512, shape: str = "mac") -> bytes:
 
 
 def svg(shape: str = "tile", size: int = 512) -> str:
-    """As an SVG. size: how large it will be shown. On a tile it carries the picture; the J alone is drawn as a line."""
+    """As an SVG. size: how large it will be shown. On a tile it carries the picture; the mark alone is drawn as a shape."""
     head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="JARVIS">'
     if shape not in INKS:
         return head + f'<image width="64" height="64" href="data:image/png;base64,{base64.b64encode(png(size, shape)).decode()}"/></svg>\n'
     first, last = ("#%02x%02x%02x" % ink for ink in INKS[shape])
-    return (head + f'<defs><linearGradient id="jarvis-j" gradientUnits="userSpaceOnUse" x1="0" y1="{TOP}" x2="0" y2="{CY + BOWL + HALF}"><stop stop-color="{first}"/>'
-            f'<stop offset="1" stop-color="{last}"/></linearGradient></defs><path d="M{CX + BOWL} {TOP}V{CY}a{BOWL} {BOWL} 0 0 1-{2 * BOWL} 0v-{HOOK}" '
-            f'fill="none" stroke="url(#jarvis-j)" stroke-width="{2 * HALF}"/></svg>\n')
+    return (head + f'<defs><linearGradient id="jarvis-light" gradientUnits="userSpaceOnUse" x1="0" y1="{CY - BALL}" x2="0" y2="{RING + OUTER[1]}"><stop stop-color="{first}"/>'
+            f'<stop offset="1" stop-color="{last}"/></linearGradient></defs><path d="{outline()}" fill="url(#jarvis-light)"/></svg>\n')
 
 
 if __name__ == "__main__":                            # python -m jcc.icon <file.png> [size]   (the Mac installer's icons)

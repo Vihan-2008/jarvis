@@ -3,19 +3,22 @@ import * as Picker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { ExpoSpeechRecognitionModule as Ears, useSpeechRecognitionEvent } from 'expo-speech-recognition';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, Platform, ScrollView, TextInput, View } from 'react-native';
-import { dropFile, keepFile, type Attached } from '../data.ts';
+import { plainWords } from '../core/blocks.ts';
+import { dropFile, keepFile, type About, type Attached } from '../data.ts';
 import { language } from '../voice.ts';
 import { Icon, IconButton, tap, Words } from './bits.tsx';
-import { useTheme } from './theme.ts';
+import { whose } from './Chat.tsx';
+import { marked, useTheme } from './theme.ts';
 
 const MOST = 25_000_000;
 
-export function Composer({ onSend, onStop, running, hint }: { onSend: (text: string, files: Attached[]) => void; onStop: () => void; running: boolean; hint: string }) {
+export function Composer({ onSend, onStop, running, hint, about, onDropReply }: { about: About | null; onDropReply: () => void; onSend: (text: string, files: Attached[]) => void; onStop: () => void; running: boolean; hint: string }) {
   const t = useTheme(), router = useRouter(), box = useRef<TextInput>(null);
   const [text, setText] = useState(''), [files, setFiles] = useState<Attached[]>([]), [ears, setEars] = useState(false);
   const before = useRef('');
+  useEffect(() => { if (about) box.current?.focus(); }, [about]);
   useSpeechRecognitionEvent('result', e => { if (ears) setText([before.current, e.results[0]?.transcript ?? ''].filter(Boolean).join(' ')); });
   useSpeechRecognitionEvent('end', () => setEars(false));
   useSpeechRecognitionEvent('error', e => { if (ears && e.error !== 'aborted' && e.error !== 'no-speech') Alert.alert('Dictation stopped', e.message || 'Speech recognition is not available right now.'); setEars(false); });
@@ -51,7 +54,17 @@ export function Composer({ onSend, onStop, running, hint }: { onSend: (text: str
   const go = () => { if (!ready) return; if (ears) { Ears.abort(); setEars(false); } tap(); onSend(text, files); setText(''); setFiles([]); };
 
   return (
-    <View style={{ backgroundColor: t.surface, borderRadius: 24, borderWidth: 1, borderColor: ears ? t.accent : t.line, paddingTop: 6 }}>
+    <View style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: ears ? t.accent : t.line, paddingTop: 6 }}>
+      {about ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 2 }}>
+          <Icon name="reply" size={18} color={t.soft} />
+          <View style={{ flex: 1 }} accessible accessibilityLiveRegion="polite">
+            <Words kind="small" numberOfLines={1} style={{ fontWeight: '600' }}>{`Replying to ${whose(about)}`}</Words>
+            <Words kind="small" tone="soft" numberOfLines={1}>{plainWords(about.text.slice(0, 600))}</Words>
+          </View>
+          <IconButton name="close" size={16} label="Cancel the reply" color={t.soft} onPress={onDropReply} />
+        </View>
+      ) : null}
       {files.length ? (
         <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 12, paddingVertical: 6 }}>
           {files.map(f => (
@@ -63,7 +76,7 @@ export function Composer({ onSend, onStop, running, hint }: { onSend: (text: str
           ))}
         </ScrollView>
       ) : null}
-      <TextInput ref={box} value={text} onChangeText={setText} multiline placeholder={ears ? 'Listening…' : hint} placeholderTextColor={t.faint} accessibilityLabel="Message" selectionColor={t.accent}
+      <TextInput {...marked(t)} ref={box} value={text} onChangeText={setText} multiline placeholder={ears ? 'Listening…' : hint} placeholderTextColor={t.faint} accessibilityLabel="Message"
         style={{ color: t.ink, fontSize: 17, lineHeight: 23, minHeight: 40, maxHeight: 160, paddingHorizontal: 16, paddingTop: 9, paddingBottom: 6, textAlignVertical: 'top' }} />
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingBottom: 4 }}>
         <IconButton name="add" label="Add a picture or file" color={t.soft} onPress={attach} />
@@ -71,7 +84,7 @@ export function Composer({ onSend, onStop, running, hint }: { onSend: (text: str
         <IconButton name={ears ? 'stop' : 'mic'} label={ears ? 'Stop dictating' : 'Dictate'} color={ears ? t.accent : t.soft} onPress={dictate} />
         {ready ? <IconButton name="send" label="Send" size={20} fill={t.ink} color={t.bg} onPress={go} />
           : running ? <IconButton name="stop" label="Stop the answer" size={18} fill={t.ink} color={t.bg} onPress={onStop} />
-            : <IconButton name="voice" label="Talk with JARVIS" size={20} fill={t.accent} color={t.onAccent} onPress={() => router.push('/voice')} />}
+            : <IconButton name="voice" label="Talk with JARVIS" size={20} fill={t.ink} color={t.bg} onPress={() => router.push('/voice')} />}
       </View>
     </View>
   );

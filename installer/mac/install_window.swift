@@ -21,8 +21,8 @@ import QuartzCore
 func paint(_ hex: Int) -> NSColor {
     NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
 }
-let back = paint(0x05070f), ink = paint(0xeaf0ff), soft = paint(0xa9b6d6), holo = paint(0x8fb0ff), holoHover = paint(0xadc5ff), onHolo = paint(0x07102a)
-let lift = paint(0x2a3968), liftHover = paint(0x354780), track = paint(0x1d2849), warn = paint(0xff9d8a), hoverQuiet = paint(0x17203c)
+let back = paint(0x060608), ink = paint(0xf3f3f2), soft = paint(0xb4b4b3), holo = paint(0x7fb2ff), holoHover = paint(0xa3c8ff), onHolo = paint(0x101011)
+let lift = paint(0x262628), liftHover = paint(0x343437), track = paint(0x262628), warn = paint(0xff9d8a), hoverQuiet = paint(0x1b1b1d)
 
 let testArguments = ProcessInfo.processInfo.environment["JARVIS_INSTALL_ARGS"] ?? ""
 let closesItself = !testArguments.isEmpty && ProcessInfo.processInfo.environment["JARVIS_INSTALL_STAY"] == nil

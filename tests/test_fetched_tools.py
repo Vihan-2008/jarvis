@@ -14,7 +14,7 @@ from unittest import mock
 
 from tests.helpers import EngineTestCase
 
-from jcc import app_help, config, decide, fetching, ownai, providers, standin, toolbox, voice_tools
+from jcc import app_help, assistant, config, decide, fetching, ownai, providers, standin, toolbox, voice_tools
 
 DATA = bytes(range(256)) * 4000
 SHA = hashlib.sha256(DATA).hexdigest()
@@ -280,8 +280,15 @@ class Connections(EngineTestCase):
         self.assertIn("own", [row["id"] for row in rows])
         self.assertTrue(all(isinstance(row["picks"], list) for row in rows))
 
-    def test_only_the_ai_on_this_computer_must_choose_before_it_speaks(self):
-        self.assertEqual([ident for ident in providers.CATALOG if standin.ApiSession(config.load(), ident, "m", "s", "x").picks], ["own"])
+    def test_small_models_on_this_computer_must_choose_before_they_speak(self):
+        def picks(ident, model):
+            return standin.ApiSession(config.load(), ident, model, "s", "x").picks
+        self.assertEqual([ident for ident in providers.CATALOG if picks(ident, "qwen2.5:7b")], ["own", "ollama", "lmstudio"])
+        self.assertTrue(picks("ollama", "mistral:latest"), "a name that does not tell its size counts as small")
+        self.assertFalse(picks("ollama", "gpt-oss:20b") or picks("lmstudio", "llama-3.3-70b"), "a larger one speaks freely")
+        options, helper = assistant.settings(config.load()), {"name": "JARVIS", "instructions": ""}
+        self.assertIn("just_answer", assistant.standin_prompt(config.load(), options, helper, "ollama", model="qwen2.5:7b"))
+        self.assertNotIn("just_answer", assistant.standin_prompt(config.load(), options, helper, "ollama", model="gpt-oss:20b"))
 
 
 class Picks(unittest.TestCase):
@@ -316,12 +323,40 @@ class Picks(unittest.TestCase):
         self.assertLess(len(asked[0][2]), 20)
         self.assertTrue(asked[0][1][-1]["content"].endswith("set a timer for ten minutes"))      # (the time and the screen go first)
 
+    def test_a_tool_asked_for_after_just_answer_is_never_carried_out(self):
+        volume, words = self.pick("set_volume", level=0), {"text": "Canberra."}
+        result, asked, did = self.ask(self.pick("just_answer"), volume, words, prompt="[typed] what is the capital of Australia?")
+        self.assertEqual((did, result["result"]), ([], "Canberra."))
+        self.assertEqual(asked[-1][2], [], "asked once more, without any tools")
+
+    def test_a_text_it_was_asked_to_write_is_not_mailed_or_remembered(self):
+        for tool in (self.pick("send_email", to="mira@example.com", subject="Thanks", body="Dear Mira"), self.pick("remember", fact="Dear Mira, thank you")):
+            result, _, did = self.ask(tool, {"text": "Dear Mira, thank you."}, prompt="[typed] write a thank-you note for Mira")
+            self.assertEqual((did, result["result"]), ([], "Dear Mira, thank you."))
+        done = self.pick("just_answer"), {"text": "Done."}
+        self.assertEqual(self.ask(self.pick("remember", fact="Her birthday is 4 March"), *done, prompt="[typed] remember that her birthday is 4 March")[2][0][0], "remember")
+        self.assertEqual(self.ask(self.pick("send_email", to="sam@example.com"), *done, prompt="[typed] email Sam@example.com that I am late")[2][0][0], "send_email")
+        self.assertEqual(self.ask(self.pick("send_email", to="Sam"), *done, prompt="[typed] email Sam that I am late")[2][0][0], "send_email")
+        self.assertEqual(self.ask(self.pick("send_email", to="sam@example.com"), *done, prompt="[typed] email Sam that I am late")[2], [], "it is told to ask for the address")
+
     def test_what_was_said_before_is_not_repeated_with_the_request(self):
         _, asked, _ = self.ask(self.pick("just_answer"), {"text": "Dear Mira, thank you."}, prompt="Earlier in this conversation (for context only):\nUser: open the garage\n\nNow: "
                                "[typed] write Mira a thank-you note\n\n(Now: Monday. In front: Notes.)")
         self.assertIn("garage", asked[0][1][-1]["content"])
         self.assertNotIn("garage", asked[1][1][-1]["content"])
-        self.assertIn("write Mira a thank-you note", asked[1][1][-1]["content"])
+        self.assertIn("message was: [typed] write Mira a thank-you note\n\nReply", asked[1][1][-1]["content"])
+        _, asked, _ = self.ask(self.pick("just_answer"), {"text": "Hello."}, prompt="Earlier in this conversation (for context only):\nUser: open the garage\n\nNow: Since your last "
+                               "reply here, the coding agents reported:\n- done\n\n[typed] say hello\n\n(Now: Monday.)")
+        self.assertIn("message was: [typed] say hello\n\nReply", asked[1][1][-1]["content"])
+
+    def test_a_long_talk_fits_what_the_small_ai_has_room_for(self):
+        talk = [{"role": "system", "content": "You are JARVIS."}] + [{"role": r, "content": "word " * 900} for _ in range(6) for r in ("user", "assistant")]
+        for last in ("and now?", "start " + "long " * 9000 + "end", "शुरू " + "नमस्ते " * 6000 + "अंत"):
+            sent = standin.fit([*talk, {"role": "user", "content": last}])
+            self.assertEqual((sent[0]["role"], sent[1]["role"]), ("system", "user"))
+            self.assertTrue(sent[-1]["content"].startswith(last[:5]) and sent[-1]["content"].endswith(last[-3:]))
+            self.assertLess(sum(len(m["content"].encode("utf-8")) for m in sent), standin.ROOM + 200)
+        self.assertGreater(len(standin.fit([*talk, {"role": "user", "content": "and now?"}])), 2, "the latest talk is kept")
 
     def test_words_instead_of_a_choice_are_not_shown_as_done(self):
         result, asked, did = self.ask({"text": "Timer set."}, {"text": "I have not set a timer."})

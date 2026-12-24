@@ -123,7 +123,7 @@ class TestWhatIsSaid(PullCase):
             self.assertEqual(self.orders(said), order, said)
 
     def test_what_is_no_panel_is_left_alone(self):
-        self.assertIsNone(self.orders("make the font bigger"), "there is no such panel, so the assistant decides what is meant")
+        self.assertIsNone(self.orders("make the logo bigger"), "there is no such panel, so the assistant decides what is meant")
         self.assertIsNone(self.orders("bring back the old design"))
         self.quick.panels = {"open": [], "gone": []}
         self.assertIsNone(self.orders("make that bigger"))

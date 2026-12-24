@@ -87,6 +87,7 @@ class Shell:
         self.orders: list[tuple[int, float, dict]] = []
         self.count, self.seen_at, self.state, self.started_at = 0, 0.0, {}, 0.0
         self.waiting = 0
+        self.brought = -1.0              # when the app window was last asked for
         self.doing = ""                  # what its taskbar button was last told
         self.tidied = False              # the browser windows of 1.0 were looked for
 
@@ -149,6 +150,8 @@ class Shell:
             if not wake or not self.wake():
                 return False
         with self.changed:
+            if do == "main":
+                self.brought = self.clock()
             self.count += 1
             self.orders.append((self.count, self.clock(), {"do": do, **more}))
             self.changed.notify_all()

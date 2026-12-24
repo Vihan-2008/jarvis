@@ -14,7 +14,9 @@ The home screen shows the animated core and one chat bar. Click the bar to expan
 press Enter. The core moves to the corner and the chat opens. Everything else is reached from:
 
 - **The chat list** (left, Ctrl+B): New chat, search (Ctrl+K), My work, projects, and your chats.
-  Each chat has a `⋯` menu with Star, Rename, Archive and Delete. Deleted chats can be restored.
+  Each chat has a `⋯` menu with Star, Rename, Archive and Delete.
+  Archive only hides a chat. A deleted chat can be brought back for 24 hours, from the notice or from **Deleted chats** in
+  the account menu; [then it is erased](#deleting-a-chat).
 - **The chat bar**: `+` adds files, photos or a screenshot; the sliders button chooses Auto, Just
   answer or Build and how carefully to think; the model chip picks the AI; the round button sends.
 - **The side panel** (icons at the top right): Files, Terminal, Browser, Activity and more open
@@ -22,7 +24,58 @@ press Enter. The core moves to the corner and the chat opens. Everything else is
 - **The account button** (bottom left): Settings, Help, shortcuts, light or dark appearance,
   full screen (also F11, which leaves it again too) and the expert tools.
 
-Hovering over any button explains it in plain words. Ctrl+/ lists the keyboard shortcuts.
+Hovering over any button explains it in plain words. Ctrl+/ lists the keyboard shortcuts, and they can be changed.
+
+### Make it yours
+
+Settings, Make it yours, changes how JARVIS looks, talks and is laid out. It has four parts:
+
+- **Look**: dark or light, the colour, the hologram, the size of the text, the spacing, how much moves, and the sounds.
+- **Personality**: what the assistant is called, what it calls you, how it talks, and the greeting on the home screen.
+- **Buttons**: which buttons show at the top and under the message box, and in what order.
+- **Shortcuts**: the keys for this window and, on Windows, the ones that work from anywhere.
+
+A change shows at once, and Undo is next to it. "Back to standard" puts everything on that page back, and that can be
+undone too. Any colour stays readable, because only its hue is chosen and JARVIS keeps how light and dark things are.
+A new name works for calling the assistant as well, and "Jarvis" goes on working.
+
+You can also just ask: "make the text bigger", "make everything green", "call yourself Nova", "be more formal",
+"hide the terminal button", "undo that change", "put everything back to standard". These need no AI.
+In a chat about something you are building, words such as "make the text bigger" are about that instead, so say
+"JARVIS's own text" there, or use Settings.
+
+What the assistant may do, such as when it asks you first, is not part of this and cannot be changed this way. The
+emergency stop always keeps its keys. Your choices are plain values in `customise.json` in the data folder
+(`jcc/customise.py`), and the look of the window itself in `window-prefs.json` beside it.
+
+### Deleting a chat
+
+24 hours after you delete a chat, or at once with **Delete for good** under Deleted chats, JARVIS erases it from this computer
+(`jcc/erase.py`): its note, its place in the lists and the search, its requests and job notes, the pictures and files no other
+chat uses, what it made in the library, what was learned and remembered in it, its lines in the logs, and what Claude Code and
+Codex recorded of the work they did for it. The chats of its pieces of work go with it. If a file is in use, JARVIS finishes
+later by itself. Only the numbers of the chat and its requests are kept, so an import does not bring it back. The phone app
+takes its copy away too, with the files, the next time it connects. What you wrote there that this computer never got stays on the phone
+as a chat of its own.
+
+A chat with coding work that is still going on, or with changes you have not kept or thrown away, cannot be deleted until you decide.
+
+Chats deleted before this version, and chats that went with a deleted project, stay until you say so: Deleted chats offers to
+clear them all out with one button.
+
+What JARVIS cannot delete:
+
+- What was sent to an AI company. How long it is kept there is up to them.
+- Copies outside JARVIS: OneDrive and its earlier versions, Obsidian's own file recovery, the Git backup of your vault, an
+  export file you brought in, and chats you saved as a file.
+- Work already put into a project (its Git history may name the request), and things in the library you changed yourself.
+- Your own sessions in other apps: a chat JARVIS brought in from Claude Code or Codex is erased here, not there.
+- Chats that were started on the phone and are kept there: delete them on the phone.
+- The last messages on the older phone page: your own relay keeps up to 50 of them, and the files. It throws away what is older
+  than 7 days now and then while it is used, not on the day itself. **Remove everything** under `/phone` clears it at once.
+- Quick notes, reminders and files you had JARVIS make, also those that stay on this computer only: they are yours.
+- What was remembered, saved to Hindsight or sent as a file from the phone before this version, since it was not noted which
+  chat it came from. Look through `System/JARVIS Memory` for the first.
 
 ### Replies
 
@@ -59,6 +112,29 @@ agents instead, as before.
   example) it is written down on this PC by Moonshine (about 70 MB, fetched once), in about half a
   second, and the same happens when Groq is busy. The free Groq tier allows about twenty requests
   a minute.
+- **Answer only my voice** (Settings, Voice, "Your voice"; `jcc/voiceprint.py`): off at first. You say five short
+  sentences once, and JARVIS then leaves alone most of what other people, a TV or a video say. What it learned (512
+  numbers, not a recording) is kept only on this computer, in `voice-print.json`, is never sent or synced, and can be
+  deleted there. It is a filter and not a lock: anyone can say "stop" or "no", a voice can never approve anything by
+  it, and when it is not sure it takes what was said as yours. Pressing Space (or Talk) straight after it missed you takes the
+  next thing you say. Nothing waits for it: it is worked out beside the writing down. The model is
+  [CAM++](https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus) by the WeSpeaker project (29 MB, Apache 2.0),
+  fetched once from its pinned source and checked when you first use this. It works with Whisper and with the listening on
+  this computer; ElevenLabs' live listening and the window's built-in one cannot use it. For "Hey JARVIS" with no
+  conversation open it needs the small on-device wake word's two Python packages (numpy and onnxruntime).
+  Measured with 40 people from recordings of theirs made at another time (LibriSpeech, and TV sound and other microphones
+  from VOiCES, both CC BY 4.0), after five sentences, as wrongly left alone (you) and rightly left alone (someone else):
+
+  | How it was said | About 1 second | About 2 seconds | About 3 seconds |
+  |---|---|---|---|
+  | The same microphone | 1% and 65% | 0% and 74% | 0% and 78% |
+  | Very quietly | 7% and 72% | 4% and 81% | 3% and 84% |
+  | A TV half as loud as you (5 dB below) | 15% and 74% | 5% and 80% | 1% and 83% |
+  | A TV as loud as you | 33% and 81% | 24% and 86% | 22% and 88% |
+  | Another room and microphone | 23% and 79% | 16% and 86% | 15% and 89% |
+  | Only the TV | 89% left alone | 95% left alone | 97% left alone |
+
+  So teach it with the microphone you use, and again when you change it.
 - **Speaking**: ElevenLabs when you add a key under Settings, Voice (kept in Windows
   Credential Manager), streamed as it is made. Without one, **JARVIS's own voice**, made on this computer
   (`jcc/ownvoice.py`): an original voice, blended for JARVIS from openly licensed ones, that starts speaking in
@@ -163,6 +239,19 @@ agents instead, as before.
   on. Claude and ChatGPT plans work only through the computer. Remove a phone under `/phone` and it can do nothing more here;
   it also erases its copies of this computer's chats and keys the next time it connects. Macs with an Intel processor cannot
   pair a phone.
+- **What a phone never gets**: notes under `Private/`, and notes with `private: true` or `cloud_sync: false` in their header.
+  A chat in which JARVIS used such a note is shown on the phone only up to that answer, and what is saved from it (facts, quick
+  notes, reminders, timers, Markdown files) stays on this computer too: facts and notes go to `System/JARVIS Memory (this
+  computer)` and `Notes/Quick notes (this computer)`. What this cannot do:
+  - JARVIS notices such a note when it opens or finds it with its own tools. It does not notice when the words come in through
+    a command it ran, a picture of the screen, or a file you attached.
+  - Chats from before this version are recognised only when a coding agent's report names the note.
+  - A note you mark just now counts for its whole project after about half a minute.
+  - Only Markdown files can be marked. A text file or a spreadsheet written from such a chat can be opened from a phone that may
+    use this computer; JARVIS tells you when it writes one. Names of projects, and files that coding agents write, are not marked.
+  - At the computer JARVIS looks such facts up when it needs them, so it may miss one. With looking up memories switched off, it does
+    not use them.
+  - A request from a phone gets nothing from a Hindsight memory server.
 - **Phone page** (the older way, `jcc/phone.py`; for those who already set it up): chat with JARVIS from your phone, from anywhere, on
   mobile data too. It runs in two free accounts of your own, never the JARVIS project's: a relay in
   your own Supabase project, where messages stay for up to 7 days, and the phone page on your own
@@ -216,6 +305,38 @@ Every step the AI takes is a few seconds of its thinking, however quick the clic
 - **`do_steps`** lets the AI send up to six steps in one call. Each still passes the same check as
   when it is done alone, and the rest are dropped the moment one is refused, does not work, or
   brings up another window.
+
+### Live mode (Windows and Mac, off until you turn it on)
+
+With live mode on, JARVIS itself keeps reading the window in front, on this computer
+(`jcc/liveview.py`): its buttons, boxes and links by name. A request about that window ("click the
+first link", "fill in this form") then goes to the AI with that list already attached (the whole list
+once, afterwards only what changed), and each thing the AI does there comes back with what changed.
+So the AI acts at once instead of spending a round asking what the window shows.
+
+- **Turn it on or off** by saying or typing "live mode on" / "live mode off" ("stop watching my
+  screen" works too), or in Settings > Assistant. While it is on, a small sign at the top of the
+  screen says "JARVIS Live". It is never switched on by something JARVIS merely overheard, and it
+  looks at nothing while no JARVIS window is open.
+- **What leaves the computer:** the names of the controls in the window in front, with a request
+  about that window, to the AI you use. Not the window's text, not pictures, and nothing with
+  other requests. With the AI on this computer, nothing leaves it. A private window (banking,
+  payment, passwords, sign-in), a note that is marked private or is in the vault's Private folder,
+  and password boxes are never read. A request from the phone never gets the screen.
+- **A chat that has been given the window is careful from then on**, exactly as when the AI looks
+  at the screen itself: JARVIS asks before a few more things in that chat.
+- **It works with every AI that can use JARVIS's tools.** A small AI on this computer gets a shorter
+  list. An AI that only searches and answers is not sent the screen, and cannot act on it.
+- **"Press Save"**: when exactly one button in the window has that name and pressing it needs no
+  question, JARVIS presses it itself, with no AI. Anything that sends, deletes or pays, a name that
+  fits two buttons, and every press in Manual mode still go the usual way.
+- **What it gains, measured** on a test page with the real services: a form of four fields took
+  Claude 7 to 10 seconds without live mode and about 6 with it. With ChatGPT the difference was
+  inside the run-to-run spread. A request that was already one step (press one button, read a page)
+  is no faster. A new task of many steps still takes the AI's own thinking for each step.
+- **What it costs:** about 1% of one processor core on an ordinary page. A window that is slow to
+  list (a page of thousands of links) is read more rarely, at most once in ten times as long as the
+  reading takes.
 
 ### On your screen while it works (Windows)
 
@@ -309,6 +430,13 @@ under Settings, This computer. It is kept on this computer only. One window can 
 Spotify on the left half", "make this full screen", "put that behind the others". Windows and macOS only;
 some windows have a fixed size, or run as administrator, and will not go; JARVIS says so.
 
+### Send feedback
+
+Type `/feedback`, or choose **Send feedback** in the account menu, to report a problem or send an idea to the maker of
+JARVIS. No account is needed. The box lists what goes along: your message, your e-mail address if you typed one, and
+JARVIS's version and your system, which you can untick. Never chats, notes, files or logs. Nothing is sent before you
+press **Send**. It goes by e-mail through Web3Forms and is not made public.
+
 ### Side panel
 
 - **Files**: browse a project as a tree, create a file, edit and save it (Ctrl+S), preview a web
@@ -344,7 +472,8 @@ some windows have a fixed size, or run as administrator, and will not go; JARVIS
 | Ctrl+Alt+Backspace | Emergency stop for anything JARVIS is doing on the PC |
 | Esc, Esc | Stop the request the assistant is working on in another app (while its line shows at the bottom of the screen) |
 
-Switch the icon or the shortcuts off under `[desktop]` in `config/local.toml`.
+The first three can be changed or switched off in Settings, Make it yours, Shortcuts. The emergency stop always stays the same.
+Switch the icon or all the shortcuts off under `[desktop]` in `config/local.toml`.
 
 ### Updating the installed app
 

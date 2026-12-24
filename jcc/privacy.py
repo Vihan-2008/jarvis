@@ -20,17 +20,67 @@ def truth(value):
     return value is True or isinstance(value,str) and value.lower() in ('true','yes','1')
 
 
-def _said(value):
-    """The first word of a value in a header: `private: true   # not for AI` and `Private: [yes]` mean what they say."""
-    word=re.match(r'\W*(\w+)',str(value))
-    return value is True or bool(word) and truth(word[1])
+# What a header may say for a note to be read, or to leave this computer. Anything else, also what makes no sense here, keeps it.
+OPEN={'private':{'false','no','off','0','null'},'cloud_sync':{'true','yes','on','1','null'},
+      'ai_context':{'explicit-links-only','include','true','yes','on','auto','all','full','default','null'}}
+
+
+def _said(fm,name):
+    """What a header says for a name, in small letters, without quotes, brackets or a comment: `Private: [yes]   # mine` is yes."""
+    for key,value in fm.items():
+        if str(key).strip('"\' ').lower()==name:
+            yield 'null' if value is None else re.split(r'(?:^|\s)#',str(value))[0].strip(' \t"\'[](){},;.').lower()
+
+
+def _kept(fm,name):
+    return any(word not in OPEN[name] for word in _said(fm,name))
 
 
 def withheld(fm):
     """Whether a note's own header keeps it from being read for an assistant: marked private, or its use as context switched off.
     One rule for notes and for chats, for a list and for a single one asked for by its name."""
-    if fm.get('ai_context') in ('exclude','off','none'):return True
-    return any(_said(value) for key,value in fm.items() if str(key).strip('"\' ').lower()=='private')
+    return _kept(fm,'private') or _kept(fm,'ai_context')
+
+
+def stays_here(fm):
+    """Whether a note's own header keeps it on this computer: `cloud_sync: false`, however it is written."""
+    return _kept(fm,'cloud_sync')
+
+
+def keep_here(text):
+    """A note's text with a header that keeps it on this computer, whatever its own header said about that."""
+    from jcc.vault import parse_frontmatter
+    text=str(text).lstrip('\ufeff')
+    lines=text.splitlines(keepends=True)
+    if lines and lines[0].strip()=='---':
+        end=next((n for n,line in enumerate(lines[1:],1) if line.strip()=='---'),0)
+        rows=[line for line in lines[1:end] if line.partition(':')[0].strip('"\' ').lower()!='cloud_sync']
+        made=''.join(['---\n','cloud_sync: false\n',*rows,*lines[end:]])
+        if end and stays_here(parse_frontmatter(made)[0]):return made
+    return '---\ncloud_sync: false\n---\n\n'+text
+
+
+def chat_stays_here(fm,root):
+    """The same for a saved chat (chat_metadata), which also goes by the imported note it was made from."""
+    linked=fm.get('imported_note')
+    return stays_here(fm) or bool(linked) and note(Path(root)/str(linked),root,cloud=True,explicit=True,headers_only=True) is None
+
+
+def marked(path):
+    """Whether a file is a note whose own header keeps it from an assistant. Only the header is read. A note that cannot be
+    read now is not answered for: whoever opens it next is told the same."""
+    from jcc.vault import parse_frontmatter
+    path=Path(path)
+    if path.suffix.lower() not in ('.md','.markdown') or not path.is_file():return False
+    head=[]
+    try:
+        with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
+            if stream.readline().strip()!='---':return False
+            for line in stream:
+                if line.strip()=='---' or len(head)>200:break
+                if not line.startswith('messages:'):head.append(line)
+    except OSError:return False
+    return withheld(parse_frontmatter('---\n'+''.join(head)+'\n---\n')[0])
 
 
 def note(path,root,*,cloud=False,explicit=False,limit=32000000,_seen=None,headers_only=False):
@@ -46,7 +96,7 @@ def note(path,root,*,cloud=False,explicit=False,limit=32000000,_seen=None,header
                     if line.strip()=='---':break
                 else:return None
                 fm,_=parse_frontmatter(header+'\n')
-                if withheld(fm) or not explicit and fm.get('ai_context')=='explicit-links-only' or cloud and fm.get('cloud_sync') is False:return None
+                if withheld(fm) or not explicit and 'explicit-links-only' in _said(fm,'ai_context') or cloud and (stays_here(fm) or fm.get('kept_from')):return None      # (kept_from: a chat that holds such a note's words)
                 linked=fm.get('imported_note')
                 if linked:
                     seen=set(_seen or ());identity=str(path.resolve())

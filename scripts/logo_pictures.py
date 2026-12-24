@@ -1,7 +1,7 @@
 """Draw the logo's own pictures (jcc/logo/<size>.png):  python scripts/logo_pictures.py
 
-The scene is scripts/logo_scene.html: the J of JARVIS's lettering on the rings of light. It is photographed once for large
-sizes and once closer for small ones; the smallest are drawn here, straight on and on whole pixels, to stay clear. Needs
+The scene is scripts/logo_scene.html: a ball made of layers of light, over the ring that projects it. It is photographed
+once for large sizes and once closer, with fewer layers, for small ones; the smallest are drawn here on whole pixels. Needs
 Pillow. Afterwards run scripts/brand.py, which makes every file from these.
 """
 from __future__ import annotations
@@ -36,42 +36,45 @@ def scene(*wanted: str) -> list:
     return made
 
 
+# The smallest, in their own pixels: the ball's middle and radius, its layers from row to row, the ring's middle row, half its
+# width and height, and how thick it is.
+TINY = {16: ((8, 6, 5), ((1, 4), (5, 8), (9, 11)), (12, 7, 3), 1.0),
+        20: ((10, 7.5, 6.5), ((1, 5), (6, 9), (10, 14)), (14.5, 9, 3.5), 1.1),
+        24: ((12, 9, 8), ((1, 6), (8, 12), (14, 17)), (17.5, 10.5, 4.5), 1.4)}
+
+
 def tiny(size: int):
-    """Straight on: the J on whole pixels, over one ring of light."""
+    """Level and on whole pixels, so that the layers stay apart."""
     from PIL import Image, ImageDraw, ImageFilter
-    more = 16
-    big, line = size * more, max(3, round(size * 0.19))
-    ground = Image.new("RGB", (1, big))
-    for y in range(big):
-        ground.putpixel((0, y), tuple(round(a + (b - a) * y / big) for a, b in zip((40, 52, 92), (12, 16, 34))))
-    picture = ground.resize((big, big))
-    left, right, top, foot = round(size * 0.25), round(size * 0.25) + 2 * line + max(2, round(size * 0.13)), max(1, round(size * 0.1)), round(size * 0.82)
-    ring = Image.new("L", (big, big))
-    ImageDraw.Draw(ring).ellipse((-0.02 * big, 0.66 * big, 1.02 * big, 0.99 * big), outline=255, width=round(big * 0.05))
-    glow = ring.filter(ImageFilter.GaussianBlur(big * 0.05))
-    picture.paste((90, 130, 245), mask=glow)
-    picture.paste((143, 176, 255), mask=ring)
-    mark, wide = Image.new("L", (big, big)), (right - left) * more
-    pen = ImageDraw.Draw(mark)
-    bowl = foot * more - wide // 2                                      # the middle of the bowl
-    box = (left * more, bowl - wide // 2, right * more - 1, bowl + wide // 2 - 1)
-    pen.pieslice(box, 0, 180, fill=255)
-    pen.ellipse((box[0] + line * more, box[1] + line * more, box[2] - line * more, box[3] - line * more), fill=0)
-    pen.rectangle(((right - line) * more, top * more, right * more - 1, bowl), fill=255)
-    pen.rectangle((left * more, bowl - round(size * 0.06) * more, (left + line) * more - 1, bowl), fill=255)
-    shade = Image.new("RGB", (1, big))
-    for y in range(big):
-        at = min(1.0, max(0.0, (y / big - 0.35) / 0.45))
-        shade.putpixel((0, y), tuple(round(a + (b - a) * at) for a, b in zip((248, 250, 255), (164, 192, 255))))
-    dark = mark.filter(ImageFilter.GaussianBlur(big * 0.035)).point(lambda v: v * 0.7)
-    picture.paste((10, 14, 32), mask=dark)
-    picture.paste(shade.resize((big, big)), mask=mark)
+    more, ((cx, cy, r), layers, (ry, wide, high), line) = 16, TINY[size]
+    big = size * more
+    picture = Image.new("RGB", (big, big), (14, 16, 22))
+
+    def oval(x, y, w, h):
+        shape = Image.new("L", (big, big))
+        ImageDraw.Draw(shape).ellipse(((x - w) * more, (y - h) * more, (x + w) * more - 1, (y + h) * more - 1), fill=255)
+        return shape
+    ring = oval(cx, ry, wide, high)
+    ring.paste(0, mask=oval(cx, ry, wide - line * 1.25, high - line))
+    ring.paste(0, mask=oval(cx, cy, r + size * 0.05, r + size * 0.05))
+    picture.paste((40, 100, 245), mask=ring.filter(ImageFilter.GaussianBlur(big * 0.05)).point(lambda v: round(v * 0.8)))
+    picture.paste((214, 230, 255), mask=ring)
+    ball = oval(cx, cy, r, r)
+    for n, (top, foot) in enumerate(layers):
+        shade = Image.new("RGB", (1, big))
+        for y in range(big):
+            at = min(1.0, max(0.0, (y / more - top) / (foot - top)))
+            upper = ((150, 192, 255), (112, 164, 255), (88, 142, 255))[n]
+            shade.putpixel((0, y), tuple(round(a + (b - a) * at) for a, b in zip(upper, (255, 255, 255))))
+        layer = Image.new("L", (big, big))
+        layer.paste(ball.crop((0, top * more, big, foot * more)), (0, top * more))
+        picture.paste(shade.resize((big, big)), mask=layer)
     return picture.resize((size, size), Image.BOX)
 
 
 def main() -> int:
     from PIL import Image
-    far, near = scene("n=1", "n=1&t=1")
+    far, near = scene("", "small")
     OUT.mkdir(exist_ok=True)
     for size in (16, 20, 24, 32, 40, 48, 64, 256, 824, 1024):
         picture = tiny(size) if size <= 24 else (near if size <= 64 else far).resize((size, size), Image.LANCZOS)

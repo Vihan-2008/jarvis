@@ -99,7 +99,7 @@ DATA_MAP: list[dict] = [
              "This is one file, learned.sqlite3, in the learned folder of the JARVIS state folder. It is never copied to cloud memory, Hindsight, the vault, "
              "its GitHub backup, your phone or a diagnostics file. At most two corrections go along with a request like the ones you corrected, inside that message.",
      "when": "Learning happens as you use JARVIS, with no extra AI request. Nothing is learned from a phone, from talk that was not plainly said to JARVIS, or from attachments. "
-             "Deleting a chat deletes what was learned in it.",
+             "Deleting a chat deletes what was learned in it, and after 24 hours the chat itself with everything kept because of it.",
      "off": "Settings, Learning: switch off Learn from how I use JARVIS, forget one thing, or press Forget everything. /learned opens it.", "hosts": ()},
     {"key": "decider", "name": "Who JARVIS is talking to",
      "where": "The fastest AI you have connected, or the one chosen in Settings: Claude Haiku (your Claude sign-in), a small "
@@ -127,7 +127,11 @@ DATA_MAP: list[dict] = [
      "what": "What JARVIS reads there, and the changes you publish.", "when": "Only sites you connect. Publishing asks you first.",
      "off": "Remove the site.", "hosts": ("public-api.wordpress.com", "www.wixapis.com", "api.squarespace.com")},
     {"key": "updates", "name": "Updates", "where": "GitHub", "what": "Only what any web request carries: your IP address and the app's name.",
-     "when": "Every ten minutes by default.", "off": "Settings, Updates, Off.", "status": "updates", "hosts": ("github.com",)},
+     "when": "Every ten minutes by default, and when you ask why the Wi-Fi is slow (to see how fast the internet answers).", "off": "Settings, Updates, Off.", "status": "updates", "hosts": ("github.com",)},
+    {"key": "feedback", "name": "Feedback you send", "where": "The maker of JARVIS, by e-mail through Web3Forms (web3forms.com)",
+     "what": "Your message, what it is about, that it comes from the app, your e-mail address if you type it, and JARVIS's version and your system, which you can untick. "
+             "Never chats, notes, files or logs. Web3Forms sees your IP address.",
+     "when": "Only when you press Send in /feedback.", "off": "Don't send any.", "hosts": ("api.web3forms.com", "vihan-2008.github.io")},
     {"key": "own_browser", "name": "JARVIS's own hidden browser (a Mac without Chrome or Edge)", "where": "Google, which publishes it (Chrome for Testing)",
      "what": "Only what any web request carries: your IP address.", "when": "Once, when the Browser panel or the reviewer first needs it.",
      "off": "Install Chrome, Edge or Brave: that one is used instead, and nothing is fetched.", "hosts": ("storage.googleapis.com",)},
@@ -139,7 +143,7 @@ DATA_MAP: list[dict] = [
                "claude.ai", "chatgpt.com")},
     {"key": "phone", "name": "The phone app", "where": "Your own phone, directly. To find each other, and when a network blocks a direct link, the "
      "phone and the computer use the public servers of iroh (n0). The link's program comes from PyPI",
-     "what": "Your chats, messages and files, encrypted end to end: a relay passes on data it cannot read. The servers see this computer's "
+     "what": "Your chats, messages and files, and on a phone that may use this computer your notes, routines and code jobs, encrypted end to end: a relay passes on data it cannot read. The servers see this computer's "
              "and the phone's IP addresses and public keys. Private chats and notes are left out. AI keys you tick are copied to the phone. "
              "Nothing goes to the JARVIS project.",
      "when": "Only after you add a phone with /phone.", "off": "/phone, Remove.", "status": "phone_app", "hosts": ("files.pythonhosted.org",)},
@@ -161,7 +165,7 @@ LINKS_ONLY = frozenset({
     "open.spotify.com", "outlook.live.com", "photos.google.com", "sheets.google.com", "stackoverflow.com", "translate.google.com",
     "web.telegram.org", "web.whatsapp.com", "www.amazon.in", "www.bing.com", "www.canva.com", "www.facebook.com", "www.flipkart.com",
     "www.hotstar.com", "www.imdb.com", "www.instagram.com", "www.linkedin.com", "www.netflix.com", "www.notion.so", "www.primevideo.com",
-    "www.reddit.com", "www.wikipedia.org", "x.com", "zoom.us", "vihan-2008.github.io"})
+    "www.reddit.com", "www.wikipedia.org", "x.com", "zoom.us"})
 
 PHONE_HELP = """\
 ## Set up the phone app
@@ -176,12 +180,28 @@ chats there and can use the computer for you. Free, with no account to make.
    phone may do, and choose Pair.
 
 Chats only: ask and read from the phone. Chats and this computer: the phone can also have JARVIS open apps, find files and
-use the screen; commands ask first, on the phone or on the computer. Private chats and notes never reach the phone. Paying,
+use the screen; commands ask first, on the phone or on the computer. It also shows your notes, your projects' files, your
+routines and your code jobs. Private chats and notes never reach the phone. Paying,
 deleting, installing and permissions can only be approved on the computer.
 With the computer off, the phone answers by itself with the AI keys you ticked for it, or with its own. Jobs for the
 computer wait on the phone until the computer is back.
 Change what a phone may do, or remove it, in /phone. A lost phone: remove it there, and replace the AI keys it was given.
 Needs a 64-bit Windows PC, a Mac with an Apple chip, or 64-bit Linux for pairing.
+"""
+
+SKILLS_HELP = """\
+## Skills: what comes with JARVIS, and making your own
+
+JARVIS comes with skills of its own: for essays, documents and other writing, planning, diagrams, game ideas, getting your
+details off people-search sites, and for coding jobs web pages, charts, 3D, games, security, speed and finding bugs. They
+are part of the app, updated with it, and used by themselves when a request calls for one. There is nothing to add or
+switch on, and a request that needs none costs nothing extra.
+
+Make a skill of your own: attach a document, or go to a chat where something was done the way you like it, and say "make a
+skill from this". JARVIS shows a draft. Read it, press Save skill, and use it later by typing / and its name. Change or
+remove it in Settings, Customize. It is kept on this computer only.
+
+Skills other people share are added in Settings, Skills. Each is scanned first and starts switched off.
 """
 
 _WORDS = re.compile(r"[a-z0-9]+")
@@ -255,6 +275,7 @@ def sections(cfg) -> list[dict]:
         if path.is_file():
             found += _guide_sections(path.read_text(encoding="utf-8", errors="replace"), name)
     found += _guide_sections(PHONE_HELP, "phone")
+    found += _guide_sections(SKILLS_HELP, "skills")
     try:
         from jcc.providers import CATALOG
         for ident, item in CATALOG.items():

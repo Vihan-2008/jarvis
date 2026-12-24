@@ -1,0 +1,51 @@
+# Compares models for the AI on this computer (scripts/own_ai_compare.py), each on a machine of its own without a graphics
+# card. Only for branches named models/...; nothing here is part of a release.
+name: compare on-computer models
+
+on:
+  push:
+    branches: ["models/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gemma-4-e2b, url: "ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf"}
+          - {name: bolt-e2b, url: "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB/resolve/2d9e14bfc11f514814d65fd3c1f7126ded6cc524/Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf"}
+          - {name: bolt-e4b, url: "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/f42033d1f1cbbb6c01610ee05d33644e7a611f49/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf"}
+          - {name: gemma-4-e4b, url: "ggml-org/gemma-4-E4B-it-GGUF/resolve/8903cb408c7df39cde2ed15fac397e6d7be92951/gemma-4-E4B-it-Q4_0.gguf"}
+          - {name: qwen3.5-4b, url: "ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d974efc48399cb58957ad49c8b26bf5a109c/Qwen3.5-4B-Q4_K_M.gguf"}
+          - {name: qwen3.5-9b, url: "unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf"}
+          - {name: granite-4.2-3b, url: "ibm-granite/granite-4.2-3b-GGUF/resolve/c40945d71cd90f249a56985e8155551a9188dc30/granite-4.2-3b-Q4_K_M.gguf"}
+          - {name: ministral-3-3b, url: "mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/eb599d408350ea2bb60452cb86be7c7b2fc28227/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Fetch the program and the model
+        run: |
+          curl -sL --fail --retry 5 -o engine.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz
+          mkdir engine && tar xzf engine.tar.gz -C engine --strip-components=1
+          curl -sL --fail --retry 5 -o model.gguf "https://huggingface.co/${{ matrix.url }}"
+          ls -l model.gguf; lscpu | grep "Model name"; free -g | head -2
+      - name: Ask it the same requests, twice
+        run: |
+          # (started as jcc/ownai.py starts it)
+          engine/llama-server -m model.gguf --host 127.0.0.1 --port 8099 --alias "${{ matrix.name }}" -c 8192 -np 1 -t 4 -cram 512 --reasoning off --offline --no-ui --no-slots > server.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 120); do curl -sf http://127.0.0.1:8099/health > /dev/null && break; sleep 1; done
+          echo "ready after $i s"
+          for round in 1 2; do python -W ignore scripts/own_ai_compare.py "$PWD" own http://127.0.0.1:8099/v1 "${{ matrix.name }}" "$PWD/round$round.json"; done
+          grep "VmHWM\|RssAnon\|RssFile" /proc/$pid/status
+          grep "eval time" server.log | tail -4
+          kill $pid
+      - if: failure()
+        run: tail -30 server.log

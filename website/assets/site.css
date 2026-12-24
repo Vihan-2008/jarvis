@@ -267,3 +267,22 @@ kbd{padding:2px 7px;border:1px solid var(--line-2);border-radius:6px;background:
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* phone/: the button a pairing code brings */
 #join{margin-top:28px}
+
+/* ---------- guides, questions and feedback ---------- */
+.over>:only-child{grid-column:1/-1}
+.get{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:56px}
+.get section{display:grid;gap:18px;align-content:start}.get p{color:var(--ink-2)}
+.get .steps{display:grid;gap:14px;margin-top:8px;padding-left:1.4em;color:var(--ink-2)}
+.part .steps{display:grid;gap:14px;max-width:46em;padding-left:1.4em;color:var(--ink-2)}
+.answers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:44px clamp(28px,5vw,72px);padding-bottom:var(--gap)}
+.answers h2{margin-bottom:10px;font-size:23px}
+.answers p{color:var(--ink-2)}
+.foot .text-link{display:inline;min-height:0;text-decoration-line:underline}
+.say{padding-bottom:var(--gap)}
+.say>*{max-width:760px}
+.say textarea,.say input[type=email]{width:100%;padding:12px 14px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);font:16px/1.5 var(--font)}
+.say textarea{resize:vertical;min-height:150px}
+.say ::placeholder{color:var(--ink-3);opacity:1}
+.say [aria-invalid]{border-color:#ff9a9a}
+.say h2{margin-bottom:12px;font-size:32px}
+@media (max-width:640px){.answers{grid-template-columns:minmax(0,1fr);gap:32px}}

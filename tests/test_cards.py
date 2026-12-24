@@ -314,6 +314,49 @@ class TestInSight(CardCase):
             self.glance.typing(False)
             self.assertEqual(focused, [77], "its owner has gone to another program: that one keeps it")
 
+    def test_on_a_mac_a_window_lifted_by_a_press_on_the_capsule_was_not_looked_at(self):
+        self.agent.shell = types.SimpleNamespace(brought=-1.0)
+        with mock.patch.object(self.agent.popup, "shown", return_value=True, create=True), mock.patch("jcc.winctl.foreground", return_value=77), \
+                mock.patch("jcc.winctl.may_raise", return_value=False), mock.patch("jcc.winctl.title_of", return_value="Essay - Pages"):
+            self.assertFalse(self.glance.lifted(), "never on its own")
+            self.glance.pressed()
+            self.assertTrue(self.glance.lifted())
+            self.now += 3
+            self.assertFalse(self.glance.lifted(), "for a moment only")
+            with mock.patch("jcc.system.kind", return_value="mac"):
+                self.glance.typing(True)
+                self.assertTrue(self.glance.lifted(), "for as long as its owner writes")
+                self.agent.shell.brought = self.now
+                self.assertFalse(self.glance.lifted(), "they opened JARVIS themselves")
+                self.agent.shell.brought = -1.0
+                self.glance.typing(False)
+                self.assertFalse(self.glance.lifted())
+            with mock.patch("jcc.system.kind", return_value="windows"):
+                self.glance.typing(True)
+                self.assertFalse(self.glance.lifted(), "a press on Windows lifts nothing")
+
+    def test_on_a_mac_every_press_gives_the_keyboard_back(self):
+        front, focused, allowed = [77], [], [True]
+        with mock.patch("jcc.system.kind", return_value="mac"), mock.patch("jcc.winctl.foreground", side_effect=lambda: front[0]), mock.patch("jcc.winctl.exists", return_value=True), \
+                mock.patch("jcc.winctl.may_raise", side_effect=lambda: allowed[0]), mock.patch("jcc.winctl.title_of", side_effect=lambda h: "JARVIS \u00b7 Listening" if h == 5 else "Essay - Pages"), \
+                mock.patch("jcc.winctl.focus", side_effect=focused.append):
+            self.glance.typing(False)
+            self.assertEqual(focused, [77], "macOS names the program under the capsule while JARVIS has the keyboard; Yes was pressed, nothing typed")
+            self.glance.typing(True)
+            front[0] = 5
+            self.glance.typing(False)
+            self.assertEqual(focused, [77, 77])
+            front[0] = 88
+            self.glance.typing(False)
+            self.assertEqual(focused, [77, 77, 88], "its owner has gone to another program: that one keeps it")
+            self.agent.shell = types.SimpleNamespace(brought=self.now + 1)
+            self.glance.typing(False)
+            self.assertEqual(len(focused), 3, "JARVIS was opened from the capsule: nothing is put over it")
+            self.agent.shell.brought = -100.0
+            allowed[0] = False
+            self.glance.typing(False)
+            self.assertEqual(len(focused), 3, "macOS is never made to ask for a permission by a press")
+
 
 class TestRules(unittest.TestCase):
     def test_a_draft_needs_no_question_and_sending_always_does(self):

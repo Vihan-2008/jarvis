@@ -13,7 +13,7 @@ from jcc import memory_search, privacy
 from jcc.redact import redact
 from jcc.vault import atomic_write, parse_frontmatter, scan
 
-RECORDS = ("Conversations/", "Requests/", "Jobs/")             # not in the list of notes: a chat opens as a chat
+RECORDS = ("conversations/", "requests/", "jobs/")             # not in the list of notes: a chat opens as a chat
 # Notes JARVIS writes again by itself: an edit would be lost.
 WRITTEN = {"system/router rules.md", "system/usage.md", "system/errors.md", "system/memory audit.md", "system/git backup.md", "system/history sync.md"}
 # Notes JARVIS looks for by their name: they can be edited, not renamed or deleted.
@@ -30,19 +30,20 @@ class Changed(ValueError):
 
 
 def _record(rel: str) -> bool:
-    return rel.startswith(RECORDS) or "/Jobs/" in rel
+    return rel.lower().startswith(RECORDS) or "/jobs/" in rel.lower()
 
 
 def _path(cfg, rel) -> tuple[str, Path]:
-    """A note's own place, checked: inside the vault, a Markdown note, and nothing hidden or linked from elsewhere."""
+    """A note's own place, checked: inside the vault, a Markdown note, and nothing hidden or linked from elsewhere. Its name
+    is given back as the disk has it: "jobs./a.md" is Jobs/a.md to Windows, and what holds for the one holds for the other."""
     rel = str(rel or "").replace("\\", "/")
     parts = rel.split("/")
     root = Path(cfg.vault)
     path = root.joinpath(*parts)
     if not rel.lower().endswith(".md") or any(not p or p.startswith(".") or ":" in p for p in parts) or path.is_symlink() \
-            or not path.resolve().is_relative_to(root.resolve()):
+            or not (real := path.resolve()).is_relative_to(root.resolve()):
         raise ValueError("That is not one of your notes.")
-    return rel, path
+    return real.relative_to(root.resolve()).as_posix(), path
 
 
 def _row(rel: str, changed: int) -> dict:

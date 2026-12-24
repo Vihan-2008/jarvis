@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
-import { memo, useState } from 'react';
+import { createContext, memo, useContext, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { blocks, safeLink, type Block, type Span } from '../core/blocks.ts';
 import { IconButton, tap, Words } from './bits.tsx';
@@ -12,9 +12,14 @@ export function openLink(url: string) {
   Alert.alert('Open this link?', url.length > 300 ? url.slice(0, 300) + '…' : url, [{ text: 'Cancel', style: 'cancel' }, { text: 'Open', onPress: () => { Linking.openURL(url).catch(() => Alert.alert('That link could not be opened.')); } }]);
 }
 
+/** Set around a note: opens the note a [[link]] in it means. */
+export const Notes = createContext<((name: string) => void) | null>(null);
+
 function Run({ spans }: { spans: Span[] }) {
-  const t = useTheme();
-  return spans.map((s, i) => (
+  const t = useTheme(), toNote = useContext(Notes);
+  return spans.map((s, i) => s.note?.name && toNote ? (
+    <Text key={i} accessibilityRole="link" onPress={() => toNote(s.note!.name)} style={[s.bold && { fontWeight: '600' }, { color: t.accent }]}>{s.note.label}</Text>
+  ) : (
     <Text key={i} accessibilityRole={s.link ? 'link' : undefined} onPress={s.link ? () => openLink(s.link!) : undefined}
       style={[s.bold && { fontWeight: '600' }, s.italic && { fontStyle: 'italic' }, s.strike && { textDecorationLine: 'line-through' }, s.link && { color: t.accent, textDecorationLine: 'underline' }, s.code && { fontFamily: mono, fontSize: 14.5, backgroundColor: t.raised }]}>{s.text}</Text>
   ));
@@ -34,22 +39,31 @@ function Code({ text, lang }: { text: string; lang: string }) {
   );
 }
 
+/** As wide as the message when its columns fit in there, and to be swiped sideways when they do not. */
+function Table({ rows }: { rows: Extract<Block, { kind: 'table' }>['rows'] }) {
+  const t = useTheme();
+  const [room, setRoom] = useState(0);
+  const many = rows[0]?.length || 1;
+  const wide = room ? Math.max(room < many * 96 ? 120 : 96, (room - 2) / many) : 96;
+  return (
+    <ScrollView horizontal onLayout={(e) => setRoom(Math.floor(e.nativeEvent.layout.width))}><View style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: t.line, borderRadius: 8, overflow: 'hidden' }}>
+      {rows.map((row, r) => <View key={r} style={{ flexDirection: 'row', backgroundColor: r ? undefined : t.surface, borderTopWidth: r ? StyleSheet.hairlineWidth : 0, borderColor: t.line }}>
+        {row.map((c, i) => <Words key={i} kind="small" style={{ width: wide, padding: 8, fontWeight: r ? '400' : '600' }}><Run spans={c} /></Words>)}
+      </View>)}
+    </View></ScrollView>
+  );
+}
+
 function One({ b }: { b: Block }) {
   const t = useTheme();
   switch (b.kind) {
     case 'text': return <Words selectable><Run spans={b.spans} /></Words>;
     case 'head': return <Words selectable accessibilityRole="header" style={{ fontSize: b.level === 1 ? 21 : b.level === 2 ? 19 : 17, lineHeight: 27, fontWeight: '600', marginTop: 6 }}><Run spans={b.spans} /></Words>;
     case 'item': return <View style={{ flexDirection: 'row', gap: 8, paddingLeft: b.depth * 18 }}><Words tone="soft" style={{ minWidth: 16 }}>{b.mark}</Words><Words selectable style={{ flex: 1 }}><Run spans={b.spans} /></Words></View>;
-    case 'quote': return <View style={{ backgroundColor: t.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 }}><Words selectable tone="soft"><Run spans={b.spans} /></Words></View>;
+    case 'quote': return <View style={{ backgroundColor: t.surface, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 }}><Words selectable tone="soft"><Run spans={b.spans} /></Words></View>;
     case 'code': return <Code text={b.text} lang={b.lang} />;
     case 'rule': return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.edge, marginVertical: 6 }} />;
-    case 'table': return (
-      <ScrollView horizontal><View style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: t.line, borderRadius: 10, overflow: 'hidden' }}>
-        {b.rows.map((row, r) => <View key={r} style={{ flexDirection: 'row', backgroundColor: r ? undefined : t.surface, borderTopWidth: r ? StyleSheet.hairlineWidth : 0, borderColor: t.line }}>
-          {row.map((c, i) => <Words key={i} kind="small" style={{ width: Math.max(96, Math.min(200, 640 / b.rows[0].length)), padding: 8, fontWeight: r ? '400' : '600' }}><Run spans={c} /></Words>)}
-        </View>)}
-      </View></ScrollView>
-    );
+    case 'table': return <Table rows={b.rows} />;
   }
 }
 

@@ -1,5 +1,5 @@
 /* The song visualiser (window.NovaMusic): the hologram moves with whatever this computer plays, and light bars stand around it.
-   Off until it is switched on (/visualiser, or Settings > Appearance; kept as "nv-visualiser").
+   Off until it is switched on (/visualiser, or Settings > Make it yours; kept as "nv-visualiser").
 
    Where the sound comes from, best first:
      1. JARVIS's own window hears what the speakers play, not on a Mac (jcc/window/main.js rules), and splits it into 32 pitches.

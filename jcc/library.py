@@ -79,6 +79,8 @@ def branch(cfg,cid,index,title=''):
     selected=messages[:index+1]
     if len(selected)>300 or sum(len(m.get('content','')) for m in selected)>500000:raise ValueError('This branch is too large; start from a compact project handoff.')
     result=chats.create(title or original['title']+' · branch',original.get('project'))
+    from jcc import phone_rooms
+    if phone_rooms.kept_from(cfg,cid):result['kept_from']=phone_rooms.ALL      # (its messages lose the numbers that say which ones hold a kept note's words)
     result['branched_from']={'chat':cid,'message_index':index,'at':time.time()}
     result['messages']=[{k:m[k] for k in ('role','content','at','image_ids','doc_ids') if k in m} for m in selected]
     chats.save(result)

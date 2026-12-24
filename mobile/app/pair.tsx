@@ -74,7 +74,7 @@ export default function Pair() {
         <Words>On your computer, open JARVIS, type <Words style={{ fontWeight: '700' }}>/phone</Words> and choose Add a phone. Then point this phone at the code.</Words>
         {paired ? <Words kind="small" tone="soft">{`Connecting another computer removes ${paired.name} from this phone.`}</Words> : null}
       </View>
-      <View style={{ width: '100%', maxWidth: 380, alignSelf: 'center', aspectRatio: 1, borderRadius: 24, overflow: 'hidden', backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center', padding: access?.granted ? 0 : 24, gap: 14 }}>
+      <View style={{ width: '100%', maxWidth: 380, alignSelf: 'center', aspectRatio: 1, borderRadius: 16, overflow: 'hidden', backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center', padding: access?.granted ? 0 : 24, gap: 14 }}>
         {access?.granted ? <CameraView accessibilityLabel="Camera, looking for the code" style={{ width: '100%', height: '100%' }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={e => read(e.data)} />
           : <><Icon name="scan" size={44} color={t.soft} /><Button title={access && !access.canAskAgain ? 'Open settings' : 'Turn on the camera'} onPress={() => { if (access && !access.canAskAgain) Linking.openSettings(); else ask(); }} /></>}
       </View>

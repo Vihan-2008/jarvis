@@ -120,6 +120,11 @@ export function recent<T extends { text: string }>(messages: T[], most = 60_000)
   return out;
 }
 
+/** What the AI is told when a message is a reply to an earlier one: the same words as JARVIS on the computer uses. */
+export function replying(about: { role: string; text: string } | null): string {
+  return about ? `\n\n(This is a reply to ${about.role === 'user' ? 'a message of the user’s own' : 'a message of yours'} from earlier in this chat. Words like “this”, “it” and “that one” mean it:\n<quoted>\n${about.text.slice(0, 2000)}\n</quoted>)` : '';
+}
+
 export function titleFrom(text: string): string {
   const line = text.trim().split('\n')[0].replace(/\s+/g, ' ');
   if (line.length <= 48) return line || 'New chat';

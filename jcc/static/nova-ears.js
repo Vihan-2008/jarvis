@@ -152,6 +152,54 @@ function write(sound, early) {   // early: begun at a pause; left unfinished if 
   return new Promise((ok, no) => { waiting.set(id, [ok, no]); scribe.postMessage({ type: 'write', id, sound: copy, early: !!early }, [copy.buffer]); });
 }
 
+/* ---------- whose voice it was (jcc/voiceprint.py) ---------- */
+// The owner's voice print is kept here only while "Answer only my voice" is on. A filter, not a lock: it answers "someone
+// else" only when that is plain, and until the answer is there (nobody waits for it) what was said counts as the owner's.
+let knower = null, asks = 0, mine = null, levels = [], getting = null; const voices = new Map();
+function knowerStart() {
+  if (knower || !has('whose') || !has('hear')) return !!knower;
+  try { knower = new Worker('/nova-ears-worker.js'); } catch { return false; }
+  const gone = () => { for (const [, done] of voices) done({ voice: null, seconds: 0 }); voices.clear(); };
+  knower.onmessage = e => { const m = e.data || {}; if (m.type === 'voice') { voices.get(m.id)?.(m); voices.delete(m.id); } else if (m.type === 'error') gone(); };
+  knower.onerror = () => { gone(); knowerStop(); };
+  knower.postMessage({ type: 'whose-load' });
+  return true;
+}
+function knowerStop() { try { knower?.terminate(); } catch {} knower = null; for (const [, done] of voices) done({ voice: null, seconds: 0 }); voices.clear(); }
+// The 512 numbers that describe the voice in a piece of sound: {voice, seconds}, voice null where it cannot be told.
+function voiceIn(sound) {
+  if (!knowerStart()) return Promise.resolve({ voice: null, seconds: 0 });
+  const id = ++asks, copy = sound.slice();
+  return new Promise(done => { voices.set(id, done); knower.postMessage({ type: 'whose', id, sound: copy }, [copy.buffer]); });
+}
+const alike = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+function begin(sound) {                                       // {else: true} once it is plain that someone else spoke
+  const answer = { else: false };
+  if (mine) voiceIn(sound).then(({ voice, seconds }) => {
+    if (!voice || !mine) return;
+    let level = null; for (const [least, wanted] of levels) if (seconds >= least) level = wanted;
+    answer.alike = alike(voice, mine); answer.seconds = seconds; answer.else = level !== null && answer.alike < level;
+  });
+  return answer;
+}
+async function minePrint(on) {                                   // the switch: the voice print is fetched from this computer's own service, or let go
+  if (!on) { mine = null; getting = null; if (!learning) knowerStop(); return; }
+  if (mine || getting) return;
+  const turn = getting = api({ action: 'voice-print' }).catch(() => ({}));
+  const got = await turn; if (getting !== turn) return; getting = null;
+  if (Array.isArray(got.print)) { mine = Float32Array.from(got.print); levels = got.levels || []; knowerStart(); }
+}
+let learning = false;
+const others = 'BroadcastChannel' in window ? new BroadcastChannel('jarvis-voice-print') : null;
+if (others) others.onmessage = () => { mine = null; getting = null; if (asked.whose) minePrint(true); };
+const whose = {
+  begin, voiceIn, alike,
+  on: () => !!mine,
+  can: () => has('whose') && has('hear') && state === 'ready',
+  learn(on) { learning = on; if (on) { want(['hear', 'whose']); knowerStart(); } else if (!mine) knowerStop(); },
+  fresh() { mine = null; getting = null; others?.postMessage('fresh'); },                    // (learned again, or deleted: what was here no longer counts, in no window)
+};
+
 // Only one JARVIS window listens for the name at a time (the app window and the small one may both be open): the first
 // to want it holds this lock, and another takes over when that one closes or stops wanting it.
 let wakeLocked = false, wakeRelease = null, wakeAsking = false;
@@ -173,18 +221,19 @@ function wakeLock(on) {
 
 window.NovaEars = {
   // Called with what /api/speech says. wanted: voice is in use; wake: the name is listened for; local: no key to transcribe with.
-  sync(ears, { wanted, wake, local }) {
-    know(ears); asked = { wanted, wake, local };
+  sync(ears, { wanted, wake, local, whose: only = false }) {
+    know(ears); asked = { wanted, wake, local, whose: only };
     wakeOn = !!wake; wakeLock(wakeOn);
-    if (wanted) want(['hear', ...(wake ? ['wake'] : []), ...(local ? ['write'] : [])]);
+    if (wanted) want(['hear', ...(wake ? ['wake'] : []), ...(local ? ['write'] : []), ...(only ? ['whose'] : [])]);
     if (wanted && has('hear')) start();
     if (worker && state === 'ready') worker.postMessage({ type: 'wake', on: wakeOn && wakeLocked && has('wake') });
     if (wanted && local && has('write')) scribeStart();
+    minePrint(only && wanted && has('whose'));
   },
   ready: () => state === 'ready',
   wakes: () => state === 'ready' && wakeOn && wakeLocked && has('wake'),
   writes: () => has('write') && has('hear') && state !== 'broken',
   elsewhere: () => state === 'ready' && wakeOn && wakeAsking && has('wake'),   // another window holds the name
-  fetching, detector, write,
+  fetching, detector, write, whose, status: () => status,
 };
 })();

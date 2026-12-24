@@ -27,7 +27,7 @@ export function Ask({ ask, more }: { ask: Question; more: number }) {
     setBusy('');
   };
   return (
-    <View accessibilityLiveRegion="assertive" style={{ backgroundColor: t.surface, borderRadius: 20, borderWidth: 1, borderColor: t.edge, padding: 16, gap: 10 }}>
+    <View accessibilityLiveRegion="assertive" style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.edge, padding: 16, gap: 10 }}>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Icon name="computer" color={t.warn} />
         <View style={{ flex: 1, gap: 2 }}>
@@ -35,7 +35,7 @@ export function Ask({ ask, more }: { ask: Question; more: number }) {
           <Words kind="small" tone="soft">{[chat && `In “${chat.title}”`, more ? `${more} more waiting` : ''].filter(Boolean).join(' · ') || 'On your computer'}</Words>
         </View>
       </View>
-      {ask.detail ? <ScrollView nestedScrollEnabled style={{ maxHeight: 180, backgroundColor: t.bg, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: t.line }} contentContainerStyle={{ padding: 10 }}><Words selectable kind="small" style={{ fontFamily: mono, fontSize: 13.5 }}>{ask.detail}</Words></ScrollView> : null}
+      {ask.detail ? <ScrollView nestedScrollEnabled style={{ maxHeight: 180, backgroundColor: t.bg, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: t.line }} contentContainerStyle={{ padding: 10 }}><Words selectable kind="small" style={{ fontFamily: mono, fontSize: 13.5 }}>{ask.detail}</Words></ScrollView> : null}
       {ask.why ? <Words kind="small" tone="soft">{ask.why}</Words> : null}
       {ask.can ? null : <Words kind="small" tone="warn">Only your computer can say yes to this one.</Words>}
       {problem ? <Words kind="small" tone="bad">{problem}</Words> : null}

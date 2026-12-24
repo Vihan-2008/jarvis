@@ -1,12 +1,20 @@
 import { answerHere, stopPhone, writing } from './brain.ts';
 import { computer, sayToComputer, stopComputer } from './computer.ts';
 import { titleFrom } from './core/ai.ts';
-import { chats, dropFile, jobs, keepFile, keys, messages, settings, type Attached, type Home, type Job } from './data.ts';
+import { AWAY, chats, dropFile, jobs, keepFile, keys, messages, settings, type About, type Attached, type Home, type Job } from './data.ts';
 import { Store } from './store.ts';
 
 /** The chat on the screen (none: a new one), and what the voice screen should talk in. */
-export const here = new Store<{ chat: string | null }>({ chat: null });
-export const open = (chat: string | null) => here.set({ chat });
+export const here = new Store<{ chat: string | null; project: string }>({ chat: null, project: '' });
+/** project: the one a new chat is started in. */
+export const open = (chat: string | null, project = '') => here.set({ chat, project });
+
+/** On a tablet: whether the list of chats stands beside the chat. */
+export const beside = new Store<{ shown: boolean }>({ shown: true });
+
+/** The message of each chat that the next one sent is a reply to. */
+export const replies = new Store<{ of: Record<string, About | null> }>({ of: {} });
+export const replyTo = (chat: string, about: About | null) => replies.set(r => ({ of: { ...r.of, [chat]: about } }));
 
 /** Where a new chat goes: the computer when one is connected, unless its owner chose this phone. */
 export const newHome = (): Home => (computer.now.paired && (settings.now.place === 'computer' || !keys.now.list.length) ? 'computer' : 'phone');
@@ -14,30 +22,35 @@ export const newHome = (): Home => (computer.now.paired && (settings.now.place =
 export function send(text: string, files: Attached[] = []): string {
   const words = text.trim() || (files.length ? 'Look at this.' : '');
   let chat = here.now.chat ? chats.get(here.now.chat) : null;
-  if (!chat) { chat = chats.add(newHome(), titleFrom(text.trim() || files[0]?.name || 'New chat')); open(chat.id); }
-  if (chat.home === 'computer') sayToComputer(chat, words, files);
-  else { messages.add(chat.id, { role: 'user', text: words, files }); answerHere(chat.id); }
+  if (!chat) { chat = chats.add(newHome(), titleFrom(text.trim() || files[0]?.name || 'New chat'), here.now.project); open(chat.id); }
+  const about = replies.now.of[chat.id] ?? null;
+  if (chat.home === 'computer' && !carriesOn(chat.id)) sayToComputer(chat, words, files, about);
+  else { messages.add(chat.id, { role: 'user', text: words, files, about }); answerHere(chat.id); }
+  if (about) replyTo(chat.id, null);
   return chat.id;
 }
 
 export function stop(id: string) {
   const chat = chats.get(id);
-  if (chat?.home === 'phone') stopPhone(id);
+  if (chat?.home === 'phone' || writing.now.live[id]) stopPhone(id);
   else if (chat?.remote) stopComputer(chat.remote).catch(() => {});
 }
 
-/** The computer is off: the same chat carries on here, as a chat of this phone. */
-export function answerOnPhone(job: Job): string {
-  const from = chats.get(job.chat);
-  const to = chats.add('phone', from?.title ?? titleFrom(job.text));
-  if (from) for (const m of messages.list(from.id)) if (m.text && m.status === 'done') messages.add(to.id, { role: m.role, text: m.text, by: m.by });
-  messages.add(to.id, { role: 'user', text: job.text, files: job.files.flatMap(f => { try { return [keepFile(f)]; } catch { return []; } }) });
+/** The computer is off, and its owner chose this phone or it has begun answering in this chat: it goes on doing so until the computer is back. */
+const carriesOn = (id: string) => computer.now.status !== 'on' && !!computer.now.problem && keys.now.list.length > 0 && (settings.now.place === 'phone' || messages.away(id).length > 0);
+
+/** The computer is off: the same chat carries on here. What is said meanwhile is added to it there once the computer is back;
+ *  a chat the computer has never had is this phone's own from now on. */
+export function answerOnPhone(job: Job) {
+  const chat = chats.get(job.chat);
+  if (!chat || writing.now.live[chat.id]) return;
+  if (!chat.remote) chats.change(chat.id, { home: 'phone' });
+  messages.add(chat.id, { role: 'user', text: job.text, about: job.about, files: job.files.flatMap(f => { try { return [keepFile(f)]; } catch { return []; } }) });
   jobs.done(job);
-  if (from && !from.remote && !messages.list(from.id).length && !jobs.of(from.id).length) chats.remove(from.id);
-  open(to.id);
-  answerHere(to.id);
-  return to.id;
+  answerHere(chat.id);
 }
+/** Whether a message was said on this phone while the computer was off, and has not been added to its chat there yet. */
+export const isAway = (n: number) => n >= AWAY;
 
 /** Asks again for the last answer of a chat held here. */
 export function answerAgain(id: string) {

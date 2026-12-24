@@ -215,13 +215,19 @@ class Improver:
         self._sweep(everything=True)
         self.settle(2.0)
 
-    def _sweep(self, everything: bool = False) -> None:
-        """Corrections that were followed by silence worked: they become lessons too."""
+    def _sweep(self, everything: bool = False, moved_on: bool = False, chat: str | None = None) -> None:
+        """Corrections that were followed by silence worked: they become lessons too. moved_on: the owner is now talking in
+        `chat` (None: a new one), so what they corrected in another counts there at once. That one stays open to a second "no"."""
         with self.lock:
             now = time.time()
-            for chat, waiting in list(self.pending.items()):
-                if waiting["answered"] and (everything or now - waiting["answered"] > REPLY_WITHIN):
-                    self._learn(self.pending.pop(chat))
+            for other, waiting in list(self.pending.items()):
+                if not waiting["answered"]:
+                    continue
+                over = everything or now - waiting["answered"] > REPLY_WITHIN
+                if over:
+                    self.pending.pop(other)
+                if (over or moved_on and other != chat) and not (self.last.get(other) or {}).get("counted"):
+                    self._learn(waiting)
 
     def _measure(self, now: float) -> None:
         """Which kinds need the stronger model, and how much each model is used. (From the last 30 days.)"""
@@ -245,10 +251,12 @@ class Improver:
     def heard(self, chat: str | None, text: str, trusted: bool = True) -> None:
         """The owner's next message in this chat: does it say how the last answer was? trusted: they typed or said it
         themselves here (not a phone, not overheard, nothing attached)."""
-        if not self.on or not chat or not trusted:
+        if not self.on or not trusted:
             return
         from jcc import policy, quick
-        self._sweep()
+        self._sweep(moved_on=True, chat=chat)
+        if not chat:
+            return
         with self.lock:
             before, waiting = self.last.pop(chat, None), self.pending.pop(chat, None)
             self.again.discard(chat)
@@ -259,6 +267,7 @@ class Improver:
             text = _plain(text, MOST_TEXT + 1)
             if before["phrase"] and quick.normalise(text) == before["phrase"] and time.time() - before["at"] < AGAIN_WITHIN:
                 self.again.add(chat)                     # (it did not work: neither a lesson nor a habit comes of it)
+                self._unlearn(waiting)
                 self._later(lambda phrase=before["phrase"]: self.store.write(("delete from habits where phrase=?", (phrase,))))
                 return
             wrong = corrects(text, before["asked_back"])
@@ -268,6 +277,7 @@ class Improver:
                 if THANKS.search(text):
                     self._later(lambda ident=before["id"]: self.store.write(("update answers set good=1 where id=?", (ident,))))
                 return
+            self._unlearn(waiting)
             if not before.get("counted"):                # (pressed "not helpful" already: counted once)
                 self._was_wrong(before)
             if len(text) > MOST_TEXT or before["remembered"] or _SECRETIVE.search(text) or policy._SUSPECT_FACT.search(text):
@@ -304,28 +314,31 @@ class Improver:
         self._later(save)
 
     def _learn(self, waiting: dict) -> None:
-        """A correction that worked becomes a lesson."""
-        if not waiting["answered"] or not self.on:
+        """A correction that worked becomes a lesson. It counts from this moment; it is saved behind it."""
+        if not waiting["answered"] or waiting.get("lesson") or not self.on:
             return
         now = time.time()
         same = [row for row in self.lessons if not row["edited"] and row["asked"].lower() == waiting["asked"].lower()]
         row = {"at": now, "chat": waiting["chat"], "kind": waiting["kind"], "asked": waiting["asked"], "said": waiting["said"], "worked": waiting["worked"],
-               "instant": int(bool(waiting["instant"])), "used": 0, "missed": 0, "last": 0.0, "edited": 0}
+               "id": max([int(now * 1000)] + [r["id"] + 1 for r in self.lessons]), "instant": int(bool(waiting["instant"])), "used": 0, "missed": 0, "last": 0.0, "edited": 0}
         over = sorted((r for r in self.lessons if r not in same and not r["edited"]), key=lambda r: max(r["last"], r["at"]))[:max(0, len(self.lessons) - len(same) + 1 - MOST_LESSONS)]
         gone = same + over                               # (a newer lesson about the same words replaces the older one)
         self.lessons = [r for r in self.lessons if r not in gone] + [row]
         self._index = None
+        waiting["lesson"] = row["id"]
+        steps = [("delete from lessons where id=?", (r["id"],)) for r in gone]
+        steps.append(("insert into lessons (id, at, chat, kind, asked, said, worked, instant) values (?,?,?,?,?,?,?,?)",
+                      tuple(row[name] for name in ("id", "at", "chat", "kind", "asked", "said", "worked", "instant"))))
+        self._later(lambda: self.store.write(*steps))
 
-        def save():
-            ident = self.store.write(*[("delete from lessons where id=?", (r.get("id", 0),)) for r in gone],
-                                     ("insert into lessons (at, chat, kind, asked, said, worked, instant) values (?,?,?,?,?,?,?)",
-                                      (row["at"], row["chat"], row["kind"], row["asked"], row["said"], row["worked"], row["instant"])))
-            with self.lock:
-                kept = any(r is row for r in self.lessons)
-                row["id"] = ident
-            if not kept:                                 # (forgotten again while it was being saved)
-                self.store.write(("delete from lessons where id=?", (ident,)))
-        self._later(save)
+    def _unlearn(self, waiting: dict | None) -> None:
+        """A correction that already counted (its owner had gone on in another chat) did not work after all."""
+        ident = (waiting or {}).pop("lesson", None)
+        lesson = next((r for r in self.lessons if r["id"] == ident), None)
+        if lesson and not lesson["edited"]:
+            self.lessons.remove(lesson)
+            self._index = None
+            self._later(lambda: self.store.write(("delete from lessons where id=?", (ident,))))
 
     # ------------------------------------------------------------------ how it was answered
     def answered(self, ident: str, chat: str, text: str, answer: str, brain: str, *, started: float, first: float = 0.0, seconds: float = 0.0, steps=(), calls=(),
@@ -422,7 +435,7 @@ class Improver:
         if not self.on or not self.lessons or len(str(text)) > 2000:
             return "", []
         kind = kind_of(text)
-        fits = [row for score, row in self._alike(text) if score + (0.2 if row["kind"] == kind != "questions" else 0.0) >= FIT and row.get("id")][:most]
+        fits = [row for score, row in self._alike(text) if score + (0.2 if row["kind"] == kind != "questions" else 0.0) >= FIT][:most]
         lines = []
         for row in fits:                                 # (the best fit always goes; the next one only if there is room)
             line = "\n- " + told(row)
@@ -500,6 +513,7 @@ class Improver:
             elif not found[0]["wrong"]:
                 if answer:
                     answer["counted"] = True
+                    self._unlearn(self.pending.get(answer["chat"]))
                 self._was_wrong(answer or {"id": ident, "phrase": "", "lessons": json.loads(found[0]["lessons"] or "[]")})
         self._later(lambda: self._measure(time.time()))
         return True
@@ -518,6 +532,7 @@ class Improver:
             raise ValueError("Write what JARVIS should do, or delete the lesson.")
         if _SECRETIVE.search(said):
             raise ValueError("Leave passwords, keys and card numbers out of a lesson.")
+        self.settle()                                    # (so that this comes after the lesson itself)
         with self.lock:
             row = next((r for r in self.lessons if r.get("id") == ident), None)
             if not row:
@@ -593,7 +608,7 @@ class Improver:
             return {"answers": row.get("n") or 0, "wrong": row.get("wrong") or 0, "first": round(row["first"], 1) if row.get("first") else None}
         with self.lock:
             return {"on": self.on, "lessons": [{"id": r["id"], "at": r["at"], "asked": r["asked"], "said": r["said"], "worked": r["worked"], "used": r["used"], "edited": bool(r["edited"])}
-                                               for r in reversed(self.lessons) if r.get("id")],
+                                               for r in reversed(self.lessons)],
                     "shortcuts": [{"phrase": r["phrase"], "does": does(r["action"]), "used": r["used"]} for r in sorted(self.shortcuts.values(), key=lambda r: -r["at"]) if not r["off"]],
                     "models": [{"kind": kind, **seen} for kind, seen in sorted(self._ups.items())],
                     "recent": span(now - RECENT, now), "before": span(now - 2 * RECENT, now - RECENT)}

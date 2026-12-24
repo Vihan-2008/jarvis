@@ -141,7 +141,9 @@ class Result:
     steps: list[str] = field(default_factory=list)
     ui: str = ""            # an instruction for the window itself, such as "pane:files" or "new-chat"
     private: bool = False
+    fact: str = ""          # what it remembered, so that it is known which chat it came from
     panel: tuple = ()       # what the window pulls up beside it in Talk: (kind, {arguments}), see jcc/static/nova-pullup.js
+    kept: bool = False      # it repeats something that stays on this computer (Assistant.used_kept)
 
 
 # Speech as it is spoken: hesitations, a word said twice, and the name heard as something close to it.
@@ -384,6 +386,15 @@ def press(code: int, times: int = 1) -> None:
         ctypes.windll.user32.keybd_event(code, 0, 2, 0)
 
 
+# "Live mode on", said or typed. (Not a bare "go live" or "live on": those are said about other things too.)
+LIVE_ON = re.compile(r"(?:turn on|switch on|start|enable|go into|open) (?:the )?live (?:mode|view)|live (?:mode|view) on|"
+                     r"(?:start )?watch(?:ing)? (?:my |the )?screen|(?:turn|switch) (?:the )?live (?:mode|view) on")
+
+
+def turns_live_on(text: str) -> bool:
+    return bool(LIVE_ON.fullmatch(normalise(text)))
+
+
 # One key in the window in front: (what is said, the key, only in a browser?, what was done).
 _T = r"(?:(?:the|this|that|a|my|current) )?"
 PAGE_KEYS = (
@@ -412,7 +423,8 @@ ABOUT = {"time": "Say the time or today's date", "timers": "Set, list or cancel 
          "page": "Press a browser or page key in the window in front: new, close, next or previous tab, back, forward, reload, scroll",
          "panels": "Pull up a panel (weather, the day, a coding job, a 3D shape), or make one bigger or smaller, put it away or bring it back",
          "get_ready": "Open the apps its owner chose for “get everything ready”, or change which those are",
-         "sums": "Work out a sum", "notes": "Save a note, or something to remember", "ui": "Change JARVIS's own window or end, pause or stop the voice session"}
+         "live": "Turn live mode on or off: JARVIS reading the window in front all the time",
+         "sums": "Work out a sum", "notes": "Save a note, or something to remember", "custom": "Change how JARVIS itself looks or talks: its colour, text size, spacing, movement, name, way of talking or sounds", "ui": "Change JARVIS's own window or end, pause or stop the voice session"}
 
 
 def _probe_act(kind: str, value=None):
@@ -440,6 +452,8 @@ class Quick:
         self.panels: dict | None = None   # the panels up in Talk, as the window said with this request: {"open": [...], "gone": [...]}; None outside Talk
         self.ready = None                 # "Get everything ready" (jcc/ready.py), given by the assistant
         self.camera = None                # the camera panel (jcc/camera.py), given by the assistant
+        self.at_work = None               # whether these words were said in a chat about something being built, given by the assistant
+        self.customised = None            # tells the windows how JARVIS looks and talks now (jcc/customise.py), given by the assistant
         self.cards, self.chat = None, ""  # the card on screen (jcc/cards.py), given by the assistant; the chat these words were said in
         self._turn = threading.RLock()   # one request at a time: probe() swaps in stand-ins while it looks
         self._probing = False
@@ -525,6 +539,11 @@ class Quick:
             if kind == "volume":
                 return winctl.volume() if value is None else winctl.set_volume(value)
             return winctl.brightness(value)
+        elif kind == "live":                      # live mode on or off: the owner's own setting (the app starts or stops the watching)
+            if value and system.kind() not in ("windows", "mac"):
+                raise ValueError("Live mode is only available on Windows and a Mac for now.")
+            from jcc import assistant
+            assistant.configure(self.cfg, {"live": bool(value)})
         elif kind == "keys":                      # (a shortcut, only in a browser?): pressed in the window in front; its title, or None
             if not seen:
                 return None                           # (the assistant says that it cannot)
@@ -581,6 +600,9 @@ class Quick:
             if not seen:
                 raise ValueError(arrange.NOT_HERE)
             return arrange.place_named(value[0], value[1], _Windows())
+        elif kind == "wifi":
+            from jcc import wifi
+            return wifi.check()
         elif kind == "weather":
             from jcc import memory
             return memory.weather(value)
@@ -599,8 +621,8 @@ class Quick:
 
     # ------------------------------------------------------------------ recognising
     def _steps(self, allow_pc: bool) -> tuple:
-        acting = (self._get_ready, self._sound, self._levels, self._window, self._page, self._open, self._search) if allow_pc else ()
-        return (self._card, self._time, self._timers, *((self._camera,) if allow_pc else ()), self._panels, *acting, self._weather, self._sums, self._notes, self._ui)
+        acting = (self._get_ready, self._sound, self._levels, self._window, self._live, self._page, self._open, self._search) if allow_pc else ()
+        return (self._custom, self._card, self._time, self._timers, *((self._camera,) if allow_pc else ()), self._panels, *acting, self._weather, self._wifi, self._sums, self._notes, self._ui)
 
     def handle(self, text: str, allow_pc: bool = True, asked: bool = False, saying=None) -> Result | None:
         """asked: JARVIS's last answer in this chat was a question, so "nothing" or "never mind" answer it.
@@ -669,7 +691,7 @@ class Quick:
             if re.fullmatch(r"(?:0|zero|no|-\d+|minus \S+) (?:seconds?|minutes?|hours?)", match.group(1)):
                 return Result("A timer needs at least one second.")
             if seconds:
-                self.reminders.add(label[:1].upper() + label[1:] if label else "Timer", time.time() + seconds, "timer")
+                self.reminders.add(label[:1].upper() + label[1:] if label else "Timer", time.time() + seconds, "timer", self._keeps())
                 return Result(f"Timer set for {rem.spoken_span(seconds)}.", ["Set a timer"])
             return None
         match = re.fullmatch(r"remind me (?:to |about |that )?(.+?) (in .+|at .+|tomorrow.*)", self.cased, re.I) or \
@@ -684,7 +706,7 @@ class Quick:
             else:
                 due = rem.pure_clock(when, self.now())
             if due:
-                self.reminders.add(what, due, "reminder")
+                self.reminders.add(what, due, "reminder", self._keeps())
                 at = datetime.fromtimestamp(due)
                 day = "" if at.date() == today else " tomorrow" if (at.date() - today).days == 1 else at.strftime(" on %A")
                 return Result(f"I'll remind you to {what} at {at.strftime('%I:%M %p').lstrip('0')}{day}.", ["Set a reminder"])
@@ -693,8 +715,13 @@ class Quick:
             rows = self.reminders.listing()
             if not rows:
                 return Result("You have no timers or reminders.")
-            return Result("You have " + "; ".join(self._waiting(r) for r in rows[:5]) + ".")
+            return Result("You have " + "; ".join(self._waiting(r) for r in rows[:5]) + ".", kept=any(r.get("kept") for r in rows[:5]))
         return None
+
+    def _keeps(self) -> bool:
+        """Whether what is saved now stays on this computer: this chat used a note that does."""
+        from jcc import phone_rooms
+        return bool(self.chat) and not self._probing and bool(phone_rooms.kept_from(self.cfg, self.chat))
 
     def _cancel(self, which: str | None, both: str | None, label: str | None, kind: str | None, many: str | None) -> Result | None:
         """"Cancel the timer" never takes a reminder with it, and with several set it asks which one."""
@@ -706,7 +733,7 @@ class Quick:
                 return Result(f"There is no {label} {kind}.") if seconds else None      # (other words: the assistant works out what was meant)
             rows = hits
         elif len(rows) > 1 and not both and not many and not (which or "").startswith("all"):
-            return Result(f"You have {len(rows)} {kind}s: " + "; ".join(self._waiting(r) for r in rows[:5]) + f". Say which one, or \u201ccancel all {kind}s\u201d.")
+            return Result(f"You have {len(rows)} {kind}s: " + "; ".join(self._waiting(r) for r in rows[:5]) + f". Say which one, or \u201ccancel all {kind}s\u201d.", kept=any(r.get("kept") for r in rows[:5]))
         if not rows:
             return Result("There was nothing to cancel.")
         for row in rows:
@@ -786,6 +813,24 @@ class Quick:
             return None
         later = lines[2] if "tomorrow" in said and len(lines) > 2 else lines[1] if len(lines) > 1 else ""
         return Result((lines[0] + " " + later).strip(), ["Checked the weather"], panel=("weather", {"place": match.group(1)}))
+
+    def _wifi(self, said: str) -> Result | None:
+        """"Why is my Wi-Fi slow?": looked at on this computer (jcc/wifi.py), so no AI is needed, which may be what is out of reach."""
+        net = r"(?:(?:the |my |our )?(?:home )?(?:wi-? ?fi|internet|network)(?: connection| signal)?)"
+        how = r"(?:being |running |going |acting )?(?:(?:so|this|very|really|super|too|a bit|quite) )*(?:slow|bad|terrible|awful|weak|laggy|unstable|spotty|patchy|up)"
+        drops = r"(?:keeps? (?:dropping|disconnecting|cutting out|going (?:down|off|out|away)|stopping)(?: out| off)?|(?:is )?dropping(?: out)?)"
+        when = r"(?:,? (?:today|now|right now|again|lately|here|in (?:the |my )?(?:\w+ ?){1,2}|upstairs|downstairs))*"
+        also = r"(?:[,.;?!]* (?:what(?:'s| is) (?:wrong|going on|the (?:matter|problem))|why(?: is that)?|(?:can|could) you (?:check|look|have a look|take a look)(?: (?:at )?(?:it|that|why))?|check (?:it|why)|help|any idea why))?"
+        if system.kind() == "linux" or not re.fullmatch(
+                rf"(?:why(?:'s| is) {net} {how}{when}|why does {net} {drops}{when}|{net} (?:is|(?:is|keeps) being|has been|feels|seems) {how}{when}{also}|{net} {drops}{when}{also}|"
+                rf"(?:what(?:'s| is) wrong with|check|test|diagnose|look at) {net}(?: for me)?{when}|(?:is|how(?:'s| is)) {net}(?: ok| okay| slow| working| doing)?{when}|"
+                rf"how (?:strong|good) is {net}{when})", said.replace("whats ", "what's ")):
+            return None
+        self._say_now("Checking your Wi-Fi.")
+        found = self.act("wifi")
+        if found and re.search(rf"{net} {drops}", said):      # (one look sees how it is now, not what cuts it off)
+            found = str(found).replace(" If only one site or app is slow, the trouble is most likely there. I did not test the download speed.", "") + " One look cannot show why it drops: ask me again the moment it does."
+        return Result(str(found), ["Checked the Wi-Fi"]) if found else None
 
     def _window(self, said: str) -> Result | None:
         match = re.fullmatch(r"switch (?:back )?(?:over )?to (?:the |my )?(.+?)(?: window| app)?", said)
@@ -972,6 +1017,27 @@ class Quick:
         return Result(f"Added {name}{', ' + arrange.GOES[one['place']] if one.get('place') in arrange.GOES else ''}." if add else f"Took {name} out.",
                       [("Added " if add else "Took out ") + name])
 
+    def _live(self, said: str) -> Result | None:
+        """Live mode on and off, by voice or typing (jcc/liveview.py). Turning it on says what it does: from then on what
+        the window in front shows goes to the AI with each request."""
+        on = LIVE_ON.fullmatch(said)
+        off = re.fullmatch(r"(?:turn off|switch off|stop|disable|end|leave|exit|close) (?:the )?live(?: mode| view)?|live(?: mode| view)? off|"
+                           r"stop (?:watching|reading|looking at) (?:my |the )?screen|(?:turn|switch) (?:the )?live(?: mode| view)? off", said)
+        if not (on or off):
+            if re.fullmatch(r"is (?:the )?live (?:mode|view) (?:on|off|running|active)|are you (?:watching|reading) (?:my |the )?screen", said):
+                from jcc import assistant
+                if assistant.settings(self.cfg).get("live"):
+                    return Result("Yes, live mode is on. Say \"live mode off\" to stop.")
+                return Result("No, live mode is off. I'm not reading your screen.")
+            return None
+        if getattr(self, "_probing", False):
+            return Result("Done.")
+        self.act("live", bool(on))
+        if on:
+            return Result("Live mode is on. I'm reading the names of the buttons and boxes in the window in front. When you ask for something "
+                          "in that window, they go to the AI with your request. Say \"live mode off\" to stop.", ["Turned live mode on"])
+        return Result("Live mode is off. I've stopped reading your screen.", ["Turned live mode off"])
+
     def _page(self, said: str) -> Result | None:
         """What a person does with one key in a browser or on a page, done with that key at once: no AI is asked. (Each of
         these was three to four seconds of thinking, and "scroll down" is not a thing to think about.) In anything but a
@@ -1096,16 +1162,34 @@ class Quick:
             re.fullmatch(r"note(?: down| that)?:? (.+)", self.cased, re.I)
         if match:
             from jcc import memory
+            kept = self._keeps()
             if not self._probing:
-                memory.add_note(self.cfg, match.group(1))
-            return Result("Noted.", ["Added a note"])
+                memory.add_note(self.cfg, match.group(1), kept)
+            return Result("Noted, on this computer only." if kept else "Noted.", ["Added a note"])
         match = re.fullmatch(r"remember (?:that )?(.+)", self.cased, re.I)
         if match and not re.match(r"(to|when|how|what|where|who|the time|our|last|that time)\b", match.group(1), re.I):
             from jcc import memory
+            kept = self._keeps()
             if not self._probing:
-                memory.remember(self.cfg, match.group(1))
+                fact = memory.remember(self.cfg, match.group(1), kept=kept)
+                return Result("I'll remember that, on this computer only." if kept else "I'll remember that.", ["Saved to memory"], fact=fact)
             return Result("I'll remember that.", ["Saved to memory"])
         return None
+
+    def _custom(self, said: str) -> Result | None:
+        """How JARVIS itself looks and talks: "make the text bigger", "call yourself Nova", "undo that change"."""
+        from jcc import customise
+        wanted = customise.phrase(self.cfg, said, self.cased)
+        if wanted is None or not customise.plainly(wanted) and self.at_work and self.at_work():
+            return None               # (in a chat about something being built, these words are about that: the AI reads them)
+        if self._probing:
+            return Result("")
+        done = customise.undo(self.cfg) if wanted == "undo" else customise.reset(self.cfg) if wanted == "reset" else customise.change(self.cfg, wanted)
+        if done is None:
+            return Result("There is nothing more to undo: only the last change can be taken back this way. You can change anything in Settings, Make it yours.")
+        if self.customised and done["before"]:
+            self.customised(done, True)
+        return Result(customise.words(done, wanted == "undo"))
 
     def _ui(self, said: str) -> Result | None:
         match = re.fullmatch(r"(?:open|show)(?: me)? (?:the |my )?(files?|terminal|browser|web|activity|my work|work|preview) (?:panel|pane|tab|view)", said)

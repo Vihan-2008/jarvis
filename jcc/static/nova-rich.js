@@ -52,6 +52,14 @@ function artifact(lang, info, code, given) {
     icon(KIND_ICONS[kind]) + '<span class="nv-art-text"><b>' + name + '</b><small>' + KIND_NAMES[kind] + ' \u00b7 ' + count + (count === 1 ? ' line' : ' lines') + '</small></span><span class="nv-art-go">Open</span></button>' +
     '<details class="nv-art-code"><summary>Show its code here</summary>' + codeBlock(lang, code, false) + '</details></div>';
 }
+/* A draft of a skill (```skill, with "name:" and "about:" above its text): shown whole, and kept only when its owner says so. */
+function skillCard(code, open) {
+  const m = code.match(/^\s*(?:-{3,}\s*\n)?\s*name:[ \t]*([^\n]+)\n(?:about:[ \t]*([^\n]*)\n)?\s*(?:-{3,}[ \t]*\n)?\s*([\s\S]*\S)\s*$/i); if (!m) return '';
+  const name = m[1].toLowerCase().replace(/&\w+;|&#\d+;/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 31).replace(/-+$/, ''); if (!name) return '';
+  return '<section class="nv-skill-draft" data-name="' + name + '" aria-label="Draft of the skill ' + name + '"><header><b>/' + name + '</b><small>' + (m[2] || '').trim() + '</small></header>' +
+    '<div class="nv-skill-text" tabindex="0" role="region" aria-label="What it tells JARVIS to do">' + m[3] + '</div><footer>' + (open ? '<small>Still being written\u2026</small>' :
+    '<button type="button" class="primary" data-nv-skill>Save skill</button><small>Kept on this computer. Use it by typing /' + name + '.</small>') + '</footer></section>';
+}
 function rich(text) {
   const lines = esc(String(text ?? '')).split('\n'), out = []; let i = 0, para = [];
   const flush = () => { if (para.length) { out.push('<p>' + inline(para.join('<br>')) + '</p>'); para = []; } };
@@ -66,6 +74,9 @@ function rich(text) {
       const NAMED = /^\s*(?:\*\*)?(?:File|Artifact|Title)(?:\*\*)?:\s*(?:\*\*)?\s*`?([^`*]{2,80}?)`?(?:\*\*)?\s*$/i;
       const before = !para.length && out.length ? (out[out.length - 1].match(/^<p>((?:(?!<br>).)*)<\/p>$/) || [])[1] : null;
       const label = para.length ? para[para.length - 1].match(NAMED) : before ? before.replace(/<\/?(?:strong|code|em)>/g, '').match(NAMED) : null;
+      const skill = lang === 'skill' ? skillCard(code.join('\n'), !closed) : '';      // (while it is written, without its button)
+      if (skill) { flush(); out.push(skill); continue; }
+      if (!closed && lang === 'skill') { flush(); out.push('<p>Writing the skill\u2026</p>'); continue; }
       const made = closed ? artifact(lang, m[2] || '', code.join('\n'), label ? label[1] : '') : null;
       if (made && label) { if (para.length) para.pop(); else out.pop(); }
       flush(); out.push(made || codeBlock(m[1], code.join('\n'), !closed)); continue;

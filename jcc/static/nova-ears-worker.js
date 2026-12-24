@@ -18,7 +18,10 @@
 
    A second copy of this worker writes down what was said, for those with no transcription key: Moonshine (MIT), told
    'write-load' and then 'write' with a turn's sound; it answers 'written' with the text. (A copy of its own, so that
-   listening for the name and for talking over JARVIS goes on while a turn is written down.) */
+   listening for the name and for talking over JARVIS goes on while a turn is written down.)
+
+   A third copy says whose voice it was, for those who switched that on (jcc/voiceprint.py): told 'whose-load' and then
+   'whose' with a turn's sound, it answers 'voice' with 512 numbers that describe the voice, and how much speech there was. */
 'use strict';
 const RATE = 16000, VAD_N = 512, VAD_CTX = 64, STEP = 1280;
 const RING_S = 12;                                  // seconds of sound kept in memory (a turn that is being spoken keeps its own, however long)
@@ -400,6 +403,60 @@ async function write(sound, left) {                 // sound: Int16Array at 16 k
   return moonText(ids.slice(1));
 }
 
+// ---------------------------------------------------------------- CAM++: whose voice it was
+// The same steps as in jcc/voiceprint.py: only the parts with speech in them, 80 bands as Kaldi makes them, their average taken off.
+let whoseModel = null, whoseBands = null, whoseQueue = Promise.resolve();
+const WHOSE_MOST = 4, WHOSE_WIN = Float64Array.from({ length: 400 }, (_, i) => 0.54 - 0.46 * Math.cos(2 * Math.PI * i / 399));
+async function whoseLoad() {
+  runtime();
+  if (!vad) { vad = await make('silero_vad.onnx'); vadReset(); }
+  if (!whoseModel) whoseModel = await make('campplus.onnx');
+}
+function whoseMel() {
+  const mel = f => 1127 * Math.log(1 + f / 700), low = mel(20), step = (mel(8000) - low) / 81;
+  return Array.from({ length: 80 }, (_, i) => {
+    const a = low + i * step, b = a + step, c = b + step, w = []; let from = -1;
+    for (let k = 0; k < 256; k++) { const at = mel(k * RATE / 512), v = Math.min((at - a) / (b - a), (c - at) / (c - b)); if (v > 0) { if (from < 0) from = k; w.push(v); } }
+    return [Math.max(0, from), Float64Array.from(w)];
+  });
+}
+const re512 = new Float64Array(512), im512 = new Float64Array(512);
+const COS512 = Float64Array.from({ length: 256 }, (_, i) => Math.cos(2 * Math.PI * i / 512)), SIN512 = Float64Array.from({ length: 256 }, (_, i) => Math.sin(2 * Math.PI * i / 512));
+function fft512() {                                 // in place
+  for (let i = 1, j = 0; i < 512; i++) { let bit = 256; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { let t = re512[i]; re512[i] = re512[j]; re512[j] = t; t = im512[i]; im512[i] = im512[j]; im512[j] = t; } }
+  for (let size = 2; size <= 512; size <<= 1) for (let at = 0, half = size >> 1, step = 512 / size; at < 512; at += size) for (let k = 0; k < half; k++) {
+    const c = COS512[k * step], s = SIN512[k * step], a = at + k, b = a + half, r = re512[b] * c + im512[b] * s, i = im512[b] * c - re512[b] * s;
+    re512[b] = re512[a] - r; im512[b] = im512[a] - i; re512[a] += r; im512[a] += i;
+  }
+}
+function whoseFeatures(sound) {                     // sound: samples as 16-bit numbers. Returns [frames, frames * 80 numbers]
+  whoseBands = whoseBands || whoseMel();
+  const frames = 1 + Math.floor((sound.length - 400) / 160), out = new Float32Array(frames * 80), sum = new Float64Array(80);
+  for (let f = 0; f < frames; f++) {
+    const at = f * 160; let mean = 0; for (let i = 0; i < 400; i++) mean += sound[at + i]; mean /= 400;
+    re512.fill(0); im512.fill(0);
+    for (let i = 0; i < 400; i++) { const x = sound[at + i] - mean; re512[i] = (i ? x - 0.97 * (sound[at + i - 1] - mean) : x * 0.03) * WHOSE_WIN[i]; }
+    fft512();
+    for (let b = 0; b < 80; b++) { const [from, w] = whoseBands[b]; let e = 0; for (let k = 0; k < w.length; k++) e += w[k] * (re512[from + k] ** 2 + im512[from + k] ** 2); e = Math.log(Math.max(e, 1.1920929e-07)); out[f * 80 + b] = e; sum[b] += e; }
+  }
+  for (let f = 0; f < frames; f++) for (let b = 0; b < 80; b++) out[f * 80 + b] -= sum[b] / frames;
+  return [frames, out];
+}
+async function whose(sound) {                       // {voice, seconds}: voice is null where too little was said to tell
+  vadReset();
+  const kept = [], chunk = new Float32Array(VAD_N);
+  for (let at = 0; at + VAD_N <= sound.length && kept.length * VAD_N < WHOSE_MOST * RATE; at += VAD_N) {
+    for (let i = 0; i < VAD_N; i++) chunk[i] = sound[at + i] / 32768;
+    if (await vadRun(chunk) >= 0.5) kept.push(sound.subarray(at, at + VAD_N));
+  }
+  const words = new Int16Array(kept.length * VAD_N), seconds = words.length / RATE; kept.forEach((p, i) => words.set(p, i * VAD_N));
+  if (seconds < 0.4) return { voice: null, seconds };
+  const [frames, bands] = whoseFeatures(words);
+  const out = (await whoseModel.run({ [whoseModel.inputNames[0]]: new rt.Tensor('float32', bands, [1, frames, 80]) }))[whoseModel.outputNames[0]].data;
+  let length = 0; for (const v of out) length += v * v; length = Math.sqrt(length) || 1;
+  return { voice: Float32Array.from(out, v => v / length), seconds };
+}
+
 function post(message, transfer) { self.postMessage(message, transfer || []); }
 self.onmessage = async e => {
   const m = e.data || {};
@@ -440,6 +497,18 @@ self.onmessage = async e => {
     writing = writing.then(async () => {
       try { await writeLoad(); post({ type: 'written', id: m.id, text: await write(m.sound, m.early ? () => newestWrite !== m.id : null), ms: performance.now() - t0 }); }
       catch (error) { post({ type: 'written', id: m.id, error: String(error && error.message || error) }); }
+    });
+    return;
+  }
+  if (m.type === 'whose-load') {
+    try { await whoseLoad(); post({ type: 'whose-ready' }); } catch (error) { post({ type: 'error', text: String(error && error.message || error) }); }
+    return;
+  }
+  if (m.type === 'whose') {
+    const t0 = performance.now();
+    whoseQueue = whoseQueue.then(async () => {
+      try { await whoseLoad(); post({ type: 'voice', id: m.id, ...await whose(m.sound), ms: performance.now() - t0 }); }
+      catch (error) { post({ type: 'voice', id: m.id, voice: null, seconds: 0, error: String(error && error.message || error) }); }
     });
     return;
   }

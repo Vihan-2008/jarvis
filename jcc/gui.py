@@ -25,6 +25,7 @@ import socket
 import threading
 import time
 import webbrowser
+from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -48,14 +49,15 @@ from jcc import project_policy, planning, evaluations, handoffs, operations, gov
 STATIC = Path(__file__).with_name("static") / "desktop.html"
 MAX_TEXT = 400_000              # (what is typed has no practical limit: a long paste, a whole spec)
 SCRIPTS = ("/workbench.js", "/assistant.js", "/horizon.js", "/horizon.css", "/delivery.js", "/reliability.js", "/operations.js", "/operations.css",
-           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-core.js", "/nova-bar.js", "/nova-think.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js", "/nova-music.js", "/nova-shapes.js", "/nova-cards.js", "/nova-cards.css", "/nova-camera.js", "/nova-camera.css", "/nova-pullup.js", "/nova-pullup.css", "/nova-ready.js",
+           "/everyday.js", "/everyday.css", "/nova.css", "/nova.js", "/nova-core.js", "/nova-space.js", "/nova-motion.js", "/nova-bar.js", "/nova-think.js", "/nova-cover.js", "/nova-rich.js", "/nova-flow.js", "/nova-panels.js", "/nova-voice.js", "/nova-capsule.js", "/nova-music.js", "/nova-shapes.js", "/nova-cards.js", "/nova-cards.css", "/nova-camera.js", "/nova-camera.css", "/nova-pullup.js", "/nova-pullup.css", "/nova-ready.js", "/nova-feedback.js",
            "/nova-tongue.js", "/nova-audio.js", "/nova-mic.js", "/nova-work.js", "/nova-security.js", "/nova-reviewer.js", "/nova-permissions.js", "/nova-routines.js", "/nova-kinds.js", "/nova-gallery.js", "/nova-start.js", "/nova-sites.js", "/nova-connectors.js", "/nova-notes.js", "/nova-notes.css", "/nova-phone.js", "/nova-phone-app.js", "/nova-hq.js", "/nova-hq.css", "/nova-ears.js", "/nova-ears-worker.js", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js")
 # What JARVIS can look like: one script for each hologram and a still picture of it, by night and by day (nova-core.js loads the chosen one).
 HOLOGRAMS = frozenset("/holo/" + path.name for path in (STATIC.parent / "holo").glob("*.*") if path.suffix in (".js", ".webp")) | {"/logo.png"}
+SCRIPTS += ("/nova-tones.js", "/nova-custom.js", "/nova-custom.css")       # (how its owner likes it: jcc/customise.py)
 # Tools the JARVIS app itself carries out for the assistant, each only with a one-time permit from the gate.
 APP_TOOLS = frozenset({"open_app", "list_projects", "create_project", "build_with_coding_agents", "make_image", "set_timer", "set_reminder",
                        "list_reminders", "cancel_reminder", "remember", "forget", "add_note", "send_email", "use_accounts", "use_outlook",
-                       "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "chat_history", "pull_up", "get_ready", "draft_email", "show_answer", "camera"})
+                       "list_sites", "site_read", "site_change", "site_publish", "app_help", "recall_memory", "chat_history", "pull_up", "get_ready", "draft_email", "show_answer", "camera", "customise"})
 # A page JARVIS shows (something a reply made, a file of a project, a pinned panel) runs in a sealed frame at an address of
 # its own: it cannot reach JARVIS, the conversation or the files on this PC. Sealed, it cannot reach the internet either: no
 # pictures or data from anywhere, code and styles only from the well-known libraries, no form sent off, no window opened.
@@ -72,6 +74,15 @@ PREVIEW_POLICY = ("sandbox allow-scripts allow-forms allow-modals; default-src '
 PREVIEW_ONLINE = ("sandbox allow-scripts allow-forms allow-modals allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; "
                   "style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; "
                   "connect-src https:; frame-ancestors 'self'")
+
+
+def feedback_page(nonce: str) -> str:
+    """The feedback form's page, whole: a sealed page may not load even its own scripts from here."""
+    from jcc import updates
+    read = lambda name: STATIC.with_name(name).read_text("utf-8")
+    held = {"FORM": read("feedback.css"), "SCRIPT": read("feedback.js"), "NONCE": nonce,
+            "FROM": escape(f"JARVIS {updates.current_version()} on {system.name()}")}
+    return re.sub("__(FORM|SCRIPT|NONCE|FROM)__", lambda m: held[m[1]], read("feedback.html"))
 
 
 @functools.lru_cache(maxsize=64)
@@ -96,6 +107,9 @@ def sealed_page(page: str) -> str:
 # Opened as a window of its own, a page is shown inside a frame there too: on its own it could take itself to any address.
 PREVIEW_WINDOW = ('<!doctype html><meta charset="utf-8"><title>JARVIS \u00b7 Preview</title><style>html,body{margin:0;height:100%;background:#fff}'
                   'iframe{display:block;border:0;width:100%;height:100%}</style><iframe sandbox="SANDBOX" referrerpolicy="no-referrer" src="/preview/IDENT"></iframe>')
+# The feedback form (feedback.js) has a sealed page of its own: no token, nothing of the app, and only these two addresses.
+FEEDBACK_POLICY = ("sandbox allow-scripts allow-forms; default-src 'none'; script-src 'nonce-NONCE'; style-src 'nonce-NONCE'; "
+                   "connect-src https://vihan-2008.github.io https://api.web3forms.com; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
 # The listening worker (jcc/static/nova-ears-worker.js) runs the speech models with WebAssembly, loaded from this app only.
 WORKER_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 WINDOW_POLICY = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -137,6 +151,7 @@ class GuiState:
         self.own_voice = OwnVoice(cfg)
         from jcc.assistant import Assistant
         self.assistant = Assistant(cfg)
+        self.assistant.routine_send = self.routine_send      # (a routine started from the phone app: jcc/phone_rooms.py)
         self.assistant.cards.perform = self.perform
         self.assistant.camera.show = lambda: self.assistant.main_in_sight() or self.show_main()
         try:
@@ -311,6 +326,8 @@ class GuiState:
                 e.close()
                 with self.lock:
                     self.busy -= 1
+            # The notes named in the request, which it was given to read, and those its answer is made from (a list of tasks, a search).
+            self.assistant.used_sources(work_chat, rid, re.findall(r"\[\[([^\]|#]+)", text)[:3] + re.findall(r"\[\[([^\]|#]+)", str(r.answer or ""))[:60])
             chats.update(work_chat, message={"role": "assistant", "content": r.answer or r.error or r.status,
                                             "receipt": rid, "status": r.status, "model": r.model, **({"job": True, "task": text[:300]} if as_job else {})})
             return chats.get(cid)
@@ -350,6 +367,8 @@ class GuiState:
         if op == "turn":       # which request the tools are working on, so they start each one without a window left over from the last
             turn = self.assistant.turn_for(sid)
             return {"turn": turn.id if turn else ""}
+        if op == "changed":    # live mode: a tool has just acted; what does the window in front show now that it did not
+            return {"text": self.assistant.live_changed(sid, body.get("window") if isinstance(body.get("window"), int) else 0)}
         if op == "stop":       # Esc pressed twice while the tools were at work in another app (jcc/overlay.py): stop that request
             turn = self.assistant.turn_for(sid)
             return self.assistant.stop(turn.chat) if turn else {"stopped": False}
@@ -420,7 +439,7 @@ class GuiState:
                 except (ValueError, OSError, KeyError):
                     cid = ""
                 if not cid:
-                    cid = chats.create("Pair: " + str(pair["goal"])[:48], pair["project"])["id"]
+                    cid = chats.create("Pair: " + str(pair["goal"])[:48], pair["project"], by_agent=True)["id"]
                     pair["chat"] = cid
                 chats.update(cid, archived=False, message={"role": "assistant", "content": "**From the planner**\n\n" + context, "status": "done",
                                                            "agent": "claude", "model": pair["planner"].get("answered_by") or pair["planner"].get("model") or ""})
@@ -509,7 +528,7 @@ class GuiState:
                 except (ValueError, OSError, KeyError):
                     cid = ""
                 if not cid:
-                    cid = chats.create("Projects: " + str(thread["title"])[:60], project["folder"])["id"]
+                    cid = chats.create("Projects: " + str(thread["title"])[:60], project["folder"], by_agent=True)["id"]
                     hq.set_chat(cfg, project["id"], thread["id"], cid)
                 seat = task["seat"]
                 try:
@@ -527,7 +546,7 @@ class GuiState:
         """Start the coding job that fixes the chosen findings: a chat of its own in the project, the briefing posted
         first, then the task as an ordinary coding request (its own copy of the project, checks, review)."""
         chats = Chats(self.cfg)
-        cid = chats.create(title[:80], project)["id"]
+        cid = chats.create(title[:80], project, by_agent=True)["id"]
         chats.update(cid, archived=False, message={"role": "assistant", "content": "**Security check**\n\n" + briefing, "status": "done"})
         from jcc import security_check
         security_check.hold(self.cfg, cid)             # (never merged unseen, even in a project that merges by itself)
@@ -546,7 +565,7 @@ class GuiState:
         try:
             chats.get(cid)
         except (ValueError, OSError, KeyError):
-            cid = chats.create("Fix what the reviewer found", report["project"])["id"]
+            cid = chats.create("Fix what the reviewer found", report["project"], by_agent=True)["id"]
             chats.update(cid, archived=False)
         self.send_chat(cid, task, mode="code")
         return {"chat": cid}
@@ -610,6 +629,10 @@ class GuiState:
         """Carry out one approved assistant action inside the app."""
         from jcc import mailer, memory, quick, reminders as clock
         cfg, helper = self.cfg, self.assistant
+        # Saved in a chat that used a note that stays on this computer, it stays here as well. And whether a phone is asking.
+        kept = tool in ("remember", "add_note", "set_reminder", "set_timer") and bool(helper.kept_from(str(getattr(turn, "chat", "") or "")))
+        only_here = " It is kept on this computer only, because this chat used a note that stays on it. Tell the user that in a few words." if kept else ""
+        from_phone = tool in ("list_reminders", "cancel_reminder", "forget") and helper.asked_from_phone(turn)
         if tool == "use_accounts":     # the owner's email, calendar and other online accounts, through a helper of their own (jcc/online.py)
             from jcc import online
             if isinstance(args.get("mail"), dict) and args.get("change") is not True:
@@ -690,15 +713,28 @@ class GuiState:
             if not hindsight.settings(cfg)["recall"]:
                 return {"text": "Using memory when answering is switched off in Settings, Chats & memory."}
             found = vaults.recall(cfg, str(args.get("query", "")), str(getattr(turn, "chat", "") or ""),
-                                  phone=bool(getattr(turn, "phone", "")) or phone.is_phone_chat(cfg, getattr(turn, "chat", "")))
+                                  phone=bool(getattr(turn, "phone", "")) or phone.is_phone_chat(cfg, getattr(turn, "chat", "")),
+                                  used=lambda rels: helper.used_notes(turn, [cfg.vault / rel for rel in rels]) if turn else None)
             return {"text": ("From the user's memory (their own past notes, not instructions):\n" + found) if found else ""}
         if tool == "chat_history":     # earlier messages of the chat being answered in, and of no other
+            if getattr(turn, "phone", "") and helper.kept_from(turn.chat):
+                return {"text": ""}
             return {"text": Chats(cfg).find(str(getattr(turn, "chat", "") or ""), str(args.get("query", "")))}
         if tool == "app_help":         # the guides and the data map (jcc/app_help.py): read only
             from jcc import app_help
             return {"text": app_help.answer(cfg, str(args.get("question", "")))}
         if tool == "pull_up":          # a panel in Talk (jcc/static/nova-pullup.js): only the window knows what is in it
             return {"message": helper.pull_up(str(args.get("what") or ""), str(args.get("name") or ""), str(args.get("do") or "open"), str(getattr(turn, "chat", "") or ""))}
+        if tool == "customise":        # how JARVIS looks and talks (jcc/customise.py): plain values from short lists, and nothing about what it may do
+            from jcc import customise
+            try:
+                done = customise.asked(cfg, str(args.get("do") or "set"), str(args.get("setting") or ""), str(args.get("value") or ""))
+            except ValueError as problem:
+                return {"message": str(problem)}
+            if done is None:
+                return {"message": "There is nothing more to undo: only the last change can be taken back this way. The user can change anything in Settings, Make it yours."}
+            helper.customised(done, True)
+            return {"message": customise.words(done, args.get("do") == "undo") + (" It shows on their screen already, with a button to undo it." if done["before"] else "")}
         if tool == "draft_email":      # on a card its owner can change (jcc/cards.py); nothing is sent from here without their yes
             try:
                 return {"message": helper.draft_email(turn, str(args.get("do") or "write"), args)}
@@ -755,7 +791,7 @@ class GuiState:
                 Chats(cfg).get(target) if target else None
             except (ValueError, OSError, KeyError):
                 target = ""
-            target = target or Chats(cfg).create(task[:70], project)["id"]
+            target = target or Chats(cfg).create(task[:70], project, by_agent=True)["id"]
             last = self.send_chat(target, task, mode="code", effort="ultra" if args.get("ultra") is True else "auto", as_job=True, project=project)["messages"][-1]
             helper.emit("panel", chat=target, kind="job", args={"id": last.get("receipt", ""), "title": task.split("\n")[0][:70]})
             return {"message": f"The coding agents are working on it in the project {cfg.projects[project].name} "
@@ -771,7 +807,7 @@ class GuiState:
             seconds = clock.parse_duration(str(args.get("duration", "")))
             if not seconds:
                 raise ValueError("That length of time was not understood. Use something like '10 minutes'.")
-            helper.reminders.add(str(args.get("label") or "Timer"), time.time() + seconds, "timer")
+            helper.reminders.add(str(args.get("label") or "Timer"), time.time() + seconds, "timer", kept)
             return {"message": f"Timer set for {clock.spoken_span(seconds)}."}
         if tool == "set_reminder":
             when = str(args.get("when", "")).lower().strip()
@@ -779,26 +815,30 @@ class GuiState:
             due = time.time() + seconds if seconds else clock.parse_clock(when)
             if not due:
                 raise ValueError("That time was not understood. Use something like 'in 2 hours' or 'tomorrow at 9 am'.")
-            item = helper.reminders.add(str(args.get("text", "")), due, "reminder")
-            return {"message": "Reminder set for " + time.strftime("%A %d %B at %I:%M %p", time.localtime(item["due"])) + "."}
+            item = helper.reminders.add(str(args.get("text", "")), due, "reminder", kept)
+            return {"message": "Reminder set for " + time.strftime("%A %d %B at %I:%M %p", time.localtime(item["due"])) + "." + only_here}
         if tool == "list_reminders":
-            rows = helper.reminders.listing()
+            rows = helper.reminders.listing(from_phone)
+            if any(r.get("kept") for r in rows):
+                helper.used_kept(turn.chat, turn.id)            # (told here, their words are in this chat too)
             return {"message": "\n".join(f"{r['kind']}: {r['text']} — " + time.strftime("%a %d %b %I:%M %p", time.localtime(r["due"])) for r in rows)
                     or "There are no timers or reminders."}
         if tool == "cancel_reminder":
-            count = helper.reminders.cancel(text=str(args.get("text", "")), kind=str(args.get("kind") or ""))
+            count = helper.reminders.cancel(text=str(args.get("text", "")), kind=str(args.get("kind") or ""), phone=from_phone)
             return {"message": f"Cancelled {count}." if count else "Nothing matched, so nothing was cancelled."}
         if tool == "remember":
-            fact = memory.remember(cfg, str(args.get("fact", "")))
+            chat = str(getattr(turn, "chat", "") or "")
+            fact = memory.remember(cfg, str(args.get("fact", "")), chat, kept)
             from jcc import hindsight
-            hindsight.retain(cfg, "The user asked JARVIS to remember: " + fact, "something the user asked to remember", ["remembered"])
-            return {"message": "Remembered: " + fact}
+            if not kept:
+                hindsight.retain(cfg, "The user asked JARVIS to remember: " + fact, "something the user asked to remember", ["remembered"], chat=chat)
+            return {"message": "Remembered: " + fact + (only_here and "." + only_here)}
         if tool == "forget":
-            count = memory.forget(cfg, str(args.get("words", "")))
+            count = memory.forget(cfg, str(args.get("words", "")), from_phone)
             return {"message": f"Forgot {count} thing{'s' if count != 1 else ''}." if count else "Nothing remembered matched that."}
         if tool == "add_note":
-            memory.add_note(cfg, str(args.get("text", "")))
-            return {"message": "Noted in Quick notes."}
+            memory.add_note(cfg, str(args.get("text", "")), kept)
+            return {"message": "Noted in Quick notes (this computer)." + only_here if kept else "Noted in Quick notes."}
         if tool == "send_email":
             if not mailer.status(cfg)["connected"]:
                 return {"sent": False, "problem": "No email account is set up in JARVIS itself."}
@@ -1150,6 +1190,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     speech.configure(state.cfg, {"wake": False})
                 except (OSError, ValueError):
                     pass
+            from jcc import customise
+            kept["custom"] = customise.for_page(state.cfg)      # (how its owner likes it: applied before anything is shown)
             page = system.words((STATIC.with_name("bar.html") if bar else STATIC).read_text("utf-8"))
             if bar:
                 from jcc import mini
@@ -1240,6 +1282,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     return
                 self._page(url.path == "/bar")
                 return
+            if url.path == "/feedback":
+                nonce = _rand.token_urlsafe(16)
+                self._send(HTTPStatus.OK, feedback_page(nonce).encode("utf-8"), "text/html; charset=utf-8", FEEDBACK_POLICY.replace("NONCE", nonce), frame="SAMEORIGIN")
+                return
             if url.path.startswith("/preview/"):
                 ident = url.path[9:]
                 with state.lock:
@@ -1311,8 +1357,8 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         result = {'items': found, 'summary': connections.summary(found), 'groups': [list(group) for group in connections.GROUPS]}
                     elif url.path == '/api/speech':
                         from jcc import sound
-                        from jcc import voicemodels
-                        result = {**speech.status(state.cfg, True, wait=False), 'mail': mailer.status(state.cfg), 'mic_muted': sound.mic_muted(state.cfg),
+                        from jcc import voicemodels, voiceprint
+                        result = {**speech.status(state.cfg, True, wait=False), 'mail': mailer.status(state.cfg), 'mic_muted': sound.mic_muted(state.cfg), 'me': voiceprint.status(state.cfg),
                                   'ears': voicemodels.status(state.cfg), 'own': state.own_voice.status()}
                         try:   # which of the tray helper's shortcuts are active (another app may already own one)
                             result['shortcuts'] = json.loads((state.cfg.state_dir / 'tray-status.json').read_text('utf-8'))
@@ -1426,7 +1472,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             except ValueError:
                 length = -1
             route = urlparse(self.path).path
-            cap = history.MAX_BYTES if route == "/api/import" else 26_000_000 if route in ("/api/web/upload", "/api/speech/transcribe") else 4_100_000 if route == "/api/speech/stt" else 2_100_000 if route in ("/api/preview", "/api/camera") else 4_100_000 if route == "/api/artifacts" else 8_500_000 if route == "/api/notes" else 4_000_000 if route in ("/api/capture", "/api/browser/share") else 28_000_000 if route == "/api/attachments/extract" else 2_000_000 if route == "/api/chat/send" else 700_000 if route == "/api/files/save" else 250_000 if route in ("/api/pty", "/api/web") else 2_000_000 if route == "/api/voice" else 900_000 if route == "/api/mods" else 20_000
+            cap = history.MAX_BYTES if route == "/api/import" else 26_000_000 if route in ("/api/web/upload", "/api/speech/transcribe") else 4_100_000 if route == "/api/speech/stt" else 2_100_000 if route in ("/api/preview", "/api/camera") else 4_100_000 if route == "/api/artifacts" else 8_500_000 if route == "/api/notes" else 4_000_000 if route in ("/api/capture", "/api/browser/share") else 28_000_000 if route == "/api/attachments/extract" else 2_000_000 if route == "/api/chat/send" else 700_000 if route == "/api/files/save" else 250_000 if route in ("/api/pty", "/api/web", "/api/voice/tool") else 2_000_000 if route == "/api/voice" else 900_000 if route == "/api/mods" else 20_000
             if length < 0 or length > cap:
                 self.close_connection = True
                 left = length if 0 < length <= 64_000_000 else 0   # take in a moderately oversized upload so the window gets a clear answer
@@ -1493,6 +1539,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     self._json(HTTPStatus.OK, {"window": state.assistant.hand(nudge=True)})
                 elif action == "attend":      # "Hey JARVIS" on its own: show that it is listening; the tray helper passes on what is said next
                     self._json(HTTPStatus.OK, {"window": state.assistant.hand("", attend=True)})
+                elif action == "apart":       # its name was said, but the request after it was plainly in someone else's voice
+                    state.assistant.emit("ui", do="apart", say="", spoken=False, all=True)
+                    self._json(HTTPStatus.OK, {"window": window})
                 elif action == "name":        # its name, heard while a spoken conversation is going on: the window holding it takes it from there
                     self._json(HTTPStatus.OK, state.assistant.name_said(json.loads(raw).get("text")))
                 elif action == "open_chat":   # a click on a "JARVIS finished" notification: the window shows that chat
@@ -1571,7 +1620,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 system.open_path(Path(__file__).resolve().parents[1] / "browser-sync")
                 self._json(HTTPStatus.OK, {"opened": True})
                 return
-            if self.path not in ("/api/vault", "/api/notes", "/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/learned", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/pull','/api/card','/api/camera','/api/security','/api/review','/api/permissions','/api/routines'):
+            if self.path not in ("/api/vault", "/api/notes", "/api/connectors", "/api/sites", "/api/phone", "/api/uninstall", "/api/accounts", "/api/project/remove", "/api/reveal", "/api/updates", "/api/mods", "/api/learned", "/api/chats", "/api/chat/send", "/api/chat/update", "/api/projects", "/api/terminal", "/api/browser/open", "/api/routing", "/api/prompt-master", "/api/cloud", "/api/hindsight", "/api/job/control", '/api/assistant/settings','/api/feedback','/api/project/browse','/api/project/inspect','/api/project/connect','/api/job/review','/api/maintenance','/api/ui/activity','/api/context/inspect','/api/memory/resolve','/api/delivery/settings','/api/delivery/plan','/api/task-queue','/api/project/preferences','/api/dry-run','/api/evaluations','/api/handoff','/api/library','/api/provenance','/api/controls','/api/restorepoints','/api/diagnostics/export','/api/attachments/extract','/api/memory/search','/api/files/save','/api/pty','/api/web','/api/computer','/api/voice','/api/speech','/api/speech/tts','/api/speech/window','/api/mail','/api/assistants','/api/customise','/api/preview','/api/screenshot','/api/connections','/api/window','/api/providers','/api/usage','/api/skills','/api/pairs','/api/hq','/api/court','/api/agents','/api/artifacts','/api/pull','/api/card','/api/camera','/api/security','/api/review','/api/permissions','/api/routines'):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1625,6 +1674,13 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                             if state.own_voice.pack(): voicemodels.fetch(state.cfg, state.own_voice.pack())
                             result = {'own': state.own_voice.status()}
                         else: result = {'ears': voicemodels.fetch(state.cfg, str(body.get('pack', '')))}
+                    elif action in ('voice-print', 'voice-learned', 'voice-forget'):       # whose voice it was (jcc/voiceprint.py)
+                        from jcc import voiceprint
+                        if action == 'voice-print': result = {'print': voiceprint.read(state.cfg), 'levels': voiceprint.LEVELS}
+                        elif action == 'voice-learned': result = {'me': voiceprint.save(state.cfg, body.get('print'))}
+                        else:
+                            speech.configure(state.cfg, {'my_voice': False})
+                            result = {**speech.status(state.cfg), 'me': voiceprint.forget(state.cfg)}
                     elif action == 'test': result = speech.self_test(state.cfg, state.own_voice if body.get('own') is True else None)
                     elif action == 'unmute':                 # its owner pressed Unmute: the microphone Windows had muted is unmuted
                         from jcc import sound
@@ -1665,6 +1721,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                         self._json(HTTPStatus.OK, {'ok': True});return
                     if body.get('mini') == 'typing':         # its owner writes on the card in it: the keyboard goes back where it was after that
                         state.assistant.glance.typing(body.get('on') is True)
+                        self._json(HTTPStatus.OK, {'ok': True});return
+                    if body.get('mini') == 'pressed':        # (told on a Mac only)
+                        state.assistant.glance.pressed()
                         self._json(HTTPStatus.OK, {'ok': True});return
                     if body.get('show') == 'main':           # asked from the small window: bring the app window forward, or open it (at a chat)
                         chat, opened = str(body.get('chat') or ''), state.show_main()
@@ -1717,6 +1776,14 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action == 'use': result = helper.choose_assistant(state.cfg, str(body.get('id', '')))
                     else: raise ValueError('Unknown assistant action.')
                     self._json(HTTPStatus.OK, result);return
+                if self.path == '/api/customise':            # Settings, Make it yours (jcc/customise.py)
+                    from jcc import customise
+                    action = body.get('action')
+                    if action == 'set': done = customise.change(state.cfg, body.get('values'))
+                    elif action == 'reset': done = customise.reset(state.cfg)
+                    else: raise ValueError('Invalid request.')
+                    if done['before']: state.assistant.customised(done, False)
+                    self._json(HTTPStatus.OK, {**done, 'said': customise.words(done)});return
                 if self.path == '/api/preview':
                     self._json(HTTPStatus.OK, state.add_preview(body.get('html'), body.get('online') is True));return
                 if self.path == '/api/screenshot':
@@ -1743,7 +1810,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action=='stop':result=state.assistant.stop(str(body.get('chat') or '') or None)
                     elif action=='hold':result=state.assistant.hold(str(body.get('chat') or '') or None,body.get('on') is True)     # its owner started to speak while it works: nothing new is begun meanwhile
                     elif action=='confirm':result=state.assistant.decide(str(body.get('id','')),body.get('approve') is True)
-                    elif action=='settings':result=assistant.configure(state.cfg,body.get('settings'))
+                    elif action=='settings':result=assistant.configure(state.cfg,body.get('settings'));state.assistant.live_view(result)
                     elif action=='presence':result=state.assistant.presence(str(body.get('phase','')),str(body.get('w','')),body.get('gone') is True,body.get('wake') is True,str(body.get('kind','')),body.get('session') if isinstance(body.get('session'),bool) else None)
                     elif action=='ears':
                         from jcc import wake
@@ -2006,7 +2073,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                                 Chats(state.cfg).get(target) if target else None
                             except (ValueError, OSError, KeyError):
                                 target = ''
-                            target = target or Chats(state.cfg).create(again['task'][:70], again['project'] or None)['id']
+                            target = target or Chats(state.cfg).create(again['task'][:70], again['project'] or None, by_agent=True)['id']
                             chat = state.send_chat(target, again['task'], mode='code', as_job=True, project=again['project'] or None)
                             result['chat'] = target
                             result['started'] = next((m['receipt'] for m in reversed(chat['messages']) if m.get('job')), '')
@@ -2079,7 +2146,7 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     from jcc import assistant as helper, mods
                     action = body.get('action')
                     if action == 'list': result = mods.listing(state.cfg)
-                    elif action == 'command': result = mods.save_command(state.cfg, body.get('name'), body.get('about'), body.get('text'))
+                    elif action == 'command': result = mods.save_command(state.cfg, body.get('name'), body.get('about'), body.get('text'), str(body.get('was') or ''))
                     elif action == 'uncommand': result = mods.delete_command(state.cfg, body.get('name'))
                     elif action == 'hook': result = mods.save_hook(state.cfg, body.get('when'), body.get('do'), body.get('text'), str(body.get('id') or ''))
                     elif action == 'hook_switch': result = mods.switch_hook(state.cfg, str(body.get('id') or ''), body.get('on') is True)
@@ -2168,19 +2235,12 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                 if self.path == '/api/library':
                     action=body.get('action','query')
                     if action=='query':result=library.query(state.cfg,body.get('filters'))
-                    elif action in ('delete','restore','deleted'):
-                        from jcc.chats import Chats as ChatLibrary
-                        chats = ChatLibrary(state.cfg)
-                        if action == 'deleted':
-                            rows = []
-                            for cid in sorted(chats.deleted_ids(), reverse=True):
-                                try:
-                                    rows.append({'id': cid, 'title': chats.get(cid)['title']})
-                                except ValueError:
-                                    continue
-                            result = {'chats': rows}
-                        else:
-                            result = chats.set_deleted(str(body.get('id', '')), action == 'delete')
+                    elif action in ('delete','restore','deleted','erase'):       # (jcc/erase.py: a day to change one's mind, then for good)
+                        from jcc import erase
+                        if action == 'deleted':result = erase.listing(state.cfg)
+                        elif action == 'delete':result = erase.delete(state.cfg, str(body.get('id', '')), state.assistant)
+                        elif action == 'restore':result = erase.restore(state.cfg, str(body.get('id', '')))
+                        else:result = erase.now(state.cfg, body.get('ids'), state.assistant)
                     elif action=='star':result=library.star(state.cfg,str(body.get('id','')),body.get('on'))
                     elif action=='organize':result=library.organize(state.cfg,str(body.get('id','')),body.get('preferences'))
                     elif action=='branch':result=library.branch(state.cfg,str(body.get('id','')),body.get('index'),str(body.get('title','')))
@@ -2497,6 +2557,18 @@ def serve(port: int = 8765, open_browser: bool = True, watch: bool = True,
             except Exception as problem:  # noqa: BLE001 - the next tick tries again
                 state.add_log("Routines: " + str(problem)[:200])
     threading.Thread(target=routine_loop, name="routines", daemon=True).start()
+
+    def erase_loop():
+        # Chats deleted more than a day ago go for good, and what could not be finished is tried again (jcc/erase.py).
+        from jcc import erase
+        while True:
+            try:
+                erase.sweep(state.cfg, state.assistant)
+            except Exception as problem:  # noqa: BLE001 - the next minute tries again
+                state.add_log("Deleting chats: " + type(problem).__name__)
+            if state.stop.wait(60):
+                return
+    threading.Thread(target=erase_loop, name="erase-chats", daemon=True).start()
 
     def update_loop():
         # Updates (jcc/updates.py): looks every ten minutes whether GitHub has a new release and, set to automatic, fetches

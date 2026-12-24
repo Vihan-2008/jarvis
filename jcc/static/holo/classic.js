@@ -305,7 +305,7 @@ void main(){
     for (let i = 0; i < 3; i++) { v.a[i] += (look.a[i] - v.a[i]) * ease(3); v.b[i] += (look.b[i] - v.b[i]) * ease(3); }
     v.code += (to.code - v.code) * ease(3.4); v.zoom += (to.zoom - v.zoom) * ease(4); v.calm += (to.calm - v.calm) * ease(3);
     v.voice += (to.voice - v.voice) * ease(22); v.tx += (to.tx - v.tx) * ease(3); v.ty += (to.ty - v.ty) * ease(3);
-    v.reveal = still ? 1 : Math.min(1, (now - revealAt) / 1100); v.reveal = 1 - Math.pow(1 - v.reveal, 2.2);
+    v.reveal = still ? 1 : Math.min(1, (now - revealAt) / 500); v.reveal = 1 - Math.pow(1 - v.reveal, 2.2);
     const pulse = still ? 0 : Math.max(0, 1 - (now - pulseAt) / 900);
     /* small, rare disturbances: a slice slips (every 7 to 14 s, 90 ms) and the light dips (at most twice a second) */
     let glitch = 0;

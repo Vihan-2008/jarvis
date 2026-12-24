@@ -21,7 +21,7 @@ class TestTray(unittest.TestCase):
                 self.assertEqual(struct.unpack("<IiiHH", data[offset:offset + 16]), (40, size, size * 2, 1, 32))
         self.assertEqual(len(data), end)
 
-    def test_the_logo_has_its_j_its_light_and_clear_corners_at_every_size(self):
+    def test_the_logo_has_its_layers_its_ring_and_clear_corners_at_every_size(self):
         from jcc import icon
         for size in (*icon.SIZES, 180):
             picture = icon.pixels(size)
@@ -30,9 +30,12 @@ class TestTray(unittest.TestCase):
                 """How bright the brightest of a few pixels around a place is."""
                 rows, columns = (range(int((at - wide) * size), int((at + wide) * size) + 1) for at in (y, x))
                 return max(sum(picture[(row * size + column) * 4:(row * size + column) * 4 + 3]) / 3 for row in rows for column in columns)
-            self.assertGreater(light(0.68, 0.35), 225, f"the J's stem at {size}")
-            self.assertLess(light(0.25, 0.25, 0.02), 90, f"the dark room at {size}")
-            self.assertGreater(light(0.12, 0.85), 85, f"the rings of light at {size}")
+            down = [sum(picture[(row * size + size // 2) * 4:(row * size + size // 2) * 4 + 3]) / 3 for row in range(size)]
+            bright = "".join("x" if v > 120 else " " for v in down).split()
+            self.assertGreaterEqual(len(bright), 4, f"three layers or more stay apart from each other and from the ring at {size}")
+            self.assertGreater(max(down), 225, f"the light at {size}")
+            self.assertLess(light(0.1, 0.25, 0.02), 90, f"the dark around it at {size}")
+            self.assertGreater(light(0.1, 0.78), 120, f"the ring at {size}")
             self.assertEqual(picture[3], 0, "the corners are see-through")
         self.assertEqual({icon.pixels(32, "full")[at] for at in range(3, 32 * 32 * 4, 4)}, {255}, "a phone cuts its own shape")
 

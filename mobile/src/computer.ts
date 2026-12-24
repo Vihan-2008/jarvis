@@ -4,7 +4,7 @@ import { AppState, Platform } from 'react-native';
 import link from '../modules/jarvis-link/src/index.ts';
 import { service } from './core/ai.ts';
 import type { PairCode } from './core/pair.ts';
-import { chats, dropKey, forgetComputer, jobs, keys, messages, secret, setKey, setSetting, settings, type Chat, type Job } from './data.ts';
+import { chats, dropKey, forgetComputer, jobs, keys, messages, projects, secret, setKey, setSetting, settings, told, type Chat, type Job } from './data.ts';
 import { Store } from './store.ts';
 
 /** The paired computer. Kept in the phone's secure store: its key is where it is, and this phone's own key is who asks. */
@@ -13,11 +13,11 @@ export type Ask = { id: string; chat: string; question: string; detail: string; 
 export type Live = { turn: string; text: string; step: string };
 type State = {
   paired: Paired | null; status: 'off' | 'connecting' | 'on'; path: '' | 'direct' | 'relay'; problem: string;
-  asks: Ask[]; live: Record<string, Live>; busy: string[]; jarvis: string; removed: string;
+  asks: Ask[]; live: Record<string, Live>; busy: string[]; jarvis: string;
 };
 
 const readPaired = (): Paired | null => { try { return JSON.parse(secret.get('computer') ?? 'null'); } catch { return null; } };
-export const computer = new Store<State>({ paired: readPaired(), status: 'off', path: '', problem: '', asks: [], live: {}, busy: [], jarvis: '', removed: '' });
+export const computer = new Store<State>({ paired: readPaired(), status: 'off', path: '', problem: '', asks: [], live: {}, busy: [], jarvis: '' });
 
 /** What the computer said no to, in its own words. */
 export class Said extends Error { code: string; constructor(code: string, text: string) { super(text); this.code = code; } }
@@ -68,13 +68,28 @@ function request(to: { computer: string; where: string }, body: object, files: s
   return { done, cancel: () => { link!.cancel(req).catch(() => {}); } };
 }
 
+/** A computer that lost its power says no goodbye, and the link itself needs half a minute to notice. So when an answer is slow,
+ *  one small question is asked beside it; without an answer to that either the link is dropped, and whatever waits is kept. */
+let testing = false;
+async function alive(paired: Paired) {
+  if (testing || computer.now.status !== 'on') return;
+  testing = true;
+  let heard = false;
+  const small = request(paired, { v: 1, op: 'hello', name: phoneName() }, [], () => { heard = true; });
+  await Promise.race([small.done.catch(() => {}), new Promise(r => setTimeout(r, 4000))]);
+  testing = false;
+  if (!heard && computer.now.status === 'on' && computer.now.paired?.computer === paired.computer) link?.close().catch(() => {});
+}
+
 /** Asks the paired computer for one thing. */
 async function ask<T = any>(op: string, body: object = {}, files: string[] = []): Promise<T> {
   const paired = computer.now.paired;
   if (!paired) throw new Error('No computer is connected.');
   let got: any = null;
+  const slow = files.length ? undefined : setTimeout(() => { if (!got) alive(paired).catch(() => {}); }, 4000);      // (files take their time)
   try { await request(paired, { v: 1, op, ...body }, files, row => { got = row; }).done; }
   catch (problem) { if (problem instanceof Said && problem.code === 'not_paired' && computer.now.paired?.computer === paired.computer) await forgotten(true); throw problem; }
+  finally { clearTimeout(slow); }
   if (!got) throw new Error('Your computer did not answer.');
   return got as T;
 }
@@ -94,7 +109,7 @@ export function pair(code: PairCode, waits: (match: string) => void): Going {
     if (!hello) throw new Error('Your computer did not answer.');
     if (computer.now.paired && computer.now.paired.computer !== code.computer) await forgotten(false);
     remember({ computer: code.computer, name: String(hello.name || 'Your computer'), where: String(hello.where || ''), level: String(hello.level || 'chat') });
-    computer.set({ removed: '' });
+    setSetting({ removed: '' });
     connect();
   });
   return { done, cancel: () => { given = true; going.cancel(); } };
@@ -112,10 +127,10 @@ async function forgotten(byComputer: boolean) {
   const name = computer.now.paired?.name ?? '';
   mine = '';
   watching?.cancel(); watching = null;
-  computer.set({ paired: null, status: 'off', path: '', problem: '', asks: [], live: {}, busy: [], removed: byComputer ? name : '' });
+  computer.set({ paired: null, status: 'off', path: '', problem: '', asks: [], live: {}, busy: [] });
   await Promise.all([secret.drop('computer'), secret.drop('phone-key'), ...keys.now.list.filter(k => !k.own).map(k => dropKey(k.id))]);
   forgetComputer();
-  setSetting({ about: '' });
+  setSetting({ about: '', marks: [], removed: byComputer ? name : '' });
   link?.close().catch(() => {});
 }
 
@@ -176,6 +191,7 @@ function event(e: any) {
     const over = () => computer.set(c => ({ busy: c.busy.filter(b => b !== e.chat), live: without(c.live, e.chat) }));
     (known ? load(known.id) : refresh()).catch(() => {}).then(over);
     flush();
+    carryAll();
   } else if (e.k === 'ask') computer.set(c => ({ asks: [...c.asks.filter(a => a.id !== e.id), e] }));
   else if (e.k === 'answered') computer.set(c => ({ asks: c.asks.filter(a => a.id !== e.id) }));
 }
@@ -188,7 +204,8 @@ async function arrived() {
     if (!paired) return;
     remember({ ...paired, name: String(hello.name || paired.name), where: String(hello.where || ''), level: String(hello.level || 'chat') });
     computer.set({ jarvis: String(hello.jarvis || '') });
-    await Promise.all([refresh(), flush(), handed(), keepAll(), ask('facts').then(f => { if (f.facts !== settings.now.about) setSetting({ about: String(f.facts || '') }); })]);
+    await forgetGone().catch(() => {});                       // (before anything is sent: nothing goes to a chat that was deleted there)
+    await Promise.all([lists(), flush(), handed(), keepAll(), carryAll(), ask('facts').then(f => { if (f.facts !== settings.now.about) setSetting({ about: String(f.facts || '') }); })]);
   } catch { /* the next connection tries again */ }
 }
 
@@ -199,10 +216,49 @@ async function handed() {
   for (const k of keys.now.list) if (!k.own && !got.some(g => g.id === k.id)) await dropKey(k.id);
 }
 
-export async function refresh() {
-  const before = chats.remotes();
-  const got = await ask('chats', { most: 200 });
-  chats.fromComputer(got.chats, got.more ? null : before);
+async function forgetGone() {
+  const held = chats.remotes();
+  if (held.length) chats.gone((await ask('gone', { ids: held })).gone);
+}
+export async function refresh() { await forgetGone(); await lists(); }      // (first what may not be here goes, then anything else comes)
+let freshAt = 0;
+/** The list as it is on the computer now, asked for while it is looked at. Only what changed is sent. */
+export function freshen() {
+  if (computer.now.status !== 'on' || Date.now() - freshAt < 4000) return;
+  freshAt = Date.now();
+  forgetGone().then(everything).catch(() => {});
+}
+async function lists() {
+  chats.fromComputer((await ask('chats', { most: 200 })).chats);           // (the newest at once; all the others follow)
+  await everything();
+  fill().catch(() => {});
+}
+
+/** The whole list, in parts: only those that changed since the last time are sent. */
+async function everything() {
+  const paired = computer.now.paired;
+  if (!paired) return;
+  const marks = [...settings.now.marks];
+  let got = 0;
+  try {
+    await request(paired, { v: 1, op: 'list', have: marks }, [], row => {
+      if (row.projects) return projects.fromComputer(row.projects);
+      if (typeof row.part !== 'number') return;
+      for (let i = 0; i < row.chats.length; i += 200) chats.fromComputer(row.chats.slice(i, i + 200), false);
+      marks[row.part] = row.mark;
+      if (++got % 8 === 0) told();
+    }).done;
+  } catch (problem) { if (!(problem instanceof Said && problem.code === 'unknown')) throw problem; }      // (an older JARVIS: only the newest)
+  finally { if (got && computer.now.paired) { setSetting({ marks: Array.from(marks, m => m ?? '') }); told(); } }
+}
+
+let filling = false;
+/** The words of the newest chats, so that they can be read and carried on with the computer off. */
+async function fill() {
+  if (filling) return;
+  filling = true;
+  try { for (const id of chats.toFill(100)) { if (computer.now.status !== 'on') break; await load(id).catch(() => {}); } }
+  finally { filling = false; }
 }
 
 /** The newest part of a computer's chat, or the part before what is already here. */
@@ -214,8 +270,9 @@ export async function load(id: string, older = false) {
   try {
     const got = await ask('chat', { id: chat.remote, most: 40, ...(first === undefined ? {} : { before: first }) });
     messages.fromComputer(id, got.from, got.messages, !older);
+    if (!older) chats.filled(id, chat.updated);
     if (got.title && got.title !== chat.title) chats.change(id, { title: got.title });
-  } catch (problem) { if (problem instanceof Said && problem.code === 'gone') chats.remove(id); throw problem; }
+  } catch (problem) { if (problem instanceof Said && problem.code === 'gone') chats.gone([chat.remote]); throw problem; }
 }
 
 // ------------------------------------------------------------------ messages for the computer: written down first, then sent
@@ -233,8 +290,12 @@ export async function flush(): Promise<void> {
       const chat = chats.get(job.chat);
       if (!chat) { jobs.done(job); continue; }
       if (chat.remote && computer.now.busy.includes(chat.remote)) { held.add(chat.id); continue; }
+      if (messages.away(chat.id).length) {                   // (what was said here meanwhile comes before it)
+        try { await carry(chat.id); } catch { held.add(chat.id); continue; }
+        if (!chats.get(chat.id)?.remote) { held.add(chat.id); more = true; continue; }
+      }
       try {
-        const got = await ask('say', { id: job.id, text: job.text, chat: chat.remote, files: job.files.map(f => ({ name: f.name, mime: f.mime, size: f.size })) }, job.files.map(f => f.uri));
+        const got = await ask('say', { id: job.id, text: job.text, chat: chat.remote, ...(chat.remote ? {} : { project: chat.project }), ...(job.about ? { reply_to: { receipt: job.about.job, role: job.about.role, index: job.about.n } } : {}), files: job.files.map(f => ({ name: f.name, mime: f.mime, size: f.size })) }, job.files.map(f => f.uri));
         if (got.chat && got.chat !== chat.remote) {
           const twin = chats.byRemote(got.chat);              // (its answer started before this was known)
           if (twin && twin.id !== chat.id) chats.remove(twin.id);
@@ -254,7 +315,7 @@ export async function flush(): Promise<void> {
   if (more) { more = false; return flush(); }
 }
 
-export function sayToComputer(chat: Chat, text: string, files: Job['files']) { jobs.add(chat.id, text, files); connect(true); flush(); }
+export function sayToComputer(chat: Chat, text: string, files: Job['files'], about: Job['about'] = null) { jobs.add(chat.id, text, files, about); connect(true); flush(); }
 export function tryAgain(job: Job) { jobs.problem(job, ''); connect(true); flush(); }
 export const stopComputer = (remote: string) => ask('stop', { chat: remote });
 
@@ -263,17 +324,47 @@ export async function keepAll() {
   if (!settings.now.keep) return;
   for (const id of chats.toKeep()) await keepOne(id);
 }
+/** Everything said on this phone in the computer's own chats while it was off. */
+async function carryAll() { for (const id of messages.chatsAway()) await carry(id).catch(() => {}); }
+/** Adds what was said here in one of the computer's chats to the end of that chat there. Each message has a number of its own,
+ *  so sending it again when nobody confirmed it adds nothing twice. */
+async function carry(id: string) {
+  const chat = chats.get(id), away = messages.away(id);
+  if (!chat?.remote || !away.length || computer.now.status !== 'on') return;
+  const said = away.filter(m => m.text && m.status !== 'failed');
+  try { await ask('keep', { id: chat.id, chat: chat.remote, messages: said.map(m => ({ id: m.job, role: m.role, text: m.text.slice(0, 60_000), at: m.at })) }); }
+  catch (problem) { if (problem instanceof Said && problem.code === 'gone') chats.gone([chat.remote]); throw problem; }
+  await load(id);
+  messages.handedOver(id, away);
+}
 export async function keepOne(id: string) {
   const chat = chats.get(id);
+  if (chat?.home === 'computer') return carry(id);
   if (!settings.now.keep || computer.now.status !== 'on' || !chat || chat.kept < 0) return;
   const all = messages.list(id).filter(m => m.status === 'done' && m.text);
   if (all.length <= chat.kept) return;
-  const got = await ask('keep', { id: chat.id, title: chat.title, messages: all.map(m => ({ role: m.role, text: m.text.slice(0, 60_000), at: m.at })) });
+  const got = await ask('keep', { id: chat.id, title: chat.title, project: chat.project, messages: all.map(m => ({ role: m.role, text: m.text.slice(0, 60_000), at: m.at })) });
   if (got.gone) return chats.change(id, { kept: -1 });         // (deleted there: it stays only here)
   const twin = chats.byRemote(got.chat);
   if (twin && twin.id !== id) chats.remove(twin.id);
   chats.change(id, { remote: got.chat, kept: got.have });
 }
+
+/** A new name, or into and out of the archive. The computer's own chats are changed there: shown at once, put back if it says no. */
+export async function change(chat: Chat, to: { title?: string; archived?: boolean }) {
+  const here = { ...(to.title === undefined ? {} : { title: to.title }), ...(to.archived === undefined ? {} : { older: Number(to.archived) }) };
+  chats.change(chat.id, here);
+  if (chat.home !== 'computer' || !chat.remote) return;
+  try { await ask('change', { chat: chat.remote, ...to }); }
+  catch (problem) {
+    if (problem instanceof Said && problem.code === 'gone') chats.gone([chat.remote]);
+    else chats.change(chat.id, { title: chat.title, older: chat.older });
+    throw problem;
+  }
+}
+
+/** What else the computer shows a phone it lets use it: notes, files, routines and code jobs. Read there each time, never kept here. */
+export const look = <T,>(op: 'notes' | 'note' | 'files' | 'routines' | 'jobs' | 'job', body: object = {}) => ask<T>(op, body);
 
 /** Yes or no to exactly the question that was shown. */
 export async function answer(to: Ask, yes: boolean) {

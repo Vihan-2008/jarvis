@@ -436,7 +436,7 @@ class TestTheWakeWordOnAMac(EngineTestCase):
         status = json.loads((self.cfg.state_dir / "tray-status.json").read_text("utf-8"))
         self.assertEqual((status["tray"], status["keys"], status["wake"], status["wake_engine"], status["wake_problem"]), (False, {}, True, "neural", ""))
         self.assertTrue(made[0].stopped, "the listener is stopped when the helper stops")
-        self.assertEqual(sorted(made[0].ways), ["attend", "beep", "busy", "control", "listen", "name_said", "sound"])
+        self.assertEqual(sorted(made[0].ways), ["apart", "attend", "beep", "busy", "control", "listen", "name_said", "sound"])
         again = InstanceLock(self.cfg.state_dir / "tray.lock")
         self.assertTrue(again.acquire(), "it let go of its lock when it stopped")
         try:

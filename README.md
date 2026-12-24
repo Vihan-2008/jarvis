@@ -1,10 +1,10 @@
 # JARVIS
 
-**An AI assistant that lives on your computer.** Type or say what you need: it opens apps, finds and writes files,
-answers questions, and has coding agents build software for you. It asks before anything is sent, deleted or paid
-for. Free and open source, for Windows and Mac.
+**A free, open source AI assistant for Windows and Mac that you talk to or type to.** It opens apps, finds and writes
+files, fills in forms, answers questions, and has Claude Code or Codex build software for you. It asks before anything
+is sent, deleted or paid for. Use the AI you already have: ChatGPT, Claude, Gemini, or a local model with nothing to pay.
 
-**[Download for Windows](https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS-Setup.exe)** · **[Download for Mac](https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS.dmg)** · [Website](https://vihan-2008.github.io/jarvis/) · [All downloads](https://github.com/Vihan-2008/jarvis/releases/latest)
+**[Download for Windows](https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS-Setup.exe)** · **[Download for Mac](https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS.dmg)** · [Website](https://vihan-2008.github.io/jarvis/) · [All downloads](https://github.com/Vihan-2008/jarvis/releases/latest) · [Send feedback](https://vihan-2008.github.io/jarvis/feedback.html)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/home-light.png">
@@ -93,6 +93,13 @@ Every feature is described in [the guide](docs/GUIDE.md). From version 0.1.4 on,
 releases signed by its maker, and goes back to the version you had if a new one does not start (see
 [docs/INSTALL.md](docs/INSTALL.md#updates)).
 
+### Step by step
+
+- [Control your computer with your voice](https://vihan-2008.github.io/jarvis/voice-control.html): what to say, and what to do when it does not hear you
+- [A local AI assistant on your own computer](https://vihan-2008.github.io/jarvis/local-ai.html): the built-in one, Ollama or LM Studio
+- [A desktop app for Claude Code and Codex](https://vihan-2008.github.io/jarvis/claude-code-app.html): coding agents that work in a copy of your project
+- [Questions](https://vihan-2008.github.io/jarvis/questions.html) and [privacy](https://vihan-2008.github.io/jarvis/privacy.html): what it costs, what leaves your computer, and why Windows warns you
+
 ## Other ways to install
 
 | | |
@@ -140,10 +147,15 @@ artifacts, routines, security check). The table is in [docs/PLATFORMS.md](docs/P
 
 Found a hole? See [SECURITY.md](SECURITY.md).
 
+## Tell me what you think
+
+Something wrong, missing, or good? Type `/feedback` in JARVIS or use [the form on the website](https://vihan-2008.github.io/jarvis/feedback.html).
+You need no account, you see what is sent, and it is not made public. [GitHub issues](https://github.com/Vihan-2008/jarvis/issues) work too, and are public.
+
 ## Working on it
 
 ```
-python -m unittest discover -s tests -t .     # about 1130 tests, standard library only
+python -m unittest discover -s tests -t .     # about 2300 tests, standard library only
 node --test tests/*.test.js                   # the window's own tests
 ```
 

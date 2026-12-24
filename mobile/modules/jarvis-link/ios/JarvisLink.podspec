@@ -15,5 +15,6 @@ Pod::Spec.new do |s|
   s.vendored_frameworks = 'Iroh.xcframework'
   s.source_files   = '*.swift'
   s.frameworks     = 'SystemConfiguration', 'Network', 'Security'
+  s.libraries      = 'resolv'                       # (iroh reads the phone's name servers)
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'SWIFT_COMPILATION_MODE' => 'wholemodule' }
 end

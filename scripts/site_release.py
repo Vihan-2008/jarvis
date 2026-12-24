@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SHOWN = 3                                                                    # how many releases the download page tells about
-COPIES = {"nova-core.js": "hologram.js"}                                     # and jcc/static/holo as it is, into assets/holo
+COPIES = {"nova-core.js": "hologram.js", "feedback.js": "feedback.js", "feedback.css": "feedback.css"}      # and jcc/static/holo as it is, into assets/holo
 MONTHS = "January February March April May June July August September October November December".split()
 
 
@@ -50,6 +50,7 @@ def wanted(root: Path) -> dict[Path, str | bytes]:
         text = page.read_text(encoding="utf-8")
         for name, inside in blocks(releases).items():
             text = re.sub(rf"(<!-- release:{name} -->).*?(<!-- /release:{name} -->)", lambda m: m[1] + inside + m[2], text, flags=re.S)
+        text = re.sub(r'("softwareVersion": ")[^"]*', lambda m: m[1] + releases[0]["version"], text)      # (what search engines read)
         files[page] = text
     return files
 

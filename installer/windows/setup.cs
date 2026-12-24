@@ -276,11 +276,11 @@ namespace JarvisSetup
     {
         static readonly bool Contrast = SystemParameters.HighContrast;
         static readonly bool Still = !SystemParameters.ClientAreaAnimation;
-        static readonly Brush Back = Paint("#05070f", SystemColors.WindowBrush), Ink = Paint("#eaf0ff", SystemColors.WindowTextBrush),
-            Soft = Paint("#a9b6d6", SystemColors.WindowTextBrush), Holo = Paint("#8fb0ff", SystemColors.HighlightBrush), HoloHover = Paint("#adc5ff", SystemColors.HighlightBrush),
-            OnHolo = Paint("#07102a", SystemColors.HighlightTextBrush), Lift = Paint("#2a3968", SystemColors.ControlBrush), LiftHover = Paint("#354780", SystemColors.ControlBrush),
-            Track = Paint("#1d2849", SystemColors.ControlBrush), Warn = Paint("#ff9d8a", SystemColors.WindowTextBrush), Hover = Paint("#17203c", SystemColors.ControlBrush);
-        static readonly FontFamily Display = new FontFamily("Bahnschrift, Segoe UI Variable Display, Segoe UI"), Words = new FontFamily("Segoe UI Variable Text, Segoe UI");
+        static readonly Brush Back = Paint("#060608", SystemColors.WindowBrush), Ink = Paint("#f3f3f2", SystemColors.WindowTextBrush),
+            Soft = Paint("#b4b4b3", SystemColors.WindowTextBrush), Holo = Paint("#7fb2ff", SystemColors.HighlightBrush), HoloHover = Paint("#a3c8ff", SystemColors.HighlightBrush),
+            OnHolo = Paint("#101011", SystemColors.HighlightTextBrush), Lift = Paint("#262628", SystemColors.ControlBrush), LiftHover = Paint("#343437", SystemColors.ControlBrush),
+            Track = Paint("#262628", SystemColors.ControlBrush), Warn = Paint("#ff9d8a", SystemColors.WindowTextBrush), Hover = Paint("#1b1b1d", SystemColors.ControlBrush);
+        static readonly FontFamily Display = new FontFamily("Segoe UI Variable Display, Segoe UI"), Words = new FontFamily("Segoe UI Variable Text, Segoe UI");
 
         readonly TextBlock title = new TextBlock(), say = new TextBlock();
         readonly StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
@@ -373,7 +373,7 @@ namespace JarvisSetup
             KeyboardNavigation.SetTabNavigation(middle, KeyboardNavigationMode.Local);
             page.Children.Add(top);
             page.Children.Add(middle);
-            Content = new Border { Child = page, Background = Back, BorderBrush = Paint("#27335a", SystemColors.WindowTextBrush), BorderThickness = new Thickness(1) };
+            Content = new Border { Child = page, Background = Back, BorderBrush = Paint("#343437", SystemColors.WindowTextBrush), BorderThickness = new Thickness(1) };
 
             SourceInitialized += delegate
             {

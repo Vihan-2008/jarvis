@@ -48,13 +48,26 @@ def render_note(frontmatter: dict[str, Any], body: str) -> str:
     return "\n".join(lines) + redact(body).rstrip() + "\n"
 
 
+_PRIVACY = re.compile(r"""[\s"'-]*(private|ai_context|cloud_sync)["']?\s*:(.*)""", re.I)
+
+
+def _privacy_lines(lines) -> dict[str, Any]:
+    """What a header that is not written as it should be says about privacy: that is never passed over (jcc/privacy.py)."""
+    return {m[1].lower(): m[2].strip() for m in map(_PRIVACY.match, lines) if m}
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     m = _FM.match(text)
     if not m:
-        return {}, text
+        if text[:20].lstrip("\ufeff").partition("\n")[0].strip() != "---":
+            return {}, text
+        lines = text[:20_000].splitlines()[1:200]                      # (a header that is never closed)
+        return _privacy_lines(lines[:next((n for n, line in enumerate(lines) if line.strip() == "---"), None)]), text
     fm: dict[str, Any] = {}
     for line in m.group(1).splitlines():
         if ":" not in line or line.startswith((" ", "-", "#")):
+            for k, v in _privacy_lines([line]).items():
+                fm.setdefault(k, v)
             continue
         k, _, v = line.partition(":")
         v = v.strip()
@@ -177,7 +190,15 @@ class Vault:
 
     def read(self, rel: str) -> str | None:
         p = self.path(rel)
-        return p.read_text("utf-8") if p.exists() else None
+        for attempt in range(6):
+            try:
+                return p.read_text("utf-8")
+            except FileNotFoundError:
+                return None
+            except PermissionError:             # (Windows: being replaced or checked at this very moment, see atomic_write)
+                if attempt == 5 or p.is_dir():
+                    raise
+                time.sleep(0.03 * (attempt + 1))
 
     @staticmethod
     def is_private_rel(rel: str) -> bool:
@@ -224,7 +245,8 @@ class Vault:
         n = self.find_note(name)
         if n is None:
             return None
-        if self.is_private_rel(n.rel) or n.frontmatter.get("private") in (True, "true", "yes"):
+        from jcc.privacy import withheld
+        if self.is_private_rel(n.rel) or withheld(n.frontmatter):
             raise PrivateNoteError(f"{n.rel} is private and is never sent to an AI model")
         return n
 

@@ -45,7 +45,7 @@ export default function Voice() {
       if (state.speaker !== speaker) return;
       const chat = chats.get(state.chat);
       if (!chat) return go('muted');
-      const live = chat.home === 'phone' ? writing.now.live[chat.id] : computer.now.live[chat.remote];
+      const live = writing.now.live[chat.id] ?? computer.now.live[chat.remote];
       if (live) { if (live.text) { setAnswer(live.text); if (state.now !== 'speaking') go('speaking'); speaker.feed(live.text, false); } else if (state.now === 'waiting') go('thinking'); return; }
       const last = messages.list(chat.id).findLast(m => m.role === 'assistant' && m.n > state.after);
       const busy = chat.home === 'computer' && (computer.now.busy.includes(chat.remote) || jobs.of(chat.id).length > 0);
@@ -88,7 +88,7 @@ export default function Voice() {
   };
   const words = now === 'listening' || now === 'thinking' ? heard : answer;
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: at.top + 8, paddingBottom: at.bottom + 20, paddingHorizontal: 20 }}>
+    <View style={{ flex: 1, backgroundColor: t.space, paddingTop: at.top + 8, paddingBottom: at.bottom + 20, paddingHorizontal: 20 }}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 28 }}>
         <Pressable accessibilityRole="button" accessibilityLabel={now === 'listening' ? 'Done talking' : now === 'muted' || now === 'waiting' ? 'Talk' : 'Stop'} onPress={touch} disabled={!ready} hitSlop={20}><Orb size={220} level={now === 'speaking' ? 0.45 : level} busy={now === 'thinking'} /></Pressable>
         <Words kind="head" tone="soft" accessibilityLiveRegion="polite" style={{ alignSelf: 'stretch', textAlign: 'center' }}>{ready ? SAYS[now] : 'JARVIS needs an AI first'}</Words>

@@ -133,12 +133,12 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a,b; uniform vec
   const makePost = () => ({
     down: program(PV, PF + `void main(){vec4 s=texture(a,v)*4.0;for(int i=0;i<4;i++){vec2 d=vec2(i&1,i>>1)*2.0-1.0;s+=texture(a,v+d*px);} s/=8.0; s=min(s,vec4(12.0)); if(k>0.5){float m=max(s.r,max(s.g,s.b)); s.rgb*=smoothstep(0.12,0.9,m);} o=s;}`, 'down'),
     up: program(PV, PF + `void main(){vec3 s=vec3(0.0);for(int i=0;i<8;i++){float t=float(i)*0.7853982;s+=texture(a,v+vec2(cos(t),sin(t))*px*(i%2==0?2.0:1.2)).rgb*(i%2==0?1.0:2.0);} o=vec4(texture(b,v).rgb+s/12.0,1.0);}`, 'up'),
-    /* Light is added to a dark page (no alpha of its own) and turned into ink on a light one. It is gone before the edge of
+    /* Light covers a dark page as far as it is bright (the app's own window drops light without alpha) and is turned into ink on a light one. It is gone before the edge of
        the canvas, so its square never shows. dim: not connected. code: working on code. */
     show: program(PV, PF + `uniform float day,glow,dim,code,flash;
 void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=abs(v-0.5); float edge=(1.0-smoothstep(0.42,0.5,max(q.x,q.y)))*(1.0-smoothstep(0.46,0.62,length(q)));
  float al=clamp(s.a,0.0,1.0); vec3 c=s.rgb*(1.0+flash*0.5)+b0*(1.0+flash*1.5);
- if(day<0.5){c/=1.0+max(c.r,max(c.g,c.b))*0.32; float m=max(c.r,max(c.g,c.b)); c=mix(c,vec3(m),smoothstep(0.75,1.5,m)*0.55); o=vec4(c,al);}
+ if(day<0.5){c/=1.0+max(c.r,max(c.g,c.b))*0.32; float m=max(c.r,max(c.g,c.b)); c=mix(c,vec3(m),smoothstep(0.75,1.5,m)*0.55); o=vec4(c,max(al,min(1.0,max(c.r,max(c.g,c.b)))));}
  else {c=s.rgb+b0*0.55; float m=max(c.r,max(c.g,c.b)),t=1.0-exp(-m*1.7); vec3 hue=c/max(m,0.001),ink=pow(hue,vec3(1.8))*vec3(0.2,0.3,0.62)+vec3(0.02,0.04,0.12); float k=clamp(t*(1.0-al),0.0,0.96); vec3 solid=min(s.rgb/max(al,0.001),1.0); o=vec4(ink*k*(1.0-al)+solid*al,1.0-(1.0-k)*(1.0-al));}
  float l=dot(o.rgb,vec3(0.3,0.55,0.15)); o.rgb=mix(o.rgb,vec3(l)*vec3(0.9,1.0,1.15),dim*0.85); o.rgb=mix(o.rgb,l*(day<0.5?vec3(0.55,1.5,1.0):vec3(0.2,1.1,0.75)),code*0.45); o*=edge*(1.0-0.45*dim);
  }`, 'show') });
@@ -246,7 +246,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
     voice = ease(voice, Math.max(heard, state === 'speaking' && !still ? 0.16 + 0.12 * Math.sin(T * 9.1) * Math.sin(T * 5.3) : 0), 18);
     listen(dt, now);
     for (const i of [0, 1]) look[i] = ease(look[i], lookAt[i] * (docked ? 0.5 : 1), 3.2);
-    born = still ? 1 : Math.min(1, (now - revealAt) / 1500);
+    born = still ? 1 : Math.min(1, (now - revealAt) / 500);
     const held = fixed === null ? null : [T, Ph]; if (held) { T = fixed; Ph = fixed; }
     let waiting = false;
     try { waiting = resize(now); draw(now); } catch (error) { fail(error); return; }
@@ -265,7 +265,6 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   /* ---------- which one ---------- */
   let failed = false;
   function fail(error) { failed = true; console.warn('hologram', error); cancelAnimationFrame(raf); raf = 0; live = null; canvas?.dispatchEvent(new Event('nohologram')); }
-  const PICTURE_AFTER = 900;     // ms: a hologram that takes longer to get ready is a still picture until then
   const loading = new Map();
   const load = file => loading.get(file) || loading.set(file, new Promise((yes, no) => {
     const s = document.createElement('script'); s.src = HOME + file; s.onload = yes; s.onerror = () => { loading.delete(file); s.remove(); no(Error(file + ' did not load')); }; document.head.append(s);
@@ -289,7 +288,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
       while (!all.every(ready) && performance.now() - began < 20000) { await new Promise(done => setTimeout(done, 16)); if (mine !== turn || gl.isContextLost()) { t.made.forEach(undo => undo()); return; } }
       for (const p of all) if (!p.u) settle(p);
       leave(); live = next; sharp = slow = 0; fitted = 0; due = true;
-      revealAt = first && performance.now() - first > PICTURE_AFTER ? -1e9 : performance.now();       // (where its picture stands already, it does not form again)
+      revealAt = first ? -1e9 : performance.now();       // (the first one takes the place of its picture, and does not form again)
       first = 0;
       said(); wake();
     } catch (error) { if (mine === turn) fail(error); }
@@ -306,7 +305,7 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
   chosen = kept();
 
   return {
-    LIST, PICTURE_AFTER, add: idea => ideas.set(idea.id, idea), get id() { return chosen; }, picture: (id, day) => HOME + id + (day ? '-day' : '') + '.webp',
+    LIST, add: idea => ideas.set(idea.id, idea), get id() { return chosen; }, picture: (id, day) => HOME + id + (day ? '-day' : '') + '.webp',
     /* The first use of the graphics driver can take a second, and holds up whoever asks. A worker asks first, so the page does not wait. */
     warm() {
       return new Promise(done => {
@@ -368,6 +367,8 @@ void main(){vec4 s=max(texture(a,v),0.0); vec3 b0=texture(b,v).rgb*glow; vec2 q=
         target.width = target.height = S; const g = target.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, S, S);
       } catch {}
     },
+    /* How strongly it bends the light behind it: the radius of its Einstein ring, in halves of its picture (nova-space.js). */
+    get pull() { return live?.idea.pull || 0; },
     get shown() { return classic ? 'classic' : live ? live.id : ''; },
     get state() { return state; }, get running() { return !!(live || classic); }, get ok() { return gl !== null && !failed; }, get sharpness() { return SHARP[sharp]; },
   };

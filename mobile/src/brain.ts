@@ -3,7 +3,7 @@ import { fetch } from 'expo/fetch';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import { AiError, Answer, asked, explain, pickModel, recent, service, type Call, type Part, type Said, type Service, type Tool } from './core/ai.ts';
+import { AiError, Answer, asked, explain, pickModel, recent, replying, service, type Call, type Part, type Said, type Service, type Tool } from './core/ai.ts';
 import { reminderAt } from './core/when.ts';
 import { computer, keepOne } from './computer.ts';
 import { chats, keyOf, keys, messages, setSetting, settings, type Attached, type Message } from './data.ts';
@@ -71,9 +71,9 @@ async function said(all: Message[], of: Service): Promise<Said[]> {
   const kept = recent(all);
   const lastPictures = kept.filter(m => m.files.some(f => f.mime.startsWith('image/'))).slice(-2);
   return Promise.all(kept.map(async m => {
-    if (!m.files.length) return { role: m.role, content: m.text } as Said;
+    let words = m.text + replying(m.about);
+    if (!m.files.length) return { role: m.role, content: words } as Said;
     const parts: Part[] = [];
-    let words = m.text;
     for (const f of m.files) {
       if (f.mime.startsWith('image/')) {
         if (of.sees && lastPictures.includes(m)) parts.push(await picture(f).catch(() => ({ type: 'text' as const, text: `[${f.name} could not be opened]` })));

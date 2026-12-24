@@ -257,6 +257,11 @@ def find_window(words: str, rows: list[dict] | None = None) -> dict | None:
     return None
 
 
+def may_raise() -> bool:
+    """Can another program's window be brought forward without macOS asking for a permission first?"""
+    return not _mac() or bool(_mac().mac.trusted())
+
+
 def focus(handle: int) -> bool:
     """Bring a window to the front. Windows resists this from background programs, so three ways are tried."""
     if _mac():

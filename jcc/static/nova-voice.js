@@ -429,7 +429,8 @@ function dual(o) {
   return feed;
 }
 function earsSync() {
-  E?.sync(speech.ears, { wanted: voiceMode || dictating || !!speech.settings.wake, wake: !!speech.settings.wake && DIRECT, local: !speech.whisper });
+  E?.sync(speech.ears, { wanted: voiceMode || dictating || !!teaching || !!speech.settings.wake, wake: !!speech.settings.wake && DIRECT, local: !speech.whisper,
+    whose: !!speech.settings.my_voice && !!speech.me?.learned });
 }
 window.addEventListener('nova-ears-ready', () => { micSync(); });
 // Written down before it is known that you have finished: a few times a minute at most, to stay inside the service's limits.
@@ -439,8 +440,29 @@ function mayStartEarly() { const now = Date.now(); earlyTimes = earlyTimes.filte
 const sooner = (sound, mode, noisy) => (!speech.whisper && localWrites() ? E.write(sound, true) : post(sttPath(mode, noisy), sound.buffer).then(d => d.text || '')).catch(() => null);
 // Written down, it stops at a comma or at "and": the rest is still to come.
 const UNFINISHED = /(?:[,;:\u2013\u2014-]|\b(?:and|or|but)[.\u2026]*)["')\]]?$/i;
+/* "Answer only my voice" (jcc/voiceprint.py). Whose voice it was is looked at beside the writing down, from the first
+   pause on, and nothing waits for it: no answer in time, or no certain one, and what was said counts as its owner's.
+   It only ever takes away. Stopping JARVIS and saying no work for everybody, and a yes is never made easier by it. */
+let pressed = false, leftAt = 0;      // Talk was pressed just after someone was left alone: it was its owner after all, and the next thing said is taken
+const pressAgain = () => { const again = Date.now() - leftAt < 30000; if (again) { pressed = true; leftAt = 0; } return again; };
+const asksWhose = mode => mode !== 'dictate' && !!E?.whose?.on() && !(mode === 'command' && pressed) && !inSetup();
+const notOwner = (who, text, mode) => !!who?.else && !!(text || '').trim() && !STOP_NOW.test(text) && !CONTROL_NOW.test(text) && !((mode === 'confirm' || mode === 'forme') && NO.test(text));
+let toldApart = 0;
+function notYours(text, mode, named) {   // plainly someone else: as if nothing had been said, and its owner is told how to be heard
+  const called = named || wakeWord().test(text || '');
+  const started = startedByYou; leftAt = Date.now();
+  heard('', mode);
+  startedByYou = started;       // (you had opened the conversation: the first thing you say yourself is still said to JARVIS)
+  if (mode === 'wake' && voiceMode && !capture && !turns.size) setPhase('idle');
+  if (called || mode === 'confirm' || Date.now() - toldApart > 60000) sayApart(mode);
+}
+function sayApart(mode) {
+  toldApart = leftAt = Date.now();
+  const text = mode === 'confirm' ? 'That didn’t sound like you. Say it again, or press Yes.' : 'That didn’t sound like you, so I left it. If it was you, ' + (voiceMode ? 'press Space' : 'press Talk') + ' and say it again.';
+  if (voiceMode) hint(text); else notify(text);
+}
 function localCapture(mode, settings = {}) {   // Whisper: record what is said here, then have it transcribed
-  let early = null, stamp = 0, tried = false, more = false;
+  let early = null, stamp = 0, tried = false, more = false, who = null;
   // The room itself (a film on another device, people talking) and no end found to it, or other people talking and
   // nobody has said JARVIS's name: not a sound of it is sent anywhere. Its name, said over it, is heard by the helper
   // that listens for the name, and what follows is taken from there (nameHeard below).
@@ -457,6 +479,7 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
     onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode === 'command') { brainAsked = { at: Date.now(), read: refreshBrain() }; ownWarm(); } if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
     // Start transcribing during the first pause, so the answer is ready sooner. Once per sentence, to stay well inside the service's limits.
     onPause: (sofar, when) => {
+      if (feed.ears() && asksWhose(mode)) who = E.whose.begin(sofar());
       if (tried || roomOnly(when) || onlyTrying()) return;
       if (feed.ears() && !mayStartEarly()) return;
       tried = true;
@@ -476,16 +499,16 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
       // (The listening on this PC judges by itself whether you have finished: "set a timer for..." ends in a full stop too.)
       if (mode !== 'dictate' && !feed.ears()) text.then(said => { if (stamp === mine && early?.mine === mine && said && /[.!?…]["')\]]?$/.test(said.trim()) && (mode !== 'command' || withoutName(said.trim()))) feed.finish(); });
     },
-    onResume: () => { stamp++; early = null; if (feed.ears()) tried = false; },   // (what you go on to say is written down at your next pause)
+    onResume: () => { stamp++; early = null; who = null; if (feed.ears()) tried = false; },   // (what you go on to say is written down at your next pause)
     onDrop: () => {
-      tried = false; early = null; more = false;
+      tried = false; early = null; more = false; who = null;
       // (A noise, not words. Its voice may have finished meanwhile, while this was listening: then nothing else moves
       // on, so listening starts again here. Left out, a cough over JARVIS's last sentence left the session deaf.)
       if (mode === 'barge') { capture = null; noteFalseStart(); speaker.hold(false); if (overWork) { overWork = false; carryOn(true); } else if (!speaker.active()) { wasSpeaking = false; afterSpeech(); } }
       else if (mode !== 'wake' && capture) capYou.textContent = '';
     },
     onEnd: async (sound, said, when) => {
-      const ready = early && early.mine === stamp ? early.text : null, carried = more; early = null; tried = false; more = false;
+      const ready = early && early.mine === stamp ? early.text : null, carried = more, whose = who || (feed.ears() && asksWhose(mode) ? E.whose.begin(sound) : null); early = null; tried = false; more = false; who = null;
       if (onlyTrying()) return;
       if (roomOnly(when)) {
         if (capture?.feed === feed) { capYou.textContent = ''; addressed('', mode, true); }
@@ -501,11 +524,13 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
       else if (mode !== 'wake') { capture = null; if (mode !== 'dictate' && mode !== 'forme') setPhase('thinking'); }
       try {
         let text = ready ? await ready : null; if (text === null) text = await hear(sound, mode, when.noisy);
+        if (notOwner(whose, text, mode)) return notYours(text, mode, when.named);
         // "Find the notes from yesterday," and a breath: the rest is waited for, so that a request with several steps
         // is taken whole and not begun after its first one.
         if (mode === 'command' && !carried && !capture && voiceMode && UNFINISHED.test((text || '').trim()) && feed.again()) {
           more = true; capture = { mode, feed }; setPhase('listening'); capYou.textContent = text.trim() + ' …'; return;
         }
+        if (mode === 'command') pressed = false;
         if (when.named && mode === 'wake' && !wakeWord().test(text || '')) text = (options.assistant?.name || 'JARVIS') + ', ' + (text || '');
         // While something plays on the PC and the microphone can hear it, only what is said to JARVIS by name counts. Where the
         // browser takes the PC's sound out of the microphone, "cannot tell" means it is not heard there.
@@ -599,6 +624,10 @@ async function listen(mode = 'command', again = false) {   // again: carrying on
 // An idle session (no task running, nothing new asked) stays awake this long, then sleeps until it hears its name.
 // (0 minutes: awake until it is told "go to sleep". A whole day stands in for "never", so the timer below stays simple.)
 const awakeMs = () => !options.hands_free ? 14000 : Number(options.sleep_minutes) === 0 ? 86400000 : Math.max(1, Number(options.sleep_minutes) || 15) * 60000;
+// Learning its owner's voice (settings, "Your voice"): takes the microphone's sound while it goes on. Sentences like the ones people say to JARVIS.
+let teaching = null;
+const SAY = ['Could you open my calendar and tell me what’s on tomorrow?', 'Please play something quiet while I finish this work.', 'Remind me to call home at half past six this evening.',
+  'What’s the weather going to be like over the weekend?', 'Write a short message to say I’m running ten minutes late.'];
 let startedByYou = false, askedSomething = false;   // you pressed Talk or said its name; JARVIS's last reply ended in a question
 function stopCapture() {
   clearTimeout(restTimer);
@@ -857,12 +886,13 @@ function nameHeard(at) {
   let settled = '';
   const peek = async () => {
     if (capture !== mine || !feed.talking()) return;
-    const text = await sooner(feed.sofar(), mode, feed.room().busy);
+    const sofar = feed.sofar(), who = feed.ears() && asksWhose(mode) ? E.whose.begin(sofar) : null, text = await sooner(sofar, mode, feed.room().busy);
     if (capture !== mine || !feed.talking()) return;
     const whole = ((withoutName((text || '').trim()) || '').match(/^\s*(.{3,200}?[.!?])(?:\s|$)/) || [])[1] || '';
     if (whole && whole === settled && !/\b(?:for|to|and|or|the|a|an|of|in|on|at|with|by|from|about|that|my|is|are|then|but|if|as|into)[.!?…]*$/i.test(whole)) {
       const over = feed.room().noisy, near = feed.near();
       capture = null; feed.reset();
+      if (notOwner(who, whole, mode)) return notYours(whole, mode, true);
       return heard((options.assistant?.name || 'JARVIS') + ', ' + whole, mode, over, near);
     }
     settled = whole; setTimeout(peek, 1700);
@@ -901,6 +931,7 @@ function route(frame, loud, real) {   // real: how loud that moment really was (
     if (room && room.busy && !room.truly && !capture.feed.talking()) { toldRoom = Date.now(); addressed('', 'command', true); }
   }
   if (voiceMode) { ring.push([Date.now(), frame, real]); if (ring.length > 220) ring.shift(); } else if (ring.length) ring.length = 0;
+  if (teaching) { teaching(frame, loud, real); return; }      // (settings: JARVIS is learning its owner's voice, and does nothing of what is said)
   if (muted) return;
   if (A.speaking()) ownVoiceAt = Date.now();
   if (capture) { capture.feed?.(frame, loud, real); return; }
@@ -922,7 +953,7 @@ function browserWake() {   // without Whisper, the browser listens for the wake 
 }
 let routed = null, meterTimer = 0;
 async function micSync() {
-  const need = voiceMode || dictating || meterTimer || document.body.classList.contains('nv-setup-hears') || (wakeWanted() && wakeHere());   // (meterTimer: the microphone test in the settings; nv-setup-hears: setup is listening)
+  const need = voiceMode || dictating || meterTimer || teaching || document.body.classList.contains('nv-setup-hears') || (wakeWanted() && wakeHere());   // (meterTimer: the microphone test in the settings; nv-setup-hears: setup is listening)
   if (need && engine() !== 'browser') { try { await A.micStart(); if (!routed) routed = A.hear(route); } catch (error) { if (voiceMode && MIC_TROUBLE.test(error.message)) micRefused(error.message); else if (voiceMode || dictating) notify(error.message); } }
   else if (need && A.micOn && !routed) routed = A.hear(route);
   else if (!need && A.micOn) { routed = null; A.micStop(); }
@@ -938,7 +969,7 @@ async function setVoice(on, quiet) {
   voiceB.classList.toggle('on', on); voiceB.dataset.tip = on ? 'Leave voice chat' : 'Talk with JARVIS out loud';
   if (on) {
     A.unlock(); setMuted(false); capYou.textContent = capMe.textContent = '';
-    if (!quiet) startedByYou = true;   // you opened the voice chat: the first thing said is said to JARVIS
+    if (!quiet) { startedByYou = true; pressAgain(); }   // you opened the voice chat: the first thing said is said to JARVIS
     if (!MINI) hint(TRY[Math.floor(Math.random() * TRY.length)]);
     api('/api/speech', { action: 'warm' }).catch(() => {});
     ownWarm();
@@ -953,7 +984,11 @@ async function setVoice(on, quiet) {
     if (current) openChat(current).catch(() => {});
   }
 }
-function toggleTalk() { startedByYou = true; if (!voiceMode) return setVoice(true); if (speaker.active()) { speaker.hush(); listen('command'); } else if (capture) { stopCapture(); setPhase('idle'); } else listen('command'); }
+function toggleTalk() {
+  startedByYou = true;
+  if (pressAgain() && capture?.mode === 'command') { hint('Go ahead, I’m listening.'); return; }   // (it took you for someone else, and it is listening already)
+  if (!voiceMode) return setVoice(true); if (speaker.active()) { speaker.hush(); listen('command'); } else if (capture) { stopCapture(); setPhase('idle'); } else listen('command');
+}
 async function startDictation() {
   if (dictating) return endDictation();
   if (voiceMode) return toggleTalk();
@@ -966,6 +1001,11 @@ function endDictation() { dictating = false; dictateB.classList.remove('on'); di
 function doUi(what, say, spoken) {
   const [kind, value] = what.split(':');
   if (kind === 'pull') { N.pullup?.tell(what.slice(5)); return talkOn(say, spoken); }      // a panel in Talk: bigger, away, back (nova-pullup.js)
+  if (kind === 'apart') {   // the helper heard "Hey JARVIS", and then plainly someone else's voice
+    clearTimeout(attendTimer); leftAt = Date.now(); if (!voiceMode) return;
+    if (!capture && !turns.size) setPhase('idle');
+    return sayApart('command');
+  }
   if (MINI && !['rest', 'sleep', 'end'].includes(kind)) return;   // panels, themes and the like belong to the app window
   if (kind === 'pane') { if (!N.pullup?.pane(value)) { if (voiceMode) setVoice(false); N.openPane(value); } }      // (in Talk it is pulled up, and the conversation goes on)
   else if (kind === 'new-chat') N.newChat?.();
@@ -1053,6 +1093,9 @@ N.confirmAnswered = (id, approve) => {
   const open = confirmOpen; confirmOpen = null; stopCapture(); open.close();
   hint(answered(open, approve)); if (voiceMode) setPhase('thinking');
 };
+// (Its chat is opened, from the notice or from the list: the question is there to read, so the notice goes.)
+const chatOpener = window.openChat;
+if (typeof chatOpener === 'function') window.openChat = (...args) => { if (confirmOpen?.chat === args[0]) confirmOpen.seen?.(); return chatOpener(...args); };
 function askConfirm(event) {
   if (confirmOpen?.dataset.id === event.id) return;
   if (confirmOpen) confirmOpen.close();
@@ -1063,7 +1106,7 @@ function askConfirm(event) {
     // As in Claude: the question is a card at the end of its chat, with its answers on it. Nothing else stops, and the
     // reply carries on as soon as it is answered (by the card, or out loud). The small window has a card of its own.
     let told;
-    confirmOpen = { dataset: { id: event.id }, own, close() { told?.(); } };          // (answered, here or in the capsule: no longer announced)
+    confirmOpen = { dataset: { id: event.id }, own, chat: event.chat, seen: () => told?.(), close() { told?.(); } };          // (answered, here or in the capsule: no longer announced)
     N.permissionsChanged?.();
     if (event.chat && event.chat !== current) told = notify('JARVIS asks you something in another chat: ' + event.question, 'Open', () => openChat(event.chat).catch(error => toast(error.message)));
     chime('notice');
@@ -1456,6 +1499,7 @@ function handle(event) {
   }
   else if (k === 'update') upLoad();   // the app found news about an update (jcc/updates.py)
   else if (k === 'vault') N.vaultChanged?.();                       // the notes were brought over, or are kept somewhere else
+  else if (k === 'customise') { options.assistant = { ...options.assistant, name: event.values.name }; window.NovaCustom?.heard(event); }   // how JARVIS looks and talks was changed
   else if (k === 'open_chat') { if (!MINI && event.chat) openChat(event.chat).catch(() => {}); }   // a click on JARVIS's Windows notification
   else if (k === 'done') {
     const mine = focus === event.id;
@@ -1595,14 +1639,14 @@ const check = (id, label, note) => '<label class="assistant-check"><input type="
 const pick = (id, entries) => '<select id="' + id + '">' + entries.map(([value, text]) => '<option value="' + esc(value) + '">' + esc(text) + '</option>').join('') + '</select>';
 // The sections of Settings, in groups as Claude has them, and the words each can be found by.
 const SECTIONS = [[['connect', 'Connections', 'keys'], ['models', 'AI models & accounts', 'spark'], ['usage', 'Usage', 'clock']],
-  [['appearance', 'Appearance', 'palette'], ['assistant', 'Assistant', 'shield'], ['voice', 'Voice', 'mic'], ['email', 'Email', 'note'], ['people', 'Assistants', 'layers']],
-  [['skills', 'Skills', 'box'], ['mods', 'Customize', 'sliders'], ['updates', 'Updates', 'retry']],
+  [['appearance', 'Make it yours', 'palette'], ['assistant', 'Assistant', 'shield'], ['voice', 'Voice', 'mic'], ['email', 'Email', 'note'], ['people', 'Assistants', 'layers']],
+  [['skills', 'Skills', 'box'], ['mods', 'Commands and alerts', 'sliders'], ['updates', 'Updates', 'retry']],
   [['everyday', 'Everyday use', 'gear'], ['memory', 'Chats & memory', 'note'], ['learned', 'Learning', 'thumb'], ['advanced', 'Advanced', 'code']]];
-const FINDS = { learned: 'learn learned learning corrections corrected mistakes habits shortcuts improve better smarter remember forget privacy private', everyday: 'text size movement startup sign in windows project preferences workspace desktop app', memory: 'notes vault folder obsidian chats import export backup restore memory browser connection history',
-  advanced: 'uninstall remove delete getting started setup set up first expert terminal diagnostics developer tools controls', appearance: 'hologram look figure orb theme dark light colour color chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
-  usage: 'allowance tokens cost spend limits left', assistant: 'get everything ready open apps mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume',
-  voice: 'microphone speakers listening speaking wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
-  skills: 'skills packs scan install', mods: 'commands hooks panels status line slash mods', updates: 'version update install restart signed' };
+const FINDS = { learned: 'learn learned learning corrections corrected mistakes habits shortcuts improve better smarter remember forget privacy private', everyday: 'startup sign in windows project preferences workspace desktop app', memory: 'notes vault folder obsidian chats import export backup restore memory browser connection history',
+  advanced: 'uninstall remove delete getting started setup set up first expert terminal diagnostics developer tools controls', appearance: 'appearance customise customize personalise text font size bigger spacing density compact movement motion animation name rename call greeting manner tone playful formal brief buttons order hide shortcuts keys keyboard sounds chime loudness reset standard default hologram look figure orb theme dark light colour color accent chat view transcript verbose steps detail', connect: 'keys api claude codex groq gemini openai elevenlabs perplexity connect sign in microphone muted helpers', models: 'model ai gpt claude chatgpt codex account sign in log in subscription api key research who answers fast',
+  usage: 'allowance tokens cost spend limits left', assistant: 'get everything ready open apps mode permissions ask auto manual plan bypass pc control computer persona name light theme sleep standin resume live mode screen watching reading window speed pace marks steps show esc',
+  voice: 'microphone speakers listening speaking answer only my your voice teach recognise recognize other people tv wake word hey jarvis language whisper dictation sound who talking to overheard haiku decides decisions learn learned corrections reset automatic tuned', email: 'mail gmail outlook send', people: 'assistants personas helpers',
+  skills: 'skills packs scan install', mods: 'customize done sound notifications finished commands hooks panels status line slash mods', updates: 'version update install restart signed' };
 /* What the sections of Settings show, kept from the last time each was read. A section opened again is on screen at once
    with that, and is read again behind it; it is drawn anew only if something changed and nobody has begun to use it.
    After something was pressed in it (coming is false) only a fresh answer will do. */
@@ -1639,12 +1683,12 @@ async function loadVoices() {
   if (speech.configured && Date.now() - voicesAt > 60000) { voiceList = (await api('/api/speech/voices')).voices; voicesAt = Date.now(); }
   return speech.configured ? voiceList : [];
 }
-async function openSettings(tab = 'assistant') {
+async function openSettings(tab = 'assistant', within = '') {
   // Laid out like Claude's settings: the sections in a list on the left (with a search), the one chosen on the right.
   const nav = SECTIONS.map(group => group.map(([id, label, glyph]) => '<button type="button" data-tab="' + id + '">' + icon(glyph) + '<span>' + label + '</span></button>').join('')).join('<hr>');
   const d = dialog('<div class="nv-set-head"><h2>Settings</h2><button class="nv-icon" data-close aria-label="Close">' + icon('x') + '</button></div>' +
     '<div class="nv-set-main"><aside class="nv-set-side"><label class="nv-set-search">' + icon('search') + '<input type="search" placeholder="Search" aria-label="Search settings"></label>' +
-    '<nav class="nv-set-tabs">' + nav + '</nav><p class="small nv-set-none" role="status" hidden>No setting matches that. Try another word.</p><button type="button" class="nv-set-foot" data-keys>API keys' + icon('arrow') + '</button></aside><section class="nv-set-right"><h3 class="nv-set-title"></h3><div class="nv-set-body"></div></section></div>', 'nv-settings');
+    '<nav class="nv-set-tabs">' + nav + '</nav><p class="small nv-set-none" role="status" hidden>No setting matches that. Try another word.</p><button type="button" class="nv-set-foot" data-keys>API keys' + icon('arrow') + '</button></aside><section class="nv-set-right"><h3 class="nv-set-title"></h3><div class="nv-set-body"></div></section></div>', 'nv-settings', true);
   const pane = d.querySelector('.nv-set-body'), saved = () => notify('Saved.');
   let coming = '', used = false;      // the tab being opened just now; and whether anything on it has been touched since
   for (const kind of ['pointerdown', 'focusin', 'input']) pane.addEventListener(kind, () => { used = true; });
@@ -1758,6 +1802,84 @@ async function openSettings(tab = 'assistant') {
     if (focusAfter) $$('#vs-decider')?.focus();
   }
 
+  /* "Your voice": the switch, what has been learned, and teaching it. (jcc/voiceprint.py) */
+  function mineRows(pane, setSpeech, wrong = '') {      // (wrong: why teaching could not go on)
+    const box = pane.querySelector('#vs-me'), on = pane.querySelector('#vs-mine'), me = speech.me || {}, fits = engine() === 'whisper' && !!E;
+    const day = /^\d{4}-\d\d-\d\d$/.test(me.learned || '') ? new Date(me.learned + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    const redraw = (focus, why) => { mineRows(pane, setSpeech, why); (pane.querySelector(focus) || pane.querySelector('#vs-mine:not(:disabled)') || pane.querySelector('#vs-listen'))?.focus(); };
+    on.checked = !!speech.settings.my_voice && !!me.learned; on.disabled = !fits && !me.learned;
+    const learned = 'JARVIS learned your voice' + (day ? ' on ' + esc(day) : '') + '. What it learned is kept only on this computer', now = { eleven: 'ElevenLabs live', browser: 'the listening built into this window' }[engine()];
+    box.innerHTML = '<div class="nv-own small"><span>' + (!fits ? '<b>' + (on.checked ? 'Not working at the moment: JARVIS answers everyone.' : 'Can’t be used at the moment.') + '</b> ' + (now ? 'JARVIS is hearing you through ' + now + ', which can’t tell voices apart. ' : '') +
+        ((speech.settings.listen || 'auto') === 'auto' ? 'This works once JARVIS’s own listening is ready on this computer, or with a free Groq key.' : 'Choose “Automatic” under “How JARVIS hears you”.') + (me.learned ? ' ' + learned + '.' : '')
+      : me.learned ? learned + ', and the sentences you said were not kept. If you change your microphone, let it learn again.'
+      : 'JARVIS hasn’t learned your voice yet. You say ' + SAY.length + ' short sentences, which takes about half a minute. What it learns stays on this computer, and the sentences aren’t kept.') + '</span>' +
+      '<span class="nv-me-do">' + (fits ? '<button class="plain" type="button" data-teach>' + (me.learned ? 'Learn again' : 'Learn my voice') + '</button>' : '') + (me.learned ? '<button class="plain" type="button" data-unlearn>Delete</button>' : '') + '</span></div>' + (wrong ? '<p class="small nv-me-wrong" role="alert">' + esc(wrong) + '</p>' : '');
+    on.onchange = async () => {
+      if (on.checked && !speech.me?.learned) { on.checked = false; return teach(true); }
+      await setSpeech({ my_voice: on.checked }); await loadSpeech(); if (box.isConnected) redraw('#vs-mine');
+    };
+    const go = box.querySelector('[data-teach]'); if (go) go.onclick = () => teach(!speech.me?.learned || !!speech.settings.my_voice);
+    const drop = box.querySelector('[data-unlearn]');
+    if (drop) drop.onclick = async () => {
+      if (!await N.confirmBox({ title: 'Delete what JARVIS learned about your voice?', text: 'JARVIS answers everyone again. You can teach it your voice again at any time.', ok: 'Delete', danger: true })) return drop.focus();
+      try { speech = { ...speech, ...(await api('/api/speech', { action: 'voice-forget' })) }; E.whose.fresh(); await loadSpeech(); notify('Deleted. JARVIS answers everyone again.'); } catch (error) { toast(error.message); }
+      if (box.isConnected) redraw('[data-teach]');
+    };
+    function teach(thenOn) {      // thenOn: the switch is on once it knows the voice
+      if (teaching) return;
+      let at = 0, sum = null, odd = 0, feed = null, busy = false, over = false, timer = 0;
+      box.innerHTML = '<div class="nv-teach" role="group" aria-label="Teaching JARVIS your voice"><p class="small" data-count></p><p class="nv-teach-say" tabindex="-1" data-say></p>' +
+        '<div class="nv-meter" aria-hidden="true"><i></i></div><div class="nv-teach-foot"><p class="small" role="status" data-now></p><button class="plain" type="button" data-stop>Cancel</button></div></div>';
+      const $t = name => box.querySelector('[data-' + name + ']'), now = text => { const p = $t('now'); if (p && p.textContent !== text) p.textContent = text; }, bar = box.querySelector('.nv-meter i');
+      const show = () => { $t('count').textContent = 'Say this the way you usually talk. Sentence ' + (at + 1) + ' of ' + SAY.length; $t('say').textContent = '“' + SAY[at] + '”'; };
+      const stop = (focus, why) => {
+        if (over) return; over = true; clearInterval(timer); teaching = null; E.whose.learn(false); micSync(); earsSync();
+        if (box.isConnected && $t('stop')) redraw(focus || '[data-teach]', why);
+      };
+      let heardAt = 0; const listening = () => { heardAt = Date.now(); if (!over && !busy) now('Listening…'); };
+      const noMic = why => stop('', why || 'The microphone stopped. Check that it is plugged in, then try again.');
+      $t('stop').onclick = () => stop();
+      const said = async sound => {
+        if (over || busy) return; busy = true; now('Checking…');
+        const { voice, seconds, error } = await E.whose.voiceIn(sound); busy = false;
+        if (over) return;
+        if (error) { return stop('', 'This computer could not tell voices apart just now. Please try again.'); }
+        if (!voice || seconds < 1.2) return now('That was too short or too quiet. Please say the whole sentence again.');
+        const length = sum && Math.sqrt(E.whose.alike(sum, sum));
+        if (sum && E.whose.alike(sum, voice) / length < 0.25) {      // (the same person fell below this once in 200 times, someone else nine times in ten)
+          if (++odd < 3) return now('That sounded different from before, or there was other sound. Please say it once more.');
+          at = odd = 0; sum = null; show(); return now('Those didn’t sound alike, so let’s start again. A quieter place helps.');
+        }
+        odd = 0; sum = sum ? sum.map((x, i) => x + voice[i]) : voice;
+        if (++at < SAY.length) { show(); $t('say').focus(); return now('Got it. Now the next one.'); }
+        busy = true; now('Saving…');
+        try {
+          speech.me = (await api('/api/speech', { action: 'voice-learned', print: Array.from(sum) })).me; E.whose.fresh();
+          if (thenOn) speech = { ...speech, ...(await api('/api/speech', { action: 'settings', settings: { my_voice: true } })) };
+          await loadSpeech(); notify(thenOn ? 'JARVIS knows your voice, and now answers only you.' : 'JARVIS learned your voice again.'); stop('#vs-mine');
+        } catch (error) { toast(error.message); stop(); }
+      };
+      speaker.hush(); A.unlock(); stopCapture(); if (voiceMode) setPhase('idle');
+      teaching = (frame, loud, real) => { if (!box.isConnected || !$t('stop')) return stop(); feed?.(frame, loud, real); };
+      $t('count').textContent = 'JARVIS is about to learn your voice.'; $t('say').textContent = 'Just a moment…'; $t('say').focus(); now('Getting ready…');
+      E.whose.learn(true); earsSync(); let opened = false;
+      A.micStart().then(() => { opened = true; micSync(); }, error => { if (!over) noMic(error.message); });
+      timer = setInterval(() => {
+        if (!box.isConnected || !$t('stop')) return stop();
+        if (!feed) {
+          const parts = ['hear', 'whose'].map(p => E.status()?.[p]).filter(Boolean), wrong = parts.find(p => p.fetching?.error), coming = parts.filter(p => p.fetching && !p.fetching.error);
+          if (E.whose.can() && opened && A.micOn) { heardAt = Date.now(); feed = E.detector({ kind: 'dictate', ears: { waitMs: 700, capMs: 1100, minMs: 400 }, onStart: listening, onEnd: said, onDrop: listening }); show(); $t('say').focus(); return now('Listening…'); }
+          if (wrong) { return stop('', 'What JARVIS needs for this could not be downloaded. Check the internet connection, then try again.'); }
+          if (coming.length) now('Downloading what this needs, once: ' + Math.floor(100 * coming.reduce((n, p) => n + p.fetching.done, 0) / Math.max(1, coming.reduce((n, p) => n + p.fetching.total, 0))) + '% done…');
+          return;
+        }
+        if (!A.micOn) return noMic('');
+        if (!busy && Date.now() - heardAt > 12000) now('I can’t hear anything. Say it a little louder, or choose another one under “Microphone and speakers”.');
+        if (bar.isConnected) bar.style.width = Math.min(100, Math.round(Math.sqrt(A.micLevel) * 260)) + '%';
+      }, 80);
+    }
+  }
+
   // How JARVIS's own voice stands on this computer: here, on its way, or not reachable.
   function ownRow() {
     const own = speech.own, now = own.fetching;
@@ -1799,12 +1921,14 @@ async function openSettings(tab = 'assistant') {
       ((A.micOn && !A.truly) || (s.mic && sound.defaultMic && s.mic !== sound.defaultMic) ? '<p class="small">With a film or music playing in the room, JARVIS tells your voice from it by how near you are. That works with the microphone Windows uses by default. With this one, start with “' +
         esc(options.assistant?.name || 'JARVIS') + '” while something is playing.</p>' : '');
     const SPEED = row('Speed', pick('vs-speed', [['0.85', 'Slower'], ['1', 'Normal'], ['1.1', 'A little faster'], ['1.2', 'Fastest']]));
-    pane.innerHTML = '<div class="nv-status"><div><b>Listening</b><span>' + esc(listenNames[engine()] || 'not available') + '</span></div><div><b>Speaking</b><span>' +
+    pane.innerHTML = '<div class="nv-status"><div><b>Listening</b><span data-listening>' + esc(listenNames[engine()] || 'not available') + '</span></div><div><b>Speaking</b><span>' +
       (speech.speak === 'eleven' ? 'ElevenLabs' + (s.voice_name ? ' · ' + esc(s.voice_name) : '') : ownReady() ? 'JARVIS’s own voice, made on this computer' : A.speakerChosen ? 'Windows’ own voice, on your chosen speakers' : 'the voice built into this window') + '</span></div><button class="plain" data-test>' + icon('speak') + 'Test both</button></div><div class="nv-test hidden"></div>' +
       soundRows + '<h3>Listening</h3>' +
       row('How JARVIS hears you', pick('vs-listen', [['auto', 'Automatic (best available)'], ['whisper', 'Whisper' + (speech.whisper ? '' : ' (needs a free Groq key)')], ['eleven', 'ElevenLabs live' + (speech.configured ? '' : ' (needs your key)')], ['browser', 'Built in (no key needed)']])) +
       row('The language you speak', pick('vs-language', Object.entries(speech.languages || { en: 'English' }))) +
       row('Names and unusual words', '<input id="vs-words" maxlength="300" placeholder="For example: Asha, Jaipur, Zerodha">', 'Helps JARVIS spell them correctly') +
+      '<h3>Your voice</h3>' + check('vs-mine', 'Answer only my voice', 'JARVIS learns how you sound, and then leaves alone most of what other people, a TV or a video say. It’s a filter, not a lock: a voice like yours or a very short sentence can still get through, and anyone can say “stop”. If it ever misses you, press Space in Talk and say it again.') +
+      '<div class="nv-me" id="vs-me"></div>' +
       '<h3>Speaking</h3>' + check('vs-speak', 'Speak replies out loud in voice chat') +
       check('vs-duck', 'Lower other sounds while you talk to JARVIS', 'After “Hey JARVIS” and while JARVIS listens, a film or music playing on this PC gets quieter, and goes back to normal as soon as JARVIS thinks, works or speaks. Its own voice is never lowered.') +
       row('Voice', pick('vs-engine', [['auto', 'Automatic (recommended)'], ...(speech.own?.available ? [['jarvis', 'JARVIS’s own voice']] : []),
@@ -1843,13 +1967,18 @@ async function openSettings(tab = 'assistant') {
       row('Do a quick command when it’s at least', pick('vs-dec-quick', [['0.7', '70% sure (usual)']]), 'Only asked when a short command came with other words or other sound. Clear commands are done at once.') +
       '</details>' +
       '<h3>From anywhere in Windows</h3><div class="nv-keys">' + [['Talk to JARVIS', 'Ctrl+Alt+Space', 'talk'], ['Open the Chat bar', 'Ctrl+Alt+C', 'chat'], ['Dictate into the app you are using', 'Ctrl+Alt+D', 'dictate'], ['Open JARVIS', 'Ctrl+Alt+J', 'open'], ['Stop everything', 'Ctrl+Alt+Backspace', 'stop']]
-        .map(([what, usual, name]) => { const now = (speech.shortcuts || {}).keys, missing = now && !now[name]; return '<span>' + what + (missing ? '<small> — not available: other apps use these shortcuts</small>' : '') + '</span><kbd>' + esc(((now && now[name]) || usual).replace(/\+/g, ' + ')) + '</kbd>'; }).join('') + '</div>' +
+        .map(([what, usual, name]) => { const now = (speech.shortcuts || {}).keys, off = window.NovaCustom?.values.anywhere[name] === '', missing = now && !now[name] && !off; return '<span>' + what + (off ? '<small> — switched off in Make it yours</small>' : missing ? '<small> — not available: other apps use these shortcuts</small>' : '') + '</span><kbd>' + esc(((now && now[name]) || usual).replace(/\+/g, ' + ')) + '</kbd>'; }).join('') + '</div>' +
       '<h3>ElevenLabs natural voice</h3>' + (speech.configured
         ? '<p class="nv-ok">' + icon('check') + esc(usage) + '</p><div class="actions"><button class="plain" data-forget>Remove key</button></div>'
         : '<p>A paid ElevenLabs plan gives JARVIS a far more natural voice. Create a key at elevenlabs.io (Developers, then API Keys) and paste it here. It is kept in Windows Credential Manager, never in a file or a chat.</p>' +
           '<div class="nv-keyrow"><input id="vs-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your ElevenLabs key"><button class="primary" data-key>Connect</button></div>');
-    bind('vs-listen', s.listen, 'listen', setSpeech); bind('vs-language', s.language, 'language', async values => { await setSpeech(values); ownSync(); await voiceTab(); pane.querySelector('#vs-language')?.focus(); });      // (JARVIS's own voice speaks English only) bind('vs-words', s.words, 'words', setSpeech);
+    bind('vs-listen', s.listen, 'listen', async values => {      // (what the page says about listening follows the choice at once)
+      await setSpeech(values); await loadSpeech(); if (!pane.isConnected || !pane.querySelector('#vs-me')) return;
+      pane.querySelector('[data-listening]').textContent = listenNames[engine()] || 'not available'; mineRows(pane, setSpeech);
+    }); bind('vs-language', s.language, 'language', async values => { await setSpeech(values); ownSync(); await voiceTab(); pane.querySelector('#vs-language')?.focus(); });      // (JARVIS's own voice speaks English only)
+    bind('vs-words', s.words, 'words', setSpeech);
     const setSound = async values => { await setSpeech(values); if (pane.isConnected && pane.querySelector('#vs-mic')) voiceTab(); };   // redraw: the voice rows depend on the speakers
+    mineRows(pane, setSpeech);
     bind('vs-mic', s.mic, 'mic', setSound); bind('vs-speaker', s.speaker, 'speaker', setSound);
     const unmute = pane.querySelector('[data-unmute]');
     if (unmute) unmute.onclick = async () => {   // its owner pressed Unmute: Windows unmutes the microphone JARVIS uses
@@ -1935,6 +2064,7 @@ async function openSettings(tab = 'assistant') {
   function assistantTab() {
     pane.innerHTML = '<h3>What JARVIS may do</h3>' + check('as-pc', 'Let JARVIS control this computer', 'Open apps, press buttons, type, run commands and manage files') +
       check('as-marks', 'Show what JARVIS is doing in other apps', 'A line at the bottom of the screen names each step, and a ring marks each click. Pressing Esc twice stops JARVIS whether this is on or off') +
+      check('as-live', 'Live mode', 'JARVIS keeps reading the names of the buttons and boxes in the window in front. When you ask for something in that window, they go to the AI you use along with your request, so it can act straight away. Never read: banking, payment, password and sign-in windows, notes you marked private, and password boxes. A “JARVIS Live” sign at the top of the screen shows while it is on') +
       row('Speed in other apps', pick('as-pace', [['follow', 'Easy to follow'], ['balanced', 'Balanced'], ['fast', 'Fastest']]),
         'How quickly JARVIS moves the pointer and types. While you are using the mouse, JARVIS waits and never takes the pointer from you') +
       row('Mode', pick('as-ask', [['sending', 'Auto (recommended)'], ['all', 'Manual'], ['edits', 'Accept edits'], ['plan', 'Plan'], ['bypass', 'Bypass permissions'],
@@ -1944,7 +2074,7 @@ async function openSettings(tab = 'assistant') {
       '<h3>About you</h3><label>Anything JARVIS should always keep in mind<textarea id="as-persona" rows="3" maxlength="1200" placeholder="For example: Call me Sam. Keep answers short. I am learning Python."></textarea></label>' +
       '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> (type /notes), where you can read and edit them.</p>' +
       '<h3>This computer</h3>' + row('Get everything ready', '<button class="plain" data-ready>Choose what opens</button>', 'Say “get everything ready” and JARVIS opens the apps you picked, one by one, each in its place') + row('Use less memory', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
-    bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-marks', options.marks, 'marks', setAssistant); bind('as-pace', options.pace, 'pace', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
+    bind('as-pc', options.pc_control, 'pc_control', setAssistant); bind('as-marks', options.marks, 'marks', setAssistant); bind('as-live', options.live, 'live', setAssistant); bind('as-pace', options.pace, 'pace', setAssistant); bind('as-ask', options.ask, 'ask', values => setAssistant(values).then(() => N.permissionsChanged?.()));
     pane.querySelector('[data-ready]').onclick = () => { d.close(); N.readyShow?.('set'); };
     bind('as-persona', options.persona, 'persona', setAssistant); bind('as-light', options.light, 'light', setAssistant);
   }
@@ -2070,8 +2200,9 @@ async function openSettings(tab = 'assistant') {
         '<div class="nv-link-do"><button class="primary" data-clean' + (p.clean ? '' : ' disabled') + '>Switch on the clean ones</button><button class="plain" data-details>Choose</button>' +
         (p.on ? '<button class="plain" data-off>All off</button>' : '') + '<button class="plain" data-rescan' + (busy || !data.scanner ? ' disabled' : '') + '>Scan again</button><button class="plain" data-remove>Remove</button></div></div>';
     };
-    pane.innerHTML = '<p>Playbooks, reviewers, commands and rules that people share for coding agents. When a coding job starts, JARVIS offers the agent the few that fit the task. ' +
-      'A library of hundreds costs a job a few dozen tokens: an agent only reads the one it needs.</p>' +
+    pane.innerHTML = '<p>JARVIS comes with skills of its own (writing, essays, web pages, charts, games, security and more). They are used by themselves when a request calls for one, so there is nothing to add or switch on. ' +
+      'To keep one of yours, say “make a skill from this” in a chat. Yours are kept under Customize.</p><p>You need nothing more. If you build software, you can also add packs: collections of advice for coding that other people share. A coding job then gets the few that fit. ' +
+      'Even a large pack costs next to nothing, as only what fits is read.</p>' +
       (data.scanner ? '' : '<p class="nv-careful-note">' + SHIELD + '<span>SkillSpector is not installed, so nothing can be added: JARVIS never keeps a pack that has not been scanned.</span></p>') +
       '<h3>Add a pack</h3><div class="nv-keyrow"><input id="sk-source" spellcheck="false" placeholder="https://github.com/… or a folder or .zip on this PC"' + (busy ? ' disabled' : '') + '><button class="primary" data-add' + (busy || !data.scanner ? ' disabled' : '') + '>' + (busy ? 'Scanning…' : 'Scan and add') + '</button></div>' +
       '<p class="small">The pack is fetched once and scanned with SkillSpector. It is added switched off; you choose what to use. Nothing in a pack is ever run: hooks and scripts are left out.</p>' +
@@ -2238,7 +2369,8 @@ async function openSettings(tab = 'assistant') {
     bind('mo-model', options.model, 'model', setAssistant); bind('mo-standin', options.standin !== false, 'standin', setAssistant); bind('mo-resume', options.resume !== false, 'resume', setAssistant);
     drawAccounts(pane.querySelector('[data-accounts]')); drawOwn(pane.querySelector('[data-own]'), N.ownAI);
     const taskSpot = pane.querySelector('[data-task-models]'); if (taskSpot && N.taskModelsInto) N.taskModelsInto(taskSpot);
-    for (const line of pane.querySelectorAll('.nv-ai')) {
+    // (The AI on this computer has a row of its own, with its own buttons: drawOwn. Only those with an id are services.)
+    for (const line of pane.querySelectorAll('.nv-ai[data-id]')) {
       const id = line.dataset.id, service = services.find(s => s.id === id), box = line.querySelector('.nv-keyrow'), save = line.querySelector('[data-save]');
       const connect = line.querySelector('[data-connect]'), off = line.querySelector('[data-off]'), model = line.querySelector('[data-model]');
       if (connect) connect.onclick = () => { if (service.local) return save.click(); box.classList.remove('hidden'); connect.remove(); box.querySelector('input').focus(); };
@@ -2272,7 +2404,7 @@ async function openSettings(tab = 'assistant') {
   /* Mods: the owner's own commands, what happens when, panels beside the chat, and the status line (jcc/mods.py). */
   const modsTab = () => state ? read('mods', drawMods) : untilState();
   function drawMods(data) {
-    const act = async (payload, done) => { try { await api('/api/mods', payload); await N.loadMods?.(); if (done) notify(done); if (showing === 'mods') modsTab(); } catch (error) { toast(error.message); } };
+    const act = async (payload, done) => { try { await api('/api/mods', payload); await N.loadMods?.(); if (done) notify(done); if (showing === 'mods') modsTab(); } catch (error) { notify(error.message); } };
     const choices = (map, chosen) => Object.entries(map).map(([value, label]) => '<option value="' + value + '"' + (value === chosen ? ' selected' : '') + '>' + esc(label[0].toUpperCase() + label.slice(1)) + '</option>').join('');
     const command = c => '<div class="nv-link nv-mod" data-command="' + esc(c.name) + '" data-state="ok"><span class="nv-dot"></span><div class="nv-link-text"><b>/' + esc(c.name) + '</b><small>' + esc(c.about || c.text.slice(0, 110)) +
       '</small></div><div class="nv-link-do"><button class="plain" data-edit>Change</button><button class="plain" data-remove>Remove</button></div></div>';
@@ -2284,10 +2416,10 @@ async function openSettings(tab = 'assistant') {
     pane.innerHTML = '<h3>When JARVIS finishes</h3>' + check('md-done-sound', 'Play a sound when a task finishes', 'A short two-note chime. Quick answers stay silent.') +
       check('md-done-alert', 'Show a Windows notification when JARVIS is not in front', 'Says that a task finished, not what it was.') +
       check('md-done-name', 'Name the chat in the notification', 'Shows the chat’s first words. Anyone who can see your screen can read them.') +
-      '<h3>Commands</h3><p class="small">Type / in the message box and pick one. A command stands for a longer request. Write $ARGUMENTS where whatever you type after its name should go.</p>' +
+      '<h3 id="md-own">Your skills and commands</h3><p class="small">Type / in the message box and pick one. Each stands for a longer request. Say “make a skill from this” in a chat to have JARVIS write one, or write it here. Put $ARGUMENTS where what you type after its name should go.</p>' +
       (data.commands.map(command).join('') || '<p class="small">None of your own yet.</p>') +
       '<div class="nv-mod-form"><div class="nv-mod-row"><input id="md-name" maxlength="31" placeholder="name (one word)" spellcheck="false" aria-label="The command\'s name"><input id="md-about" maxlength="160" placeholder="What it does (shown in the list)" aria-label="What it does"></div>' +
-      '<textarea id="md-text" rows="3" maxlength="6000" aria-label="What JARVIS should do" placeholder="What JARVIS should do. For example: Summarise what I did today from my notes, in three short points. $ARGUMENTS"></textarea><button class="primary" id="md-save">Save command</button></div>' +
+      '<textarea id="md-text" rows="3" maxlength="6000" aria-label="What JARVIS should do" placeholder="What JARVIS should do. For example: Summarise what I did today from my notes, in three short points. $ARGUMENTS"></textarea><button class="primary" id="md-save">Save</button></div>' +
       (data.packs.length ? '<p class="small">' + data.packs.length + ' more from your switched-on skill packs: ' + data.packs.slice(0, 12).map(c => '/' + esc(c.name)).join(', ') + (data.packs.length > 12 ? '…' : '') + '</p>' : '') +
       '<h3>When something happens</h3>' + (data.hooks.map(hook).join('') || '<p class="small">Nothing set up yet. For example: when a coding job is finished, say “Your build is ready.”</p>') +
       '<div class="nv-mod-form"><div class="nv-mod-row"><select id="md-when" aria-label="When">' + choices(data.when) + '</select><select id="md-do" aria-label="What happens">' + choices(data.do) + '</select></div>' +
@@ -2298,10 +2430,17 @@ async function openSettings(tab = 'assistant') {
       '<p class="small">Mods are kept on this PC. A hook can show a note, say something or run one of your commands. It cannot run programs.</p>';
     const field = id => pane.querySelector('#' + id);
     field('md-save').onclick = () => { if (!field('md-name').value.trim()) return field('md-name').focus(); if (!field('md-text').value.trim()) return field('md-text').focus();
-      act({ action: 'command', name: field('md-name').value, about: field('md-about').value, text: field('md-text').value }, 'Saved. Type /' + field('md-name').value.trim().replace(/^\//, '').toLowerCase() + ' to use it.'); };
+      keepCommand(field('md-name').value.trim().replace(/^\//, '').toLowerCase()); };
+    if (N.showOwn) { N.showOwn = false; field('md-own').scrollIntoView({ block: 'start' }); }
+    let changing = '';      // the one whose Change was pressed: under a new name it moves, and is not kept twice
+    const keepCommand = async name => {
+      const there = name !== changing && data.commands.find(c => c.name === name);
+      if (there && !(await N.confirmBox({ title: 'Replace /' + name + '?', text: 'You already have a skill or command with this name. The new text takes its place.', ok: 'Replace' }))) return;
+      act({ action: 'command', name, about: field('md-about').value, text: field('md-text').value, was: changing }, 'Saved. Type /' + name + ' to use it.');
+    };
     for (const line of pane.querySelectorAll('[data-command]')) {
       const found = data.commands.find(c => c.name === line.dataset.command);
-      line.querySelector('[data-edit]').onclick = () => { field('md-name').value = found.name; field('md-about').value = found.about; field('md-text').value = found.text; field('md-text').focus(); };
+      line.querySelector('[data-edit]').onclick = () => { changing = found.name; field('md-name').value = found.name; field('md-about').value = found.about; field('md-text').value = found.text; field('md-text').focus(); };
       line.querySelector('[data-remove]').onclick = async () => { if (await N.confirmBox({ title: 'Remove /' + found.name + '?', text: 'You can add it again at any time.', ok: 'Remove', danger: true })) act({ action: 'uncommand', name: found.name }); };
     }
     field('md-hook-save').onclick = () => { if (!field('md-hook').value.trim()) return field('md-hook').focus(); act({ action: 'hook', when: field('md-when').value, do: field('md-do').value, text: field('md-hook').value }); };
@@ -2560,22 +2699,8 @@ async function openSettings(tab = 'assistant') {
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     face?.addEventListener('hologram', draw); face?.addEventListener('nohologram', draw); draw();
   }
-  // Appearance, as in Claude: the theme, and how much of its work JARVIS shows in a chat.
-  function appearanceTab() {
-    const seg = (name, value, choices) => '<div class="nv-segrow" role="radiogroup" data-seg="' + name + '">' + choices.map(([v, label]) => '<button type="button" role="radio" data-v="' + v + '" class="' + (v === value ? 'on' : '') + '" aria-checked="' + (v === value) + '">' + label + '</button>').join('') + '</div>';
-    const rowHtml = (label, note, control) => '<div class="nv-field"><span>' + label + '<small>' + note + '</small></span>' + control + '</div>';
-    pane.innerHTML = rowHtml('Theme', 'Follow Windows, or always light or dark.', seg('theme', N.store.get('nv-theme', 'system'), [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']])) +
-      rowHtml('Default chat view', 'Normal shows each piece of work as one line you can open; Verbose shows every step.', seg('transcript', N.store.get('nv-transcript', 'normal'), [['normal', 'Normal'], ['verbose', 'Verbose']])) +
-      rowHtml('Song visualiser', 'The hologram moves with the music this computer plays. The sound is only measured here: it is never recorded or sent.', seg('visualiser', window.NovaMusic?.on ? 'on' : 'off', [['off', 'Off'], ['on', 'On']])) +
-      '<div class="nv-field nv-holo-field"><span id="nv-holo-label">Hologram<small>What JARVIS looks like, in this window and in the Chat bar.</small></span></div>' +
-      '<div class="nv-holos" role="radiogroup" aria-labelledby="nv-holo-label"></div>';
-    holograms(pane.querySelector('.nv-holos'));
-    pane.querySelectorAll('[data-seg]').forEach(group => group.querySelectorAll('button').forEach(b => b.onclick = () => {
-      group.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
-      if (group.dataset.seg === 'theme') N.setTheme(b.dataset.v); else if (group.dataset.seg === 'visualiser') window.NovaMusic?.set(b.dataset.v === 'on'); else { N.store.set('nv-transcript', b.dataset.v); N.refreshMode?.(); }
-      saved();
-    }));
-  }
+  // Make it yours: how JARVIS looks, talks and is laid out (nova-custom.js).
+  const appearanceTab = () => window.NovaCustom.open(pane, { holograms, go: show, dialog: d, part: within });
   // The older settings, shown in place: their own part of the page is lent to this section while it is on screen.
   const lent = { node: null, home: null, next: null };
   const giveBack = () => { if (!lent.node) return; lent.home?.insertBefore(lent.node, lent.next && lent.next.parentNode === lent.home ? lent.next : null); lent.node = null; };
@@ -2637,7 +2762,7 @@ async function openSettings(tab = 'assistant') {
     giveBack();                // (a section that borrows the older settings page borrows it again)
     showing = name; d.querySelectorAll('.nv-set-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); pane.replaceChildren(); pane.scrollTop = 0; used = false; coming = name;
     d.querySelector('.nv-set-tabs .on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    pane.classList.remove('nv-swap'); void pane.offsetWidth; pane.classList.add('nv-swap');
+    if (d.open) { pane.classList.remove('nv-swap'); void pane.offsetWidth; pane.classList.add('nv-swap'); }     // (opening, the whole window comes in)
     d.querySelector('.nv-set-title').textContent = (SECTIONS.flat().find(([id]) => id === name) || [, ''])[1];
     if (!optionsKnown && NEEDS_OPTIONS.has(name)) {
       pane.innerHTML = STARTING; optionsRead.then(() => { if (showing === name && pane.isConnected && pane.querySelector('.nv-set-wait')) show(name); }); return;
@@ -2651,13 +2776,14 @@ async function openSettings(tab = 'assistant') {
   const search = d.querySelector('.nv-set-search input');
   search.oninput = () => {
     const q = search.value.trim().toLowerCase();
-    d.querySelectorAll('.nv-set-tabs button').forEach(b => { const [id, label] = SECTIONS.flat().find(([x]) => x === b.dataset.tab); b.classList.toggle('hidden', !!q && !(label + ' ' + (FINDS[id] || '')).toLowerCase().includes(q)); });
+    d.querySelectorAll('.nv-set-tabs button').forEach(b => { const [id, label] = SECTIONS.flat().find(([x]) => x === b.dataset.tab); b.classList.toggle('hidden', !!q && !q.split(/\s+/).every(word => (label + ' ' + (FINDS[id] || '')).toLowerCase().includes(word))); });      // (every word, in any order)
     d.querySelectorAll('.nv-set-tabs hr').forEach(hr => hr.classList.toggle('hidden', !!q));
     d.querySelector('.nv-set-none').hidden = !!d.querySelector('.nv-set-tabs button:not(.hidden)');
   };
   search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('.nv-set-tabs button:not(.hidden)')?.click(); } };
   show(tabs[tab] ? tab : tab === 'usage' ? 'usage' : 'assistant');
-  const here = d.querySelector('.nv-set-tabs .on'); here?.focus({ preventScroll: true });   // (the keyboard starts at the section on screen, not at Close)
+  const here = d.querySelector('.nv-set-tabs .on'); if (here) here.autofocus = true;
+  d.showModal(); here?.scrollIntoView({ block: 'nearest', inline: 'center' }); if (document.activeElement !== here) here?.focus({ preventScroll: true });   // (the keyboard starts at the section on screen, not at Close)
   // On screen already, from what was known. What may have changed since is read now, and the likeliest sections with it.
   const before = JSON.stringify(speech);
   loadSpeech().then(() => { if (d.open && optionsKnown && showing === 'voice' && !used && JSON.stringify(speech) !== before) voiceTab(); });

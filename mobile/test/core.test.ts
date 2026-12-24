@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Answer, explain, pickModel, recent, service, titleFrom } from '../src/core/ai.ts';
-import { blocks, safeLink, sentences, spans, spoken } from '../src/core/blocks.ts';
+import { Answer, explain, pickModel, recent, replying, service, titleFrom } from '../src/core/ai.ts';
+import { blocks, plainWords, safeLink, sentences, spans, spoken } from '../src/core/blocks.ts';
 import { readPairCode } from '../src/core/pair.ts';
 import { byDay, reminderAt } from '../src/core/when.ts';
 
@@ -63,6 +63,12 @@ test('only plain addresses can be opened', () => {
   assert.equal(spans('see https://a.b/c.')[1].link, 'https://a.b/c');
 });
 
+test('a link to another note is one only in a note, and what was written everywhere else', () => {
+  assert.deepEqual(spans('See [[Trips/Peru#Food|the trip]] now')[1], { text: '[[Trips/Peru#Food|the trip]]', note: { name: 'Trips/Peru', label: 'the trip' } });
+  assert.equal(plainWords('a [[1, 2], [3, 4]] b [[Peru]]'), 'a [[1, 2], [3, 4]] b [[Peru]]');
+  assert.equal(spans('`[[ -f x ]]`')[0].note, undefined);
+});
+
 test('what is said aloud is whole sentences without marks', () => {
   assert.deepEqual(sentences('Hello there. How are', false), { ready: ['Hello there.'], rest: ' How are' });
   assert.deepEqual(sentences(' How are', true).ready, [' How are']);
@@ -74,4 +80,11 @@ test('chats fall under the right day, and reminders need a real time ahead', () 
   const now = new Date(2026, 11, 23, 12), at = (d: number, h = 9) => new Date(2026, 11, d, h).getTime() / 1000;
   assert.deepEqual(byDay([{ updated: at(1) }, { updated: at(23, 0) }, { updated: at(22, 23) }, { updated: at(20) }], now).map(g => g.title).slice(0, 3), ['Today', 'Yesterday', 'This week']);
   assert.equal(reminderAt('soon'), null); assert.equal(reminderAt('2020-01-01T00:00:00Z'), null); assert.ok(reminderAt(new Date(Date.now() + 60_000).toISOString()));
+});
+
+test('a reply tells the AI which message it is about, and shows it as plain words', () => {
+  assert.equal(replying(null), '');
+  assert.match(replying({ role: 'assistant', text: 'Soup or pasta' }), /a message of yours[^]*<quoted>\nSoup or pasta\n<\/quoted>/);
+  assert.match(replying({ role: 'user', text: 'x'.repeat(9000) }), /^.{0,300}the user’s own[^]{0,2300}$/s);
+  assert.equal(plainWords('## Dinner\n\n- **Soup**\n- [pasta](https://example.com)\n\n```\nmy_code\n```'), 'Dinner Soup pasta my_code');
 });

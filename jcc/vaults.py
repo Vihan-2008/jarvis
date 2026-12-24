@@ -22,13 +22,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from jcc import memory_search, privacy
+from jcc.chats import erased
+from jcc.history import IMPORTED
 from jcc.config import CHOSEN_VAULT, own_vault
 from jcc.vault import Vault, atomic_write, parse_frontmatter, read_json, scan
 
 FROM = " (from Obsidian)"
 RECORD = ".jarvis/import.json"
 LAST = "vault-import.json"                  # in the data folder: how the last import went, for the window
-MERGED = ("System/JARVIS Memory.md", "Notes/Quick notes.md")          # lists: lines are added to the ones that are there
+MERGED = ("System/JARVIS Memory.md", "Notes/Quick notes.md", "System/JARVIS Memory (this computer).md", "Notes/Quick notes (this computer).md")          # lists: lines are added to the ones that are there
 # Notes JARVIS writes by itself, about this copy of itself: its own are kept.
 MADE_HERE = {"system/router rules.md", "system/usage.md", "system/errors.md", "system/memory audit.md", "system/git backup.md",
              "system/history sync.md", "system/setup guide.md", "system/jarvis guide.md", "system/jarvis voice and pc control.md", "start here.md"}
@@ -164,12 +166,14 @@ def _guard_inbox(place: Path) -> None:
 
 # --------------------------------------------------------------------------------------------------- looking things up
 
-def recall(cfg, query: str, chat: str = "", phone: bool = False) -> str:
+def recall(cfg, query: str, chat: str = "", phone: bool = False, used=None) -> str:
     """What the notes and earlier chats say about this, then what Hindsight says where its owner connected that.
 
     chat: the chat that asks, which is left out (it is being read already). phone: asked from a phone, which is told no
-    more here than it may read itself: no other chats, and nothing kept from leaving this computer."""
+    more here than it may read itself: no other chats, and nothing kept from leaving this computer.
+    used: called with the names of the notes the answer is made from, before it is given."""
     from jcc import hindsight
+    from jcc import phone as phones
     query = " ".join(str(query or "").split())[:500]
     if len(query) < 2:
         raise ValueError("Say what to look for in your memory.")
@@ -177,10 +181,12 @@ def recall(cfg, query: str, chat: str = "", phone: bool = False) -> str:
     def allowed(rel):
         if chat and rel == f"Conversations/{chat}.md":
             return False
-        return not phone or not rel.startswith("Conversations/") and privacy.note(cfg.vault / rel, cfg.vault, cloud=True, headers_only=True) is not None
+        return not phone or not phones.private_rel(cfg.vault, rel, "")
 
     text = memory_search.recall(cfg, query, 6, allowed)
-    if hindsight.connected(cfg):
+    if used:
+        used([rel + ".md" for rel in re.findall(r"^- \[\[(.+?)\]\]: ", text, re.M)])
+    if hindsight.connected(cfg) and not phone:      # (it holds every chat, and cannot say which of them stay here)
         try:
             more = hindsight.recall(cfg, query)
         except (ValueError, OSError):             # (what is on this computer is still an answer)
@@ -380,6 +386,8 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
     count = dict.fromkeys(("added", "updated", "same", "private", "private_files", "failed", "files", "left", "both"), 0)
     # private_links, open_links: the files that private notes show, and that the others do. taken: names given out in this pass.
     lock, private_links, open_links, taken = threading.Lock(), set(), set(), set()
+    from jcc.erase import requests_gone
+    gone = requests_gone(cfg)
 
     changed = {rel for rel, at in {**notes, **others}.items() if (record.get(rel) or {}).get("at") != list(at)}
     need = sum({**notes, **others}[rel][1] for rel in changed)
@@ -424,6 +432,10 @@ def bring(cfg, source: Path, moving: bool, now: dict, stop: threading.Event) -> 
 
     def place(rel, data, at, entry, kind, links=()):
         """Put one file where it belongs, without losing anything that is there."""
+        if rel.startswith("Conversations/") and erased(cfg, rel[14:-3] if rel.count("/") == 1 else IMPORTED + Path(rel).stem[:12]):
+            return                                             # (deleted for good in JARVIS: a copy does not bring it back)
+        if kind == "note" and Path(rel).stem in gone:
+            return                                             # (what was asked in such a chat, or the note of its job)
         dest = (entry or {}).get("to") or (_aside(rel) if rel.lower() == "inbox.md" else rel)       # (Inbox.md is what JARVIS does: never someone's own list)
         path, mark = target / dest, _print(data)
         if entry:

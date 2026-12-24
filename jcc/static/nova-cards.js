@@ -144,7 +144,13 @@ function capsule(card) {
   return { box, view, line, writes,
     doing(text) { box.classList.toggle('busy', !!text); busy.textContent = text || ''; } };
 }
-if (MINI) addEventListener('blur', () => { if (typing) { typing = false; window.jarvisShell?.typing?.(false); cap?.writes(); } });
+// (On a Mac every press on the capsule takes it, also one on Yes or Stop: it is given back once the press has done its work.)
+const MAC = MINI && /Mac/i.test(navigator.platform || '');
+if (MAC) addEventListener('pointerdown', () => { api('/api/window', { mini: 'pressed' }).catch(() => {}); }, true);
+if (MAC) addEventListener('pointerup', () => setTimeout(() => {
+  if (!typing) api('/api/window', { mini: 'typing', on: false }).catch(() => {});
+}, 200));
+if (MINI) addEventListener('blur', () => { if (typing) { typing = false; window.jarvisShell?.typing?.(false); cap?.writes(); if (MAC) api('/api/window', { mini: 'typing', on: false }).catch(() => {}); } });
 
 /* ---------- told from outside ---------- */
 function hear(event) {

@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "JARVIS", "slug": "jarvis-phone", "version": "1.0.0", "scheme": "jarvis", "orientation": "default", "userInterfaceStyle": "automatic",
-    "icon": "./assets/icon.png", "backgroundColor": "#0b0b0f", "platforms": ["ios", "android"],
+    "icon": "./assets/icon.png", "backgroundColor": "#101011", "platforms": ["ios", "android"],
     "ios": {
       "bundleIdentifier": "app.jarvis.phone", "supportsTablet": true, "buildNumber": "1",
       "config": { "usesNonExemptEncryption": false },
@@ -12,20 +12,20 @@
     },
     "android": {
       "package": "app.jarvis.phone", "versionCode": 1, "allowBackup": false, "predictiveBackGestureEnabled": false,
-      "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "monochromeImage": "./assets/mono.png", "backgroundColor": "#14161e" },
+      "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "monochromeImage": "./assets/mono.png", "backgroundColor": "#060608" },
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]
     },
     "plugins": [
       "expo-router", "expo-sqlite", "expo-font", "expo-web-browser", "expo-image", "expo-localization",
-      ["expo-splash-screen", { "image": "./assets/splash-light.png", "imageWidth": 120, "backgroundColor": "#f8f7f4", "dark": { "image": "./assets/splash-dark.png", "backgroundColor": "#0b0b0f" } }],
+      ["expo-splash-screen", { "image": "./assets/splash-light.png", "imageWidth": 120, "backgroundColor": "#f6f6f5", "dark": { "image": "./assets/splash-dark.png", "backgroundColor": "#101011" } }],
       ["expo-secure-store", { "faceIDPermission": "JARVIS checks it is you before it approves something on your computer.", "configureAndroidBackup": false }],
       ["expo-local-authentication", { "faceIDPermission": "JARVIS checks it is you before it approves something on your computer." }],
       ["expo-camera", { "cameraPermission": "JARVIS uses the camera to scan the code on your computer.", "microphonePermission": "JARVIS listens while you talk to it.", "recordAudioAndroid": false }],
       ["expo-image-picker", { "photosPermission": "JARVIS adds the pictures you pick to your message.", "cameraPermission": "JARVIS adds the picture you take to your message.", "microphonePermission": "JARVIS listens while you talk to it." }],
       ["expo-speech-recognition", { "microphonePermission": "JARVIS listens while you talk to it.", "speechRecognitionPermission": "JARVIS turns what you say into words.", "androidSpeechServicePackages": ["com.google.android.googlequicksearchbox", "com.google.android.as"] }],
-      ["expo-notifications", { "icon": "./assets/notify.png", "color": "#8f80ff" }],
+      ["expo-notifications", { "icon": "./assets/notify.png", "color": "#1f5fcf" }],
       ["expo-build-properties", { "ios": { "deploymentTarget": "17.5" }, "android": { "minSdkVersion": 26, "enableMinifyInReleaseBuilds": true, "enableShrinkResourcesInReleaseBuilds": true } }],
-      "./plugins/no-push.js"
+      "./plugins/no-push.js", "./plugins/dialogs.js"
     ],
     "experiments": { "typedRoutes": false, "reactCompiler": true }
   }
