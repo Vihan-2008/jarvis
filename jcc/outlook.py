@@ -506,6 +506,15 @@ def _show(cfg, key: str, run=None) -> str:
     return f"{what} is open in a message window of its own (Outlook had no main window open)."
 
 
+def _events(cfg, account: str, start: datetime, end: datetime, run=None) -> dict:
+    return _checked(_ask({"op": "calendar", "account": account, "allowed": ticked(cfg), "from": start.isoformat(), "to": end.isoformat()}, run, READ_WAIT, cfg))
+
+
+def events(cfg, account: str, start: datetime, end: datetime, run=None) -> list[dict]:
+    """What is in one ticked account's calendar between two moments, as the bridge gives it."""
+    return [row for row in _events(cfg, account_for(cfg, account), start, end, run).get("events") or [] if isinstance(row, dict)]
+
+
 def _calendar(cfg, account: str, since: str, until: str, run=None) -> str:
     who = account_for(cfg, account)
     start = _day(since, "since") or datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -513,8 +522,7 @@ def _calendar(cfg, account: str, since: str, until: str, run=None) -> str:
     if end <= start:
         end = start + timedelta(days=1)
     end = min(end, start + timedelta(days=CALENDAR_DAYS))
-    got = _checked(_ask({"op": "calendar", "account": who, "allowed": ticked(cfg), "from": start.isoformat(), "to": end.isoformat()},
-                        run, READ_WAIT, cfg))
+    got = _events(cfg, who, start, end, run)
     rows, cold = got.get("events") or [], JUST_STARTED.replace("newest mail", "latest changes") if got.get("started") is True else ""
     lines = []
     for row in rows[:50]:
@@ -528,15 +536,15 @@ def _calendar(cfg, account: str, since: str, until: str, run=None) -> str:
 
 
 # ------------------------------------------------------------------ sending (only after the owner's yes: jcc/policy.py asks first)
-def send(cfg, account: str, to: str, subject: str, body: str, run=None) -> dict:
+def send(cfg, account: str, to: str, subject: str, body: str, run=None, cc: str = "", bcc: str = "") -> dict:
     """Send one new email from one ticked account. Returns {"sent": True | False | None, "address", "problem"}:
     None means Outlook was told to send it but it was not seen in Sent Items, so it must not be sent again."""
     account = str(account or "").lower()
     if account not in ticked(cfg):
         return {"sent": False, "problem": PROBLEMS["not-allowed"] if settings(cfg)["on"] else OFF}
-    to = "; ".join(part.strip() for part in re.split(r"[,;]", str(to)) if part.strip())       # (Outlook separates addresses with ;)
+    to, cc, bcc = ("; ".join(part.strip() for part in re.split(r"[,;]", str(who)) if part.strip()) for who in (to, cc, bcc))      # (Outlook separates addresses with ;)
     request = {"op": "send", "account": account, "allowed": ticked(cfg), "to": to[:2000], "subject": str(subject)[:300],
-               "body": str(body)[:20000], "wait": SENT_WAIT}
+               "body": str(body)[:20000], "wait": SENT_WAIT, **({"cc": cc[:2000]} if cc else {}), **({"bcc": bcc[:2000]} if bcc else {})}
     try:
         answer = _ask(request, run, SEND_WAIT, cfg)
     except OutlookError as problem:

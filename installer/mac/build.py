@@ -73,7 +73,8 @@ def payload(repo: Path = REPO, with_python: bool = True) -> list[tuple[str, byte
         # ... and the program that shows JARVIS's window, likewise.
         packed = desktop_runtime.pack_all(["mac-arm64", "mac-x86_64"])
         for archive, chip in zip(packed, ("arm64", "x86_64")):
-            items.append((f"runtime/desktop-{chip}.tar.xz", archive.read_bytes(), PLAIN))
+            items.append((f"runtime/desktop-{chip}.pack", archive.read_bytes(), PLAIN))
+        items.append(("runtime/unpack.py", (HERE.parent / "unpack.py").read_bytes().replace(b"\r\n", b"\n"), PLAIN))
         items.append(("runtime/DESKTOP", (desktop_runtime.marker() + "\n").encode(), PLAIN))
         items.append(("runtime/VERSION", (runtime.VERSION + "+" + runtime.RELEASE + "\n").encode(), PLAIN))
     return items
@@ -96,7 +97,7 @@ COMMAND, NOTE = SHOWN_FILES
 
 
 def installer_app(repo: Path = REPO):
-    """dist/Install JARVIS.app, made on a Mac by build_helper.sh (osacompile); None where it was not made, or where it
+    """dist/Install JARVIS.app, made on a Mac by build_helper.sh; None where it was not made, or where it
     could not be signed again once the payload is in it (anywhere but a Mac)."""
     app = repo / "dist" / APP_NAME
     if not (app / "Contents" / "Info.plist").is_file() or sys.platform != "darwin" or not shutil.which("codesign"):

@@ -271,9 +271,10 @@ class TestEveryAIRunsOut(FailoverCase):
         self.assertEqual(self.asked, [], "no paid key was used")
 
     def test_grok_running_out_with_only_a_weaker_one_left_asks_and_waiting_comes_back_to_grok(self):
-        secrets.store("ai-xai", "xai-test-key-000000000000000000")
-        providers._models["xai"] = (time.time(), ["grok-4.7"])
+        from unittest import mock
+        secrets.store("ai-xai", "xai-test-key-000000000000000000")          # (the tests' own keys, never the computer's: tests/__init__.py)
         self.addCleanup(secrets.delete, "ai-xai")
+        providers._models["xai"] = (time.time(), ["grok-4.7"])
         assistant.configure(self.cfg, {"model": "xai:grok-4.7"})
         agent = self.with_accounts(self.agent(), "free", False)
         self.replies = [providers.ProviderError("Grok has reached its limit: you have used this month's credits. Try again in 2 days.",

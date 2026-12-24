@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
@@ -30,6 +31,7 @@ from jcc.redact import redact
 from jcc.vault import atomic_write, read_json
 
 KEY = "hindsight"
+SENT, FORGET = "hindsight-chats.json", "hindsight-forget.json"      # which memory came from which chat; which are to be deleted on the server
 SETTINGS = "hindsight.json"
 STATUS = "hindsight-status.json"
 DEFAULT_BANK = "jarvis"
@@ -254,22 +256,33 @@ def recall(cfg, query: str, limit: int = 8, opener=None) -> str:
 _queue: queue.Queue = queue.Queue(maxsize=200)
 _worker: threading.Thread | None = None
 _worker_lock = threading.Lock()
+_ledger, _tell_again = threading.RLock(), 0.0
 
 
-def _send(cfg, content: str, context: str, tags: list[str], opener=None) -> None:
+def _send(cfg, content: str, context: str, tags: list[str], opener=None, chat: str = "") -> None:
     current = settings(cfg)
     if not current["enabled"]:
         return
+    from jcc.chats import erased
+    if chat and erased(cfg, chat):
+        return
     item = {"content": content, "context": context, "timestamp": datetime.now(timezone.utc).isoformat(), "tags": tags}
+    if chat:
+        # Under a number of its own, so that it can be deleted there when its chat is deleted here. (One for each memory:
+        # the server replaces what it has under a number that comes again.)
+        item["document_id"] = f"jarvis-{chat}-{uuid.uuid4().hex[:12]}"
+        with _ledger:
+            rows = _table(cfg, SENT)
+            atomic_write(cfg.state_dir / SENT, json.dumps({**rows, chat: [*rows.get(chat, []), item["document_id"]]}))
     _request(current["endpoint"], secrets.get(KEY), "POST", _bank_path(current["bank"]) + "/memories",
              {"items": [item], "async": True}, opener=opener)
 
 
 def _run() -> None:
     while True:
-        cfg, content, context, tags = _queue.get()
+        cfg, content, context, tags, chat = _queue.get()
         try:
-            _send(cfg, content, context, tags)
+            _send(cfg, content, context, tags, chat=chat)
             _note(cfg, "ok", "Last saved " + time.strftime("%H:%M"))
         except Exception as problem:  # noqa: BLE001 - a memory server that is away must never break JARVIS
             _note(cfg, "problem", "Saving failed: " + str(problem)[:150])
@@ -277,7 +290,47 @@ def _run() -> None:
             _queue.task_done()
 
 
-def retain(cfg, content: str, context: str = "conversation", tags: list[str] | None = None) -> bool:
+def _table(cfg, name: str) -> dict:
+    found = read_json(cfg.state_dir / name, {})
+    return found if isinstance(found, dict) else {}
+
+
+def forget_chats(cfg, chats) -> None:
+    """The memories saved from these chats are to be deleted on the server. Told by `send_forgets`, again until it has heard."""
+    with _ledger:
+        rows = _table(cfg, SENT)
+        gone = [one for chat in chats for one in rows.get(chat, [])]
+        if not gone:
+            return
+        waiting = _table(cfg, FORGET).get("documents") or []
+        atomic_write(cfg.state_dir / FORGET, json.dumps({"documents": list(dict.fromkeys([*waiting, *gone]))}))
+        atomic_write(cfg.state_dir / SENT, json.dumps({chat: ids for chat, ids in rows.items() if chat not in chats}))
+
+
+def send_forgets(cfg, opener=None, clock=time.monotonic) -> int:
+    """Delete on the server what is waiting to be deleted. Returns how many are still waiting."""
+    global _tell_again
+    waiting = _table(cfg, FORGET).get("documents") or []
+    if not waiting or clock() < _tell_again or not connected(cfg):
+        return len(waiting)
+    current, done = settings(cfg), []
+    for ident in waiting:
+        try:
+            _request(current["endpoint"], secrets.get(KEY), "DELETE", _bank_path(current["bank"]) + "/documents/" + quote(ident, safe=""), opener=opener)
+        except Missing:
+            pass                                  # (it is not there: that is what was wanted)
+        except ValueError as problem:
+            _note(cfg, "problem", "Deleting a memory failed: " + str(problem)[:150])
+            _tell_again = clock() + 600
+            break
+        done.append(ident)
+    with _ledger:
+        left = [one for one in _table(cfg, FORGET).get("documents") or [] if one not in done]
+        atomic_write(cfg.state_dir / FORGET, json.dumps({"documents": left}))
+    return len(left)
+
+
+def retain(cfg, content: str, context: str = "conversation", tags: list[str] | None = None, chat: str = "") -> bool:
     """Queue one memory to be saved. False when Hindsight is not connected or the text is empty. Never blocks."""
     global _worker
     if not connected(cfg):
@@ -290,17 +343,17 @@ def retain(cfg, content: str, context: str = "conversation", tags: list[str] | N
             _worker = threading.Thread(target=_run, name="hindsight-save", daemon=True)
             _worker.start()
     try:
-        _queue.put_nowait((cfg, content, context, ["source:jarvis", *(tags or [])]))
+        _queue.put_nowait((cfg, content, context, ["source:jarvis", *(tags or [])], chat))
     except queue.Full:
         return False
     return True
 
 
-def save_exchange(cfg, user_text: str, answer: str, private: bool = False, careful: bool = False) -> bool:
+def save_exchange(cfg, user_text: str, answer: str, private: bool = False, careful: bool = False, chat: str = "") -> bool:
     """A finished exchange, when the owner has saving switched on. A private chat, or one that read outside content, is never saved."""
     if private or careful or not settings(cfg)["save_chats"]:
         return False
     user_text, answer = " ".join(str(user_text or "").split()), " ".join(str(answer or "").split())
     if len(user_text) < 3 or not answer:
         return False
-    return retain(cfg, f"The user said to JARVIS: {user_text[:2500]}\nJARVIS answered: {answer[:3000]}", "conversation with JARVIS")
+    return retain(cfg, f"The user said to JARVIS: {user_text[:2500]}\nJARVIS answered: {answer[:3000]}", "conversation with JARVIS", chat=chat)

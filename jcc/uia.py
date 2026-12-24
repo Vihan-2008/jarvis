@@ -68,7 +68,15 @@ def choose(items: list[dict], name: str, fields_only: bool = False) -> int:
 
     An exact name beats a name that starts with the words, which beats a name that contains them; said loosely
     ("brooklyn nine nine") counts a little less than written exactly. Among equals, something that can be pressed wins,
-    and a control of the page wins over the program's own button of the same name."""
+    and a control of the page wins over the program's own button of the same name.
+
+    A name given with its kind in front, as the lists of controls write it ("Edit: Search the shop"), means the control
+    of that kind with that name: an AI often hands a line of the list back whole."""
+    kind, _, rest = str(name).partition(": ")
+    if rest.strip() and kind in {item["t"] for item in items}:
+        found = choose([item if item["t"] == kind else {**item, "on": False} for item in items], rest, fields_only)
+        if found >= 0:
+            return found
     low, loose, best, score = " ".join(str(name).lower().split()), plain(name), -1, 0
     for index, item in enumerate(items):
         if not item["on"] or (fields_only and item["t"] not in ("Edit", "ComboBox", "Document")):
