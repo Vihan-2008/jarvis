@@ -4,6 +4,7 @@ nothing here starts the real Codex or Claude, or reads the real sign-ins."""
 import io
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -214,6 +215,21 @@ class TestWhoAnswers(BrainCase):
         self.assertEqual((message["needs"], message["model"]), ("ai", "none"), "and no AI is named as its writer")
         self.assertEqual(agent.waiting, [], "nothing waits for an AI that is not there")
 
+    def test_a_claude_that_cannot_be_started_leaves_it_to_chatgpt(self):
+        def broken(*a, **k):
+            raise OSError("blocked")
+        from jcc import providers
+        no_keys = mock.patch.object(providers, "_key", lambda ident: None)
+        no_keys.start()
+        self.addCleanup(no_keys.stop)
+        for chatgpt, status, text in ((True, "done", "From ChatGPT."), (False, "failed", "could not be started")):
+            agent = self.with_accounts(self.agent(), "ok", chatgpt, (answer("From ChatGPT."),))
+            agent.popen = broken
+            agent.say("hello there")
+            last = self.finish(agent)[-1]
+            self.assertEqual(last["status"], status, last)
+            self.assertIn(text, last["text"])
+
     def test_an_account_just_signed_in_answers_at_once(self):
         agent = self.with_accounts(self.agent([[("text", "Hello.")]]), "ok", False)
         later = time.time() + 600
@@ -340,20 +356,19 @@ class TestAccounts(unittest.TestCase):
         self.assertEqual(accounts.read("Logged in using ChatGPT", "codex", 0), {"signed_in": True, "how": "with your ChatGPT account"})
         self.assertFalse(accounts.read("Not logged in", "codex", 1)["signed_in"])
 
-    def test_install_runs_the_makers_own_installer_in_a_window_the_owner_sees(self):
+    def test_install_runs_the_makers_own_installer_and_nothing_else(self):
+        # (how it is run, and the sign-in after it: tests/test_accounts.py)
         for ident in ("claude", "codex"):
             for kind in ("windows", "mac"):
-                script = accounts.INSTALLERS[ident][kind]
-                self.assertRegex(script, r"https://(?:claude\.ai|chatgpt\.com/codex)/install\.(?:ps1|sh)")
-                self.assertIn("login", script)
-        with mock.patch.object(accounts.subprocess, "Popen") as started, mock.patch.object(accounts.system, "kind", lambda: "windows"), \
-                mock.patch.object(accounts.os, "name", "nt"), mock.patch.object(accounts.subprocess, "CREATE_NEW_CONSOLE", 16, create=True):
-            self.assertEqual(accounts.install(None, "codex")["started"], True)
-        argv = started.call_args[0][0]
-        self.assertEqual(argv[:4], ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass"])
-        self.assertIn("https://chatgpt.com/codex/install.ps1", argv[-1])
+                self.assertRegex(accounts.INSTALLERS[ident][kind], r"https://(?:claude\.ai|chatgpt\.com/codex)/install\.(?:ps1|sh)")
         with self.assertRaises(ValueError):
             accounts.install(None, "someone-else")
+
+    def test_claude_is_only_called_off_when_that_is_known(self):
+        for seen, off in (({}, False), ({"installed": True, "signed_in": True, "note": ""}, False), ({"installed": True, "signed_in": False}, True),
+                          ({"installed": False}, True), ({"installed": True, "signed_in": False, "unread": True}, False), ({"installed": True, "signed_in": True, "note": "free"}, True)):
+            with mock.patch.object(accounts, "known", lambda cfg, ident, wait=True, seen=seen: seen):
+                self.assertEqual(accounts.claude_off(None), off, seen)
 
     def test_a_recent_reading_does_not_hold_a_request_up(self):
         accounts._CACHE["codex"] = (time.time(), {"signed_in": True, "how": "with your ChatGPT account"})
@@ -490,6 +505,38 @@ class TestTheCodexThatIsKeptOpen(AssistantCase):
         session = codex_brain.CodexSession(self.cfg, "default", "You are JARVIS.", "abc123", 1234, "secret-helper-key", True, exe="codex.exe", popen=both, live=True, **kw)
         self.addCleanup(session.close)
         return session
+
+    def test_what_a_talker_never_uses_is_left_out_only_where_this_codex_knows_the_setting(self):
+        exe = Path(tempfile.mkdtemp(prefix="jcc-codex-exe-")) / "codex.exe"
+        exe.write_text("one", "utf-8")
+        tried, unknown = [], []
+
+        def takes(_exe, settings):
+            tried.append(tuple(settings))
+            return not any(name in setting for name in unknown for setting in settings)
+
+        with mock.patch.object(codex_brain, "_takes", takes):
+            line = " ".join(codex_brain.command(str(exe), Path("i.md"), Path("."), python="python.exe"))
+            for part in ("skills.include_instructions=false", 'direct_only_tool_namespaces=["mcp__jarvis"]', "agents.enabled=false"):
+                self.assertIn(part, line)
+            self.assertIn("skills.include_instructions=false", " ".join(codex_brain.server_command(str(exe), [], python="python.exe")))
+            self.assertIn('["mcp__accounts"]', " ".join(codex_brain.lean(str(exe), "accounts")))
+            self.assertNotIn("project_doc", " ".join(codex_brain.lean(str(exe), skip=("project_doc",))))
+            self.assertEqual(len(tried), 1, "one try for each version of Codex")
+            unknown.append("sleep_tool")
+            exe.write_text("a newer one", "utf-8")
+            line = " ".join(codex_brain.lean(str(exe)))
+            self.assertNotIn("sleep_tool", line, "a setting this Codex refuses would stop ChatGPT altogether")
+            self.assertIn("skills.include_instructions=false", line)
+
+    def test_a_codex_that_cannot_be_tried_runs_as_before(self):
+        self.assertEqual(codex_brain.lean("no-such-codex.exe"), [])
+        exe = Path(tempfile.mkdtemp(prefix="jcc-codex-exe-")) / "codex.exe"
+        exe.write_text("x", "utf-8")
+        with mock.patch.object(codex_brain, "_takes", side_effect=subprocess.TimeoutExpired("codex", 10)) as tried:
+            self.assertEqual(codex_brain.lean(str(exe)), [])
+            self.assertEqual(codex_brain.lean(str(exe)), [])
+            self.assertEqual(tried.call_count, 1, "a Codex that hangs is not waited for again with every request")
 
     def test_it_runs_with_the_same_limits_and_the_owners_own_tool_servers_switched_off(self):
         line = " ".join(codex_brain.server_command("codex.exe", ["node_repl", "chrome-devtools"], python="python.exe"))

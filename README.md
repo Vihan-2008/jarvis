@@ -18,25 +18,26 @@ No terminal, no Python and no account needed.
 1. **Download** the installer for your computer: [Windows](https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS-Setup.exe) or [Mac](https://github.com/Vihan-2008/jarvis/releases/latest/download/JARVIS.dmg).
 2. **Install it.**
    - **Windows:** open `JARVIS-Setup.exe`. If Windows says "Windows protected your PC", click **More info**, then
-     **Run anyway** (JARVIS is not signed with a paid certificate yet). It installs in about a minute, asks nothing,
+     **Run anyway** (JARVIS is not signed with a paid certificate yet). It installs in under a minute, asks nothing,
      and opens JARVIS.
-   - **Mac:** open `JARVIS.dmg`, double-click **Install JARVIS**, then click **Install**. If macOS says it cannot be
-     opened, click **Done**, open **System Settings › Privacy & Security**, click **Open Anyway** beside
-     "Install JARVIS", and open it again. JARVIS opens by itself when it is installed.
+   - **Mac:** open `JARVIS.dmg` and double-click **Install JARVIS**. If macOS says it was not opened, click **Done**,
+     open **System Settings › Privacy & Security**, click **Open Anyway** beside "Install JARVIS" and confirm. It asks
+     nothing else, and opens JARVIS when it is installed.
 3. **Give it your first command:** type `open calculator` and press Enter. The Calculator opens.
 
-The first time, JARVIS shows a short **Getting started** card, one step at a time, and any step can be skipped:
+The first time, JARVIS asks a few things, one at a time, and any of them can be skipped:
 
-1. **Connect an AI.** Sign in with ChatGPT (a free account works) or Claude (a paid plan), or add a free Gemini key.
-   Questions, writing and building things need one; opening apps, timers and sums do not.
-2. **Try it.** Press one of the examples, or type your own.
-3. **Talk to it.** Test the microphone, then say "Hey JARVIS" and what you need; "Sleep JARVIS" when you are done.
+1. **Which AI answers you.** Sign in with ChatGPT (a free account works) or Claude (a paid plan), or paste a free Gemini
+   key. The sign-in page opens in your browser, and JARVIS carries on by itself when you are done. Questions, writing and
+   building things need an AI; opening apps, timers and sums do not.
+2. **Whether you want to talk to it.** Turn on the microphone, say "Hey JARVIS", and it tells you that it heard you.
+3. **On a Mac, whether it may press buttons for you.** JARVIS opens the right settings page and notices the switch.
 
-On a Mac a last step shows what macOS has to allow, with a **Check again** button. Type `/setup` to see the card again.
+Then it offers a first thing to try. Type `/setup` to see all of it again.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/getting-started-light.png">
-  <img src="docs/images/getting-started.png" alt="The Getting started card in JARVIS's chat">
+  <img src="docs/images/getting-started.png" alt="JARVIS's first setup screen: which AI should answer you">
 </picture>
 
 **Uninstall:** in JARVIS, **Settings › Advanced › Uninstall JARVIS** (on Windows also **Settings › Apps › JARVIS**).
@@ -71,8 +72,8 @@ Your notes are kept unless you choose to delete them.
   computer (a preview at `127.0.0.1`, beside what is on the site now) and goes online only when you press Publish.
   JARVIS reaches only the sites you connected. What each platform's API allows: WordPress posts and pages, Shopify
   products and pages, new Wix blog posts, and Squarespace products.
-- **Your phone.** `/phone` lets you chat with JARVIS from your phone. It runs in your own free Supabase and Cloudflare
-  accounts: type `/phone`, paste two tokens, and JARVIS sets both up. Then pair a phone with a code.
+- **Your phone.** An app for iPhone and Android: type `/phone`, scan the code, and carry on your chats from anywhere over an
+  encrypted link. With a free AI key it also answers with the computer off.
 - **Security check.** Finds the usual holes in a project, has the ones you tick fixed in a copy, shows you the
   change, applies it, and can undo it.
 - **Routines.** Things done again and again at the times you choose, each run sent as if you had typed it.
@@ -80,8 +81,13 @@ Your notes are kept unless you choose to delete them.
   with every version kept.
 - **The Court of JARVIS.** One idea, five stages (grand jury, prosecution, analysts with web research, tribunal,
   executioner), a verdict worked out in code.
-- **Your notes are its memory.** It keeps what it learns in a folder of Markdown notes (an Obsidian vault): your
-  second brain, readable and editable by you.
+- **Your notes are its memory.** It keeps what it learns in its own folder of Markdown notes on your
+  computer: your second brain, which you read, search and change in JARVIS (`/notes`). Coming from Obsidian? One button
+  copies your notes over, private ones left out; or let JARVIS use your Obsidian vault instead.
+- **It gets better as you use it.** Correct JARVIS once and it knows next time; ask for the same thing three times and it
+  becomes a shortcut. What it learns is kept only on your computer. When a new request
+  looks like one you corrected, that correction is sent along with it to the AI that answers. See, change or erase it
+  with `/learned`.
 
 Every feature is described in [the guide](docs/GUIDE.md). From version 0.1.4 on, JARVIS updates itself: it installs only
 releases signed by its maker, and goes back to the version you had if a new one does not start (see
@@ -112,7 +118,7 @@ Details: [docs/INSTALL.md](docs/INSTALL.md).
 
 Everything works on Windows, where the app was built and is used every day. On a Mac it has the same window, the
 wake word, an icon in the menu bar, shortcuts that work from any app, dictation into other apps, working in other apps'
-windows, step-by-step control, the browser panel and the small listening window. Reading the Outlook app is
+windows, step-by-step control, the browser panel and the small capsule that shows what JARVIS is doing. Reading the Outlook app is
 Windows-only. The Mac side is run by the automated tests and by a check on a real Mac at GitHub
 (`scripts/mac_live_check.py`); it has been installed and opened on a real Mac, not yet used day to day. Linux has the core app (chat, coding agents,
 artifacts, routines, security check). The table is in [docs/PLATFORMS.md](docs/PLATFORMS.md).
@@ -146,6 +152,7 @@ Comments and test names are plain sentences; see [CONTRIBUTING.md](CONTRIBUTING.
 ## License
 
 [MIT](LICENSE). Bundled third-party files keep their own licenses (`jcc/static/vendor/`).
+JARVIS's own voice is a blend of openly licensed voices and is made by Kyutai's Pocket TTS: credits in `jcc/voice/README.md`.
 
 JARVIS is an independent open-source project. It is not affiliated with, or endorsed by, any company; the name is
 only the app's name.

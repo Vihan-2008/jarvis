@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sys
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -59,6 +60,24 @@ CHANGE_WORDS = frozenset((
 # be a reading word, so that "LOCK_AN_ISSUE_LIST" is not taken for a list.
 CHECKED = {"GMAIL": {"SEND_AS": "SENDAS"}, "GOOGLE_CLASSROOM": {"ADD_ON": "ADDON"}}
 CHECKED_READS = {"GMAIL": frozenset({"GET_DRAFT", "GET_LABEL", "WHO_AM_I"})}
+# What the helper would otherwise look for first (two more steps, several seconds): the tools for the usual questions, and how
+# they are called. Only a hint: what may be run is decided by refusal(), for these as for any other.
+KNOWN = {
+    "gmail": ('GMAIL_FETCH_EMAILS {"query": Gmail search words, "max_results": 1 to 10, "verbose": false} (who, when, subject; with "verbose": true and '
+              '"include_payload": false also the text), GMAIL_FETCH_MESSAGE_BY_THREAD_ID {"thread_id"} (a whole conversation)'),
+    "google_classroom": ('GOOGLE_CLASSROOM_COURSES_LIST {"courseStates": ["ACTIVE"]}, then with a course\'s id GOOGLE_CLASSROOM_COURSE_WORK_LIST {"courseId", "orderBy": '
+                         '"dueDate desc", "pageSize": 20}, GOOGLE_CLASSROOM_COURSE_WORK_STUDENT_SUBMISSIONS_LIST {"courseId", "courseWorkId": "-", "userId": "me"} (what is '
+                         'handed in), GOOGLE_CLASSROOM_COURSES_ANNOUNCEMENTS_LIST {"courseId", "pageSize": 10}'),
+}
+
+
+def known(apps: list[str]) -> str:
+    """The line of the helper's rules that names the tools it need not look for ("" when there are none for these apps)."""
+    lines = [KNOWN[app] for app in apps if app in KNOWN]
+    return ("\n- You already know these tools. Run them with " + RUN + " at once, without searching or asking how they are used, and all that you can "
+            "in one call (its tools list takes several, for example one for each course): " + "; ".join(lines) + ". Search only for something else.") if lines else ""
+
+
 NEEDS_YES = "Not done: this may change something, and that needs the owner's yes first."
 _CONNECTED = re.compile(r"connected the apps:\s*([a-z0-9_\-]+(?:\s*,\s*[a-z0-9_\-]+)*)", re.I)
 
@@ -90,6 +109,7 @@ class Connect:
     def __init__(self, key: str, open_with=None, timeout: float = 60.0):
         self.key, self.open_with, self.timeout = key, open_with or opener(), timeout
         self.session, self.number, self.ready = "", 0, False
+        self._starting = threading.RLock()
         register_secret(key)
 
     def _post(self, method: str, params: dict | None = None, notice: bool = False) -> dict:
@@ -134,11 +154,12 @@ class Connect:
         raise GateError("Composio gave no answer that could be read.")
 
     def start(self) -> None:
-        if self.ready:
-            return
-        self._post("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": AGENT, "version": "1"}})
-        self.ready = True
-        self._post("notifications/initialized", notice=True)
+        with self._starting:                               # (the gate greets Composio ahead of time, see main)
+            if self.ready:
+                return
+            self._post("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": AGENT, "version": "1"}})
+            self.ready = True
+            self._post("notifications/initialized", notice=True)
 
     def tools(self) -> list[dict]:
         self.start()
@@ -271,6 +292,7 @@ def passed(name: str, arguments, tier: str, apps: list[str]) -> tuple[dict | Non
 # ---------------------------------------------------------------------- the gate itself (an MCP server on stdin/stdout)
 MOST_CALLS = 25                 # tool calls one request may make through the gate
 TOO_MANY = "This request has used as many lookups as it may. Answer with what you have found."
+_OFFER = re.compile(r"accounts-[0-9a-f]{8,32}\.tools\.json")
 _MARKER = re.compile(r"accounts-[0-9a-f]{8,32}\.started")
 
 
@@ -318,6 +340,24 @@ class Gate:
         return {"jsonrpc": "2.0", "id": ident, "result": result} if ident is not None else None
 
 
+def _offered(path: Path | None, tier: str) -> list[dict] | None:
+    """What Composio offers, as JARVIS was told it a moment ago (asking again takes seconds), or None: then the gate asks
+    itself. Only what is said about the tools comes from here; what may be run is decided by `passed`, whatever it says."""
+    try:
+        tools = json.loads(path.read_text("utf-8")) if path else None
+    except (OSError, ValueError):
+        return None
+    tools = [tool for tool in tools if isinstance(tool, dict) and tool.get("name") in TIERS[tier]] if isinstance(tools, list) else []
+    return tools if {SEARCH, RUN} <= {tool["name"] for tool in tools} else None
+
+
+def _greet(connect: Connect) -> None:
+    try:
+        connect.start()
+    except GateError:
+        pass                                               # (said when a tool is run)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     tier = argv[0] if argv else ""
@@ -329,8 +369,11 @@ def main(argv: list[str] | None = None) -> int:
     key = secrets.get("composio") or given
     if not key.startswith("ck_"):
         return 2
-    marker = Path(argv[2]) if len(argv) > 2 and _MARKER.fullmatch(Path(argv[2]).name) else None
+    marker = next((Path(given) for given in argv[2:] if _MARKER.fullmatch(Path(given).name)), None)
     gate = Gate(tier, apps, Connect(key), marker)
+    gate.offered = _offered(next((Path(given) for given in argv[2:] if _OFFER.fullmatch(Path(given).name)), None), tier)
+    if gate.offered is not None:
+        threading.Thread(target=_greet, args=(gate.connect,), daemon=True, name="greet").start()     # ready by the time a tool is run
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     for raw in stdin:
         try:
