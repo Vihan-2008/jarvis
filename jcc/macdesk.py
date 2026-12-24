@@ -405,6 +405,34 @@ def move_window(handle: int, target: dict, found: list[dict], mac=None) -> bool:
         return False
 
 
+def put(handle: int, place: str, screen: dict, mac=None) -> bool:
+    """Put a window in a place on a screen (jcc/arrange.py says which places there are). True only when it was seen there
+    afterwards. A Mac has no way to send another app's window to the back: "behind" brings the one after it forward."""
+    from jcc import arrange
+    mac = mac or _real_mac()
+    box = window_box(handle, mac)
+    if not box:
+        return False
+    try:
+        want = arrange.box_for(place, screen)
+        if place in ("behind", "any"):
+            done = True
+            if not arrange.on_screen(box, screen):
+                width, height = min(want[2], box[2] - box[0]), min(want[3], box[3] - box[1])
+                done = bool(mac.place_window(handle, want[0] + (want[2] - width) // 2, want[1] + (want[3] - height) // 2, width, height))
+            if place == "any":
+                return done
+            rows = mac.rows()
+            after = next((r for r in rows if r["handle"] != handle), None)
+            if after and rows[0]["handle"] == handle:
+                mac.raise_window(after["handle"])
+            return done
+        mac.place_window(handle, *want)
+    except OSError:
+        return False
+    return arrange.near(window_box(handle, mac), want)
+
+
 def png_size(data: bytes) -> tuple[int, int]:
     if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
         raise OSError("The picture of the screen could not be read.")
