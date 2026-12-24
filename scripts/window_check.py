@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -105,11 +106,20 @@ def pull(x: int, y: int, right: int, down: int) -> None:
     time.sleep(1)
 
 
+def close_questions() -> None:
+    """While macOS asks whether JARVIS may use the microphone, no window of JARVIS's follows the mouse. On GitHub's
+    machines nobody is there to answer, so the question is closed; on anybody's own Mac it is left alone."""
+    if MAC and os.environ.get("GITHUB_ACTIONS") == "true" and subprocess.run(["killall", "UserNotificationCenter"], capture_output=True).returncode == 0:
+        print("closed a question of macOS's first: a window cannot be moved while it is open")
+        time.sleep(3)
+
+
 def can_be_moved() -> bool:
     """Its owner moves the window by the top of the page. Tried a few times: on a small screen it opens maximised, and the
     first pull then only takes it out of that. A Mac holds a window as wide as the screen against its sides and follows
     a quick pull late, so there it is enough that the window came along downwards."""
     for part in (0.45, 0.3, 0.6):
+        close_questions()                                # (JARVIS may ask again)
         before = next((row for row in its_windows() if row["width"] > 500), None)
         if not before:
             return False

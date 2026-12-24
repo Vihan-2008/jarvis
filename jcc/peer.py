@@ -8,8 +8,28 @@ from __future__ import annotations
 
 import ctypes
 import os
+import socket
 import struct
 from ctypes import wintypes
+
+
+def connect(port: int, timeout: float = 1.0) -> socket.socket:
+    """A connection to a program on this computer. Where nothing listens it fails at once (OSError): left to itself,
+    Windows asks again for two seconds before it says so, and a program that has just begun to listen is noticed late."""
+    line = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == "nt":
+            try:                                # SIO_TCP_INITIAL_RTO: the usual waiting time, and no second try
+                told, size = ctypes.create_string_buffer(struct.pack("<HBx", 0xFFFF, 0xFE), 4), wintypes.DWORD()
+                ctypes.windll.ws2_32.WSAIoctl(ctypes.c_size_t(line.fileno()), wintypes.DWORD(0x98000011), told, 4, None, 0, ctypes.byref(size), None, None)
+            except (OSError, AttributeError):
+                pass
+        line.settimeout(timeout)
+        line.connect(("127.0.0.1", port))
+        return line
+    except BaseException:
+        line.close()
+        raise
 
 
 def _account_of(pid: int) -> str | None:

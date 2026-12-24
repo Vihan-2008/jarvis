@@ -424,6 +424,11 @@ function detector(o) {
 }
 
 /* ---------- playing JARVIS's voice ---------- */
+/* The first sound output opened in a window makes the page wait for the computer's sound system, over a second at worst.
+   So that system is woken beside the page first (asking what it has does not hold the page up), and the output itself is
+   opened only when there is something to hear. */
+let woken = null;
+const wakeSound = () => woken ||= Promise.race([Promise.resolve(navigator.mediaDevices?.enumerateDevices?.()).catch(() => {}), new Promise(done => setTimeout(done, 5000))]);
 function output() {
   if (!out) {
     try { out = new AudioContext(outId ? { latencyHint: 'interactive', sinkId: outId } : { latencyHint: 'interactive' }); sinkNow = outId; }
@@ -484,11 +489,15 @@ function loudness() {
 
 /* ---------- soft sounds ---------- */
 const TONES = { done: [[523, 0, 0.12], [784, 0.11, 0.26]], listen: [[660, 0, 0.09], [880, 0.08, 0.12]], heard: [[880, 0, 0.07], [660, 0.07, 0.1]], notice: [[784, 0, 0.14], [1047, 0.14, 0.14], [1319, 0.28, 0.22]], error: [[330, 0, 0.16], [262, 0.14, 0.22]] };
+// How loud they are and what they are made of, its owner chooses (nova-custom.js): another octave, another kind of tone.
+const LOUD = { off: 0, quiet: 0.03, standard: 0.07, loud: 0.15 }, KIND = { standard: ['sine', 1, 1], soft: ['sine', 0.5, 1.6], bright: ['triangle', 2, 0.8] };
 function chime(name) {
-  const notes = TONES[name]; if (!notes) return;
-  const context = output(), start = context.currentTime + 0.02, volume = context.createGain(); volume.gain.value = 0.07; volume.connect(context.destination);
-  for (const [pitch, at, length] of notes) {
-    const tone = context.createOscillator(), shape = context.createGain(); tone.type = 'sine'; tone.frequency.value = pitch;
+  const notes = TONES[name], chosen = window.NovaCustom?.values || {}, loud = LOUD[chosen.volume] ?? LOUD.standard, [wave, octave, longer] = KIND[chosen.sounds] || KIND.standard;
+  if (!notes || !loud) return;
+  if (!out) { const asked = performance.now(); wakeSound().then(() => { output(); if (performance.now() - asked < 600) chime(name); }); return; }   // (a sound that comes late says the wrong thing)
+  const context = output(), start = context.currentTime + 0.02, volume = context.createGain(); volume.gain.value = loud; volume.connect(context.destination);
+  for (const [pitch, at, short] of notes) {
+    const length = short * longer, tone = context.createOscillator(), shape = context.createGain(); tone.type = wave; tone.frequency.value = pitch * octave;
     shape.gain.setValueAtTime(0, start + at); shape.gain.linearRampToValueAtTime(1, start + at + 0.015); shape.gain.exponentialRampToValueAtTime(0.001, start + at + length);
     tone.connect(shape).connect(volume); tone.start(start + at); tone.stop(start + at + length + 0.02);
   }
@@ -514,4 +523,5 @@ window.NovaAudio = { RATE, micStart, micStop, hear, detector, join, pcm, encoded
   get micLevel() { return micLevel; }, get micOn() { return !!micNode; }, get micName() { return micName; },
   get micMuted() { return !!micStream?.getAudioTracks()[0]?.muted; },
   get speakerChosen() { return !!outId; } };   // true while JARVIS's sound is being sent to speakers other than the Windows default
+if (typeof document !== 'undefined' && window.AudioContext && navigator.mediaDevices?.enumerateDevices) setTimeout(wakeSound, 1200);
 })();

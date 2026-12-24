@@ -3,7 +3,7 @@
 'use strict';
 
 const USUAL = [1280, 860], SMALLEST = [480, 400], ROOM = 24;
-const PANEL = { wide: 384, high: 128, gap: 18 }, BAR = { wide: 640, line: 60, tallest: 460 };
+const PANEL = { wide: 400, high: 88, tallest: 560, gap: 12 }, BAR = { wide: 640, line: 60, tallest: 460 };
 const number = (value, low, high) => (typeof value === 'number' && value >= low && value <= high ? Math.round(value) : null);
 const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high));
 
@@ -28,11 +28,12 @@ function main(saved, areas) {
   return { x: clamp(x, area.x, area.x + area.width - width), y: clamp(y, area.y, area.y + area.height - height), width, height, max };
 }
 
-/* The listening window: so far from the right and bottom edges of this screen, and wholly on it. */
-function panel(area, gap) {
+/* The capsule: so far from the right and bottom edges of this screen, and wholly on it. It grows upwards. */
+function panel(area, gap, high = PANEL.high) {
+  const height = Math.min(clamp(Math.round(high) || PANEL.high, PANEL.high, PANEL.tallest), area.height);
   const [right, bottom] = Array.isArray(gap) && gap.length === 2 ? gap : [PANEL.gap, PANEL.gap];
   return { x: clamp(area.x + area.width - right - PANEL.wide, area.x, area.x + area.width - PANEL.wide),
-    y: clamp(area.y + area.height - bottom - PANEL.high, area.y, area.y + area.height - PANEL.high), width: PANEL.wide, height: PANEL.high };
+    y: clamp(area.y + area.height - bottom - height, area.y, area.y + area.height - height), width: PANEL.wide, height };
 }
 /* ...and the other way round: how far from those edges it was let go. */
 const gapOf = (area, box) => [Math.max(0, Math.round(area.x + area.width - box.x - box.width)), Math.max(0, Math.round(area.y + area.height - box.y - box.height))];
