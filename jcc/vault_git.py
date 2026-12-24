@@ -8,11 +8,13 @@ import urllib.error
 import urllib.request
 
 from jcc.config import Config
+from jcc import toolbox
 from jcc.lock import InstanceLock
 from jcc.vault import Vault, atomic_write
 
 
 def git(cfg, *args, check=True):
+    toolbox.need("git")
     env = dict(os.environ)
     env.update({"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"})
     result = subprocess.run(["git", "-C", str(cfg.vault), *args], capture_output=True,
@@ -24,6 +26,7 @@ def git(cfg, *args, check=True):
 
 
 def setup(cfg: Config):
+    toolbox.need("git")
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     # Whose GitHub account: the name in the settings ([vault_git] username), if there is one; otherwise whichever
     # account this PC's own key store holds for github.com.
@@ -96,6 +99,9 @@ def sync(cfg: Config):
     status_path = cfg.state_dir / "github-status.json"
     status = json.loads(status_path.read_text("utf-8")) if status_path.exists() else {}
     if time.time() - status.get("at", 0) < 600:
+        return
+    if not (cfg.vault / ".git").exists():        # (the backup belongs to a vault its owner has since changed from)
+        atomic_write(status_path, json.dumps({"at": time.time(), "status": "paused, because it belongs to your Obsidian vault"}))
         return
     lock = InstanceLock(cfg.state_dir / "vault-git.lock")
     if not lock.acquire():

@@ -201,6 +201,40 @@ class TestPlayingMusicForReal(unittest.TestCase):
         self.assertIn("could not be brought to the front", said)
         self.assertEqual(keys.done, [])
 
+    def test_the_window_spotify_shows_while_starting_is_not_the_one_that_is_typed_into(self):
+        windows = Windows({3: ("Notepad", "notepad")}, 3)
+        typed = []
+
+        class Starting(Keys):
+            def perform(self, step):
+                if step["action"] == "type":
+                    typed.append(windows.foreground())
+                    if windows.foreground() == 7:                     # its real window takes the first one's place meanwhile
+                        windows.rows.pop(7)
+                        windows.rows[8] = ("Spotify Premium", "Spotify")
+                        windows.focus(8)
+                if step.get("keys") == "enter":
+                    windows.rows[8] = ("Drake - Hotline Bling", "Spotify")
+                super().perform(step)
+        said = music.play("Hotline Bling", "spotify", windows, Starting(), pause=lambda seconds: None,
+                          launch=lambda: windows.rows.__setitem__(7, ("Spotify", "Spotify")))
+        self.assertEqual(typed, [7, 8])
+        self.assertEqual(said, 'Now playing in Spotify: "Drake - Hotline Bling".')
+
+    def test_enter_is_never_pressed_in_another_window_and_the_answer_says_whose_it_was(self):
+        windows = Windows({3: ("Private title", "notepad"), 7: ("Spotify Premium", "Spotify")}, 7)
+
+        class Elsewhere(Keys):
+            def perform(self, step):
+                super().perform(step)
+                if step["action"] == "type":
+                    windows.focus(3)
+        keys = Elsewhere()
+        said = music.play("Drake", "spotify", windows, keys, pause=lambda seconds: None)
+        self.assertIn("Another window (notepad) came to the front", said)
+        self.assertNotIn("Private title", said)
+        self.assertNotIn({"action": "key", "keys": "enter"}, keys.done)
+
     def test_where_music_plays_when_no_place_is_named(self):
         found = [{"title": "Lo-fi beats", "url": "https://www.youtube.com/watch?v=abcdefghijk"}]
         opened = []
@@ -512,6 +546,32 @@ class TestInstantCommands(EngineTestCase):
         self.assertEqual(self.acted, [("music", ("no role modelz by j. cole", "spotify"))])
         self.returns["music"] = '"x" was typed into Spotify\'s search and Enter was pressed, but Spotify does not show a new song playing.'
         self.assertIn("did not start playing", self.say("play x on spotify"))
+
+    def test_a_song_and_its_artist_need_no_place_and_no_ai(self):
+        self.returns["music"] = 'Now playing on YouTube: "Lamp Song".'
+        self.assertEqual(self.say("Play the song Lamp Song by The Examples."), "Playing Lamp Song on YouTube.")
+        self.assertEqual(self.acted, [("music", ("lamp song by the examples", ""))])
+        self.returns["music"] = "No video was found for that on YouTube. Nothing is playing. Try other words."
+        self.assertIn("could not find Lamp Song by The Examples", self.say("Play Lamp Song by The Examples"))
+        self.acted.clear()
+        for text in ("play lamp song", "play a song by drake", "play something by drake", "play the latest one by drake", "play some music by drake", "play songs by drake", "play the film lamp by the examples", "play lamp song by the examples on apple music", "play it by the examples then pause",
+                     "play my playlist by mood", "play something by the examples and then dim the lights"):
+            self.assertIsNone(self.say(text), text)
+        from jcc import memory
+        memory.remember(self.cfg, "Wants music played on YouTube Music")
+        self.assertIsNone(self.say("Play Lamp Song by The Examples"), "the assistant knows how they want it")
+        self.assertEqual(self.acted, [])
+
+    def test_what_takes_seconds_is_said_before_it_is_done(self):
+        said, order = [], []
+        self.returns["music"] = 'Now playing in Spotify: "The Examples - Lamp Song".'
+        was = self.quick.act
+        self.quick.act = lambda kind, value=None: order.append(list(said)) or was(kind, value)
+        self.quick.handle("Play Lamp Song by The Examples on Spotify", saying=said.append)
+        self.assertEqual((said, order), (["Putting on Lamp Song by The Examples."], [["Putting on Lamp Song by The Examples."]]))
+        self.quick.probe("Play Lamp Song by The Examples on Spotify")
+        self.quick.handle("pause", saying=said.append)
+        self.assertEqual(len(said), 1, "looking whether it is a quick action says nothing, and neither does what is done at once")
 
     def test_everyday_words_for_what_is_playing(self):
         # What comes back says what was understood, in a word or two ("Pausing the movie."), so nobody has to wonder.

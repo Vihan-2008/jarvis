@@ -2,6 +2,7 @@ import os as _os
 
 _os.environ.setdefault("JCC_NO_LOCAL_CONFIG", "1")      # tests never read one PC's own settings (config/local.toml)
 _os.environ.setdefault("JCC_NO_DECIDER", "1")           # tests never ask the real Claude Haiku who was spoken to: a test puts in its own
+_os.environ.setdefault("JCC_NO_FETCH", "1")             # tests never download the tools or the AI JARVIS can fetch
 import json
 import os
 import shutil
@@ -69,7 +70,9 @@ class EngineTestCase(unittest.TestCase):
         self.jobs_root = self.tmp / "jobs"
         self._env = {k: os.environ.get(k) for k in
                      ("JCC_VAULT", "JCC_STATE_DIR", "JCC_JOBS_ROOT", "JCC_GEMINI_API_KEY",
-                      "JCC_GROQ_API_KEY", "JCC_NO_CREDMAN", "JCC_NO_SCREEN", "JCC_PROJECTS_ROOT", "JCC_VOICE_STATE")}
+                      "JCC_GROQ_API_KEY", "JCC_NO_CREDMAN", "JCC_NO_SCREEN", "JCC_PROJECTS_ROOT", "JCC_VOICE_STATE", "CODEX_HOME", "GROK_HOME")}
+        os.environ["CODEX_HOME"] = str(self.tmp / "codex-home")          # the lists of models Codex and Grok keep: never this computer's own
+        os.environ["GROK_HOME"] = str(self.tmp / "grok-home")
         os.environ["JCC_NO_CREDMAN"] = "1"
         os.environ["JCC_NO_SCREEN"] = "1"          # the windows open on the real PC are not part of any test
         os.environ["JCC_VAULT"] = str(self.vault)
