@@ -150,6 +150,23 @@ class TestChatPermissionReminder(GuiTestCase):
         self.assertEqual(self.spawned, [])
 
 
+class TestFirstOpening(GuiTestCase):
+    def opened(self) -> dict:
+        self.assertEqual(self.req("GET", "/")[0], 200)
+        from jcc import placement
+        return placement.prefs(self.state.cfg)
+
+    def test_a_list_of_no_chats_still_means_somebody_new(self):
+        self.state.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.state.cfg.state_dir / "conversation-index.json").write_text("{}", "utf-8")      # (written whenever the chats are listed)
+        self.assertEqual(self.opened().get("nv-start-open"), "1")
+
+    def test_somebody_with_chats_is_not_asked_to_set_up_again(self):
+        self.state.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.state.cfg.state_dir / "conversation-index.json").write_text('{"20261201-101010-ab12": {}}', "utf-8")
+        self.assertNotIn("nv-start-open", self.opened())
+
+
 class TestWatcherLock(EngineTestCase):
     def test_only_one_watcher(self):
         a = watcher_lock(self.state)

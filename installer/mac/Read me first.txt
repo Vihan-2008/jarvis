@@ -1,8 +1,8 @@
 JARVIS for Mac
 ==============
 
-1. Double-click "Install JARVIS", then click Install.
-   It takes about a minute. Nothing else needs to be installed: JARVIS brings everything it needs.
+1. Double-click "Install JARVIS". It asks nothing and opens JARVIS when it is done.
+   Nothing else needs to be installed: JARVIS brings everything it needs.
 
    If macOS says "Install JARVIS" cannot be opened ("Apple could not verify..." or "unidentified developer"):
    JARVIS is free and open source, and is not signed with a paid Apple developer certificate.
@@ -11,7 +11,7 @@ JARVIS for Mac
    (On macOS 14 or older you can instead Control-click "Install JARVIS" and choose Open.)
 
 2. JARVIS opens by itself when it is installed. Next time, open it from Applications (or Launchpad, or Spotlight).
-   Try your first command: type "open calculator" and press Return.
+   The first time, it helps you choose an AI and turn on the microphone. You can skip either.
 
 3. When macOS asks whether JARVIS may use the microphone, or control your computer, choose Allow.
    JARVIS asks only when it needs one, and its Settings show what is allowed.

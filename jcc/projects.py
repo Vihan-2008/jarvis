@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from jcc import toolbox
 from jcc.config import ProjectCfg
 from jcc.redact import redact
 
@@ -28,6 +29,7 @@ class GitError(RuntimeError):
 def git(args: list[str], cwd: Path, check: bool = True, timeout: int = 120) -> str:
     if any(a in ("push", "remote", "fetch", "pull") for a in args[:2]):
         raise GitError("network git commands are not allowed")
+    toolbox.need("git")                                     # (a computer without Git: JARVIS fetches it, once)
     p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
@@ -75,6 +77,12 @@ def run_checks(project: ProjectCfg, wt: Path, env: dict[str, str],
                timeout_s: int = 1800) -> list[CheckResult]:
     results = []
     deadline = time.monotonic() + timeout_s
+    if (Path(wt) / "package.json").is_file():
+        try:
+            toolbox.need("node")
+            env = {**env, "PATH": os.environ.get("PATH", "")}
+        except toolbox.ToolMissing as problem:
+            return [CheckResult("Node.js", False, str(problem))]
     for chk in project.checks:
         name = " ".join(chk[1:3]) if chk[:1] == ["-m"] else " ".join(chk[:2])
         try:

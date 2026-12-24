@@ -489,6 +489,7 @@ class TestServices(AssistantCase):
 
     def test_a_wrong_gemini_key_is_refused_and_not_kept(self):
         before = secrets.get("gemini")
+        self.addCleanup(secrets.delete, "gemini")       # (the key from before is put back into the store: not for the tests after this one)
         def refuse(*args, **kwargs):          # what Google answers to a wrong key: 400, not 401
             raise providers._problem(self.cfg, "gemini", 400, b'[{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}]')
         with mock.patch.object(providers, "_open", refuse), self.assertRaisesRegex(providers.ProviderError, "did not accept the key"):

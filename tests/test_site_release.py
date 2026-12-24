@@ -20,9 +20,13 @@ class SiteReleaseTest(unittest.TestCase):
         (self.root / "jcc" / "static").mkdir(parents=True)
         for name in site_release.COPIES:
             (self.root / "jcc" / "static" / name).write_text(name, encoding="utf-8")
+        (self.root / "jcc" / "static" / "holo").mkdir()
+        (self.root / "jcc" / "static" / "holo" / "one.js").write_text("one", encoding="utf-8")
+        (self.root / "jcc" / "static" / "holo" / "one.webp").write_bytes(b"\xffone\r\n")
         (self.root / "VERSION").write_text("1.0.0\n", encoding="utf-8")
         self.page = self.root / "website" / "index.html"
-        self.page.write_text("<p><!-- release:version -->old<!-- /release:version --></p><dl><!-- release:news --><!-- /release:news --></dl>",
+        self.page.write_text("<p><!-- release:version -->old<!-- /release:version --></p><dl><!-- release:news --><!-- /release:news --></dl>"
+                             '<script type="application/ld+json">{"softwareVersion": "0.9"}</script>',
                              encoding="utf-8")
         self.releases([{"version": "1.0.0", "date": "2026-12-24", "new": ["Tea & <cake>"]}])
 
@@ -35,8 +39,11 @@ class SiteReleaseTest(unittest.TestCase):
         text = self.page.read_text(encoding="utf-8")
         self.assertIn("Version 1.0.0<", text)
         self.assertIn("24 December 2026", text)
+        self.assertIn('{"softwareVersion": "1.0.0"}', text)
         self.assertIn("Tea &amp; &lt;cake&gt;", text)
         self.assertEqual((self.root / "website" / "assets" / "hologram.js").read_text(encoding="utf-8"), "nova-core.js")
+        self.assertEqual((self.root / "website" / "assets" / "holo" / "one.js").read_text(encoding="utf-8"), "one")
+        self.assertEqual((self.root / "website" / "assets" / "holo" / "one.webp").read_bytes(), b"\xffone\r\n")
         self.assertEqual(site_release.main(["--check"], self.root), 0)
 
     def test_a_release_that_was_not_written_down_is_refused(self):

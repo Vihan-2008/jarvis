@@ -174,6 +174,65 @@ def window_at(x: int, y: int) -> int:
     return int(user32.GetAncestor(ctypes.c_void_p(found), 2) or 0) if found else 0
 
 
+def _share(box, on_top) -> float:
+    """How much of a window can be seen, by looking at thirty places spread over it."""
+    left, top, right, bottom = box
+    spots = [(left + (right - left) * (i + 0.5) / 6, top + (bottom - top) * (j + 0.5) / 5) for i in range(6) for j in range(5)]
+    return sum(1 for x, y in spots if on_top(x, y)) / len(spots)
+
+
+def in_view(title, least: float = 0.25) -> bool:
+    """Can a good part of the window with this title (a pattern) be seen, or do other windows lie over it? One that is
+    minimised, or on another desktop, is not in view."""
+    if os.environ.get("JCC_NO_WINDOW_FIND"):
+        return True
+    if _mac():
+        rows = [row for row in _mac().all()]              # front to back
+        own = [row for row in rows if title.search(row["title"] or "")] or [row for row in rows if (row.get("app") or "").lower() == "jarvis"]
+        if not own:
+            return False
+        mine = max(own, key=lambda row: (row["box"][2] - row["box"][0]) * (row["box"][3] - row["box"][1]))
+
+        def top(x, y):
+            found = next((row for row in rows if row["box"][0] <= x < row["box"][2] and row["box"][1] <= y < row["box"][3]), None)
+            return bool(found) and found["handle"] == mine["handle"]
+        return _share(mine["box"], top) >= least
+    if os.name != "nt":
+        return True
+    from ctypes import wintypes
+    from jcc import screens
+    row = next((row for row in windows() if title.search(row["title"])), None)
+    if not row:
+        return False
+    box = wintypes.RECT()
+    with screens.physical():
+        if not ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(row["handle"]), ctypes.byref(box)):
+            return False
+    return _share((box.left, box.top, box.right, box.bottom), lambda x, y: window_at(int(x), int(y)) == row["handle"]) >= least
+
+
+def idle_seconds() -> float | None:
+    """How long ago the mouse or keyboard was last used. None when that cannot be told."""
+    try:
+        if os.name == "nt":
+            from ctypes import wintypes
+
+            class Last(ctypes.Structure):
+                _fields_ = [("size", wintypes.UINT), ("tick", wintypes.DWORD)]
+            last = Last(ctypes.sizeof(Last), 0)
+            if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+                return None
+            return ((ctypes.windll.kernel32.GetTickCount() - last.tick) & 0xFFFFFFFF) / 1000
+        if _mac():
+            lib = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+            ask = lib.CGEventSourceSecondsSinceLastEventType
+            ask.restype, ask.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
+            return float(ask(0, 0xFFFFFFFF))
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
 def middle(handle: int) -> tuple[int, int] | None:
     """The middle of a window, in real screen dots."""
     if _mac():
@@ -196,6 +255,11 @@ def find_window(words: str, rows: list[dict] | None = None) -> dict | None:
             if test(title):
                 return row
     return None
+
+
+def may_raise() -> bool:
+    """Can another program's window be brought forward without macOS asking for a permission first?"""
+    return not _mac() or bool(_mac().mac.trusted())
 
 
 def focus(handle: int) -> bool:
