@@ -94,7 +94,9 @@ function setPhase(next, label) {
   phase = next;
   body.classList.toggle('nv-listening', next === 'listening'); body.classList.toggle('nv-thinking', next === 'thinking'); body.classList.remove('nv-nomic');
   captions.dataset.phase = next;
-  capState.textContent = label || { idle: muted ? 'Microphone muted' : MINI ? 'Ready' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
+  // (A question somewhere is what it is waiting for: "Thinking…" would have you wait for something that waits for you.)
+  const turn = focus && turns.get(focus), asks = next === 'thinking' && !MINI && !label && confirmOpen?.chat && (!turn || turn.chat === confirmOpen.chat) ? 'Waiting for your answer' + (confirmOpen.chat === current ? '' : ' in another chat') : '';
+  capState.textContent = label || asks || { idle: muted ? 'Microphone muted' : MINI ? 'Ready' : 'Tap the microphone, or press Space, and speak', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[next];
   // The hologram reads its state from the window's marks (nova.js coreMood), so nothing is set on it here.
   tellPresence();
   animate(); wordsFade();
@@ -1095,7 +1097,7 @@ N.confirmAnswered = (id, approve) => {
 };
 // (Its chat is opened, from the notice or from the list: the question is there to read, so the notice goes.)
 const chatOpener = window.openChat;
-if (typeof chatOpener === 'function') window.openChat = (...args) => { if (confirmOpen?.chat === args[0]) confirmOpen.seen?.(); return chatOpener(...args); };
+if (typeof chatOpener === 'function') window.openChat = (...args) => { if (confirmOpen?.chat === args[0]) confirmOpen.seen?.(); const opened = chatOpener(...args); Promise.resolve(opened).then(() => { if (phase === 'thinking' && confirmOpen) setPhase('thinking'); }, () => {}); return opened; };
 function askConfirm(event) {
   if (confirmOpen?.dataset.id === event.id) return;
   if (confirmOpen) confirmOpen.close();
@@ -1107,7 +1109,7 @@ function askConfirm(event) {
     // reply carries on as soon as it is answered (by the card, or out loud). The small window has a card of its own.
     let told;
     confirmOpen = { dataset: { id: event.id }, own, chat: event.chat, seen: () => told?.(), close() { told?.(); } };          // (answered, here or in the capsule: no longer announced)
-    N.permissionsChanged?.();
+    N.permissionsChanged?.(); if (phase === 'thinking') setPhase('thinking');
     // (It stays until it is answered, opened or dismissed. During the first setup it waits until that is done.)
     const asks = confirmOpen, tell = () => {
       if (confirmOpen !== asks || !event.chat || event.chat === current) return;
@@ -1345,7 +1347,7 @@ N.brainLabel = () => {
   const value = brainPick !== 'auto' ? brainPick : usualBrain(), account = N.accountTag?.(value === 'auto' || CLAUDE_PICKS.includes(value) ? 'claude' : value.split(':')[0]) || '';
   const label = (brainPick !== 'auto' ? brainName(brainPick) : usualBrain() !== 'auto' ? 'Auto · ' + brainName(usualBrain()) : 'Auto') + (account ? ' · ' + account : '');
   // ("Auto model": the mode chip beside it also says "Auto". Read out, it stays "Model: Auto".)
-  return { label: label === 'Auto' ? 'Auto model' : label, aria: 'Model: ' + label + '. Change model' };
+  return { label: label === 'Auto' ? 'Auto model' : label, aria: 'Model: ' + label + '. Change model', picked: brainPick !== 'auto' };
 };
 function restingUntil(value) {
   const at = value.indexOf(':'), keys = CLAUDE_PICKS.includes(value) ? ['claude', 'claude:' + value] : ['api:' + value.slice(0, at), 'api:' + value];
@@ -1361,7 +1363,7 @@ function brainLabelModels() {
 }
 function keepBrain(value) {
   value = String(value || 'auto'); brainPick = PICK_SHAPE.test(value) ? value : 'auto';
-  store.keep('jcc-brain', brainPick); N.modelLabel?.(); brainLabelModels();
+  store.keep('jcc-brain', brainPick); N.modelLabel?.(); N.drawStatus?.(); brainLabelModels();
 }
 let brainAsked = null;
 async function refreshBrain() {
@@ -1375,10 +1377,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 window.addEventListener('storage', event => { if (event.key === 'jcc-brain') { ++brainRead; keepBrain(event.newValue); } });
 brainLabelModels();
 function setBrain(value) {
-  ++brainRead; brainPick = PICK_SHAPE.test(value) ? value : 'auto'; brainSaving = store.set('jcc-brain', brainPick); N.modelLabel?.(); brainLabelModels();
+  ++brainRead; brainPick = PICK_SHAPE.test(value) ? value : 'auto'; brainSaving = store.set('jcc-brain', brainPick); N.modelLabel?.(); N.drawStatus?.(); brainLabelModels();
   // What comes next is the message, so the keyboard goes to its box: left on the button, the first words typed opened the
-  // menu again and picked another AI. (In Talk the Space bar talks, so there it stays on the button.)
-  document.getElementById(voiceMode ? 'nv-model' : 'message')?.focus();
+  // menu again and picked another AI. (In Talk it goes to Type: Space talks, as the screen says, and Enter opens the box.)
+  (voiceMode ? typeB : document.getElementById('message'))?.focus();
 }
 // The models of a service shown by name: its usual one first, then the others worth knowing, each with a few words on it.
 const namedModels = s => {
@@ -1540,6 +1542,7 @@ function handle(event) {
     turn.steps.push(event.t); N.liveUpdate?.(turn.id, undefined, turn.steps);
     if (focus === turn.id) hint(event.t + '…');
   } else if (k === 'confirm') askConfirm(event);
+  else if (k === 'asking') { if (MINI && !confirmOpen) askConfirm(event); }           // (the next one, for the card that shows one at a time)
   else if (k === 'confirmed' && confirmOpen?.dataset.id === event.id) { confirmOpen.close(); confirmOpen = null; }
   else if (k === 'careful') carefulChats.add(event.chat);
   else if (k === 'site' && !MINI) N.siteCard?.(event.change);
@@ -2176,6 +2179,7 @@ async function openSettings(tab = 'assistant', within = '') {
         ...(options.ask === 'risky' ? [['risky', 'Ask before risky things (older setting)']] : [])]),
         'How much JARVIS asks before it acts. Also the chip in the message bar, and Shift+Tab there. You can answer out loud: “yes” or “no”') +
       '<p class="small nv-never">' + SHIELD + '<span>Never done, whatever you choose: typing passwords or card numbers, reading saved passwords, and acting on banking, payment or password-manager windows. In every mode but Bypass permissions, JARVIS asks before paying, sending a message or email, deleting, and commands that install or download something. With Bypass permissions it asks nothing.</span></p>' +
+      '<p class="small">Private notes: JARVIS’s own file tools never open them for an AI, and JARVIS refuses a command that names one. Any other command, and the coding agents, run as you and can see what you can see. Keep what no AI may ever reach off this computer.</p>' +
       '<h3>About you</h3><label>Anything JARVIS should always keep in mind<textarea id="as-persona" rows="3" maxlength="1200" placeholder="For example: Call me Sam. Keep answers short. I am learning Python."></textarea></label>' +
       '<p class="small">JARVIS also remembers things you tell it (“remember that…”). They are in the note <b>System / JARVIS Memory</b> (type /notes), where you can read and edit them.</p>' +
       '<h3>This computer</h3>' + row('Get everything ready', '<button class="plain" data-ready>Choose what opens</button>', 'Say “get everything ready” and JARVIS opens the apps you picked, one by one, each in its place') + row('Use less memory', pick('as-light', [['auto', 'Automatic (on for PCs with 8 GB or less)'], ['on', 'On'], ['off', 'Off']]), 'Fewer effects and only one AI kept ready');
@@ -2338,7 +2342,7 @@ async function openSettings(tab = 'assistant', within = '') {
       line.querySelector('[data-details]').onclick = () => details(id);
     }
     async function details(id) {
-      const box = pane.querySelector('.nv-pack-items'); box.textContent = 'Loading…';
+      const box = pane.querySelector('.nv-pack-items'); box.innerHTML = '<p class="small nv-set-wait" role="status"><i class="nv-spin"></i>Reading what is in it…</p>';
       let pack; try { pack = await api('/api/skills', { action: 'pack', id }); } catch (error) { box.textContent = error.message; return; }
       const draw = filter => {
         const words = filter.toLowerCase().split(/\s+/).filter(Boolean);

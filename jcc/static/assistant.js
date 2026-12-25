@@ -48,7 +48,7 @@ dialog.addEventListener('click',async e=>{const b=e.target.closest('[data-review
 let alertsLoaded=false,seen=new Set();
 function renderAssistant(d){
  renderUpdates();const rows=d.alerts||[];
- if(alertsLoaded){const fresh=rows.find(x=>!seen.has(x.id+':'+x.status));if(fresh)toast(fresh.message+' Open Activity for details.')}
+ if(alertsLoaded){const fresh=rows.find(x=>!seen.has(x.id+':'+x.status));if(fresh){if(window.Nova?.notify)Nova.notify(fresh.message,'Open',()=>Nova.openPane('agents'));else toast(fresh.message)}}
  seen=new Set(rows.map(x=>x.id+':'+x.status));alertsLoaded=true;
  if(activeTool==='activity'){if(!selected)selected=d.activity?.[0]?.id||'';renderList();loadDetail()}
  renderMaintenance();

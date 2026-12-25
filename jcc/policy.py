@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from jcc import own_terms
 import os
+import platform
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -77,6 +78,13 @@ DELETE_BUTTON = re.compile(r"^\W*(delete|delete forever|delete permanently|delet
                            r"empty (recycle bin|trash|bin)|move to (trash|bin|recycle bin))" + _EXTRA + r"\W*$", re.I)
 PAY_BUTTON = re.compile(r"^\W*(pay|pay now|buy|buy now|purchase|place( your)? order|order now|checkout|check out|proceed to (checkout|pay|payment)|"
                         r"confirm (purchase|order|payment)|transfer|donate|subscribe|complete (purchase|order))" + _EXTRA + r"\W*$", re.I)
+# (The same said with a sum, a way to pay, or behind another word: "Pay $12", "Confirm and pay", "Complete payment", "Buy with one click".)
+_SUM = r"(?:(?:[$\u20ac\u00a3\u20b9\u00a5\u20a9\u20bd]|\b(?:rs|inr|usd|eur|gbp|aud|cad|aed|jpy)\b\.?)\s?\d|\d[\d.,\s]*(?:[$\u20ac\u00a3\u20b9\u00a5\u20a9\u20bd]|(?:rs|inr|usd|eur|gbp|aud|cad|aed|jpy|rupees|dollars|euros|pounds)\b))"
+PAYS = re.compile(r"^\W*(?!how\b|why\b|learn\b|about\b)(?:.{0,30}(?:\b(?:and|to|then)|[&+])\s*(?:pay(?:ment)?|buy|purchase|(?:place )?order|check ?out|subscribe|donate|transfer)\b|"
+                  r"(?:pay|buy|order|subscribe|donate|check ?out|transfer|rent|send|book|upgrade|top up|recharge|place (?:your |my )?(?:order|bid))\b.{0,24}" + _SUM + r"|"
+                  r"(?:pay|buy|order|subscribe|donate|check ?out)\s+(?:with|using|via|in full|securely|for|it|this|here|again|(?:the )?(?:bill|balance|rest|deposit|all|total))\b|"
+                  r"(?:complete|make|submit|confirm|authori[sz]e|approve|send|finish|place)\s+(?:your |my |the |this |a |an )?(?:payment|purchase|order|transfer|transaction|donation|bid)\b|"
+                  r".{0,30}\b(?:pay|buy|order|subscribe) now\b)", re.I)
 OUTWARD_BUTTON = re.compile(
     r"^\W*(send|post|publish|tweet|reply|reply all|forward|submit|share|pay|pay now|buy|buy now|purchase|place( your)? order|order now|"
     r"checkout|check out|confirm|confirm (purchase|order|payment)|delete|delete forever|remove|uninstall|format|reset|erase|"
@@ -177,6 +185,17 @@ class Decision:
     edit: bool = False           # it only writes or changes a file: done by itself with "Accept edits"
 
 
+def _spelled(name: str) -> str:
+    """A tool's name as words: make_payment, makePayment and MAKE-PAYMENT are all "make payment"."""
+    return re.sub(r"[_\W]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)).strip()
+
+
+# A connector's tool that spends money. One that only looks something up ("list payments", "get order") does not.
+_PAYING_TOOL = re.compile(r"\b(?:pay|purchase|buy|transfer|checkout|check out|subscribe|donate|withdraw|payout|order (?:now|item|items|food|product))\b|^order$|"
+                          r"\b(?:make|create|send|submit|confirm|place|process|capture|execute|initiate|approve|authori[sz]e|complete|start|schedule|new|add|issue)\b.{0,24}"
+                          r"\b(?:payments?|payouts?|orders?|purchases?|transfers?|transactions?|charges?|refunds?|subscriptions?|donations?|bids?|trades?|bookings?)\b", re.I)
+
+
 def _allow() -> Decision:
     return Decision(ALLOW)
 
@@ -238,13 +257,27 @@ _INTO_FILE = re.compile(r"\s--ou(?!tdated)|\b(sort|tree)\b(?!-object).*\s(--co(?
 # Looking, but at another computer: its name alone can carry something out, and Windows offers it the owner's sign-in.
 # (Not a web address, and not C:\\folder. PowerShell takes the start of an option's name for the whole.)
 _ELSEWHERE = re.compile(r"(?<![\w.~\\/])(?<!https:)(?<!http:)(?<!\s[a-z]:)[\\/]{2}|\b(get-\w+|gps|gsv|ps|gcm)\b.*\s-(?!(?:commandtype|count|context|contains|clike|cmatch|ceq)(?=[\s:]|$))"
-                        r"(c|co\w*|ci\w*|cn|pss\w*|ses\w*)(?=[\s:]|$)|\b(tasklist|systeminfo)\b.*\s[/-]s\b|win32_pingstatus", re.I)
+                        r"(c|co\w*|ci\w*|cn|pss\w*|ses\w*)(?=[\s:]|$)|(?<![\w.~/])/(net|afs|network/servers)/|\b(tasklist|systeminfo)\b.*\s[/-]s\b|win32_pingstatus", re.I)
 # Asking a program for its version. Any other program, or any other word, could be something in the folder that is run; and
 # some programs (yarn, pnpm, cargo) let a file in the folder say what answers.
-_VERSION = re.compile(r"(node|npm|npx|python3?|py|pip3?|git|java|javac|go|dotnet|gh|docker|code|claude|codex|ruby|php|deno|bun|uv|gcc|cmake|pwsh|powershell)\s+--version"
-                      r"|(node|npm|git|ruby|php)\s+-v|(python3?|py|pip3?)\s+-V|(java|javac|ffmpeg)\s+-version|(go|git|gh)\s+version", re.I)
+_VERSION = re.compile(r"(node|npm|npx|python3?|py|pip3?|git|java|javac|go|dotnet|gh|docker|code|claude|codex|ruby|php|deno|bun|uv|gcc|g\+\+|clang|clang\+\+|make|cmake|rustc|perl|dart|swift|psql|mysql|sqlite3|pwsh|powershell)\s+--version"
+                      r"|(node|npm|git|ruby|php)\s+-v|(python3?|py|pip3?)\s+-V|(java|javac|ffmpeg)\s+-version|(go|git|gh|openssl|adb)\s+version", re.I)
 _GIT_LISTS = {"-a", "-r", "-v", "-vv", "-l", "-n", "--list", "--all", "--remotes", "--verbose", "--show-current", "--column", "--no-column"}
 _GIT_ASKS = re.compile(r"--(sort|format|color|contains|no-contains|merged|no-merged|points-at)(=.*)?")
+
+
+# On a Mac and on Linux these only look in the forms named here: "date 1225" and "hostname den" set them, and "sls" is another program.
+_ASKS_ONLY = {"date": re.compile(r"-[uRIj]+|--(utc|universal|rfc-(email|2822)|iso-8601(=\w+)?)"), "hostname": re.compile(r"-[fsiIdA]|--(fqdn|short|long|ip-address)")}
+
+
+def _asks_only(first: str, rest: list[str]) -> bool:
+    if os.name == "nt":
+        return True
+    if first == "sls":
+        return False
+    if first == "date":                                        # (its pattern may stand in quotes, with blanks in it; what comes after it still counts)
+        rest = re.sub(r"""(?<!\S)("\+[^"]*"|'\+[^']*'|\+[^\s"']*)(?!\S)""", "", " ".join(rest)).split()
+    return first not in _ASKS_ONLY or all(_ASKS_ONLY[first].fullmatch(word) for word in rest)
 
 
 def _git_looks(words: list[str]) -> bool:
@@ -290,7 +323,7 @@ def command_kind(command: str) -> str:
             continue
         if _VERSION.fullmatch(segment.strip()):
             continue
-        if first not in _READ_ONLY:
+        if first not in _READ_ONLY or not _asks_only(first, words[1:]):
             return "normal"
     return "read"
 
@@ -300,7 +333,7 @@ def reads_content(command: str) -> bool:
 
 
 def _real(path: str) -> str:
-    text = os.path.expandvars(os.path.expanduser(str(path)))
+    text = _full(path)
     if os.sep != "\\":
         text = text.replace("\\", "/")              # a path written the Windows way is still a path: "..\Private" must not slip past
     return os.path.realpath(text)
@@ -321,19 +354,200 @@ def inside(path: str, folder: str) -> bool:
     return target == base or target.startswith(base + "\\")
 
 
+def _full(path: str) -> str:
+    """A path with its variables read. One that is whole already is what a tool opens as it stands (Toolbox._path): nothing in it
+    is read a second time, or another file would be judged than the one that is opened."""
+    text = str(path).strip().strip('"')
+    return text if os.path.isabs(text) else os.path.expandvars(os.path.expanduser(text))
+
+
+def _elsewhere(flat: str) -> bool:
+    """Windows' own long form, or a whole disk of a computer by the network. (A share that is only hidden, "homes$", is an ordinary one.)"""
+    parts = flat[2:].split("\\")
+    return flat.startswith("\\\\") and (parts[0] in ("?", ".", "") or len(parts) > 1 and bool(re.fullmatch(r"(?:[a-z]|admin|ipc)\$", parts[1].rstrip(" ."), re.I)))
+
+
+def place(path: str) -> str | None:
+    r"""Where a path really leads: the file is opened for a moment and the system says what was opened (jcc/realfile.py). For
+    one that is not there yet, its nearest folder that is. None where that cannot be told for certain, or where the path is one
+    no program needs: Windows' own long form ("\\?\C:\..."), a disk of a computer by the network ("\\localhost\C$\..."), a part
+    of a file ("note.md::$DATA"), a drive without a folder ("C:note.md")."""
+    from jcc import realfile
+    text = _full(path)
+    try:
+        if os.sep == "\\":
+            flat = text.replace("/", "\\")
+            if _elsewhere(flat) or ":" in flat[2:] or flat[1:2] == ":" and flat[2:3] != "\\":
+                return None
+            text = os.path.abspath(text)               # (Windows itself says what dots and spaces come to, as it does when a file is opened)
+            if _elsewhere(text):
+                return None
+        else:
+            if "\\" in text and ".." in text and os.path.isabs(text):
+                return None                            # (a name may hold a backslash here: which folder ".." leaves is not certain)
+            if not os.path.lexists(text):
+                text = text.replace("\\", "/")          # a path written the Windows way is still a path: "..\Private" must not slip past
+            text = os.path.join(os.getcwd(), text)
+        there, rest = text, []
+        while not os.path.lexists(there):
+            above, name = os.path.split(there)
+            if above == there:
+                return os.path.normpath(text)          # (a drive that is not there)
+            there, rest = above, [name, *rest]
+        if ".." in rest:                               # (out of a folder that is not there, so with no link in it)
+            return place(os.path.normpath(os.path.join(realfile.led(there), *rest)))
+        if os.sep == "\\":
+            rest = [name.rstrip(" .") for name in rest]      # (Windows leaves these out of a name it makes)
+            if "" in rest:
+                return None
+        real = os.path.join(realfile.led(there), *(name for name in rest if name not in ("", ".")))
+    except (OSError, ValueError):
+        return None
+    return None if _elsewhere(real) else real
+
+
+def _part_of(real: str, folder: str) -> list[str] | None:
+    """The folders and the name of a real path below this folder, in small letters, or None when it is not in it."""
+    if not folder:
+        return None
+    target, base = os.path.normcase(real).replace("/", "\\").lower(), _norm(folder).rstrip("\\")
+    if target == base or target.startswith(base + "\\"):
+        return target[len(base):].strip("\\").split("\\")
+    # The same folder can have another name (a shared folder of this computer, a Mac's other ways to its disk): the disk is asked.
+    from jcc.phone import in_vault
+    rel = in_vault(Path(real), Path(folder))
+    return rel.lower().split("/") if rel is not None else None
+
+
+_PRIVATE_FOLDER = "JARVIS's tools do not open notes in your Private folder."
+UNSURE = "JARVIS cannot tell for certain which file that path leads to. Write it the ordinary way, in full and with no link in it."
+
+
+def _private_place(real: str, vault: str) -> str | None:
+    """Why an AI may not have what lies at this real path, as far as the notes go."""
+    parts = _part_of(real, vault)
+    if parts is None:
+        return None
+    if "private" in parts:
+        return _PRIVATE_FOLDER
+    from jcc import privacy
+    return "That note is marked private, so JARVIS's tools do not open it." if privacy.marked(real) else None
+
+
 def path_problem(path: str, vault: str = "", state_dir: str = "") -> str | None:
-    text = str(path)
-    if SECRET_PATH.search(text) or SECRET_PATH.search(_norm(text)):
+    text, real = str(path), place(path)
+    if SECRET_PATH.search(text) or SECRET_PATH.search(_norm(text)) or real and SECRET_PATH.search(real):
         return "JARVIS does not open or change password, key, browser-profile or system files."
-    if vault and inside(text, vault):
-        if "private" in _norm(text)[len(_norm(vault).rstrip("\\")):].split("\\"):
-            return "JARVIS's tools do not open notes in your Private folder."
-        from jcc import privacy
-        if privacy.marked(_real(text)):
-            return "That note is marked private, so JARVIS's tools do not open it."
-    if state_dir and inside(text, state_dir):
+    if real is None:
+        return UNSURE
+    problem = _private_place(real, vault)
+    if problem:
+        return problem
+    if _part_of(real, state_dir) is not None:
         return "JARVIS's own settings folder is off limits."
     return None
+
+
+_QUOTES = str.maketrans("“”„‘’‚‛", "\"" * 3 + "'" * 4)
+_LOOSE, _TIGHT = r"\s\"';|&()<>", r"\s\"';|&()<>,{}=@+\[\]"
+_HELD = 0xE000                                         # (a character that was written so as to be only itself is put here while the words are parted)
+
+
+_CURLY = "“”„‘’‚‛"
+
+
+def _held(char: str) -> str:
+    return chr(0xF8F0 + _CURLY.index(char)) if char in _CURLY else chr(_HELD + ord(char)) if ord(char) < 0x18F0 else char
+
+
+def _let_go(text: str) -> str:
+    return re.sub("[\ue000-\uf8f6]", lambda m: _CURLY[ord(m[0]) - 0xF8F0] if ord(m[0]) >= 0xF8F0 else chr(ord(m[0]) - _HELD), text)
+
+
+def _words(command: str) -> set[str]:
+    """What in a command could be a path: each word, in quotes or not, the words inside what is in quotes, and what follows a
+    colon or a plus ("/in:C:\\a.md", "HEAD:a.md"). It is read in every way a shell might, as only one of them has to be a private note."""
+    windows, found, level = os.sep == "\\", set(), {command}
+    for _ in range(3):
+        quoted = set()
+        for text in level:
+            text = re.sub(r"`(.)" if windows else r"\\(.)", lambda m: _held(m[1]), text)
+            forms = {text}
+            if windows:                                # (a quote mark written twice inside quotes is that mark)
+                forms.add(re.sub("(['‘’‚‛])['‘’‚‛]|([\"“”„])[\"“”„]", lambda m: _held(m[1] or m[2]), text))
+            for form in forms | {form.translate(_QUOTES) for form in forms}:
+                for ends in (_LOOSE, _TIGHT):
+                    for word in re.findall(rf"(?:\"[^\"]*\"|'[^']*'|[^{ends}])+", form):
+                        found.add(re.sub(r"[\"']", "", word))
+                        quoted |= {one or other for one, other in re.findall(r"\"([^\"]*)\"|'([^']*)'", word)}
+        level = {_let_go(text) for text in quoted} - {""}
+        found |= level
+    found = {_let_go(word).strip() for word in found}
+    for word in list(found):
+        found |= {word[at.end():] for at in list(re.finditer("[:+]", word))[:8]}
+    return found - {""}
+
+
+def _here(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    return host in ("localhost", "::1", platform.node().lower()) or host.startswith("127.") or host.endswith(".ipv6-literal.net")
+
+
+NAMED = (" The command has that name in it as a word of its own, and JARVIS cannot tell whether it means the folder or only the word."
+         " If only the word is meant, write it differently, or run the command in another folder.")
+
+
+def _command_problem(command: str, folder: str, vault: str) -> str | None:
+    """The same for the folder a command runs in and the files it names in full or from there. What it works out by itself
+    (with a variable of its own, a wildcard, a script, or by going to another folder first) is not known here."""
+    windows, base = os.sep == "\\", _norm(vault).rstrip("\\")
+    away = windows and not base.startswith("\\\\")     # (no other computer is asked for anything only because a command names it)
+    tail = base[2:] if base[1:2] == ":" else base
+    flat = re.sub(r"[\"'`]", "", (command if windows else re.sub(r"\\(.)", r"\1", command)).translate(_QUOTES)).replace("/", "\\").lower()
+    if re.search(re.escape(re.sub(r"[\"'`]", "", tail.translate(_QUOTES))) + r"\\+private(?!\w)", flat):
+        return _PRIVATE_FOLDER
+    if folder and away and folder.replace("/", "\\").startswith("\\\\"):
+        if _here(folder[2:].replace("/", "\\").split("\\")[0]) or _elsewhere(folder.replace("/", "\\")):
+            return UNSURE
+        here = folder
+    else:
+        here = folder if folder and os.path.isdir(folder) else os.path.expanduser("~")      # (as run_shell takes it)
+        if folder:
+            real = place(folder)
+            problem = UNSURE if real is None else _private_place(real, vault)
+            if problem:
+                return problem
+    only_the_word = None
+    for word in _words(command):
+        bare = word.lower() == "private"
+        word = re.sub(r"^(?:-{1,2}[\w-]+[:=]|(?:[\w.]+\\)?FileSystem::)", "", word, flags=re.I)
+        word = re.sub(r"^file:(?://\w*)?/+", "" if windows else "/", word, flags=re.I)
+        word = re.sub(r"\$env:(\w+)", lambda m: os.environ.get(m[1], m[0]), re.sub(r"\$(?:env:)?home\b", lambda m: os.path.expanduser("~"), word, flags=re.I), flags=re.I)
+        word = os.path.expandvars(os.path.expanduser(word))
+        if not word or "://" in word:
+            continue
+        if windows:
+            word = word.replace("/", "\\")
+            if word.startswith("\\\\"):
+                if _elsewhere(word) and tail in os.path.abspath(word).lower():
+                    return UNSURE
+                if away and not _here(word[2:].split("\\")[0]):
+                    continue
+            elif word[1:2] == ":" and word[2:3] != "\\":
+                word = word[2:]                        # ("C:note.md": from the folder it runs in)
+            stream = word.find(":", 2)
+            word = word[:stream] if stream > 0 else word           # ("note.md::$DATA" is the note)
+        whole = os.path.join(here, word)
+        if away and whole.startswith("\\\\") and not word.startswith("\\\\"):
+            continue
+        if not re.search(r"[\\/]", word) and not os.path.lexists(whole):
+            continue                                   # (no such file, and the folder it would be in was judged)
+        real = place(whole)
+        problem = (UNSURE if tail in word.replace("/", "\\").lower() else None) if real is None else _private_place(real, vault)
+        if problem and not bare:
+            return problem
+        only_the_word = only_the_word or problem
+    return only_the_word and only_the_word + NAMED         # (said only where nothing else in the command is a private note)
 
 
 PLAN_FIRST = ("Plan mode is on: the owner wants a plan before anything is changed, so this was not done. Look around as much as "
@@ -423,10 +637,11 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
 
     if tool == "connector":
         # A tool from a connector the owner added (Gmail, a calendar...). Trusted in a clean chat; asked about in careful mode.
-        name = str(args.get("tool", "")).split("__")[-1].replace("_", " ")[:60] or "a connector"
-        if re.search(r"\b(send|reply|forward|post|publish|delete|remove|trash|pay|purchase|buy|transfer)\b", name, re.I):
+        name = _spelled(str(args.get("tool", "")).split("__")[-1])[:60] or "a connector"
+        pays = bool(_PAYING_TOOL.search(name))
+        if pays or re.search(r"\b(send|reply|forward|post|publish|delete|remove|trash|pay|purchase|buy|transfer)\b", name, re.I):
             return _ask("send", f"Shall I use {name}?", str(args.get("input", "")), core=True,
-                        money=bool(re.search(r"\b(pay|purchase|buy|transfer|checkout|subscribe)\b", name, re.I)))
+                        money=pays)
         return _ask("careful", f"Shall I use {name}?", str(args.get("input", ""))) if careful else _allow()
 
     if tool == "use_accounts":
@@ -506,7 +721,7 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
             return _ask("send", f"Shall I press “{name.strip()[:40]}”" + where, "This sends it.", core=True)
         if name and DELETE_BUTTON.search(name):
             return _ask("send", f"Shall I press “{name.strip()[:40]}”" + where, "This deletes or removes something.", core=True)
-        if name and PAY_BUTTON.search(name):
+        if name and (PAY_BUTTON.search(name) or PAYS.search(name)):
             return _ask("send", f"Shall I press “{name.strip()[:40]}”" + where, "This may spend money.", core=True, money=True)
         if name and OUTWARD_BUTTON.search(name):
             return _ask("send", f"Shall I press “{name.strip()[:40]}”" + where, "This may send, buy, delete or agree to something.")
@@ -570,7 +785,15 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         where = str(args.get("folder") or "")
         if kind == "blocked" or where and BLOCKED_COMMAND.search(where + "/" + command):
             return _deny("JARVIS does not run commands that touch disks, saved passwords, browser profiles or the system's security.")
-        if careful and re.match(r"\s*[\\/]{2}", where):      # (asked before anything looks at it: that alone would call the other computer)
+        far = careful and bool(re.match(r"\s*[\\/]{2}", where))
+        if far and str(ctx.vault).replace("/", "\\").startswith("\\\\"):
+            # (Notes on another computer: to compare the two places both would have to be called, so the words alone decide.)
+            problem = _PRIVATE_FOLDER if re.search(r"(?<!\w)private(?!\w)", where + "/" + command, re.I) else None
+        else:
+            problem = _command_problem(command, where, ctx.vault) if ctx.vault else None
+        if problem:
+            return _deny(problem)
+        if far:                                              # (asked before anything looks at it: that alone would call the other computer)
             return _ask("careful", "Shall I run this command?", f"In the folder {where}, which may be on another computer\n{command}", core=True)
         low = command.lower().replace("/", "\\")
         there = f"In the folder {where}\n" if where else ""        # (before the command, which may be long enough to push it out of what is shown)

@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.3.1",
+    "date": "2026-12-25",
+    "new": [
+      "Security: if you share your computer with other people, or let JARVIS shop for you, please update. JARVIS now asks before more kinds of buttons and connected tools that spend money, and on Mac and Linux, as on Windows, its window opens only for the account that started it. 1.3.0 and earlier versions had these gaps.",
+      "Answers flow in word by word, and the first one comes sooner.",
+      "The chat list glides into its new order, and a long chat opens at its newest message.",
+      "The empty place beside the tabs on the start page now moves the window too.",
+      "Notes you marked private are guarded more strictly."
+    ]
+  },
+  {
     "version": "1.3.0",
     "date": "2026-12-25",
     "new": [

@@ -42,6 +42,24 @@ class TestPermissions(GuiTestCase):
         self.addCleanup(lambda: (agent.turns.pop(chat, None), [entry["event"].set() for entry in list(agent.pending.values())]))
         return waiting, got
 
+    def test_two_questions_at_once_are_shown_one_after_the_other(self):
+        agent = self.state.assistant
+        first, one = self.held("Move the old files?", chat="chat-1")
+        second, two = self.held("Send the summary?", chat="chat-2")
+        for _ in range(100):
+            if len(agent.pending) == 2:
+                break
+            time.sleep(0.02)
+        ids = {entry["question"]: ident for ident, entry in agent.pending.items()}
+        def said():
+            return [(e["k"], e.get("question", "")) for e in agent.events if e["k"] in ("confirm", "asking", "confirmed")]
+        agent.decide(ids["Send the summary?"], True)
+        second.join(5)
+        self.assertEqual((two["approved"], said()[-1]), (True, ("asking", "Move the old files?")))
+        agent.decide(ids["Move the old files?"], True)
+        first.join(5)
+        self.assertEqual((one["approved"], said()[-1][0]), (True, "confirmed"), "nothing is left to ask")
+
     def test_the_mode_in_force_and_claude_codes_five_modes(self):
         status, got = self.call(action="state")
         self.assertEqual((status, got["mode"], got["pending"], got["more"]), (200, "sending", [], 0))

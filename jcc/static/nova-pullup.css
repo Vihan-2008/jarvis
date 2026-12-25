@@ -53,8 +53,8 @@ body.nv-pulled #nv-pullups{display:block}
 .nv-pull-main:hover{background:color-mix(in srgb,var(--ink) 86%,var(--fill))}
 .nv-pull-do:disabled,.nv-pull-main:disabled{opacity:.45;cursor:default}
 .nv-pull-wait{display:flex;align-items:center;gap:10px;margin:6px 0;color:var(--ink-2)}
-.nv-pull-spin,.nv-pull .log i,.nv-ready-box .log i{flex:none;box-sizing:border-box;width:16px;height:16px;border-radius:50%;border:2px solid var(--spin);border-top-color:transparent;animation:nv-pull-spin .9s linear infinite}
-@keyframes nv-pull-spin{to{transform:rotate(1turn)}}
+.nv-pull .log i,.nv-ready-box .log i{flex:none;box-sizing:border-box;width:16px;height:16px;border-radius:50%;border:4px solid var(--fill);background:var(--spin);animation:nv-pull-now .75s ease-in-out infinite alternate}
+@keyframes nv-pull-now{from{transform:scale(.7);opacity:.6}}
 @keyframes nv-pull-rise{from{opacity:0;transform:translateY(8px)}}
 .nv-pull-sorry{margin:6px 0 14px}
 .nv-pull-hint{margin:12px 0 10px;font-size:14px;color:var(--ink-2)}
@@ -141,7 +141,7 @@ body.quiet .nv-pull,body.quiet .nv-pull.in{transform:none}
   .nv-pull,.nv-pull.in,.nv-pull.out{transform:none!important;transition:opacity .15s!important}
   .nv-pull-head,.nv-pull-body{transition:none}
   .log li,.nv-pull .hours i{animation:none}
-  .nv-pull-spin,.nv-pull .log i,.nv-ready-box .log i{animation-duration:2.4s}
+  .nv-pull .log i,.nv-ready-box .log i{animation-duration:2.4s}
   body.nv-voice.nv-home.nv-pulled:not(.nv-mini) #nv-stage{transition:none}
 }
 

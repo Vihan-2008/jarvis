@@ -40,3 +40,12 @@ test('the finished sound is two soft notes, a fifth apart', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'jcc', 'static', 'nova-audio.js'), 'utf8');
   assert.match(source, /done: \[\[523, 0, 0\.12\], \[784, 0\.11, 0\.26\]\]/);
 });
+
+test('what was said about a chat goes once that chat is opened or answered, and nothing about another one does', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'jcc', 'static', 'nova.js'), 'utf8').replace(/\r\n/g, '\n');
+  const cut = source.slice(source.indexOf('function settled(id)'), source.indexOf('// Another chat on screen: a note'));
+  const context = { closed: 0, clearTimeout() {}, toast: {} }; vm.createContext(context);
+  vm.runInContext('const finishWaiting = [{ chat: "a" }, { chat: "b" }, { chat: "a" }]; let toastNow = { entry: { chat: "a" }, close() { closed++; toastNow = null; } };' + cut, context);
+  assert.deepEqual(vm.runInContext('settled("c"); [closed, finishWaiting.length].join()', context), '0,3');
+  assert.deepEqual(vm.runInContext('settled("a"); [closed, finishWaiting.map(e => e.chat).join("")].join()', context), '1,b');
+});

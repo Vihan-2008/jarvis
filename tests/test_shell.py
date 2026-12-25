@@ -222,6 +222,9 @@ class TestMovingTheWindow(unittest.TestCase):
     def test_the_chat_title_is_still_there_to_be_renamed(self):
         self.assertTrue(any("#chat-title" in names for names in self.rules(r"app-region:no-drag")))
 
+    def test_on_the_start_page_the_unseen_title_does_not_hold_the_window(self):
+        self.assertTrue(any("body.nv-home" in names and "#chat-title" in names and "#project-pill" in names for names in self.rules(r"app-region:drag")))
+
 
 class TestProof(unittest.TestCase):
     def test_the_service_signs_the_programs_word(self):

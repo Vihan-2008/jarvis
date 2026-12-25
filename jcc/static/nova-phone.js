@@ -168,7 +168,7 @@ function addPhone(data) {
     part.querySelector('[data-next]').focus();
   };
   const second = async () => {
-    part.innerHTML = '<p>Getting a code…</p>';
+    part.innerHTML = '<p class="nv-set-wait" role="status"><i class="nv-spin"></i>Getting a code…</p>';
     let got;
     try { got = await api('/api/phone', { action: 'pair' }); } catch (error) { part.innerHTML = '<p class="error" role="alert">' + esc(error.message) + '</p><div class="actions"><button class="plain" type="button" data-close>Close</button></div>'; part.querySelector('[data-close]').onclick = () => d.close(); return; }
     part.innerHTML = '<p>Type this code in the app, or scan it there.</p>' +

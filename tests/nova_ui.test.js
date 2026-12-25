@@ -13,7 +13,7 @@ function modelBar(pick, api, save, talking = false, focused = []) {
   const events = {}, kept = { 'jcc-brain': pick }, N = { modelLabel() {} };
   const context = { N, api, options: {}, Promise, store: { get: k => kept[k], keep: (k, v) => { kept[k] = v; }, set: (k, v) => { kept[k] = v; return save?.(v); } },
     window: { addEventListener: (k, fn) => { events[k] = fn; } },
-    document: { hidden: false, addEventListener: (k, fn) => { events[k] = fn; }, getElementById: id => ({ focus: () => focused.push(id) }) }, voiceMode: talking };
+    document: { hidden: false, addEventListener: (k, fn) => { events[k] = fn; }, getElementById: id => ({ focus: () => focused.push(id) }) }, voiceMode: talking, typeB: { focus: () => focused.push('type') } };
   vm.createContext(context);
   vm.runInContext(voice.slice(voice.indexOf('const CLAUDE_PICKS'), voice.indexOf('// "/model"')) + '\nthis.bar = { refreshBrain, brainName, loadGptModels, setBrain, pick: () => brainPick };', context);
   return { ...context.bar, events, kept, N };
@@ -48,7 +48,7 @@ test('after a pick the keyboard is in the message box, so typing cannot pick ano
     const focused = [], bar = modelBar(from, async () => ({ prefs: {} }), undefined, false, focused);
     bar.setBrain(to); assert.deepEqual(focused, ['message']); assert.equal(bar.pick(), to);
   }
-  const focused = []; modelBar('own:gemma', async () => ({ prefs: {} }), undefined, true, focused).setBrain('own:gemma'); assert.deepEqual(focused, ['nv-model']);
+  const focused = []; modelBar('own:gemma', async () => ({ prefs: {} }), undefined, true, focused).setBrain('own:gemma'); assert.deepEqual(focused, ['type']);
 });
 
 test('ChatGPT pick preloads one shared list and has a readable fallback', async () => {
@@ -201,22 +201,34 @@ test('a reply that is thinking shows the turning core of the thought field, not 
 });
 
 test('the orbs only move when motion is welcome and the window is not in lite mode', () => {
-  const start = css.indexOf('@media (prefers-reduced-motion:no-preference)');
-  assert.ok(start > 0);
-  const block = css.slice(start, css.indexOf('\n}', start));
-  for (const name of ['nv-orb-x', 'nv-orb-z', 'nv-orb-d']) {
-    const uses = [...css.matchAll(/animation:([^;}]*)/g)].filter(m => new RegExp('\\b' + name + '\\b').test(m[1])).map(m => m.index);
-    assert.ok(uses.length, name + ' is used');
-    for (const at of uses) assert.ok(at > start && at < start + block.length, name + ' runs only inside the no-preference block');
+  for (const [mark, names, rule] of [['.nv-orbs>i{animation:nv-orb-x', ['nv-orb-x', 'nv-orb-z', 'nv-orb-d'], '.nv-orbs'], ['.nv-spin::before{animation:nv-drop', ['nv-drop', 'nv-drop-near'], '.nv-spin']]) {
+    const start = css.lastIndexOf('@media (prefers-reduced-motion:no-preference)', css.indexOf(mark));
+    assert.ok(start > 0 && css.indexOf(mark) > start, mark);
+    const block = css.slice(start, css.indexOf('\n}', start));
+    for (const name of names) {
+      const uses = [...css.matchAll(/animation:([^;}]*)/g)].filter(m => new RegExp('\\b' + name + '(?![\\w-])').test(m[1])).map(m => m.index);
+      assert.ok(uses.length, name + ' is used');
+      for (const at of uses) assert.ok(at > start && at < start + block.length, name + ' runs only inside the no-preference block');
+    }
+    assert.ok(block.split('{').filter(r => r.includes(rule)).every(r => r.includes('body:not(.nv-lite)')), 'lite mode keeps them still');
   }
-  assert.ok(block.split('{').filter(r => r.includes('.nv-orbs')).every(r => r.includes('body:not(.nv-lite)')), 'lite mode keeps them still');
 });
 
 test('the model chip says "Auto model" beside the mode chip, and is read out as "Model: Auto"', () => {
-  assert.deepEqual({ ...modelBar('auto', async () => ({})).N.brainLabel() }, { label: 'Auto model', aria: 'Model: Auto. Change model' });
+  assert.deepEqual({ ...modelBar('auto', async () => ({})).N.brainLabel() }, { label: 'Auto model', aria: 'Model: Auto. Change model', picked: false });
   const picked = modelBar('opus', async () => ({})).N.brainLabel();
   assert.notEqual(picked.label, 'Auto model');
   assert.equal(picked.aria, 'Model: ' + picked.label + '. Change model');
+  assert.equal(picked.picked, true, 'so the home page shows it at rest');
+  assert.match(css, /not\(\.nv-voice\) \.nv-bar>#nv-model:not\(\.nv-picked\)\{display:none\}/);
+});
+
+test('a chat that has just got its place takes along what was typed since', () => {
+  assert.match(nova, /if \(slot === 'new' && current && current === cid\) window\.moveJarvisDraft\?\.\(draft\);/);
+});
+
+test('Enter on an empty box brings up no message of the browser', () => {
+  assert.match(nova, /form\.noValidate = true/);
 });
 
 test('a finished quick reply counts its own steps, even after an empty list was read while it ran', () => {
@@ -236,4 +248,17 @@ test('a button of the Projects view does not filter the chat list by its project
   assert.deepEqual(press({ project: 'app' }), ['app'], 'the list of projects beside the chats still does');
   assert.deepEqual(press({ project: 'p1', go: 'project' }), []);
   assert.deepEqual(press({ project: 'p1', act: 'stop' }), []);
+});
+
+test('a list that is drawn again glides from where it was, and only what can be seen moves', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../jcc/static/nova-motion.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = src.indexOf('  motion.reorder = '), code = src.slice(start, src.indexOf('\n  };\n', start) + 5);
+  const said = [], line = (id, top) => ({ id, checkVisibility: () => true, getBoundingClientRect: () => ({ top, bottom: top + 38, height: 38 }), animate: frames => said.push(id + ' ' + (frames[0].opacity === 0 ? 'new' : frames[0].translate)) });
+  let shown = [line('a', 0), line('b', 40), line('far', 5000)];
+  const box = { querySelectorAll: () => shown }, motion = { calm: () => false, ease: 'linear' }, body = { classList: { contains: () => false } };
+  new Function('motion', 'document', 'innerHeight', 'time', code)(motion, { hidden: false, body }, 800, () => 420);
+  const after = motion.reorder(box, '', node => node.id);
+  shown = [line('c', 0), line('b', 40), line('a', 80), line('far', 5040)]; after();
+  assert.deepEqual(said, ['c new', 'a 0 -80px']);
+  motion.calm = () => true; assert.equal(motion.reorder(box, '', node => node.id), null);
 });

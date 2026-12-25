@@ -1,8 +1,7 @@
-"""Which Windows account is on the other end of a local connection.
+"""Which account of this computer is on the other end of a local connection.
 
-JARVIS listens on this computer only, but on a PC with several Windows accounts another signed-in
-person could still reach it. The window page carries the access token, so it is only handed to
-programs running as the same Windows account as JARVIS itself.
+JARVIS listens on this computer only, but a computer can have several people signed in. The window page carries the
+access token, so it is only handed to programs running as the same account as JARVIS itself, on Windows, Mac and Linux.
 """
 from __future__ import annotations
 
@@ -10,6 +9,9 @@ import ctypes
 import os
 import socket
 import struct
+import subprocess
+import sys
+import time
 from ctypes import wintypes
 
 
@@ -85,19 +87,144 @@ def _owner_of_connection(client_port: int, server_port: int) -> int | None:
     return None
 
 
+LOOPBACK = bytes((127, 0, 0, 1))
+
+
+def _uid_linux(client_port: int, server_port: int) -> int | None:
+    """The account that opened the connection, from the kernel's own list. None when it is not there (yet)."""
+    for name, address in (("tcp", "0100007F" if sys.byteorder == "little" else "7F000001"), ("tcp6", None)):
+        if address is None:                                  # (a program may reach 127.0.0.1 through an IPv6 socket)
+            address = "0000000000000000FFFF00000100007F" if sys.byteorder == "little" else "00000000000000000000FFFF7F000001"
+        try:
+            with open(f"/proc/net/{name}", encoding="ascii") as rows:
+                next(rows, None)
+                for row in rows:
+                    part = row.split()
+                    if part[1] == f"{address}:{client_port:04X}" and part[2] == f"{address}:{server_port:04X}":
+                        return int(part[7]) if part[9] != "0" else None    # (no inode: not taken up by a program, so nobody's yet)
+        except OSError:
+            continue
+    return None
+
+
+def _mac_list() -> bytes:
+    """macOS's own list of connections, each with the account that opened it. Empty when it is not given."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.sysctlbyname.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+    name, size = b"net.inet.tcp.pcblist_n", ctypes.c_size_t(0)
+    if libc.sysctlbyname(name, None, ctypes.byref(size), None, 0):
+        return bytes(4)
+    size = ctypes.c_size_t(size.value + 65536)
+    buffer = ctypes.create_string_buffer(size.value)
+    if libc.sysctlbyname(name, buffer, ctypes.byref(size), None, 0):
+        return bytes(4)
+    return buffer.raw[:size.value]
+
+
+def _uid_mac(client_port: int, server_port: int) -> int | None:
+    return _uid_in_list(_mac_list(), client_port, server_port)
+
+
+def _rows(data: bytes):
+    """Reads that list: a head, then for each connection a few records (length, kind, ...): 0x10 its addresses, 1 its socket.
+    Gives for each its near port, far port, near address, far address and account."""
+    at, ends = struct.unpack_from("=I", data, 0)[0], None
+    while at + 8 <= len(data):
+        length, kind = struct.unpack_from("=II", data, at)
+        if length <= 24:                                     # (the tail, as long as the head)
+            return
+        if kind == 0x10:
+            far, near = struct.unpack_from("!HH", data, at + 16)
+            ends = (near, far, data[at + 76:at + 80], data[at + 60:at + 64])
+        elif kind == 1 and ends:
+            yield (*ends, struct.unpack_from("=I", data, at + 64)[0])
+            ends = None
+        at += (length + 7) & ~7
+
+
+def _uid_in_list(data: bytes, client_port: int, server_port: int) -> int | None:
+    return next((uid for near, far, here, there, uid in _rows(data)
+                 if (near, far) == (client_port, server_port) and here == LOOPBACK == there), None)
+
+
+def _listening(port: int) -> int | None:
+    """The account whose program answers on 127.0.0.1:port (Mac and Linux). One that listens on this very address is asked
+    before one that listens on every address, as the system does it. None when it cannot be told."""
+    found: dict[bool, set[int]] = {True: set(), False: set()}
+    if sys.platform == "darwin":
+        for near, far, here, _, uid in _rows(_mac_list()):
+            if near == port and far == 0 and here in (LOOPBACK, bytes(4)):
+                found[here == LOOPBACK].add(uid)
+    elif sys.platform == "linux":
+        here = ("0100007F", "0000000000000000FFFF00000100007F") if sys.byteorder == "little" else ("7F000001", "00000000000000000000FFFF7F000001")
+        for name in ("tcp", "tcp6"):
+            try:
+                with open(f"/proc/net/{name}", encoding="ascii") as rows:
+                    for part in (row.split() for row in rows):
+                        address, _, number = part[1].partition(":")
+                        if part[3] == "0A" and number == f"{port:04X}" and (address in here or not address.strip("0")):
+                            found[address in here].add(int(part[7]))
+            except OSError:
+                continue
+    uids = found[True] or found[False]
+    return uids.pop() if len(uids) == 1 else None
+
+
+def _mine_by_lsof(client_port: int, server_port: int) -> bool | None:
+    """Slower, but it does not depend on how macOS lays out its list: does a program of this account hold that connection?"""
+    try:
+        done = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.geteuid()), f"-iTCP@127.0.0.1:{client_port}", "-Fn"],
+                              capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return True if f"n127.0.0.1:{client_port}->127.0.0.1:{server_port}" in done.stdout.splitlines() else None
+
+
+def _same_uid(client_port: int, server_port: int) -> bool | None:
+    look = {"linux": _uid_linux, "darwin": _uid_mac}.get(sys.platform)
+    if look is None:
+        return None
+    until = time.monotonic() + 0.5
+    while True:
+        try:
+            uid = look(client_port, server_port)
+        except (OSError, ValueError, IndexError, struct.error, AttributeError):
+            uid = None
+        if uid is not None:
+            if uid == os.geteuid():
+                return True
+            if sys.platform == "linux":
+                return False
+            break                                            # (macOS: asked a second way before its owner is turned away)
+        if time.monotonic() >= until:
+            break
+        time.sleep(0.02)                                     # (a connection of this very moment may not be in the list yet)
+    if sys.platform == "darwin" and _mine_by_lsof(client_port, server_port):
+        return True
+    return None if uid is None else False
+
+
 def answered_by_me(client_port: int, server_port: int) -> bool | None:
     """The same question asked from the calling side: is the program that answers on server_port this account's own?
     True if it is, False if it belongs to another account, None if unknown. To be asked while the connection is open.
 
     (Seen from the answering program, the connection runs from its port to the caller's: the same table, read the
-    other way round.)"""
+    other way round. On Mac and Linux the account that listens on the port is asked for instead: that can still be told
+    when the answer has already been given and the connection closed.)"""
+    if os.name != "nt":
+        try:
+            uid = _listening(int(server_port))
+        except (OSError, ValueError, IndexError, struct.error, AttributeError):
+            uid = None
+        if uid is not None:
+            return uid == os.geteuid()
     return same_user(server_port, client_port)
 
 
 def same_user(client_port: int, server_port: int) -> bool | None:
-    """True if the caller runs as the same Windows account, False if it is another account, None if unknown."""
+    """True if the caller runs as the same account, False if it is another account, None if unknown."""
     if os.name != "nt":
-        return None
+        return _same_uid(int(client_port), int(server_port))
     try:
         pid = _owner_of_connection(int(client_port), int(server_port))
         if not pid:

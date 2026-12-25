@@ -178,7 +178,16 @@ class Windows:
             pid = self.mac.front_pid()
         except OSError:
             return 0
-        return next((row["handle"] for row in rows if row["pid"] == pid), 0)
+        mine = [row for row in rows if row["pid"] == pid]
+        return next((row["handle"] for row in mine if self._on_a_screen(row["box"])), mine[0]["handle"] if mine else 0)
+
+    def _on_a_screen(self, box: tuple) -> bool:
+        """(An app that fills the screen keeps its title bar just outside it, as a window of its own on top of the others: not one to work in.)"""
+        try:
+            screens = self.mac.displays()
+        except (OSError, AttributeError):
+            return True
+        return not screens or any(box[0] < s["left"] + s["width"] and box[2] > s["left"] and box[1] < s["top"] + s["height"] and box[3] > s["top"] for s in screens)
 
     def title(self, handle: int) -> str:
         row = self._row(handle)

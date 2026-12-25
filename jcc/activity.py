@@ -64,7 +64,7 @@ def alert(cfg, rid, status):
     if status not in ('done', 'failed', 'needs_approval','paused'): return
     path = cfg.jobs_root / job_id(rid) / 'alert.json'
     if path.exists() and json.loads(path.read_text('utf-8')).get('status') == status: return
-    value = {'id': rid, 'at': time.time(), 'status': status, 'message': 'Job finished.' if status == 'done' else 'Job needs your review.' if status == 'needs_approval' else 'Job paused; work is preserved.' if status=='paused' else 'Job encountered a failure.'}
+    value = {'id': rid, 'at': time.time(), 'status': status, 'message': 'A job is finished.' if status == 'done' else 'A job waits for your answer.' if status == 'needs_approval' else 'A job is paused. Its work is kept.' if status=='paused' else 'A job did not finish.'}
     atomic_write(path, json.dumps(value))
     # The island already shows a status its job wrote last; this is for one reached another way (a recovered worker).
     if notch.enabled(cfg) and (events(cfg, rid) or [{}])[-1].get('stage') != status:
