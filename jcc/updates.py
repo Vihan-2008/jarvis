@@ -31,6 +31,7 @@ from pathlib import Path
 
 from jcc import ed25519, system
 from jcc.config import ROOT
+from jcc.lock import InstanceLock
 from jcc.vault import atomic_write, read_json
 
 # The public half of the key JARVIS's releases are signed with. (The private half never leaves its maker's computer.)
@@ -144,7 +145,64 @@ def failed_versions(cfg) -> set[str]:
 def last_result(cfg) -> dict:
     """What the last install did: {"version", "ok", "rolled_back", "problem", "at", "from"}, or {}."""
     found = read_json(cfg.state_dir / "update-result.json", {})
-    return found if isinstance(found, dict) else {}
+    if not isinstance(found, dict):
+        return {}
+    if found.get("ok") is False and _have(found.get("version")):
+        # (Up to 1.3.1 two updaters could work beside each other: one brought the version in, the other gave up and said so.)
+        return {**found, "ok": True, "rolled_back": False, "problem": ""}
+    return found
+
+
+def _have(version) -> bool:
+    """Is this version, or a newer one, the one that is installed?"""
+    return bool(version_tuple(str(version or ""))) and version_tuple(str(version)) <= version_tuple(current_version())
+
+
+def running(cfg) -> bool:
+    """Is an updater at work now? It holds update.lock as long as it lives (jcc/update_helper.py, Turn)."""
+    lock = InstanceLock(cfg.state_dir / "update.lock")
+    if not (cfg.state_dir / "update.lock").exists():
+        return False
+    if not lock.acquire():
+        return True
+    lock.release()
+    return False
+
+
+STARTING = 20.0           # (seconds) an updater that was just started takes a moment to begin
+
+
+def _installing(cfg, data: dict) -> dict | None:
+    """What is being installed now. The note of it can outlive its updater (it was ended, or the computer was switched
+    off), so it counts only while one works or was just started, and never for a version that is in already."""
+    found = data.get("installing")
+    if not isinstance(found, dict) or _have(found.get("version")):
+        return None
+    try:
+        fresh = 0 <= time.time() - float(found.get("at") or 0) < STARTING
+    except (TypeError, ValueError):
+        fresh = False
+    return found if fresh or running(cfg) else None
+
+
+def pressed_in_window(cfg, now: float | None = None) -> bool:
+    """Was this very version just installed because its owner pressed Install in JARVIS's window? The updaters up to
+    1.3.1 then start JARVIS without it, though the window was closed for the update: it opens again. (nova-voice.js
+    keeps when Install was pressed.)"""
+    kept = read_json(cfg.state_dir / "window-prefs.json", {})
+    try:
+        pressed = json.loads(kept.get("nv-installing") or "null")
+        return pressed["v"] == current_version() and 0 <= (time.time() if now is None else now) - pressed["at"] / 1000 < 600
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def opened_meanwhile(cfg, how: str) -> None:
+    """JARVIS was opened while an updater works: it says so on the screen, and opens JARVIS this way when it is done."""
+    try:
+        (cfg.state_dir / "update-opened").write_text(how, "utf-8")
+    except OSError:
+        pass
 
 
 def status(cfg) -> dict:
@@ -152,9 +210,9 @@ def status(cfg) -> dict:
     data = read_status(cfg)
     staged = ready(cfg)
     return {"current": current_version(), "mode": settings(cfg)["mode"], "managed": managed(), "latest": data.get("latest", ""),
-            "available": bool(data.get("available")), "signed": bool(data.get("signed")), "ready": bool(staged),
+            "available": bool(data.get("available")) and not _have(data.get("latest")), "signed": bool(data.get("signed")), "ready": bool(staged),
             "problem": data.get("problem", ""), "notes": data.get("notes", ""), "page": data.get("page", ""),
-            "checked_at": data.get("checked_at", 0), "result": last_result(cfg), "installing": data.get("installing") or None,
+            "checked_at": data.get("checked_at", 0), "result": last_result(cfg), "installing": _installing(cfg, data),
             "downloading": bool(data.get("downloading"))}
 
 

@@ -52,6 +52,33 @@ class Targets(unittest.TestCase):
         self.assertEqual([c[2] for c in calls], [str(p) for p in ended])
         self.assertTrue(all(c[:2] == ["taskkill", "/PID"] and "/T" not in c for c in calls), "never a whole tree: the tray is in it")
 
+    def test_quit_does_not_need_powershell_to_find_jarvis(self):
+        for told in ('[{"ProcessId":10,"CommandLine":"a "quoted" word"}]', "", "not a list"):
+            with mock.patch.object(system, "PLATFORM", "win32"), mock.patch.object(shutdown, "_asked_of_windows", return_value=self.rows) as asked:
+                self.assertEqual(shutdown.processes(lambda *a, **k: mock.Mock(stdout=told)), self.rows, told)
+                asked.assert_called_once()
+
+    @unittest.skipUnless(system.kind() == "windows", "Windows")
+    def test_both_ways_know_the_same_programs_whatever_their_command_lines_hold(self):
+        import os
+        import subprocess
+        import sys
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "she said \u201cafter\u201d and left"])
+        try:
+            told, asked = ({r["pid"]: r for r in rows} for rows in (shutdown.processes(), shutdown._asked_of_windows()))
+            self.assertIn("\u201cafter\u201d", told[other.pid]["cmd"])
+            self.assertEqual((asked[other.pid]["ppid"], asked[other.pid]["name"]), (os.getpid(), told[other.pid]["name"]))
+            self.assertTrue(shutdown.still_there([other.pid], owner=lambda port, run: 0))
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_it_looks_whether_jarvis_is_gone_and_tries_once_more(self):
+        for stays, gone, turns in ((0, True, 1), (12, True, 2), (99, False, 2)):
+            quits, looks = [], iter([True] * stays + [False] * 40)
+            self.assertIs(shutdown.quit_for_sure(None, quit=lambda cfg: quits.append(1) or [1], there=lambda ended: next(looks), pause=lambda s: None), gone)
+            self.assertEqual(len(quits), turns)
+
     def test_the_question_only_when_jobs_run(self):
         self.assertEqual(tray._quit_question(0), "")
         self.assertIn("1 coding job is still running", tray._quit_question(1))

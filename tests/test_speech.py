@@ -3,8 +3,10 @@ import http.client
 import json
 import os
 import re
+import socket
 import struct
 import threading
+import time
 from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -336,6 +338,138 @@ class TestSpeech(SpeechMixin, EngineTestCase):
         wrapped = speech.wav(b"\x01\x00" * 10)
         self.assertEqual((wrapped[:4], wrapped[8:16], len(wrapped)), (b"RIFF", b"WAVEfmt ", 64))
         self.assertEqual(struct.unpack_from("<IHHIIHH", wrapped, 16), (16, 1, 1, 16000, 32000, 2, 16))
+
+
+
+class QuietNetworkTests(EngineTestCase, SpeechMixin):
+    """Some home networks fall silent for seconds: what is open says nothing more, and a new connection only gets through later."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = config.load()
+        self.start_stand_in()
+        secrets.store("elevenlabs", ELEVEN_KEY)
+        secrets.delete("groq")
+        speech.configure(self.cfg, {"voice_id": "voiceZed00001", "voice_name": "Zed"})
+
+    def tearDown(self):
+        self.stop_stand_in()
+        super().tearDown()
+
+    def times(self):
+        path = self.cfg.state_dir / "voice-times.jsonl"
+        for _ in range(100):
+            if path.exists():
+                break
+            time.sleep(0.02)
+        return [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+
+    def spoken(self):
+        return [call for call in self.remote.calls if "text-to-speech" in call["path"]]
+
+    def test_connections_are_made_ready_without_a_key_or_words(self):
+        speech.warm()
+        self.assertEqual(sum(map(len, speech._pool.idle.values())), 2)
+        self.assertEqual(self.remote.calls, [])
+        speech.warm()
+        self.assertEqual(len(self.remote.ports), 2)
+        for call in self.remote.calls:
+            self.assertEqual((call["method"], call["path"], call["body"]), ("GET", "/v1/none", b""))
+            self.assertNotIn(ELEVEN_KEY, str(call["headers"]))
+        ready = set(self.remote.ports)
+        b"".join(speech.tts_stream(self.cfg, "Private words here.")[1])
+        self.assertEqual(self.remote.ports, ready, "the sentence used one that was ready")
+
+    def test_the_voice_is_known_before_the_first_sentence(self):
+        (self.cfg.state_dir / "speech.json").unlink()
+        speech.warm(self.cfg)
+        self.assertEqual([call["path"].split("?")[0] for call in self.remote.calls], ["/v2/voices"])
+        b"".join(speech.tts_stream(self.cfg, "Hello.")[1])
+        self.assertEqual(len(self.remote.calls), 2)
+
+    def test_a_connection_that_died_unnoticed_is_replaced(self):
+        speech.warm()
+        with mock.patch.object(speech, "_alive", side_effect=lambda connection: connection.close()):
+            speech.warm()
+        self.assertEqual(sum(map(len, speech._pool.idle.values())), 2)
+        b"".join(speech.tts_stream(self.cfg, "Hello.")[1])
+        self.assertEqual(len(self.spoken()), 1)
+
+    def test_a_new_attempt_is_begun_beside_one_that_hangs(self):
+        real, made, free = speech._new, [], threading.Event()
+
+        def new(name, timeout=30):
+            connection = real(name, timeout)
+            made.append(connection)
+            if len(made) == 1:
+                connection.connect = lambda: free.wait(20)
+            return connection
+
+        began = time.monotonic()
+        with mock.patch.object(speech, "_new", new):
+            b"".join(speech.tts_stream(self.cfg, "Hello.")[1])
+        free.set()
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(len(self.spoken()), 1)
+
+    def test_a_silent_connection_does_not_hold_up_the_sentence(self):
+        listener = socket.socket()                 # takes the request and never says a word
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        name = ("http", "127.0.0.1", int(self.remote.address.rsplit(":", 1)[1]))
+        dead = http.client.HTTPConnection(*listener.getsockname())
+        dead.connect()
+        speech._pool.give(name, dead)
+        began = time.monotonic()
+        real = speech._open
+
+        def trouble(name, timeout=30):
+            time.sleep(1)
+            return real(name, timeout)
+
+        with mock.patch.object(speech, "QUIET", 0.2), mock.patch.object(speech, "_open", trouble):
+            kind, pieces = speech.tts_stream(self.cfg, "Private words here.")
+            self.assertEqual((kind, len(b"".join(pieces))), ("pcm", 12000))
+        self.assertLess(time.monotonic() - began, 6)
+        self.assertEqual(len(self.spoken()), 1, "asked once of the service that answers")
+        peer = listener.accept()[0]
+        peer.settimeout(5)
+        while peer.recv(65536):          # (ends only once the silent one has been let go)
+            pass
+        peer.close()
+        listener.close()
+        entry = self.times()[-1]
+        self.assertTrue(entry["kept"] and entry["silent"] and entry["again"])
+        self.assertNotIn("Private", (self.cfg.state_dir / "voice-times.jsonl").read_text("utf-8"))
+
+    def test_a_slow_answer_that_still_comes_is_not_asked_for_again(self):
+        real_response = http.client.HTTPConnection.getresponse
+
+        def late(connection):
+            time.sleep(3)              # (a long sentence, on a network with nothing wrong)
+            return real_response(connection)
+
+        with mock.patch.object(speech, "QUIET", 0.1), mock.patch.object(http.client.HTTPConnection, "getresponse", late):
+            b"".join(speech.tts_stream(self.cfg, "Hello.")[1])
+        self.assertEqual(len(self.spoken()), 1, "not paid for twice")
+
+    def test_a_refused_connection_is_said_soon(self):
+        self.remote.close()
+        began = time.monotonic()
+        with self.assertRaises(speech.SpeechError):
+            speech.tts_stream(self.cfg, "Hello.")
+        self.assertLess(time.monotonic() - began, 9)
+        self.remote = StandIn()
+
+    def test_the_window_writes_down_times_and_nothing_else(self):
+        speech.heard(self.cfg, {"voice": "eleven", "first": True, "sound": 0.42, "text": "Private words", "got": "x"})
+        speech.heard(self.cfg, {"voice": "Private words", "sound": True})
+        first, second = self.times()
+        self.assertEqual({k: v for k, v in first.items() if k != "at"}, {"who": "window", "voice": "eleven", "first": True, "failed": False, "sound": 0.42})
+        self.assertEqual(second["voice"], "")
+        for _ in range(3):
+            speech.log_time(self.cfg, {"who": "x"})
+        self.assertEqual(len(self.times()), 5)
 
 
 class TestSpeechApi(SpeechMixin, GuiTestCase):

@@ -173,6 +173,8 @@ From version 0.1.4 on, JARVIS keeps itself up to date (Settings, Updates):
 - **Tell me, and I choose when**: JARVIS says a version is out and installs it when you press Install.
 - **Never look for updates.**
 
+An update takes about a minute. A small window says so, and JARVIS opens again by itself.
+
 What makes it safe:
 
 - Every release carries a list of its packages with their fingerprints, signed with a private key that never leaves its

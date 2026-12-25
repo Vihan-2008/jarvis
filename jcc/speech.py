@@ -18,8 +18,10 @@ import base64
 import http.client
 import json
 import os
+import queue
 import re
 import secrets as _rand
+import socket
 import struct
 import subprocess
 import tempfile
@@ -163,8 +165,7 @@ class _Pool:
                 if time.time() - at < 45:
                     return name, connection, True
                 connection.close()
-        maker = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
-        return name, maker(parsed.hostname, parsed.port, timeout=30), False
+        return name, _new(name), False
 
     def give(self, name, connection) -> None:
         with self.lock:
@@ -183,14 +184,87 @@ class _Pool:
 
 
 _pool = _Pool()
+_TRIES, _APART = 8, 0.5         # a new connection: up to this many attempts, begun this far apart
+
+
+def _new(name: tuple, timeout: float = 30):
+    return (http.client.HTTPSConnection if name[0] == "https" else http.client.HTTPConnection)(name[1], name[2], timeout=timeout)
+
+
+def _open(name: tuple, timeout: float = 30):
+    """A new connection, ready to use. Some home networks fall silent for seconds at a time, and an attempt begun in such a
+    moment waits longer and longer before it tries again. So another is begun beside it every half second, and the first
+    one through is used."""
+    through: queue.Queue = queue.Queue()
+    over, until = threading.Event(), time.monotonic() + timeout
+
+    def attempt():
+        connection = _new(name)
+        try:
+            connection.connect()
+        except (http.client.HTTPException, OSError) as error:
+            connection.close()
+            through.put(error)
+            return
+        if over.is_set():
+            connection.close()
+        else:
+            through.put(connection)
+            if over.is_set():                 # (settled in this very moment: nobody will come for it)
+                _drain(through)
+
+    begun, refused, failed, since, following = 0, 0, 0, time.monotonic(), 0.0
+    try:
+        while (now := time.monotonic()) < until:
+            if now >= following and begun < _TRIES:
+                threading.Thread(target=attempt, daemon=True, name="speech-connect").start()
+                begun, following = begun + 1, now + _APART
+            try:
+                got = through.get(timeout=max(0.01, min(following if following > now else now + _APART, until) - now))
+            except queue.Empty:
+                continue
+            if not isinstance(got, Exception):
+                return got
+            failed += 1
+            refused += isinstance(got, ConnectionRefusedError)
+            # Turned away, or no internet at all, is not silence: that is said soon, so that another voice can take over.
+            if refused >= 3 or (failed >= 3 and time.monotonic() - since > 4):
+                raise OSError("no connection")
+        raise OSError("no connection in time")
+    finally:
+        over.set()
+        _drain(through)
+
+
+def _drop(connection) -> None:
+    """Let go of a connection another thread is still listening on: ended first, because closing alone would wait for it."""
+    def end():
+        try:
+            connection.sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError, ValueError):
+            pass
+        connection.close()
+    threading.Thread(target=end, daemon=True, name="speech-drop").start()
+
+
+def _drain(through: queue.Queue) -> None:
+    while True:
+        try:
+            left = through.get_nowait()
+        except queue.Empty:
+            return
+        if not isinstance(left, Exception):
+            left.close()
 
 
 def _request(address: str, method: str, path: str, headers: dict, body: bytes | None, timeout: float, who: str):
     prefix = urllib.parse.urlparse(address).path.rstrip("/")
     for attempt in (0, 1):
         name, connection, reused = _pool.take(address)
-        connection.timeout = timeout
         try:
+            if not reused:
+                connection = _open(name, timeout)
+            connection.timeout = timeout
             if connection.sock:
                 connection.sock.settimeout(timeout)
             connection.request(method, prefix + path, body=body, headers={"User-Agent": "jarvis-command/1.0", "Accept": "*/*", **headers})
@@ -265,17 +339,152 @@ def _need_key() -> str:
     return secret
 
 
-def warm() -> None:
-    """Open the secure connections ahead of time, so the first sentence is not slowed by the handshake."""
-    targets = ([base()] if key() else []) + ([whisper_base(whisper_provider()[0])] if whisper_provider() else [])
-    for address in targets:
+_warming = threading.Lock()
+
+
+def warm(cfg=None) -> None:
+    """Have the secure connections open and working before there is something to say, so the first sentence does not wait for
+    them. Asked for when JARVIS opens, while Talk is in use and as you begin to speak. An open one is tried with an empty
+    question that carries no key and no words and costs nothing: one that has gone silent is replaced by a new one."""
+    if not _warming.acquire(blocking=False):
+        return
+    try:
+        if key():
+            _keep(base())
+            try:
+                if cfg:
+                    chosen_voice(cfg)            # (where none was ever picked, the list of voices is fetched to find one)
+            except SpeechError:
+                pass
+        if whisper_provider():
+            try:
+                name, connection, reused = _pool.take(whisper_base(whisper_provider()[0]))
+                _pool.give(name, connection if reused else _open(name))
+            except (http.client.HTTPException, OSError):
+                pass
+    finally:
+        _warming.release()
+
+
+def _alive(connection) -> bool:
+    try:
+        connection.sock.settimeout(1.5)
+        connection.request("GET", "/v1/none", headers={"User-Agent": "jarvis-command/1.0"})
+        response = connection.getresponse()
+        response.read(65536)
+        return not response.will_close
+    except (http.client.HTTPException, OSError, AttributeError):
+        connection.close()
+        return False
+
+
+def _keep(address: str) -> None:
+    """Two at the ready: two sentences are asked for at once."""
+    def one(name, connection, reused):
         try:
-            name, connection, reused = _pool.take(address)
-            if not reused:
-                connection.connect()
-            _pool.give(name, connection)
+            _pool.give(name, connection if reused and _alive(connection) else _open(name))
         except (http.client.HTTPException, OSError):
             pass
+    both = [threading.Thread(target=one, args=taken, daemon=True, name="speech-keep") for taken in (_pool.take(address), _pool.take(address))]
+    for each in both:
+        each.start()
+    for each in both:
+        each.join()
+
+
+# ---------------------------------------------------------------------- asking for a sentence
+QUIET = 2.5            # an answer has always begun by then, unless the network has fallen silent
+
+
+def _ask(address: str, path: str, headers: dict, body: bytes, timeout: float, who: str, note: dict):
+    """Ask for a sentence, without waiting on a connection that has gone silent: a second one is opened beside it, and the
+    sentence is asked for there once if the first still says nothing. A sentence is paid for, so that is done only when the
+    first connection broke, or when the second had trouble getting through as well: an answer that is merely slow is waited for."""
+    prefix, headers = urllib.parse.urlparse(address).path.rstrip("/"), {"User-Agent": "jarvis-command/1.0", "Accept": "*/*", **headers}
+    answers: queue.Queue = queue.Queue()
+    began, until, asked = time.monotonic(), time.monotonic() + timeout, []
+    name, connection, reused = _pool.take(address)
+    note["kept"] = reused
+
+    def ask(connection):
+        try:
+            connection.timeout = timeout
+            connection.sock.settimeout(timeout)
+            connection.request("POST", prefix + path, body=body, headers=headers)
+            answers.put((connection, connection.getresponse()))
+        except (http.client.HTTPException, OSError, AttributeError, ValueError):
+            answers.put((connection, None))
+
+    def send(connection):
+        asked.append(connection)
+        threading.Thread(target=ask, args=(connection,), daemon=True, name="speech-ask").start()
+
+    def answer(seconds: float):
+        """What came back within that time: an answer, False for a connection that broke, None for silence."""
+        try:
+            connection, response = answers.get(timeout=max(0.01, min(seconds, until - time.monotonic())))
+        except queue.Empty:
+            return None
+        if response is None:
+            connection.close()
+            asked.remove(connection)
+            return False
+        return connection, response
+
+    try:
+        if not reused:
+            connection = _open(name, 12)
+            note["open"] = round(time.monotonic() - began, 3)
+        send(connection)
+        got = answer(QUIET)
+        if not got:
+            note["broken" if got is False else "silent"] = True
+            tried = time.monotonic()
+            second = _open(name, 12)
+            trouble = time.monotonic() - tried > 0.9
+            got = got if got is False else answer(1.0 if trouble else 8.0)      # (the network is back, or was never away: the first may be about to answer)
+            if got:
+                _pool.give(name, second)
+            else:
+                note["again"] = True
+                send(second)
+                while not got and asked and time.monotonic() < until:
+                    got = answer(timeout)
+        if not got:
+            raise OSError("no answer")
+        for other in asked:
+            if other is not got[0]:
+                _drop(other)
+        return name, *got
+    except (http.client.HTTPException, OSError):
+        for other in asked:
+            _drop(other)
+        raise SpeechError(f"Could not reach {who}. Check your internet connection.") from None
+
+
+_times_lock = threading.Lock()
+
+
+def log_time(cfg, entry: dict) -> None:
+    """How long a sentence took to be heard (voice-times.jsonl, the last 400): times and lengths only, never the words."""
+    path = cfg.state_dir / "voice-times.jsonl"
+    try:
+        with _times_lock:
+            lines = path.read_text("utf-8").splitlines()[-399:] if path.exists() else []
+            atomic_write(path, "\n".join(lines + [json.dumps({"at": round(time.time(), 1), **entry})]) + "\n")
+    except OSError:
+        pass
+
+
+def heard(cfg, body: dict) -> None:
+    """The window says how long it took from having a sentence to its first sound. Numbers and known words only."""
+    entry = {"who": "window", "voice": body.get("voice") if body.get("voice") in ("eleven", "own", "local", "window") else "",
+             "first": body.get("first") is True, "failed": body.get("failed") is True}
+    for name in ("got", "sound"):
+        value = body.get(name)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 600:
+            entry[name] = round(float(value), 3)
+    log_time(cfg, entry)
 
 
 # ---------------------------------------------------------------------- keys
@@ -685,8 +894,14 @@ def tts_stream(cfg, text: str, voice_id: str | None = None, model: str | None = 
     problem = None
     for kind, model_id in attempts:   # newer voices and raw sound are not on every plan: fall back step by step
         path = f"/v1/text-to-speech/{voice}/stream?output_format=" + (f"pcm_{PCM_RATE}" if kind == "pcm" else "mp3_44100_128")
-        name, connection, response = _request(base(), "POST", path, {"xi-api-key": secret, "Content-Type": "application/json"},
-                                              json.dumps({**body, "model_id": model_id}).encode(), 30, "ElevenLabs")
+        began, note = time.monotonic(), {"who": "service", "voice": "eleven", "model": model_id, "chars": len(text)}
+        try:
+            name, connection, response = _ask(base(), path, {"xi-api-key": secret, "Content-Type": "application/json"},
+                                              json.dumps({**body, "model_id": model_id}).encode(), 30, "ElevenLabs", note)
+            note["status"] = response.status
+        finally:
+            note["answer"] = round(time.monotonic() - began, 3)
+            threading.Thread(target=log_time, args=(cfg, dict(note)), daemon=True, name="speech-times").start()
         if response.status < 400:
             return kind, _pieces(name, connection, response)
         raw = _finish(name, connection, response)

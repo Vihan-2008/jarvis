@@ -10,11 +10,11 @@ os.environ.setdefault("JCC_NO_WINDOW_FIND", "1")  # never look for, or bring for
 os.environ.setdefault("JCC_NO_SHELL", "1")        # never start JARVIS's own app window program, where this copy has it
 
 # On GitHub's machines a run that hangs is cut off with nothing said. There, every thread's place is written out after
-# twenty minutes (the whole suite takes about six), and the run stops, so a hang says where it is.
+# 28 minutes (a slow Windows machine takes 20 for the whole suite), and the run stops, so a hang says where it is.
 if os.environ.get("GITHUB_ACTIONS") == "true":
     import faulthandler
     import sys
-    faulthandler.dump_traceback_later(1200, exit=True, file=sys.stderr)
+    faulthandler.dump_traceback_later(1700, exit=True, file=sys.stderr)
 """Every test runs away from the real app: nothing here may read or write JARVIS's own folders on this PC."""
 import atexit
 import os

@@ -1,6 +1,6 @@
 """Does the JARVIS people already have update itself to this one, and come back when that fails?
 
-    python scripts/update_from_release_check.py --package dist/JARVIS-windows.zip [--from v1.3.0] [--shots folder]
+    python scripts/update_from_release_check.py --package dist/JARVIS-windows.zip [--from v1.3.1] [--shots folder]
 
 Installs a published release as a person would, in a temporary folder, and has THAT version's own update helper install
 four updates: two that stop while the window program is being replaced (with an error, and killed), one that never
@@ -62,20 +62,23 @@ def broken(package: Path, target: Path) -> Path:
 
 
 SWAP = ("installer/windows/install.ps1" if WINDOWS else "installer/mac/install.sh", "    Move-Folder $Fresh $target\n" if WINDOWS else '    if [ "$app_ready" != there ]; then\n')
+THERE = "    if ($want -and (Get-FirstLine (Join-Path $target 'resources" if WINDOWS else '  if [ -n "$desktop" ] && [ "$(head -n 1 "$resources/jarvis-desktop"'      # (is this window program there already?)
 STOPS = {"an error": "    if ($Name -eq 'desktop') { throw 'stopped by the check' }\n" if WINDOWS else "    fail 'stopped by the check'\n",
          "a kill": "    if ($Name -eq 'desktop') { Stop-Process -Id $PID -Force }\n" if WINDOWS else "    kill -9 $$\n"}
 
 
 def stopping(package: Path, target: Path, how: str) -> Path:
-    """The same package, whose installer ends while it replaces the window program: the old one is away already."""
+    """The same package, whose installer ends while it replaces the window program: the old one is away already. It
+    replaces it even when both versions have the same one, as 1.3.1 and 1.3.2 do."""
     changed = 0
     with zipfile.ZipFile(package) as old, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new:
         for info in old.infolist():
             data = old.read(info)
             if info.filename.endswith(Path(SWAP[0]).name):
                 text = data.replace(b"\r\n", b"\n")
-                if text.count(SWAP[1].encode()) == 1:
+                if text.count(SWAP[1].encode()) == text.count(THERE.encode()) == 1:
                     data, changed = text.replace(SWAP[1].encode(), (STOPS[how] + SWAP[1]).encode()), changed + 1
+                    data = data.replace(THERE.encode(), THERE.replace("if (", "if ($false -and ", 1).replace("if [", "if false && [", 1).encode())
             new.writestr(info, data)
     check(changed == 1, f"(a package whose installer ends with {how} was made)")
     return target
@@ -116,7 +119,7 @@ def stop(app: Path, state: Path) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", required=True)
-    parser.add_argument("--from", dest="tag", default="v1.3.0")
+    parser.add_argument("--from", dest="tag", default="v1.3.1")
     parser.add_argument("--shots", default="")
     args = parser.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") != "true":

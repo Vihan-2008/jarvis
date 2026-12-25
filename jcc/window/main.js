@@ -348,12 +348,31 @@ function rules() {
 }
 
 /* ---- the service: started when it is not running, and what it asks for ---- */
+/* An updater is at work (jcc/update_helper.py): JARVIS's files are being replaced, so nothing of it is started now. The
+   updater says so on the screen and opens JARVIS when it is done. */
+function updating() {
+  const { pid, at } = readJson(path.join(state, 'update-running.json'));
+  if (!Number.isInteger(pid) || pid < 1 || !(Date.now() / 1000 - at < 30 * 60)) return false;
+  try { process.kill(pid, 0); } catch (error) { if (error.code !== 'EPERM') return false; }
+  try { fs.writeFileSync(path.join(state, 'update-opened'), has(process.argv, 'listen') ? 'listen' : 'window'); } catch {}
+  return true;
+}
+/* This very version was just installed because Install was pressed in JARVIS's window (nova-voice.js keeps when). The
+   updaters up to 1.3.1 then start JARVIS without its window: it opens all the same. */
+function pressed() {
+  try { const { v, at } = JSON.parse(prefs()['nv-installing']); return v === mine && Date.now() - at < 10 * 60 * 1000; } catch { return false; }
+}
+/* An update begins: this window stays until the updater's own small one is there, so that something is always seen. */
+async function handOver() {
+  for (const began = Date.now(); Date.now() - began < 14000 && read(path.join(state, 'update-sign')) !== 'shown';) await wait(100);
+  quit();
+}
 function start() {
-  if (known || Date.now() - starting < 5000) return;
+  if (known || Date.now() - starting < 5000 || updating()) return;
   starting = Date.now(); problem = '';
   const child = python(['-m', 'jcc.desktop', '--service'], {});
   child.on('error', () => failed());
-  child.on('exit', code => { if (code === 3) quit(); else if (code) failed(); });    // 3: an update is being installed, and opens JARVIS again
+  child.on('exit', code => { if (code === 3) handOver(); else if (code) failed(); });    // 3: an update is being installed, and opens JARVIS again
   child.unref();
 }
 function failed() {
@@ -449,10 +468,10 @@ function menu() {
 
 function begin() {
   app.on('second-instance', (_, argv) => {
-    if (!known && !given(argv, 'state')) start();
+    if (!updating() && !known && !given(argv, 'state')) start();
     if (!has(argv, 'background')) showMain({ listen: has(argv, 'listen') });
   });
-  app.on('activate', () => { if (!known) start(); showMain(); });
+  app.on('activate', () => { if (!updating() && !known) start(); showMain(); });
   app.on('did-become-active', () => { if (tucked) { tucked = false; showMain(); } });      // (Cmd+Tab brings back a window put away in put())
   app.on('window-all-closed', () => idle());
   app.on('before-quit', () => { quitting = true; });
@@ -479,11 +498,13 @@ function begin() {
     try { windows.main.setTitleBarOverlay({ color: background, symbolColor: ink, height: BAR }); } catch {}
   });
   app.whenReady().then(() => {
+    if (opened && updating()) return quit();
     rules(); menu();
     app.setAboutPanelOptions({ applicationName: 'JARVIS', applicationVersion: mine, version: '', copyright: '' });
-    if (MAC && has(process.argv, 'background')) { app.setActivationPolicy('accessory'); app.dock?.hide(); }
+    const background = has(process.argv, 'background') && !pressed();
+    if (MAC && background) { app.setActivationPolicy('accessory'); app.dock?.hide(); }
     if (opened) start(); else if (has(process.argv, 'service-starting')) starting = Date.now();
-    if (!has(process.argv, 'background')) showMain({ listen: has(process.argv, 'listen') });
+    if (!background) showMain({ listen: has(process.argv, 'listen') });
     line();
   });
 }

@@ -273,6 +273,7 @@ def quit_it(app: Path) -> bool:
     until = time.time() + 30
     while its_windows() and time.time() < until:
         time.sleep(0.5)
+    time.sleep(1)            # (opened within a quarter of a second of quitting, macOS now and then still counts it as open and opens nothing: no person is that quick)
     return not its_windows()
 
 

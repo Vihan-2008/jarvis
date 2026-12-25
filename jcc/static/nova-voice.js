@@ -59,7 +59,7 @@ let speechSaves = 0;      // counts what is saved by hand: an answer asked for b
 async function loadSpeech() {
   const at = speechSaves;
   try { const got = await api('/api/speech'); speech = { ...speech, ...got, ...(at !== speechSaves ? { settings: speech.settings } : {}) }; } catch {}
-  earsSync(); ownSync();
+  earsSync(); ownSync(); voiceReady(30000);
   await A.use(speech.settings.mic || '', speech.settings.speaker || '').catch(() => {});   // the microphone and speakers chosen in the settings
   return speech;
 }
@@ -88,10 +88,32 @@ function setMuted(on) {
   muted = on; muteB.classList.toggle('on', on); muteB.querySelector('span').textContent = on ? 'Unmute' : 'Mute';
   muteB.dataset.tip = on ? 'Let JARVIS hear you again' : 'Stop JARVIS hearing you for a moment';
 }
+/* What JARVIS says out loud is not shown before it is heard: until its first sound the words wait and the window still says
+   "Thinking…". If the voice cannot come soon, the words are shown without it. */
+let waits = 0, waitsOver = 0, heardAt = 0;      // heardAt: this answer has begun to be heard
+function wordsWait() {
+  if (heardAt || waits || !voiceMode || !options.speak) return;
+  waits = Date.now(); waitsOver = setTimeout(() => wordsShow(true), 3500); captions.classList.add('waits');
+}
+function wordsShow(settled) {
+  if (settled) heardAt ||= Date.now();
+  if (!waits) return;
+  waits = 0; clearTimeout(waitsOver); captions.classList.remove('waits');
+  if (phase === 'speaking') setPhase('speaking');
+}
+// The connection to ElevenLabs is made ready as JARVIS opens, looked after while Talk is in use (some home networks let it die
+// without a word), and tried again as you begin to speak. Nothing you say or hear is sent for that.
+let readyAt = 0, usedAt = 0;
+function voiceReady(every = 0) {
+  if (speech.speak !== 'eleven' || Date.now() - readyAt < every) return;
+  readyAt = Date.now(); api('/api/speech', { action: 'warm' }).catch(() => {});
+}
+setInterval(() => { if (voiceMode && Math.max(usedAt, lastTurnAt) > Date.now() - 5 * 60000) voiceReady(10000); }, 5000);
 const hint = text => { capHint.textContent = text || ''; };
 const TRY = ['Try: “Open Notepad”', 'Try: “Set a timer for ten minutes”', 'Try: “What is on my screen?”', 'Try: “Search YouTube for lo-fi music”', 'Try: “Remind me to stretch in an hour”', 'Try: “Make a website for my bakery”'];
 function setPhase(next, label) {
   phase = next;
+  if (next === 'speaking' && waits) next = 'thinking'; else if (next !== 'speaking' && next !== 'thinking') wordsShow();
   body.classList.toggle('nv-listening', next === 'listening'); body.classList.toggle('nv-thinking', next === 'thinking'); body.classList.remove('nv-nomic');
   captions.dataset.phase = next;
   // (A question somewhere is what it is waiting for: "Thinking…" would have you wait for something that waits for you.)
@@ -203,7 +225,7 @@ const speaker = (() => {
     let over = false;
     const done = () => { if (over) return; over = true; clearTimeout(guard); browserCount = Math.max(0, browserCount - 1); play(); setTimeout(settle, 0); };
     const guard = setTimeout(done, Math.max(5000, text.length * 110 + 4000));
-    utterance.onstart = () => { kick = 1; animate(); }; utterance.onboundary = () => { kick = 1; };
+    utterance.onstart = () => { kick = 1; wordsShow(true); animate(); }; utterance.onboundary = () => { kick = 1; };
     utterance.onend = utterance.onerror = done;
     browserCount++; speechSynthesis.speak(utterance);
   }
@@ -217,6 +239,15 @@ const speaker = (() => {
       for (;;) { const { done, value } = await reader.read(); if (done) break; job.pieces.push(value); play(); }
     } catch (error) { if (error.name !== 'AbortError') job.failed = error.message || 'failed'; }
     job.done = true; play(); startMore();
+  }
+  let last = 0;
+  function begins(job) {   // its first sound: the words may show, and how long it took is written down (never the words)
+    if (job.begun) return; job.begun = job.heard = true;
+    const got = Date.now(), first = got - last > 60000; last = got;
+    A.whenHeard(() => {
+      wordsShow(true);
+      if (job.alone) api('/api/speech', { action: 'heard', voice: job.own ? 'own' : job.local ? 'local' : 'eleven', first, got: (got - job.at) / 1000, sound: (Date.now() - job.at) / 1000 }).catch(() => {});
+    });
   }
   function startMore() { for (const job of jobs) { if (jobs.filter(j => j.started && !j.done).length >= 2) break; if (!job.started) { job.started = true; fetchSound(job); } } }
   function play() {   // strictly in sentence order, even though two sentences are fetched at once
@@ -234,11 +265,11 @@ const speaker = (() => {
         if (!job.local && A.speakerChosen && !localDown) { jobs.unshift({ text: job.text, local: true, pieces: [], cancel: new AbortController() }); startMore(); continue; }
         browserSay(job.text); continue;
       }
-      if (job.kind === 'pcm') while (job.pieces.length) { A.pcm(job.pieces.shift(), speech.pcm_rate); job.heard = true; }
+      if (job.kind === 'pcm') while (job.pieces.length) { A.pcm(job.pieces.shift(), speech.pcm_rate); begins(job); }
       else if (job.kind === 'mp3' && job.done && !job.decoding) {
         const size = job.pieces.reduce((n, p) => n + p.length, 0), all = new Uint8Array(size); let at = 0;
         for (const piece of job.pieces) { all.set(piece, at); at += piece.length; }
-        job.pieces = []; job.heard = true; job.decoding = A.encoded(all).catch(() => {}).then(() => { job.decoded = true; play(); });
+        job.pieces = []; job.heard = true; job.decoding = A.encoded(all).then(() => begins(job), () => {}).then(() => { job.decoded = true; play(); });
       }
       if (!job.done || (job.decoding && !job.decoded)) return;
       jobs.shift();
@@ -248,10 +279,10 @@ const speaker = (() => {
     say(text) {
       const clean = speakable(text); if (!clean) return;
       lastSpoken = (lastSpoken + ' ' + clean).slice(-600); wasSpeaking = true;
-      if (speech.speak === 'eleven' && !warned) { jobs.push({ text: clean, previous, pieces: [], cancel: new AbortController() }); previous = clean; startMore(); }
+      if (speech.speak === 'eleven' && !warned) { jobs.push({ text: clean, at: Date.now(), alone: !speaker.active(), previous, pieces: [], cancel: new AbortController() }); previous = clean; startMore(); }
       else if (ownReady() && Date.now() > ownDownUntil) {
         // (what it cannot read, such as Hindi, is said by the window's voice, in its place between the other sentences)
-        if (LATIN.test(clean)) { jobs.push({ text: clean, own: true, pieces: [], cancel: new AbortController() }); startMore(); }
+        if (LATIN.test(clean)) { jobs.push({ text: clean, at: Date.now(), alone: !speaker.active(), own: true, pieces: [], cancel: new AbortController() }); startMore(); }
         else if (A.speakerChosen && !localDown) { jobs.push({ text: clean, local: true, pieces: [], cancel: new AbortController() }); startMore(); }
         else { jobs.push({ text: clean, window: true, started: true, done: true, pieces: [], cancel: new AbortController() }); play(); }
       }
@@ -320,7 +351,7 @@ function animate() {
   if (raf) return;
   const step = now => {
     raf = 0;
-    const talking = speaker.active();
+    const talking = speaker.active() && !waits;
     let target = 0;
     if (talking) {
       if (speaker.natural()) target = Math.min(1, 0.16 + A.loudness() * 3.4);
@@ -478,7 +509,7 @@ function localCapture(mode, settings = {}) {   // Whisper: record what is said h
     // Over other sound, without the untouched listener (see nova-audio.js): you are expected to speak (you pressed the
     // button, or JARVIS asked), or nothing else is listening for its name. Otherwise its name begins what you say.
     guess: () => mode === 'dictate' || mode === 'confirm' || startedByYou || !helperHears(), faintBelow: mode === 'command' ? 4 : 0, ...settings,
-    onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode === 'command') { brainAsked = { at: Date.now(), read: refreshBrain() }; ownWarm(); } if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
+    onStart: () => { clearTimeout(restTimer); settings.onStart?.(); if (mode === 'command') { brainAsked = { at: Date.now(), read: refreshBrain() }; ownWarm(); usedAt = Date.now(); voiceReady(4000); } if (mode !== 'wake') { capYou.textContent = '…'; if (mode !== 'forme') hint(''); } },
     // Start transcribing during the first pause, so the answer is ready sooner. Once per sentence, to stay well inside the service's limits.
     onPause: (sofar, when) => {
       if (feed.ears() && asksWhose(mode)) who = E.whose.begin(sofar());
@@ -611,7 +642,7 @@ async function listen(mode = 'command', again = false) {   // again: carrying on
     }
   } catch (error) {
     if (capture === mine) capture = null;
-    if (how !== 'browser' && !/permission|microphone/i.test(error.message)) { engineDown[how] = Date.now() + 600000; if (engine()) return listen(mode); }
+    if (how !== 'browser' && !/permission|microphone/i.test(error.message)) { engineDown[how] = Date.now() + 600000; if (mode !== 'dictate' && answering()) return void setPhase(speaker.active() ? 'speaking' : 'thinking'); if (engine()) return listen(mode); }
     if (mode !== 'dictate' && voiceMode && MIC_TROUBLE.test(error.message)) return micRefused(error.message);
     notify(error.message); if (mode === 'dictate') endDictation(); else setVoice(false); return;
   }
@@ -721,6 +752,7 @@ function commandHeard(text, mode, noisy, near, faint, over) {
   startedByYou = false;
   text = bare; capYou.textContent = text;
   if (!text) {   // a noise, or only its name: keep listening for as long as it would have anyway, without a sound
+    if (answering()) return void setPhase(speaker.active() ? 'speaking' : 'thinking');   // (to a request that was typed: its answer is not thrown away)
     if (voiceMode && options.hands_free && Date.now() < restBy - 500) listen('command', true);
     else { setPhase('idle'); if (voiceMode) hint(speech.settings.wake ? 'Say “Hey ' + (options.assistant?.name || 'JARVIS') + '” when you need me.' : ''); }
     return;
@@ -855,6 +887,8 @@ function endJudging(resume) {
   if (resume) { speaker.hold(false); hint(''); capYou.textContent = ''; }
 }
 const FILLER = /^\W*(?:u+m+|u+h+|h+m+|m+-?h*m+|a+h+|o+h+|aha|uh-?huh|mm-?hmm|hm+)\W*$/i;
+// An answer is being spoken, or is still on its way: listening starts by itself once it was said, and must not silence it.
+const answering = () => !confirmOpen && (speaker.active() || !!(voiceMode && focus && turns.get(focus)?.spoken));
 const working = () => { const turn = focus && turns.get(focus); return voiceMode && phase === 'thinking' && turn && turn.spoken ? turn : null; };
 function holdWork(on) { const turn = focus && turns.get(focus); if (turn) api('/api/voice', { action: 'hold', chat: turn.chat, on: !!on }).catch(() => {}); }
 function carryOn(wasWorking) {
@@ -973,7 +1007,7 @@ async function setVoice(on, quiet) {
     A.unlock(); setMuted(false); capYou.textContent = capMe.textContent = '';
     if (!quiet) { startedByYou = true; pressAgain(); }   // you opened the voice chat: the first thing said is said to JARVIS
     if (!MINI) hint(TRY[Math.floor(Math.random() * TRY.length)]);
-    api('/api/speech', { action: 'warm' }).catch(() => {});
+    usedAt = readyAt = Date.now(); api('/api/speech', { action: 'warm' }).catch(() => {});
     ownWarm();
     await loadSpeech(); speaker.retry(); engineDown = {};
     if (!engine()) { setPhase('idle', 'Listening is not available here. Type below; JARVIS will still speak.'); return; }
@@ -1522,12 +1556,12 @@ function handle(event) {
     const made = { id: event.id, chat: event.chat, spoken: event.spoken, text: '', said: 0, steps: [] }; turns.set(event.id, made);
     const shown = MINI && !voiceMode && event.spoken;   // a conversation held by the app window, shown here while it is in the background
     if (shown && event.say) capYou.textContent = event.say;
-    if (expecting || event.chat === current || shown) { focus = event.id; capMe.textContent = ''; hint(''); body.classList.add('nv-working'); if (voiceMode) setPhase('thinking'); }
+    if (expecting || event.chat === current || shown) { focus = event.id; wordsShow(); heardAt = 0; capMe.textContent = ''; hint(''); body.classList.add('nv-working'); if (voiceMode) setPhase('thinking'); }
   } else if (k === 'saying') {   // a quick action that takes seconds has begun ("Putting on Yesterday."): said by the window whose request it is
-    if (expecting && voiceMode && (!event.chat || event.chat === current)) { capMe.textContent = event.t; if (options.speak) speaker.say(event.t); }
+    if (expecting && voiceMode && (!event.chat || event.chat === current)) { wordsWait(); capMe.textContent = event.t; if (options.speak) speaker.say(event.t); }
   } else if (k === 'text' && turn) {
     turn.text += event.t; N.liveUpdate?.(turn.id, turn.text);
-    if (focus === turn.id) { capMe.textContent = speakable(turn.text).slice(-260); speakProgress(turn, false); }
+    if (focus === turn.id) { if (shouldSpeak(turn)) wordsWait(); capMe.textContent = speakable(turn.text).slice(-260); speakProgress(turn, false); }
   } else if (k === 'said' && turn) {   // these words are complete (a reply of one sentence is spoken now, not when the turn has been filed away)
     if (focus === turn.id) speakProgress(turn, true);
   } else if (k === 'lead' && turn) {
@@ -1537,7 +1571,7 @@ function handle(event) {
     // not held back as a repeat of it.)
     const justSaid = !event.ack && turn.ackAt && Date.now() - turn.ackAt < 4000;
     if (event.ack) turn.ackAt = Date.now(); else if (!justSaid) turn.lead = event.t;
-    if (focus === turn.id) { capMe.textContent = event.t; if (shouldSpeak(turn) && !justSaid) speaker.say(event.t); }
+    if (focus === turn.id) { if (shouldSpeak(turn) && !justSaid) wordsWait(); capMe.textContent = event.t; if (shouldSpeak(turn) && !justSaid) speaker.say(event.t); }
   } else if (k === 'step' && turn) {
     turn.steps.push(event.t); N.liveUpdate?.(turn.id, undefined, turn.steps);
     if (focus === turn.id) hint(event.t + '…');
@@ -1590,6 +1624,7 @@ function handle(event) {
       if (event.status === 'done' && event.seconds >= 5) { window.NovaCore?.pulse(); window.NovaSpace?.wave(); }
       askedSomething = /\?\s*$/.test((event.text || '').trim());
       if (event.status === 'done') noteNames(speakable(event.text || ''));
+      if (!speaker.active() || event.status !== 'done') wordsShow();
       focus = null; capMe.textContent = speakable(event.text).slice(-320); hint(''); body.classList.remove('nv-working');
       if (event.status === 'failed') { hint(event.text); chime('error'); if (shouldSpeak(turn)) speaker.say('Sorry, that did not work.'); }
       if (event.status === 'paused') hint(event.text);   // waiting for an AI to be available again: it was said when it happened

@@ -55,6 +55,57 @@ class WindowProgram(unittest.TestCase):
 
 
 @unittest.skipUnless(git_works(), "the packages are built from the files git lists")
+class OneAtATime(unittest.TestCase):
+    """1.3.1 could begin two installers at once on a Mac, and each spoiled the other's work. The part that takes turns is run here
+    as it stands in the installer, with a short stand-in for the work itself."""
+
+    def script(self, folder: Path) -> list[str]:
+        there = folder.as_posix()
+        if os.name == "nt":
+            text = (REPO / "installer" / "windows" / "install.ps1").read_text("utf-8")
+            first = text[text.index("function Get-FirstLine"):text.index("function Get-RelativeFiles")]
+            turns = text[text.index("$InstallDir = [IO.Path]::GetFullPath"):text.index("$upgrade = Test-Path")]
+            made = folder / "turns.ps1"
+            made.write_text("param($How)\n$ErrorActionPreference = 'Stop'\nSet-StrictMode -Version 2\n$Quiet = $true; $Friendly = $false\nfunction Say($t) { Write-Host $t }\n"
+                            f"{first}\n$InstallDir = '{there}/app'\n$sourceDir = '{there}/new'\n{turns}\nSay WORKING; Start-Sleep 4\nif ($How -eq 'fails') {{ exit 1 }}\n"
+                            "Copy-Item (Join-Path $sourceDir VERSION) $InstallDir -Force\n[IO.File]::WriteAllText($turnDone, $new)\nexit 0\n", "utf-8")
+            return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(made)]
+        text = (REPO / "installer" / "mac" / "install.sh").read_text("utf-8").replace("\r\n", "\n")
+        undo = text[text.index("installed=0 changed=0"):text.index("trap 'exit 143'")]
+        turns = text[text.index("# One installer at a time"):text.index('[ -f "$INSTALL_DIR/jcc/__init__.py" ] && upgrade=1\n')]
+        made = folder / "turns.sh"
+        made.write_text(f'set -eu\nsay() {{ printf "%s\\n" "$*"; }}\nPROGRESS=0 QUIET=1 work="$(mktemp -d)" INSTALL_DIR="{there}/app" SOURCE="{there}/new"\n{undo}\n{turns}\n'
+                        'say WORKING; sleep 4\n[ "$1" != fails ] || exit 1\ncp "$SOURCE/VERSION" "$INSTALL_DIR/VERSION"\ninstalled=1\nexit 0\n', "utf-8")
+        return ["bash", str(made)]
+
+    def two(self, first: str) -> list[tuple[int, str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            for name, version in (("app", "1.0.0"), ("new", "1.0.1")):
+                (folder / name).mkdir()
+                (folder / name / "VERSION").write_text(version + "\n", "utf-8")
+            argv, env = self.script(folder), {**os.environ, "TMPDIR": str(folder), "TEMP": str(folder)}
+            begun = [subprocess.Popen([*argv, first], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)]
+            for line in begun[0].stdout:
+                if "WORKING" in line:
+                    break
+            begun.append(subprocess.Popen([*argv, "works"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env))
+            said = [each.communicate(timeout=60)[0] for each in begun]
+            self.assertEqual((folder / "app" / "VERSION").read_text("utf-8").strip(), "1.0.1")
+            return [(each.returncode, text) for each, text in zip(begun, said)]
+
+    def test_the_second_waits_and_leaves_what_the_first_put_in_place(self):
+        (first, _), (second, said) = self.two("works")
+        self.assertEqual((first, second), (0, 0), said)
+        self.assertIn("nothing left to do", said)
+        self.assertNotIn("WORKING", said)
+
+    def test_the_second_does_the_work_when_the_first_failed(self):
+        (first, _), (second, said) = self.two("fails")
+        self.assertEqual((first, second), (1, 0), said)
+        self.assertIn("WORKING", said)
+
+
 class Packages(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="jarvis-packages-"))

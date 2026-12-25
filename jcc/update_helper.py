@@ -12,6 +12,7 @@ In order:
 4. The package is unpacked, and its own installer is run quietly, as an upgrade, the way a person would run it: the
    owner's settings, notes, keys and choices (start at sign-in, "Hey JARVIS") are kept.
 5. JARVIS is started again (window, background, listen, or not at all) and must answer within two minutes.
+   Only one of these works at a time (Turn), and while it does, a small window says so to an owner who opened JARVIS (Sign).
 6. If the installer failed, the version is not the one expected, or JARVIS does not answer, the copy is put back and the
    old version started again. Either way the outcome is written to update-result.json, and step by step to update.log.
 """
@@ -26,6 +27,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import zipfile
@@ -57,6 +59,139 @@ def write_json(path: Path, data) -> None:
     os.replace(partial, path)
 
 
+# ------------------------------------------------------------------------------------------------- one at a time
+class Turn:
+    """This helper's turn to install. JARVIS opened twice while an update waits starts two helpers; each installer then
+    stops the other helper, and nobody finishes the work. The lock is the system's own: it is free again the moment this
+    program ends, however it ends. Beside it stands who works, and since when, for JARVIS's window program to read."""
+
+    def __init__(self, state: Path, version: str):
+        self.state, self.version, self.handle = state, version, None
+
+    def take(self, tries: int = 10, pause=time.sleep) -> bool:
+        self.state.mkdir(parents=True, exist_ok=True)
+        for left in range(tries, 0, -1):               # (jcc/updates.py holds it for an instant when it looks whether it is taken)
+            handle = open(self.state / "update.lock", "a+b")
+            try:
+                handle.seek(0)
+                if WINDOWS:
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.close()
+                if left > 1:
+                    pause(0.2)
+                continue
+            self.handle = handle
+            write_json(self.state / "update-running.json", {"pid": os.getpid(), "version": self.version, "at": time.time()})
+            return True
+        return False
+
+    def done(self) -> None:
+        """Before JARVIS is started again: from here on it may open."""
+        if self.handle is None:
+            return
+        for name in ("update-running.json",):
+            try:
+                (self.state / name).unlink(missing_ok=True)
+            except OSError:
+                pass
+        self.handle.close()
+        self.handle = None
+
+
+def opened(state: Path) -> str:
+    """How JARVIS was opened while this works ("window", "listen", or "" when it was not): it then opens that way."""
+    try:
+        said = (state / "update-opened").read_text("utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+    return said if said in ("window", "listen") else ""
+
+
+class Sign:
+    """The small window that says JARVIS is being updated: at once when its owner opened JARVIS or pressed Install, and
+    otherwise from the moment they open it. Nothing of JARVIS's own folder runs in it, as that is being replaced."""
+
+    def __init__(self, app_dir: Path, state: Path, version: str, wanted: bool, popen=subprocess.Popen):
+        self.state, self.version, self.wanted, self.popen = state, version, wanted, popen
+        self.file, self.ended, self.folder, self.program = state / "update-sign", threading.Event(), None, None
+        name = "update_sign.ps1" if WINDOWS else "update_sign.js"
+        try:                                           # (copied now: JARVIS's own files are replaced while it shows)
+            self.folder = Path(tempfile.mkdtemp(prefix="jarvis-sign-"))
+            shutil.copyfile(app_dir / "jcc" / name, self.folder / name)
+            self.script, self.picture = self.folder / name, self.folder / "logo.png"
+            shutil.copyfile(app_dir / "jcc" / "static" / "logo.png", self.picture)
+        except OSError:
+            self.script = self.script if hasattr(self, "script") else None
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+        self.thread.start()
+
+    def look(self) -> str:
+        try:
+            theme = json.loads((self.state / "window-prefs.json").read_text("utf-8")).get("nv-theme")
+        except (OSError, ValueError, AttributeError):
+            theme = ""
+        if theme in ("light", "dark"):
+            return theme
+        if WINDOWS:
+            try:
+                import winreg
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+                    return "light" if winreg.QueryValueEx(key, "AppsUseLightTheme")[0] else "dark"
+            except OSError:
+                return "light"
+        return "system"
+
+    def argv(self) -> list[str]:
+        if WINDOWS:
+            return ["powershell", "-NoProfile", "-Sta", "-ExecutionPolicy", "Bypass", "-File", str(self.script), "-File", str(self.file), "-Updater", str(os.getpid()),
+                    "-Version", self.version, "-Picture", str(self.picture), *(["-Light"] if self.look() == "light" else [])]
+        return ["/usr/bin/osascript", "-l", "JavaScript", str(self.script), str(self.file), str(os.getpid()), self.version, self.look(), str(self.picture)]
+
+    def watch(self) -> None:
+        while not self.ended.is_set():
+            if self.script and (self.wanted or opened(self.state)):
+                try:
+                    self.file.write_text("coming", "utf-8")
+                    self.program = self.popen(self.argv(), cwd=str(self.folder), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                              creationflags=NO_WINDOW, start_new_session=not WINDOWS)
+                except OSError as problem:
+                    log(self.state, f"the window that says it is updating could not open: {problem}")
+                return
+            self.ended.wait(0.2)
+
+    def seen(self, seconds: float = 12.0) -> None:
+        """Wait until it is on the screen, before the installer closes JARVIS's own window. (On a slow computer it takes a
+        while; the update never depends on it.)"""
+        until = time.time() + seconds
+        while (self.wanted or opened(self.state)) and self.script and time.time() < until:
+            try:
+                if self.file.read_text("utf-8") == "shown" or (self.program is not None and self.program.poll() is not None):
+                    return
+            except OSError:
+                pass
+            time.sleep(0.1)
+
+    def close(self) -> None:
+        self.ended.set()
+        self.thread.join(5)
+        try:
+            self.file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if self.program is not None:
+            try:
+                self.program.wait(5)
+            except subprocess.TimeoutExpired:
+                self.program.kill()
+        if self.folder:
+            shutil.rmtree(self.folder, ignore_errors=True)
+
+
 def digest(path: Path) -> str:
     hasher = hashlib.sha256()
     with path.open("rb") as handle:
@@ -83,9 +218,13 @@ def jarvis_processes(app_dir: Path, run=subprocess.run) -> list[int]:
         script = ("$ids = @(); try { $ids += (Get-NetTCPConnection -LocalPort %d -State Listen -ErrorAction Stop).OwningProcess } catch {}; "
                   "$ids += (Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | "
                   "Where-Object { $_.CommandLine -match '-m jcc' }).ProcessId; $ids | Where-Object { $_ } | Select-Object -Unique" % PORT)
-        done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=60,
-                   creationflags=NO_WINDOW)
-        found = [int(line) for line in done.stdout.split() if line.strip().isdigit()]
+        try:
+            done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=30,
+                       creationflags=NO_WINDOW)
+            found = [int(line) for line in (done.stdout or "").split() if line.strip().isdigit()]
+        except (OSError, subprocess.SubprocessError):           # (a very busy computer: PowerShell took too long, or did not start; an empty answer is not trusted either)
+            pass
+        found = found or _in_its_runtime(app_dir)
     else:
         done = run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=30)
         for line in done.stdout.splitlines():
@@ -95,6 +234,19 @@ def jarvis_processes(app_dir: Path, run=subprocess.run) -> list[int]:
             if str(app_dir) in command or _cwd(int(pid), run) == str(app_dir):
                 found.append(int(pid))
     return [pid for pid in found if pid != mine]
+
+
+def _in_its_runtime(app_dir: Path) -> list[int]:
+    """The programs of JARVIS's own Python, asked of Windows without PowerShell. The version that is installed now knows
+    how (jcc/shutdown.py); one that does not is left as it is, and the update is not begun."""
+    sys.path.insert(0, str(app_dir))
+    try:
+        from jcc import shutdown
+        return [row["pid"] for row in shutdown._asked_of_windows() if row.get("ours") and row["name"].lower() in ("pythonw.exe", "python.exe")]
+    except Exception:  # noqa: BLE001 - only a second way to look: without it nothing is found, and stop() says so
+        return []
+    finally:
+        sys.path.remove(str(app_dir))
 
 
 def _cwd(pid: int, run=subprocess.run) -> str:
@@ -285,8 +437,23 @@ def wait_answering(seconds: float, alive=answering, pause=time.sleep) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------------- the run
+def _ending(state: Path, turn: Turn | None, start_mode: str) -> str:
+    """The files are in place and JARVIS may open again. How: as was asked, or as its owner opened it meanwhile."""
+    try:
+        status = json.loads((state / "update-status.json").read_text("utf-8"))
+        if status.pop("installing", None):
+            write_json(state / "update-status.json", status)
+    except (OSError, ValueError, AttributeError):
+        pass
+    if start_mode in ("background", "window"):
+        start_mode = opened(state) or start_mode
+    if turn:
+        turn.done()
+    return start_mode
+
+
 def run_update(package: Path, sha256: str, version: str, app_dir: Path, state: Path, start_mode: str,
-               run=subprocess.run, popen=subprocess.Popen, alive=answering, pause=time.sleep, wait_seconds: float = 120.0) -> dict:
+               run=subprocess.run, popen=subprocess.Popen, alive=answering, pause=time.sleep, wait_seconds: float = 120.0, turn: Turn | None = None, sign: Sign | None = None) -> dict:
     old = installed_version(app_dir)
     result = {"version": version, "from": old, "ok": False, "rolled_back": False, "problem": "", "at": time.time()}
     log(state, f"updating JARVIS {old} -> {version} in {app_dir}")
@@ -299,9 +466,12 @@ def run_update(package: Path, sha256: str, version: str, app_dir: Path, state: P
         log(state, f"kept a copy: {saved.name}")
         with tempfile.TemporaryDirectory(prefix="jarvis-update-") as work:
             installer = unpack(package, Path(work))
+            if sign is not None:
+                sign.seen()
             install(installer, app_dir, state, run)
         if installed_version(app_dir) != version:
             raise Failed(f"After the installer the app says it is {installed_version(app_dir) or 'no version'}, not {version}.")
+        start_mode = _ending(state, turn, start_mode)
         start(app_dir, start_mode, popen)
         if start_mode != "none" and not wait_answering(wait_seconds, alive, pause):
             raise Failed(f"JARVIS {version} did not answer after it was started.")
@@ -320,13 +490,15 @@ def run_update(package: Path, sha256: str, version: str, app_dir: Path, state: P
                 result["rolled_back"] = True
             except Exception as again:  # noqa: BLE001
                 log(state, f"the copy could not be put back: {again}")
-        start(app_dir, start_mode, popen)                       # (the old version, or the untouched one)
-        try:
+        try:                                                    # (told before the old version starts, or it would install this one again)
             failed = json.loads((state / "update-failed.json").read_text("utf-8"))
         except (OSError, ValueError):
             failed = []
         if version not in failed:
             write_json(state / "update-failed.json", (failed if isinstance(failed, list) else []) + [version])
+        write_json(state / "update-result.json", result)
+        start_mode = _ending(state, turn, start_mode)
+        start(app_dir, start_mode, popen)                       # (the old version, or the untouched one)
     write_json(state / "update-result.json", result)
     try:                                                         # (the update is no longer waiting to be installed)
         status = json.loads((state / "update-status.json").read_text("utf-8"))
@@ -350,7 +522,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state", required=True)
     parser.add_argument("--start", default="background", choices=("window", "background", "listen", "none"))
     args = parser.parse_args(argv)
-    result = run_update(Path(args.package), args.sha256, args.version, Path(args.app_dir).resolve(), Path(args.state), args.start)
+    state, app_dir, turn = Path(args.state), Path(args.app_dir).resolve(), Turn(Path(args.state), args.version)
+    if not turn.take():
+        if args.start in ("window", "listen"):
+            try:
+                (state / "update-opened").write_text(args.start, "utf-8")
+            except OSError:
+                pass
+        log(state, "another updater is at work already: this one leaves it to that one")
+        return 0
+    (state / "update-opened").unlink(missing_ok=True)
+    sign = Sign(app_dir, state, args.version, args.start in ("window", "listen"))
+    try:
+        result = run_update(Path(args.package), args.sha256, args.version, app_dir, state, args.start, turn=turn, sign=sign)
+    finally:
+        turn.done()
+        sign.close()
+        (state / "update-opened").unlink(missing_ok=True)
     return 0 if result["ok"] else 1
 
 

@@ -148,7 +148,8 @@ agents instead, as before.
 
   So teach it with the microphone you use, and again when you change it.
 - **Speaking**: ElevenLabs when you add a key under Settings, Voice (kept in Windows
-  Credential Manager), streamed as it is made. Without one, **JARVIS's own voice**, made on this computer
+  Credential Manager), streamed as it is made. The connection is made ready when JARVIS opens, without any words, and
+  how long the voice took is noted on this computer (`voice-times.jsonl`: the last 400 times, never the words). Without a key, **JARVIS's own voice**, made on this computer
   (`jcc/ownvoice.py`): an original voice, blended for JARVIS from openly licensed ones, that starts speaking in
   about a tenth of a second and sends nothing anywhere. Its engine is Kyutai's Pocket TTS, fetched once in the
   background after setup (about 230 MB, or 120 MB for a smaller engine on computers with fewer than 8

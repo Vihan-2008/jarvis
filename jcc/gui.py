@@ -1055,7 +1055,10 @@ class GuiState:
                 raise ValueError("A coding job is running. Install the update when it has finished.")
             if not updates.ready(self.cfg):
                 updates.download(self.cfg)                        # (a signed update that was not fetched yet)
-            return updates.start_install(self.cfg, start="background")
+            if updates.running(self.cfg):
+                return updates.status(self.cfg)
+            # (Its window is closed while its program is replaced: one that is open now is opened again afterwards.)
+            return updates.start_install(self.cfg, start="window" if self.shell and self.shell.main_open() else "background")
         raise ValueError("Unknown update action.")
 
     def jobs(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1771,8 +1774,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     elif action == 'unmute':                 # its owner pressed Unmute: the microphone Windows had muted is unmuted
                         from jcc import sound
                         result = {'ok': sound.unmute_mic(state.cfg), 'mic_muted': sound.mic_muted(state.cfg)}
+                    elif action == 'heard': speech.heard(state.cfg, body); result = {'ok': True}      # (how long the voice took: numbers, no words)
                     elif action == 'warm':
-                        threading.Thread(target=state.own_voice.warm if body.get('own') is True else speech.warm, daemon=True, name='speech-warm').start(); result = {'ok': True}
+                        threading.Thread(target=state.own_voice.warm if body.get('own') is True else speech.warm, args=() if body.get('own') is True else (state.cfg,), daemon=True, name='speech-warm').start(); result = {'ok': True}
                     else: raise ValueError('Unknown speech action.')
                     self._json(HTTPStatus.OK, result);return
                 if self.path == '/api/window':               # the app window says where it is, so it can open there next time

@@ -446,6 +446,7 @@ function schedule(buffer) {
   if (!line) { line = context.createGain(); line.connect(meter); }
   source.buffer = buffer; source.connect(line);
   const at = Math.max(context.currentTime + 0.04, queueEnd);
+  if (!playing.size) startsAt = at;
   source.start(at); queueEnd = at + buffer.duration;
   playing.add(source);
   // Told by the sound itself when the last piece has played, so this works even while the window is covered or minimised.
@@ -480,6 +481,12 @@ function hush() {
 /* Lower (or restore) the voice without stopping it, for the moment someone starts talking over it. */
 function duck(to) { if (to >= 1) hold(false); if (!out || !line) return; const now = out.currentTime; line.gain.cancelScheduledValues(now); line.gain.setTargetAtTime(to, now, 0.03); }
 function speaking() { return !!out && (playing.size > 0 || queueEnd > out.currentTime + 0.02); }
+/* Tells when the stretch that was just handed over is really heard: the sound device itself may take a moment to start. */
+let startsAt = 0;
+function whenHeard(fn) {
+  const began = Date.now(), look = () => { if (!out || Date.now() - began > 20000) return; if (out.state === 'running' && out.currentTime >= startsAt + (out.outputLatency || 0)) fn(); else setTimeout(look, 20); };
+  look();
+}
 function remaining() { return out ? Math.max(0, queueEnd - out.currentTime) : 0; }
 function loudness() {
   if (!meter || !speaking()) return 0;
@@ -517,7 +524,7 @@ function finishPlan({ status, seconds = 0, focused = true, sameChat = true, back
   return { chime, toast: !sameChat };
 }
 
-window.NovaAudio = { RATE, micStart, micStop, hear, detector, join, pcm, encoded, hush, duck, hold, speaking, remaining, loudness, chime, finishPlan, unlock: output,
+window.NovaAudio = { RATE, micStart, micStop, hear, detector, join, pcm, encoded, hush, duck, hold, speaking, remaining, whenHeard, loudness, chime, finishPlan, unlock: output,
   get echoAll() { return echoAll; }, get held() { return held; },
   onQuiet: fn => { whenQuiet = fn; }, devices, use, plain, levels, overheard, nearOnly, get truly() { return !!trueStream; },
   get micLevel() { return micLevel; }, get micOn() { return !!micNode; }, get micName() { return micName; },

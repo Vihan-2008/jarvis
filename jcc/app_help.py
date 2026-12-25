@@ -93,7 +93,8 @@ DATA_MAP: list[dict] = [
      "what": "Your voice, a hint made of names and words you added, and the words JARVIS says to you. The wake word and the end of your sentence are heard on "
              "this computer only, and without a Groq or OpenAI key your words are written down here too. JARVIS's own voice is made on this computer too. "
              "Those models are downloaded once (GitHub, Hugging Face, jsDelivr), which sends nothing about you.",
-     "when": "While you talk to JARVIS or it talks to you.", "off": "Remove the keys. For the voice, choose JARVIS's own under Settings, Voice, "
+     "when": "While you talk to JARVIS or it talks to you. With an ElevenLabs, Groq or OpenAI key, a connection is also made ready when JARVIS opens and while you use Talk: "
+             "no words go with it. How long the voice took (times and lengths, never words) is noted in voice-times.jsonl, which stays on this computer.", "off": "Remove the keys. For the voice, choose JARVIS's own under Settings, Voice, "
              "or one from this computer without 'natural' in its name: both are made here.",
      "hosts": ("api.elevenlabs.io", "raw.githubusercontent.com", "huggingface.co", "github.com")},
     {"key": "learned", "name": "What JARVIS learns from you", "where": "Kept only on this computer. The AI that answers sees a correction when your request looks like the one you corrected",
@@ -165,7 +166,7 @@ DATA_MAP: list[dict] = [
 LINKS_ONLY = frozenset({
     "aistudio.google.com", "console.groq.com", "console.x.ai", "console.mistral.ai", "dashboard.cohere.com", "platform.openai.com",
     "platform.deepseek.com", "platform.moonshot.ai", "cloud.cerebras.ai", "fireworks.ai", "www.perplexity.ai", "api.together.ai",
-    "git-scm.com", "ollama.com", "lmstudio.ai", "code.claude.com", "learn.chatgpt.com", "rait-09.github.io", "schemas.openxmlformats.org", "www.w3.org", "supabase.com", "dash.cloudflare.com",
+    "git-scm.com", "ollama.com", "lmstudio.ai", "code.claude.com", "learn.chatgpt.com", "rait-09.github.io", "schemas.openxmlformats.org", "schemas.microsoft.com", "www.w3.org", "supabase.com", "dash.cloudflare.com",
     "calendar.google.com", "discord.com", "docs.google.com", "drive.google.com", "en.wikipedia.org", "maps.google.com", "meet.google.com",
     "open.spotify.com", "outlook.live.com", "photos.google.com", "sheets.google.com", "stackoverflow.com", "translate.google.com",
     "web.telegram.org", "web.whatsapp.com", "www.amazon.in", "www.bing.com", "www.canva.com", "www.facebook.com", "www.flipkart.com",

@@ -41,17 +41,58 @@ def processes(run=None) -> list[dict]:
     run = run or subprocess.run
     if system.kind() != "windows":
         return _unix_processes(run)
-    script = ("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine | "
+    # (Said as UTF-8: in the old code page of a Windows console a curly quotation mark in any program's command line
+    # becomes a plain one, the list can then not be read, and Quit used to end nothing.)
+    script = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine | "
               "ConvertTo-Json -Compress")
     try:
         done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
-                   timeout=60, creationflags=system.no_window())
-        rows = json.loads(done.stdout or "[]")
+                   encoding="utf-8", errors="replace", timeout=60, creationflags=system.no_window())
+        rows = json.loads((done.stdout or "").lstrip("\ufeff"))
     except (OSError, ValueError, subprocess.SubprocessError):
-        return []
+        return _asked_of_windows()                      # (PowerShell could not say, or said something that cannot be read)
     rows = rows if isinstance(rows, list) else [rows]
     return [{"pid": int(r.get("ProcessId") or 0), "ppid": int(r.get("ParentProcessId") or 0), "name": str(r.get("Name") or ""),
              "exe": str(r.get("ExecutablePath") or ""), "cmd": str(r.get("CommandLine") or "")} for r in rows if isinstance(r, dict)]
+
+
+def _asked_of_windows() -> list[dict]:
+    """The same from Windows itself, without PowerShell. It does not tell the command lines, so `ours` goes by where a
+    program lies: JARVIS's own Python and its window program are in this copy's own folder."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Entry(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD), ("heap", ctypes.c_size_t), ("module", wintypes.DWORD),
+                        ("threads", wintypes.DWORD), ("ppid", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD), ("name", wintypes.WCHAR * 260)]
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.restype = kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+        kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        snapshot = kernel32.CreateToolhelp32Snapshot(2, 0)                       # TH32CS_SNAPPROCESS
+        if not snapshot or snapshot == wintypes.HANDLE(-1).value:
+            return []
+        found, entry = [], Entry(size=ctypes.sizeof(Entry))
+        own = os.path.normcase(str(ROOT / "runtime")) + os.sep
+        try:
+            more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+            while more:
+                exe, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+                handle = kernel32.OpenProcess(0x1000, False, entry.pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+                if handle:
+                    if not kernel32.QueryFullProcessImageNameW(handle, 0, exe, ctypes.byref(size)):
+                        exe.value = ""
+                    kernel32.CloseHandle(handle)
+                found.append({"pid": int(entry.pid), "ppid": int(entry.ppid), "name": entry.name, "exe": exe.value, "cmd": "",
+                              "ours": os.path.normcase(exe.value).startswith(own)})
+                more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snapshot)
+        return found
+    except (OSError, AttributeError, ValueError):
+        return []
 
 
 def _unix_processes(run) -> list[dict]:
@@ -182,6 +223,27 @@ def close_browser_windows(cfg, run=None, listing=None, end=None, pause=time.slee
         if found and not force:
             pause(3)
     return found
+
+
+def still_there(ended: list[int], run=None, owner=None, listing=None) -> bool:
+    """Does JARVIS still run after it was ended? (Its service still holds its port, or one of these programs is left.)"""
+    if (owner or port_owner)(PORT, run):
+        return True
+    if system.kind() == "windows":
+        left = {r["pid"] for r in (listing or _asked_of_windows)()}
+        return any(pid in left for pid in ended)
+    return False                                        # (_end has already made sure of each)
+
+
+def quit_for_sure(cfg, quit=None, there=None, pause=time.sleep) -> bool:
+    """End JARVIS, look whether it is gone, and try once more when it is not. False: something of it would not end."""
+    for _ in range(2):
+        ended = (quit or quit_all)(cfg)
+        for _ in range(12):                             # (Windows takes a moment to clear a program that was ended)
+            if not (there or still_there)(ended):
+                return True
+            pause(0.25)
+    return False
 
 
 def quit_all(cfg, me: int | None = None, run=None, listing=None, owner=None) -> list[int]:

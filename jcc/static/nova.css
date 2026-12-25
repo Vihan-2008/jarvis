@@ -556,6 +556,7 @@ body.nv-voice.nv-home .composer-wrap{margin-top:20px;padding-bottom:16px}
 body.nv-voice.nv-home #nv-stage{transform:translate3d(calc(50vw - 50%),calc(var(--vy) - 50%),0) scale(var(--vfit))}
 #nv-captions p{flex:none;max-width:100%;margin:0 0 6px;min-height:1.4em;transition:opacity var(--mid)}
 #nv-captions.said .me{opacity:0;transition:opacity .6s ease}
+#nv-captions.waits .me{visibility:hidden}
 #nv-captions .you{font-size:15px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* What JARVIS is saying: as many lines as there is room for. When there is more, the latest words are the ones shown. */
 #nv-captions .me{display:flex;flex-direction:column;justify-content:flex-end;flex:none;min-height:1.45em;max-height:calc(var(--me-lines,2)*1.45em);overflow:hidden;font:500 20px/1.45 var(--font-d);color:var(--ink);letter-spacing:-.01em}

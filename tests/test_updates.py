@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from jcc import config, desktop, ed25519, system, updates
+from jcc import config, desktop, ed25519, system, update_helper, updates
 from tests.helpers import EngineTestCase
 from tests.test_gui import GuiTestCase
 
@@ -202,6 +202,59 @@ class TestFetchingAndInstalling(UpdateCase):
         self.assertEqual(argv[argv.index("--start") + 1], "window")
         self.assertTrue("creationflags" in options or options.get("start_new_session"), "a program of its own, not tied to JARVIS's window")
         self.assertEqual(updates.status(self.cfg)["installing"]["version"], "0.1.4")
+
+    def test_the_note_that_it_is_installing_never_outlives_the_updater(self):
+        updates.download(self.cfg)
+        note = lambda version, ago: updates._save(self.cfg, {**updates.read_status(self.cfg), "installing": {"version": version, "at": time.time() - ago}})  # noqa: E731
+        shown = lambda: updates.status(self.cfg)["installing"]  # noqa: E731
+        note("0.1.4", 1)
+        self.assertEqual(shown()["version"], "0.1.4", "an updater that was just started")
+        note("0.1.4", 300)
+        self.assertIsNone(shown(), "its updater was ended: nothing is being installed")
+        turn = update_helper.Turn(self.cfg.state_dir, "0.1.4")
+        self.assertTrue(turn.take())
+        self.assertEqual(shown()["version"], "0.1.4", "one that still works")
+        (self.app / "VERSION").write_text("0.1.4", "utf-8")
+        self.assertIsNone(shown(), "the version that runs is the one that was waiting")
+        self.assertFalse(updates.status(self.cfg)["available"], "and it is not offered again")
+        turn.done()
+
+    def test_opened_while_an_updater_works_it_starts_neither_jarvis_nor_a_second_updater(self):
+        updates.download(self.cfg)
+        turn = update_helper.Turn(self.cfg.state_dir, "0.1.4")
+        self.assertTrue(turn.take())
+        asked = []
+        with mock.patch.object(desktop, "ready", lambda: False), mock.patch.object(desktop, "_helper", lambda *a, **k: asked.append("helper")), \
+                mock.patch.object(desktop.subprocess, "Popen", lambda *a, **k: asked.append("popen")), \
+                mock.patch.object(updates, "start_install", lambda cfg, start: asked.append("install")):
+            self.assertEqual(desktop.main(background=True), 0)
+            self.assertFalse((self.cfg.state_dir / "update-opened").exists(), "started by Windows, not by its owner")
+            self.assertEqual(desktop.main(service=True), 3, "its window program hears that an update is being installed")
+            self.assertEqual((self.cfg.state_dir / "update-opened").read_text("utf-8"), "window")
+            self.assertEqual(desktop.main(listen=True), 0)
+            self.assertEqual((self.cfg.state_dir / "update-opened").read_text("utf-8"), "listen")
+            self.assertEqual(asked, [])
+            turn.done()
+            self.assertEqual(desktop.main(background=True), 0)
+        self.assertEqual(asked, ["install"], "the updater was ended half-way: the next start installs it again")
+
+    def test_an_update_that_is_in_is_never_told_as_failed(self):
+        def told(version):
+            (self.cfg.state_dir / "update-result.json").write_text(json.dumps({"version": version, "from": "0.1.2", "ok": False, "rolled_back": False,
+                                                                               "problem": "JARVIS did not stop.", "at": 5}), "utf-8")
+            result = updates.last_result(self.cfg)
+            return result["ok"], result["problem"], result["at"]
+        self.assertEqual(told("0.1.3"), (True, "", 5), "0.1.3 is what runs: a second updater gave up, the first had finished")
+        self.assertEqual(told("0.1.4"), (False, "JARVIS did not stop.", 5))
+
+    def test_a_window_that_was_closed_for_the_update_opens_again(self):
+        def kept(value):
+            (self.cfg.state_dir / "window-prefs.json").write_text(json.dumps({"nv-installing": value}), "utf-8")
+            return updates.pressed_in_window(self.cfg)
+        now = time.time() * 1000
+        self.assertTrue(kept(json.dumps({"v": "0.1.3", "at": now - 60_000})), "0.1.3 runs, and was just installed from the window")
+        for other in (json.dumps({"v": "0.1.4", "at": now}), json.dumps({"v": "0.1.3", "at": now - 900_000}), "null", None, "{", 5, "[]"):
+            self.assertFalse(kept(other), other)
 
     def test_jarvis_installs_a_ready_update_before_it_starts(self):
         updates.download(self.cfg)

@@ -77,7 +77,7 @@ test('the fast transform gives what the plain one gives', () => {
 const voice = read('nova-voice.js'), between = (from, to) => voice.slice(voice.indexOf(from), voice.indexOf(to, voice.indexOf(from)));
 function screen({ judged = {}, texts = [], ...over } = {}) {
   const log = [], c = { log, speech: { whisper: 'a service' }, localWrites: () => false, A: {}, E: null, options: { assistant: { name: 'JARVIS' }, hands_free: true }, voiceMode: true, capture: null, restTimer: 0, startedByYou: false, askedSomething: false, quietSince: 0, nameOnlyUntil: 0,
-    overWork: false, capYou: { textContent: '' }, STOP_NOW: /^stop/i, clearTimeout() {}, hint() {}, helperHears: () => false, engineDown: {}, brainAsked: null, ownWarm() {}, refreshBrain: () => { log.push('pick read'); return Promise.resolve(); },
+    overWork: false, capYou: { textContent: '' }, STOP_NOW: /^stop/i, clearTimeout() {}, hint() {}, helperHears: () => false, engineDown: {}, brainAsked: null, ownWarm() {}, usedAt: 0, voiceReady() {}, refreshBrain: () => { log.push('pick read'); return Promise.resolve(); },
     judge: async () => { log.push('is it the PC'); return judged; }, sttPath: () => 'stt', post: async () => { log.push('written down'); return { text: texts.shift() }; },
     hear: async () => { log.push('written down late'); return texts.shift(); }, addressed: t => t, wakeWord: () => /^jarvis\b(.*)/i, withoutName: t => t, setPhase: p => log.push(p), heard: t => log.push('heard: ' + t), notify: t => log.push('notify ' + t), engine: () => '', Date, ...over };
   c.dual = o => { c.on = o; c.feed = { ears: () => true, again: () => { log.push('again'); return true; }, finish: () => log.push('finish'), reset: () => log.push('reset') }; return c.feed; };

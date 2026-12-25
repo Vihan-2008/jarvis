@@ -244,10 +244,11 @@ function Stop-RunningJarvis([string]$Folder) {
 }
 
 function Move-Folder([string]$From, [string]$To) {
-    # A folder just unpacked is still being looked at by the antivirus for a moment: tried for a few seconds.
+    # A folder just unpacked is still being looked at by the antivirus for a moment, and a JARVIS opened just now takes a
+    # moment to see that it is being updated and to close again: tried for ten seconds.
     for ($try = 0; ; $try++) {
         try { [IO.Directory]::Move($From, $To); return }
-        catch { if ($try -ge 12) { throw }; Start-Sleep -Milliseconds 250 }
+        catch { if ($try -ge 40) { throw }; Start-Sleep -Milliseconds 250 }
     }
 }
 
@@ -384,6 +385,26 @@ if (-not $pythonExe) {
 }
 # ------------------------------------------------------------------------------------------------ what is big, first
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
+# One installer at a time in this folder. Up to 1.3.1, opening JARVIS during an update could begin a second one, and the
+# two could spoil each other's work. The second waits, and leaves what the first has just put in place alone.
+$turnName = $InstallDir.TrimEnd('\').ToLowerInvariant() -replace '[^a-z0-9]', '-'
+$turnName = 'jarvis-install-' + $turnName.Substring([Math]::Max(0, $turnName.Length - 80))
+$turnDone = Join-Path $env:TEMP ($turnName + '.done')
+$script:Turn = New-Object Threading.Mutex($false, ('Local\' + $turnName))
+$waited = $false
+try {
+    if (-not $script:Turn.WaitOne(0)) {
+        $waited = $true
+        Say 'Another installer is at work in this folder, so this one waits for it.'
+        $null = $script:Turn.WaitOne(600000)
+    }
+} catch [Threading.AbandonedMutexException] { }      # (the other one was cut off: it is this one's turn)
+$new = Get-FirstLine (Join-Path $sourceDir 'VERSION')
+if ($waited -and $Quiet -and -not $Friendly -and $new -and (Get-FirstLine $turnDone) -eq $new -and (Get-FirstLine (Join-Path $InstallDir 'VERSION')) -eq $new) {
+    Say "The other installer has just put JARVIS $new in place, so there is nothing left to do."
+    exit 0
+}
+Remove-Item -LiteralPath $turnDone -Force -ErrorAction SilentlyContinue
 $upgrade = Test-Path -LiteralPath (Join-Path $InstallDir 'jcc\__init__.py')
 Remove-Leftovers (Join-Path $InstallDir 'runtime')
 if ((Test-Path -LiteralPath $InstallDir) -and -not $upgrade) {
@@ -573,6 +594,7 @@ if ($Friendly -or $listed) {
 if ($script:Undo.Backup) { Remove-Item -LiteralPath $script:Undo.Backup -Recurse -Force -ErrorAction SilentlyContinue }
 $script:Undo.Folder = ''
 Remove-Leftovers (Join-Path $InstallDir 'runtime')
+try { Write-TextFile $turnDone ($new + "`r`n") } catch { }
 Tell 'at' 95
 Say ''
 Say 'JARVIS is installed.'

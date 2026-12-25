@@ -6,10 +6,13 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from jcc import update_helper as helper
 
@@ -81,6 +84,124 @@ class HelperCase(unittest.TestCase):
     def update(self, package, sha, version="0.1.4", start="background", **fake):
         return helper.run_update(package, sha, version, self.app, self.state, start, run=self.run_fake(**fake), popen=self.popen,
                                  alive=self.alive, pause=lambda s: None, wait_seconds=0.05)
+
+
+class TestOneAtATime(HelperCase):
+    def test_the_second_helper_changes_nothing(self):
+        package, sha = self.package()
+        first = helper.Turn(self.state, "0.1.4")
+        self.assertTrue(first.take())
+        self.assertEqual(json.loads((self.state / "update-running.json").read_text("utf-8"))["pid"], os.getpid())
+        before = (self.state / "update-status.json").read_bytes()
+        with mock.patch.object(helper, "run_update", side_effect=AssertionError("a second updater")), mock.patch.object(helper, "Sign", side_effect=AssertionError("a second window")), \
+                mock.patch.object(helper.time, "sleep"):
+            self.assertEqual(helper.main(["--package", str(package), "--sha256", sha, "--version", "0.1.4", "--app-dir", str(self.app), "--state", str(self.state), "--start", "window"]), 0)
+        self.assertEqual((self.state / "update-status.json").read_bytes(), before)
+        self.assertFalse((self.state / "update-failed.json").exists(), "nor does it count as an update that failed")
+        self.assertEqual(helper.opened(self.state), "window", "but how its owner opened JARVIS is passed on")
+        first.done()
+        self.assertFalse((self.state / "update-running.json").exists())
+        self.assertTrue(helper.Turn(self.state, "0.1.4").take(tries=1), "free again")
+
+    def test_a_helper_that_was_killed_leaves_the_turn_free(self):
+        code = f"import sys, time; sys.path.insert(0, {str(Path(helper.__file__).parents[1])!r}); from jcc import update_helper as h; from pathlib import Path; " \
+               f"print(h.Turn(Path({str(self.state)!r}), '0.1.4').take(), flush=True); t = h.Turn(Path({str(self.state)!r}), '0.1.4'); time.sleep(60)"
+        code = code.replace("print(h.Turn(", "k = h.Turn(").replace(".take(), flush=True)", "; print(k.take(), flush=True)", 1)
+        other = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(other.stdout.readline().strip(), "True")
+            self.assertFalse(helper.Turn(self.state, "0.1.4").take(tries=1), "it works")
+        finally:
+            other.kill()
+            other.wait()
+            other.stdout.close()
+        turn = helper.Turn(self.state, "0.1.4")
+        self.assertTrue(turn.take(), "killed: the next one may")
+        turn.done()
+
+    def test_jarvis_may_open_again_only_when_its_files_are_in_place_and_as_its_owner_opened_it(self):
+        package, sha = self.package()
+        turn = helper.Turn(self.state, "0.1.4")
+        self.assertTrue(turn.take())
+        (self.state / "update-opened").write_text("window", "utf-8")
+        self.answers = [False, True]
+        seen = []
+        popen = lambda argv, **kw: seen.append((argv, helper.installed_version(self.app), (self.state / "update-running.json").exists()))  # noqa: E731
+        result = helper.run_update(package, sha, "0.1.4", self.app, self.state, "background", run=self.run_fake(), popen=popen, alive=self.alive,
+                                   pause=lambda s: None, wait_seconds=0.05, turn=turn)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual([(version, running) for _, version, running in seen], [("0.1.4", False)])
+        self.assertNotIn("--background", seen[0][0], "it was opened meanwhile: with its window")
+
+    def test_a_version_that_failed_is_noted_before_the_old_one_starts(self):
+        package, sha = self.package()
+        noted = []
+        popen = lambda argv, **kw: noted.append((self.state / "update-failed.json").exists())  # noqa: E731
+        helper.run_update(package, sha, "0.1.4", self.app, self.state, "window", run=self.run_fake(installer_ok=False), popen=popen, alive=self.alive,
+                          pause=lambda s: None, wait_seconds=0.05)
+        self.assertEqual(noted, [True], "or it would install the same one again")
+
+
+@unittest.skipUnless(os.name == "nt", "Windows' own list of programs")
+class TestASlowComputer(unittest.TestCase):
+    def test_jarvis_is_found_when_powershell_takes_too_long(self):
+        from jcc import shutdown
+        def slow(command, **_):
+            raise subprocess.TimeoutExpired(command, 30)
+        rows = [{"pid": 11, "name": "pythonw.exe", "ours": True}, {"pid": 12, "name": "pythonw.exe", "ours": False},
+                {"pid": 13, "name": "JARVIS.exe", "ours": True}, {"pid": os.getpid(), "name": "python.exe", "ours": True}]
+        before = list(sys.path)
+        with mock.patch.object(shutdown, "_asked_of_windows", lambda: rows):
+            self.assertEqual(helper.jarvis_processes(Path(shutdown.ROOT), slow), [11], "its own Python, neither another program nor this updater")
+        self.assertEqual(sys.path, before)
+
+
+class TestItsWindow(HelperCase):
+    def sign(self, wanted):
+        self.shown = []
+        for name in ("update_sign.ps1", "update_sign.js"):
+            (self.app / "jcc" / name).write_text("the window", "utf-8")
+        (self.app / "jcc" / "static").mkdir(exist_ok=True)
+        (self.app / "jcc" / "static" / "logo.png").write_bytes(b"png")
+        sign = helper.Sign(self.app, self.state, "0.1.4", wanted, popen=lambda argv, **kw: self.shown.append((argv, kw)) or mock.Mock())
+        self.addCleanup(sign.close)
+        return sign
+
+    def test_it_shows_at_once_when_its_owner_waits_and_runs_outside_jarvis(self):
+        sign = self.sign(True)
+        sign.thread.join(5)
+        (argv, options), = self.shown
+        self.assertIn("0.1.4", argv)
+        self.assertNotIn(str(self.app), " ".join(argv) + options["cwd"], "nothing of the folder that is being replaced")
+        self.assertTrue((self.state / "update-sign").exists())
+        sign.close()
+        self.assertFalse((self.state / "update-sign").exists(), "the window goes when this file does")
+        self.assertFalse(sign.folder.exists())
+
+    def test_the_installer_waits_for_it_but_never_for_long(self):
+        sign = self.sign(True)
+        sign.thread.join(5)
+        sign.program.poll.return_value = None
+        began = time.time()
+        sign.seen(0.5)
+        self.assertGreaterEqual(time.time() - began, 0.5, "it is still coming")
+        self.assertLess(time.time() - began, 3, "and the update goes on without it")
+        sign.program.poll.return_value = 1
+        began = time.time()
+        sign.seen(5)
+        (self.state / "update-sign").write_text("shown", "utf-8")
+        sign.program.poll.return_value = None
+        sign.seen(5)
+        self.assertLess(time.time() - began, 3, "nothing to wait for: it ended, or it is on the screen")
+        self.sign(False).seen(5)
+
+    def test_in_the_background_it_shows_only_once_jarvis_is_opened(self):
+        sign = self.sign(False)
+        time.sleep(0.5)
+        self.assertEqual(self.shown, [])
+        (self.state / "update-opened").write_text("window", "utf-8")
+        sign.thread.join(5)
+        self.assertEqual(len(self.shown), 1)
 
 
 class TestAnUpdate(HelperCase):

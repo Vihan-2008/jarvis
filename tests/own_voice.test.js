@@ -6,21 +6,22 @@ const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise(d
 
 function room({ own = { available: true, ready: true, fetching: null, size: 227e6 }, settings = {}, speak = 'browser', kept = { 'nv-welcomed': '1' }, language = 'en-US', fail = () => false, chosen = false, mini = false } = {}) {
   const log = [], timers = [], lines = [];
-  const context = { N: {},
+  const context = { N: {}, times: [],
     speech: { own, speak, settings: { speak: 'auto', language: 'en', ...settings }, pcm_rate: 24000 }, store: { get: (k, d) => kept[k] ?? d, set: (k, v) => { kept[k] = v; } },
     navigator: { language }, MINI: mini, options: {}, TOKEN: 't', lastSpoken: '', wasSpeaking: false, phase: 'idle', voiceMode: false, kick: 0, animate() {}, settle() {}, setPhase() {},
     notify: text => log.push('notice: ' + text), AbortController, AbortSignal, Event, console,
     window: { speechSynthesis: {}, dispatchEvent() {} },
     SpeechSynthesisUtterance: function (text) { this.text = text; },
     speechSynthesis: { getVoices: () => [], cancel() {}, speak: u => { log.push('window: ' + u.text); lines.push(u); } },
-    A: { speakerChosen: chosen, playing: false, speaking() { return this.playing; }, pcm(piece) { log.push('own: ' + Buffer.from(piece).toString()); this.playing = true; }, hush() { this.playing = false; }, hold() {} },
+    A: { speakerChosen: chosen, playing: false, speaking() { return this.playing; }, pcm(piece) { log.push('own: ' + Buffer.from(piece).toString()); this.playing = true; }, hush() { this.playing = false; }, hold() {}, whenHeard(fn) { context.whenHeard = fn; } },
+    waits: 0, heardAt: 0, wordsShow() { context.shown = log.length; },
     fetch: async (url, { body }) => {
       const asked = JSON.parse(body), bad = fail(asked);
       let sent = false;
       return { ok: !bad, json: async () => ({ error: 'no' }), headers: { get: () => 'audio/L16' },
         body: { getReader: () => ({ read: async () => (sent ? { done: true } : (sent = true, { done: false, value: Buffer.from((asked.own ? '' : asked.local ? 'local ' : 'eleven ') + asked.text) })) }) } };
     },
-    api: async (url, body) => { log.push('asked: ' + (body ? body.action + ' ' + body.pack : 'status')); return { own: context.next || context.speech.own }; },
+    api: async (url, body) => { if (body?.action === 'heard') { context.times.push(body); return {}; } log.push('asked: ' + (body ? body.action + ' ' + body.pack : 'status')); return { own: context.next || context.speech.own }; },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: id => { if (id) timers[id - 1] = null; }, Date,
   };
   vm.createContext(context);
@@ -86,4 +87,32 @@ test('it is fetched once setup is over, without a word when that fails, and neve
   for (const how of [{ kept: { 'nv-voice-name': 'x', 'nv-welcomed': '1' } }, { speak: 'eleven' }, { mini: true }, { settings: { language: 'hi' } }]) {
     const q = room({ own: none, ...how }); q.ownSync(); assert.equal(q.timers.length, 0);
   }
+});
+
+test('the words wait for the first sound of the voice, and only times are written down', async () => {
+  const r = room({ speak: 'eleven' }); r.waits = 1;
+  r.speaker.say('Private words. '); await settle();
+  assert.deepEqual(said(r), ['own: eleven Private words.']);
+  assert.equal(r.shown, undefined, 'the sound has come, but the speakers are still starting'); r.whenHeard(); assert.equal(r.shown, 1);
+  assert.equal(r.times.length, 1); assert.deepEqual(Object.keys(r.times[0]).sort(), ['action', 'first', 'got', 'sound', 'voice']);
+  assert.equal(r.times[0].first, true); assert.ok(!JSON.stringify(r.times).includes('Private'));
+});
+
+test('the words are held back only while something is going to be said, and never for long', () => {
+  const timers = [], marks = new Set(), context = { voiceMode: true, options: { speak: true }, phase: 'speaking', setPhase() {}, Date, clearTimeout() {}, setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    captions: { classList: { add: c => marks.add(c), remove: c => marks.delete(c) } } };
+  vm.createContext(context); vm.runInContext(between('let waits = 0', '// The connection to ElevenLabs') + '\nthis.wait = wordsWait; this.show = wordsShow;', context);
+  context.wait(); assert.ok(marks.has('waits')); assert.ok(timers[0].ms <= 3500); timers[0].fn(); assert.ok(!marks.has('waits'));
+  context.wait(); assert.ok(!marks.has('waits'), 'once an answer is under way, the rest of it does not wait');
+  for (const quiet of [{ voiceMode: false }, { options: { speak: false } }]) { const c = { ...context, ...quiet }; vm.createContext(c); vm.runInContext(between('let waits = 0', '// The connection to ElevenLabs') + '\nthis.wait = wordsWait;', c); c.wait(); assert.ok(!marks.has('waits')); }
+});
+
+test('neither a noise nor a listening service that fails throws away an answer that is on its way', () => {
+  const at = ({ active = false, turn = null, confirm = null, voiceMode = true }) => { const c = { speaker: { active: () => active }, turns: new Map(turn ? [[1, turn]] : []), focus: turn ? 1 : null, confirmOpen: confirm, voiceMode };
+    vm.createContext(c); return vm.runInContext(between('const answering', 'const working') + '\nanswering()', c); };
+  assert.equal(at({ active: true }), true); assert.equal(at({ turn: { spoken: true } }), true, 'whatever the window shows meanwhile');
+  assert.equal(at({}), false); assert.equal(at({ turn: { spoken: false } }), false);
+  assert.equal(at({ active: true, confirm: {} }), false, 'a yes or no it waits for is still listened to');
+  assert.match(voice, /if \(!text\) \{[^\n]*\n\s*if \(answering\(\)\) return/);
+  assert.match(voice, /engineDown\[how\] = [^\n]*answering\(\)\) return[^\n]*return listen\(mode\)/);
 });

@@ -56,7 +56,7 @@ tell() { if [ "$PROGRESS" = 1 ]; then printf '@@%s\n' "$*"; fi; }
 fail() { tell "problem ${*/ (see the message above)/}"; printf 'JARVIS setup stopped: %s\n' "$*" >&2; exit 1; }
 
 work="$(mktemp -d)"
-installed=0 changed=0 upgrade=0 fresh_app="" old_app="" old_python="" bundle="" made_bundle=0
+installed=0 changed=0 upgrade=0 turn="" fresh_app="" old_app="" old_python="" bundle="" made_bundle=0
 undo() {   # always, at the end: tidies up, and takes back what was done when it stopped half-way
   local code=$? name
   trap '' TERM INT
@@ -79,6 +79,10 @@ undo() {   # always, at the end: tidies up, and takes back what was done when it
   [ -n "$fresh_app" ] && rm -rf "$fresh_app"
   if [ "$installed" = 1 ]; then rm -rf "$INSTALL_DIR"/runtime/python.old-*; [ -n "$old_app" ] && rm -rf "$old_app"; fi
   rm -rf "$work"
+  if [ -n "$turn" ]; then
+    [ "$installed" = 1 ] && head -n 1 "$SOURCE/VERSION" > "$turn.done" 2>/dev/null
+    rm -rf "$turn"
+  fi
   exit "$code"
 }
 trap undo EXIT
@@ -181,6 +185,31 @@ fi
 # ---------------------------------------------------------------------------------------------------------- files
 mkdir -p "$INSTALL_DIR"
 INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd)"
+# One installer at a time in this folder. Up to 1.3.1, opening JARVIS during an update could begin a second one, and the
+# two spoiled each other's work. The second waits, and leaves what the first has just put in place alone.
+turns="${TMPDIR:-/tmp}/jarvis-install-$(id -u)-$(printf '%s' "$INSTALL_DIR" | cksum | tr -d ' ')"
+waited=0
+until mkdir "$turns" 2>/dev/null; do
+  holder="$(cat "$turns/pid" 2>/dev/null || true)"
+  if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then       # (it was cut off)
+    mv "$turns" "$work/cut-off-$waited" 2>/dev/null || true
+  elif [ "$waited" -ge 600 ] || { [ -z "$holder" ] && [ "$waited" -ge 20 ]; }; then
+    mv "$turns" "$work/given-up-$waited" 2>/dev/null || true
+  else
+    [ "$waited" -gt 0 ] || say "Another installer is at work in this folder, so this one waits for it."
+    sleep 1
+  fi
+  waited=$((waited + 1))
+  [ "$waited" -lt 620 ] || break                      # (it never waits for ever)
+done
+printf '%s\n' "$$" > "$turns/pid" || true
+turn="$turns"
+if [ "$waited" -gt 0 ] && [ "$QUIET" = 1 ] && [ -f "$turn.done" ] && [ -f "$INSTALL_DIR/VERSION" ] && \
+   [ "$(cat "$turn.done")" = "$(head -n 1 "$SOURCE/VERSION")" ] && [ "$(head -n 1 "$INSTALL_DIR/VERSION")" = "$(head -n 1 "$SOURCE/VERSION")" ]; then
+  say "The other installer has just put JARVIS $(cat "$turn.done") in place, so there is nothing left to do."
+  exit 0
+fi
+rm -f "$turn.done"
 [ -f "$INSTALL_DIR/jcc/__init__.py" ] && upgrade=1
 if [ "$upgrade" = 0 ] && [ -n "$(ls -A "$INSTALL_DIR")" ]; then
   fail "the folder $INSTALL_DIR already has other files in it and is not a JARVIS install. Choose an empty folder with --install-dir."

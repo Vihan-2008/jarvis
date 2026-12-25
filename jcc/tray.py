@@ -260,6 +260,9 @@ class _NoDictation:
         pass
 
 
+STAYED = "JARVIS could not close completely. Choose Quit JARVIS again. If it still stays open, restart the computer."
+
+
 def _quit_question(jobs: int) -> str:
     """What "Quit JARVIS" asks while coding jobs run ("" when none do: it quits at once)."""
     if jobs <= 0:
@@ -443,9 +446,12 @@ def listen_only(cfg, once: bool = False, pause: float = 4.0, make_ears=None, mak
             question = ""
         if question and not _sure(question):
             return
+        gone = False
         try:
-            shutdown.quit_all(cfg)
+            gone = shutdown.quit_for_sure(cfg)
         finally:                                       # this helper ends whatever happened
+            if not gone:
+                _say_so(STAYED)
             stop.set()
 
     menu = (make_menu or MacMenu)({"open": open_jarvis, "talk": lambda: talk(cfg), "chat": lambda: chat_bar(cfg), "dictate": dictation.toggle,
@@ -686,9 +692,14 @@ def main() -> int:
             return
         remove_icon()
         try:
-            shutdown.quit_all(cfg)
-        except Exception as problem:  # noqa: BLE001 - this helper still ends
+            gone = shutdown.quit_for_sure(cfg)
+        except Exception as problem:  # noqa: BLE001 - said below
             print("quitting:", problem, file=sys.stderr, flush=True)
+            gone = False
+        if not gone:                                   # never gone from sight while JARVIS still runs
+            add_icon(again=True)
+            user32.MessageBoxW(window, STAYED, "JARVIS", 0x30 | 0x10000)
+            return
         user32.DestroyWindow(window)
 
     def procedure(window, message, wparam, lparam):

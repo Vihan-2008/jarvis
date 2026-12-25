@@ -9,8 +9,8 @@ repo="$(cd "$here/../.." && pwd)"
 [ "$(uname -s)" = Darwin ] || { echo "build_dmg.sh needs macOS (hdiutil)." >&2; exit 1; }
 
 work="$(mktemp -d)"
-volume=""
-trap '[ -z "$volume" ] || hdiutil detach -force "$volume" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+disk=""
+trap '[ -z "$disk" ] || hdiutil detach -force "$disk" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 stage="$work/JARVIS"
 python3 "$here/build.py" --stage "$stage"
 rm -f "$stage/Read me first.txt"                      # (the picture says it)
@@ -20,7 +20,9 @@ tiffutil -cathidpicheck "$here/dmg.png" "$here/dmg@2x.png" -out "$stage/.backgro
 # A disk image that can be written to is opened, Finder is asked to arrange its window, and it is packed for good.
 size=$(($(du -sm "$stage" | cut -f1) + 60))
 hdiutil create -quiet -volname "JARVIS" -srcfolder "$stage" -fs HFS+ -format UDRW -size "${size}m" "$work/open.dmg"
-volume="$(hdiutil attach -readwrite -noverify -noautoopen "$work/open.dmg" | sed -n 's|.*\(/Volumes/.*\)|\1|p' | head -n 1)"
+opened="$(hdiutil attach -readwrite -noverify -noautoopen "$work/open.dmg")"
+disk="$(printf '%s\n' "$opened" | sed -n 's|^\(/dev/disk[0-9]*\).*|\1|p' | head -n 1)"
+volume="$(printf '%s\n' "$opened" | sed -n 's|.*\(/Volumes/.*\)|\1|p' | head -n 1)"
 [ -d "$volume" ] || { echo "The disk image could not be opened." >&2; exit 1; }
 arranged=0
 for try in 1 2 3; do
@@ -55,8 +57,17 @@ done
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$volume/.DS_Store" ] && break; sleep 1; done
 test -s "$volume/.DS_Store"
 sync
-for _ in 1 2 3 4 5; do if hdiutil detach -quiet "$volume"; then volume=""; break; fi; sleep 3; done
-[ -z "$volume" ] || { hdiutil detach -force "$volume"; volume=""; }
+# Closing can report a failure although its window is gone already, and the disk behind it can stay a little longer. So
+# what counts is whether the Mac still lists the image, and it is the disk that is closed, not the window's name.
+listed() { case "$(hdiutil info)" in *"$work/open.dmg"*) return 0 ;; *) return 1 ;; esac; }
+for try in 1 2 3 4 5 6 7 8 9 10; do
+  listed || break
+  if [ "$try" -le 5 ]; then hdiutil detach "$disk" || true; else hdiutil detach -force "$disk" || true; fi
+  listed || break
+  sleep 3
+done
+if listed; then echo "The disk image could not be closed." >&2; exit 1; fi
+disk=""
 rm -f "$repo/dist/JARVIS.dmg"
 hdiutil convert -quiet "$work/open.dmg" -format UDZO -o "$repo/dist/JARVIS.dmg"
 ( cd "$repo/installer" && python3 -c 'import payload, pathlib, sys; payload.fits(pathlib.Path(sys.argv[1]))' "$repo/dist/JARVIS.dmg" )

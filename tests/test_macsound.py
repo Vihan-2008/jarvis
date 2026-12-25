@@ -328,7 +328,7 @@ class TestTheMenuBarAndTheShortcuts(EngineTestCase):
             self.assertTrue(self.wait(lambda: made["menu"].told == [True, False]))
             from jcc import shutdown
             asked = []
-            with mock.patch.object(shutdown, "running_jobs", lambda cfg: 1), mock.patch.object(shutdown, "quit_all", lambda cfg: made.setdefault("quit", True)), \
+            with mock.patch.object(shutdown, "running_jobs", lambda cfg: 1), mock.patch.object(shutdown, "quit_for_sure", lambda cfg: made.setdefault("quit", True)), \
                     mock.patch.object(tray, "_sure", lambda question: asked.append(question) or len(asked) > 1):
                 actions["quit"]()
                 self.assertNotIn("quit", made, "a coding job is running and the answer was Cancel")

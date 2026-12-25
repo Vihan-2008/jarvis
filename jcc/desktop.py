@@ -262,6 +262,11 @@ def main(background: bool = False, listen: bool = False, service: bool = False) 
         # install helper (jcc/update_helper.py) installs it and starts JARVIS again the way it was asked to start.
         try:
             from jcc import updates
+            background = background and not updates.pressed_in_window(cfg)
+            if updates.running(cfg):               # opened again while it updates: a second updater would stop the first
+                if not background:
+                    updates.opened_meanwhile(cfg, "listen" if listen else "window")
+                return 3 if service else 0
             if updates.install_at_start(cfg):
                 updates.start_install(cfg, start="background" if background else "listen" if listen else "window")
                 return 3 if service else 0

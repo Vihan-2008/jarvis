@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.3.2",
+    "date": "2026-12-26",
+    "new": [
+      "Updating is steadier: only one update runs at a time, and \"Installing…\" no longer stays on the screen.",
+      "A small window shows that JARVIS is being updated, and JARVIS comes back by itself.",
+      "The first spoken answer should come sooner on a slow network, and an answer is no longer dropped because of a noise in the room.",
+      "Quit JARVIS on Windows now makes sure that everything has ended."
+    ]
+  },
+  {
     "version": "1.3.1",
     "date": "2026-12-25",
     "new": [
