@@ -1345,7 +1345,7 @@ N.brainLabel = () => {
   const value = brainPick !== 'auto' ? brainPick : usualBrain(), account = N.accountTag?.(value === 'auto' || CLAUDE_PICKS.includes(value) ? 'claude' : value.split(':')[0]) || '';
   const label = (brainPick !== 'auto' ? brainName(brainPick) : usualBrain() !== 'auto' ? 'Auto · ' + brainName(usualBrain()) : 'Auto') + (account ? ' · ' + account : '');
   // ("Auto model": the mode chip beside it also says "Auto". Read out, it stays "Model: Auto".)
-  return { label: label === 'Auto' ? 'Auto model' : label, aria: 'Model: ' + label + '. Change model' };
+  return { label: label === 'Auto' ? 'Auto model' : label, aria: 'Model: ' + label + '. Change model', picked: brainPick !== 'auto' };
 };
 function restingUntil(value) {
   const at = value.indexOf(':'), keys = CLAUDE_PICKS.includes(value) ? ['claude', 'claude:' + value] : ['api:' + value.slice(0, at), 'api:' + value];
@@ -1377,8 +1377,8 @@ brainLabelModels();
 function setBrain(value) {
   ++brainRead; brainPick = PICK_SHAPE.test(value) ? value : 'auto'; brainSaving = store.set('jcc-brain', brainPick); N.modelLabel?.(); brainLabelModels();
   // What comes next is the message, so the keyboard goes to its box: left on the button, the first words typed opened the
-  // menu again and picked another AI. (In Talk the Space bar talks, so there it stays on the button.)
-  document.getElementById(voiceMode ? 'nv-model' : 'message')?.focus();
+  // menu again and picked another AI. (In Talk it goes to Type: Space talks, as the screen says, and Enter opens the box.)
+  (voiceMode ? typeB : document.getElementById('message'))?.focus();
 }
 // The models of a service shown by name: its usual one first, then the others worth knowing, each with a few words on it.
 const namedModels = s => {

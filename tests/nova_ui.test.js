@@ -13,7 +13,7 @@ function modelBar(pick, api, save, talking = false, focused = []) {
   const events = {}, kept = { 'jcc-brain': pick }, N = { modelLabel() {} };
   const context = { N, api, options: {}, Promise, store: { get: k => kept[k], keep: (k, v) => { kept[k] = v; }, set: (k, v) => { kept[k] = v; return save?.(v); } },
     window: { addEventListener: (k, fn) => { events[k] = fn; } },
-    document: { hidden: false, addEventListener: (k, fn) => { events[k] = fn; }, getElementById: id => ({ focus: () => focused.push(id) }) }, voiceMode: talking };
+    document: { hidden: false, addEventListener: (k, fn) => { events[k] = fn; }, getElementById: id => ({ focus: () => focused.push(id) }) }, voiceMode: talking, typeB: { focus: () => focused.push('type') } };
   vm.createContext(context);
   vm.runInContext(voice.slice(voice.indexOf('const CLAUDE_PICKS'), voice.indexOf('// "/model"')) + '\nthis.bar = { refreshBrain, brainName, loadGptModels, setBrain, pick: () => brainPick };', context);
   return { ...context.bar, events, kept, N };
@@ -48,7 +48,7 @@ test('after a pick the keyboard is in the message box, so typing cannot pick ano
     const focused = [], bar = modelBar(from, async () => ({ prefs: {} }), undefined, false, focused);
     bar.setBrain(to); assert.deepEqual(focused, ['message']); assert.equal(bar.pick(), to);
   }
-  const focused = []; modelBar('own:gemma', async () => ({ prefs: {} }), undefined, true, focused).setBrain('own:gemma'); assert.deepEqual(focused, ['nv-model']);
+  const focused = []; modelBar('own:gemma', async () => ({ prefs: {} }), undefined, true, focused).setBrain('own:gemma'); assert.deepEqual(focused, ['type']);
 });
 
 test('ChatGPT pick preloads one shared list and has a readable fallback', async () => {
@@ -213,10 +213,20 @@ test('the orbs only move when motion is welcome and the window is not in lite mo
 });
 
 test('the model chip says "Auto model" beside the mode chip, and is read out as "Model: Auto"', () => {
-  assert.deepEqual({ ...modelBar('auto', async () => ({})).N.brainLabel() }, { label: 'Auto model', aria: 'Model: Auto. Change model' });
+  assert.deepEqual({ ...modelBar('auto', async () => ({})).N.brainLabel() }, { label: 'Auto model', aria: 'Model: Auto. Change model', picked: false });
   const picked = modelBar('opus', async () => ({})).N.brainLabel();
   assert.notEqual(picked.label, 'Auto model');
   assert.equal(picked.aria, 'Model: ' + picked.label + '. Change model');
+  assert.equal(picked.picked, true, 'so the home page shows it at rest');
+  assert.match(css, /not\(\.nv-voice\) \.nv-bar>#nv-model:not\(\.nv-picked\)\{display:none\}/);
+});
+
+test('a chat that has just got its place takes along what was typed since', () => {
+  assert.match(nova, /if \(slot === 'new' && current && current === cid\) window\.moveJarvisDraft\?\.\(draft\);/);
+});
+
+test('Enter on an empty box brings up no message of the browser', () => {
+  assert.match(nova, /form\.noValidate = true/);
 });
 
 test('a finished quick reply counts its own steps, even after an empty list was read while it ran', () => {

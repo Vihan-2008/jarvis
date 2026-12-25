@@ -1096,7 +1096,7 @@ body:not(.nv-coding) .nv-secure{display:none}
 /* ---------- The simple window: one-row message bar, compact activity lines, cards in the chat, commands that answer here ---------- */
 /* The bar is one row: add, options, the mode, the project (Code), then the AI, the microphone and Send.
    Research and Ultracode show only while they are on. Nothing wraps: a chip that does not fit shortens its words. */
-.nv-bar{flex-wrap:nowrap!important;row-gap:0;min-width:0;max-width:100%;overflow:hidden}
+.nv-bar{flex-wrap:nowrap!important;row-gap:0;min-width:0;max-width:100%;overflow:clip;overflow-clip-margin:5px}   /* (room for the outline of the button the keyboard is on) */
 .nv-bar>*{flex:none}.nv-bar .nv-chip{min-width:0;flex:0 1 auto}.nv-bar .nv-chip span{white-space:nowrap}
 .nv-bar .nv-research:not(.active),.nv-bar .nv-ultra:not(.on){display:none}
 body.nv-coding .nv-perm .nv-perm-name{display:inline}
@@ -1657,8 +1657,8 @@ body.nv-home:not(.home-expanded) .composer>.attachment-chips:empty{display:none}
 body.nv-home:not(.home-expanded) .composer textarea#message{flex:1 1 0;width:auto;min-width:0}
 body.nv-home:not(.home-expanded) .nv-bar{display:flex;flex:none;gap:2px;padding:0;min-height:0}
 body.nv-home:not(.home-expanded) .nv-bar>:is(.nv-icon,.nv-chip,.nv-research,.nv-spacer):not(#send):not(#nv-dictate):not(#nv-stop):not(#nv-model){display:none}   /* (named, not "everything but": that would have the whole page worked out again when the box opens) */
-body.nv-home:not(.home-expanded):not(.nv-voice) .nv-bar>#nv-model{display:none}   /* in Talk, which AI answers is chosen right here */
-body.nv-voice.nv-home:not(.home-expanded) .nv-bar>#nv-model span{max-width:min(190px,34vw);overflow:hidden;text-overflow:ellipsis}
+body.nv-home:not(.home-expanded):not(.nv-voice) .nv-bar>#nv-model:not(.nv-picked){display:none}   /* in Talk, which AI answers is chosen right here; at rest it shows once its owner has picked one */
+body.nv-home:not(.home-expanded) .nv-bar>#nv-model span{max-width:min(190px,34vw);overflow:hidden;text-overflow:ellipsis}
 @media(max-width:620px){body.nv-voice.nv-home:not(.home-expanded) .composer textarea#message:placeholder-shown{overflow:hidden}body.nv-voice.nv-home:not(.home-expanded) .composer textarea#message::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .nv-voice-keys{gap:5px}.nv-voice-keys .plain{padding-inline:9px}}   /* (all five fit on one line) */
 body.nv-home:not(.home-expanded) .composer.nv-nodraft #send{opacity:.5}

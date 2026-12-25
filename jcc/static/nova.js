@@ -1972,6 +1972,7 @@ function drainQueue(c) {
   const [next, ...rest] = rows; setQueued(c.id, rest);
   sendNow = true; setReply(next.reply || null, false); message.value = next.text; grow(); form.requestSubmit();
 }
+form.noValidate = true;      // (an empty box is simply not sent: Enter pressed twice brought up the browser's own "Please fill out this field")
 form.onsubmit = async e => {
   e.preventDefault();
   let text = message.value.trim(), slot = current || 'new', cid = '';
@@ -2035,6 +2036,7 @@ form.onsubmit = async e => {
     if ((cid || slot) === (current || 'new')) { if (!message.value.includes(text)) setDraft([text, message.value].filter(Boolean).join('\n')); if (!window.jarvisFiles.length && !window.pendingUploads.length) { window.jarvisFiles = held.files; window.pendingUploads = held.uploads; renderAttachments(); } }
     toast(error.message);
   } finally {
+    if (slot === 'new' && current && current === cid) window.moveJarvisDraft?.(draft);
     sending.delete(slot); sending.delete(cid); busy = sending.has(current || 'new'); $('send').disabled = busy;
     if (current === (cid || slot)) { lastMessages = ''; renderChat(chat); message.focus(); }
     coreMood();
@@ -2151,7 +2153,8 @@ async function beforeSending(name) {
 // Outside Code the button chooses who answers (nova-voice.js: the model bar), and in Talk always; in Code, the model for coding jobs.
 const brainBar = () => (workMode !== 'code' || body.classList.contains('nv-voice')) && !!window.Nova?.brainMenu;
 function modelLabel() {
-  if (brainBar()) { const now = window.Nova.brainLabel(); $('nv-model-name').textContent = now.label; modelB.setAttribute('aria-label', now.aria); return; }
+  if (brainBar()) { const now = window.Nova.brainLabel(); $('nv-model-name').textContent = now.label; modelB.setAttribute('aria-label', now.aria); modelB.classList.toggle('nv-picked', now.picked); return; }
+  modelB.classList.remove('nv-picked');
   const option = $('model')?.selectedOptions[0], label = !option || option.value === 'auto' ? 'Auto' : option.textContent;
   $('nv-model-name').textContent = label; modelB.setAttribute('aria-label', 'Model for coding jobs: ' + label + '. Change model');
 }
@@ -2163,7 +2166,7 @@ modelB.onclick = () => brainBar() ? openPop(modelB, p => window.Nova.brainMenu(p
   // What Auto uses for each kind of task, here as in Settings.
   p.append(el('h5', {}, 'Auto, by kind of task'));
   item(p, 'Model for each kind of task', 'gear', () => taskModels(), { note: taskSummary() || 'Choose which model Auto uses for small, medium and large tasks' });
-  function pick(value) { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); modelLabel(); }
+  function pick(value) { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); modelLabel(); message.focus(); }      // (what is typed next is the message)
 }, { up: !home, right: true });
 let pickerState = null;
 const priorPicker = window.updateModelPicker; window.updateModelPicker = d => { priorPicker?.(d); pickerState = d; modelLabel(); };
