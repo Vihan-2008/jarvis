@@ -220,6 +220,13 @@ class TestTheWindows(OnAMac):
         self.assertEqual((self.win.process(12), self.win.app(12), self.win.middle(11)), (200, "safari", (500, 400)))
         self.assertEqual((self.win.exists(14), self.win.exists(99), self.win.exists(0)), (True, False, False))
 
+    def test_the_title_bar_a_full_screen_app_keeps_outside_the_screen_is_not_the_window_in_front(self):
+        self.mac.windows.insert(0, {"handle": 21, "pid": 100, "app": "TextEdit", "name": "", "box": (0, -52, 1440, 0)})
+        self.mac.displays = lambda: [{"left": 0, "top": 0, "width": 1440, "height": 900}]
+        self.assertEqual(self.win.foreground(), 11, "the keyboard goes back to this one after a press on JARVIS's card")
+        del self.mac.windows[1]; self.win._seen = (-1.0, [])
+        self.assertEqual(self.win.foreground(), 21, "with nothing else to name, the app is still known")
+
     def test_a_window_is_brought_to_the_front(self):
         sleep = time.sleep
         with mock.patch.object(macdesk.time, "sleep", lambda seconds: sleep(0)):

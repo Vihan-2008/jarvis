@@ -145,7 +145,7 @@ async function send(form) {
 /* way: "out" saves a file, "in" brings one in; without one it asks. */
 N.move = way => {
   if (open) return;
-  const dialog = N.dialog('<div class="nv-mv"><p class="small" role="status">One moment…</p></div>', 'nv-move'), mine = open = { dialog, box: dialog.querySelector('.nv-mv'), way, now: {}, next: 0 };
+  const dialog = N.dialog('<div class="nv-mv"><p class="small" role="status"><i class="nv-spin"></i> One moment…</p></div>', 'nv-move'), mine = open = { dialog, box: dialog.querySelector('.nv-mv'), way, now: {}, next: 0 };
   dialog.setAttribute('aria-label', way === 'in' ? 'Bring JARVIS over' : 'Take JARVIS to another computer');
   dialog.addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (b) void press(b.dataset.m); });
   dialog.addEventListener('submit', e => { e.preventDefault(); void send(e.target); });

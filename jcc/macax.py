@@ -467,17 +467,28 @@ class Mac:
         finally:
             self.release(windows)
 
+    def _to_front(self, pid: int) -> None:
+        app = self._app(pid)
+        try:
+            self.lib.AXUIElementSetAttributeValue(app, self._name("AXFrontmost"), self.lib.true)
+        finally:
+            self.lib.CFRelease(app)
+
     def raise_window(self, handle: int) -> None:
         """Bring a window, and its app, to the front (and out of the Dock if it was put there)."""
         lib = self.lib
-        window, row = self.window(handle)
+        try:
+            window, row = self.window(handle)
+        except NotAllowed:
+            raise
+        except OSError:                                # (a window that Accessibility does not list: its app at least comes to the front)
+            row = next((r for r in self.rows(every=True) if r["handle"] == int(handle)), None)
+            if not row:
+                raise
+            return self._to_front(row["pid"])
         try:
             lib.AXUIElementSetAttributeValue(window, self._name("AXMinimized"), lib.false)
-            app = self._app(row["pid"])
-            try:
-                lib.AXUIElementSetAttributeValue(app, self._name("AXFrontmost"), lib.true)
-            finally:
-                lib.CFRelease(app)
+            self._to_front(row["pid"])
             lib.AXUIElementPerformAction(window, self._name("AXRaise"))
             lib.AXUIElementSetAttributeValue(window, self._name("AXMain"), lib.true)
         finally:

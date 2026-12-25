@@ -240,6 +240,12 @@ class CodexSession:
     def alive(self) -> bool:
         return not self.closed
 
+    def fit(self) -> bool:
+        """Started ahead and not used yet: is the Codex it keeps open still there (or still starting)? If not, a new one is
+        quicker than this one, which would run Codex anew for every request."""
+        kept = self.open
+        return kept is None or kept.state != "failed" and (kept.proc is None or kept.proc.poll() is None)
+
     def _asked(self, prompt: str, since: int = 0) -> str:
         """The request, after a short record of the talk so far (Codex starts afresh each time). since: how many of the
         exchanges the Codex that is asked already knows."""

@@ -299,7 +299,7 @@ body.large-text .nv-msg .content,body.large-text .nv-bubble{font-size:18px}
 .nv-actions .nv-icon.on{color:var(--accent)}
 .nv-actions .nv-meta{margin-left:8px;display:flex;gap:8px;align-items:center}.nv-actions a{color:var(--ink-3)}
 .nv-flip svg{transform:scaleY(-1)}
-.nv-caret::after{content:"";display:inline-block;width:8px;height:1.05em;margin-left:2px;vertical-align:-.18em;border-radius:2px;background:var(--accent);animation:nv-blink 1s steps(2) infinite}
+.nv-caret::after{content:none}
 /* the live "working" block */
 .nv-work{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);margin:0 0 12px;overflow:hidden}
 .nv-work>summary{display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:14px;color:var(--ink-2);cursor:pointer;list-style:none;user-select:none}
@@ -309,7 +309,20 @@ body.large-text .nv-msg .content,body.large-text .nv-bubble{font-size:18px}
 .nv-work.live>summary b{background:linear-gradient(90deg,var(--ink-2) 20%,var(--ink) 50%,var(--ink-2) 80%) 0 0/200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:nv-shimmer 1.8s linear infinite;font-weight:600}
 .nv-work>summary b{font-weight:600;color:var(--ink)}
 @keyframes nv-shimmer{to{background-position:-200% 0}}
-.nv-spin{width:14px;height:14px;flex:none;border-radius:50%;border:2px solid var(--line-2);border-top-color:var(--accent);animation:nv-spin .8s linear infinite}
+/* Something is on its way: two drops of the hologram's light that go round each other, the near one large and the far one small. */
+.nv-spin{--at:calc(var(--nv-sync,0ms));position:relative;display:inline-block;width:16px;height:14px;flex:none;vertical-align:-2px}
+.nv-spin::before,.nv-spin::after{content:"";position:absolute;left:30%;top:50%;width:40%;aspect-ratio:1;margin-top:-20%;border-radius:50%;background:var(--accent)}
+.nv-spin::after{background:var(--accent-2)}
+.nv-spin::before{transform:translateX(-70%)}.nv-spin::after{transform:translateX(70%)}
+@keyframes nv-drop{0%{transform:translateX(-85%) scale(.8);opacity:.8;z-index:1;animation-timing-function:cubic-bezier(.36,0,.64,1)}25%{opacity:1}50%{transform:translateX(85%) scale(.8);opacity:.8;z-index:0;animation-timing-function:cubic-bezier(.36,0,.64,1)}75%{opacity:.4}100%{transform:translateX(-85%) scale(.8);opacity:.8;z-index:0}}
+@keyframes nv-drop-near{0%,100%{scale:1}25%{scale:1.3}50%{scale:1}75%{scale:.6}}
+@media (prefers-reduced-motion:no-preference){
+  body:not(.nv-lite) .nv-spin::before{animation:nv-drop 1.5s infinite,nv-drop-near 1.5s ease-in-out infinite;animation-delay:var(--at)}
+  body:not(.nv-lite) .nv-spin::after{animation:nv-drop 1.5s infinite,nv-drop-near 1.5s ease-in-out infinite;animation-delay:calc(var(--at) - 750ms)}
+}
+/* What says so comes in softly, and not at all when the wait is over at once. */
+:is(.nv-set-wait,.nv-pane-wait,.nv-reading):has(.nv-spin){animation:nv-wait-in .35s ease-out .14s backwards}
+@keyframes nv-wait-in{from{opacity:0}}
 @keyframes nv-spin{to{transform:rotate(360deg)}}
 .nv-done-dot{width:14px;height:14px;flex:none;border-radius:50%;background:var(--ok);display:grid;place-items:center}.nv-done-dot.bad{background:var(--bad)}.nv-done-dot.wait{background:var(--warn)}
 .nv-meta .status{text-transform:none}   /* (already in words: "Cancelled by you", "Not finished yet") */
@@ -524,7 +537,8 @@ button.activity-row:hover,button.activity-row.selected{border-color:var(--accent
 .assistant-check{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px;color:var(--ink)}
 .context-budget{font-size:13.5px;color:var(--ink-2)}
 .toast{top:calc(var(--top-h) + 8px);bottom:auto;right:auto;margin:0;overflow:visible;animation-name:nv-toast-top}   /* (below the top bar, never over it) */
-@keyframes nv-toast-top{from{opacity:0;transform:translate(-50%,-12px)}}
+@media (prefers-reduced-motion:no-preference){body:not(.nv-lite) #chat-title{animation:nv-fade var(--mid) ease}}   /* (it comes with its chat, not at once) */
+@keyframes nv-toast-top{from{opacity:0;transform:translate(-50%,-6px) scale(.97)}}
 #nv-page-chip{display:inline-flex;align-items:center;gap:6px;margin:0 6px 6px;padding:5px 10px;border:1px solid var(--line-2);border-radius:99px;background:var(--accent-soft);color:var(--ink);font-size:13px;animation:nv-rise var(--fast) var(--ease)}
 #nv-page-chip svg.i{width:13px;height:13px}
 .nv-web-offer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:var(--surface-2);border-bottom:1px solid var(--line);font-size:13.5px;color:var(--ink)}
@@ -814,7 +828,8 @@ body:not(.nv-coding) .nv-dry{display:none}
 .nv-wk-steps li::before{content:"";position:absolute;left:13px;top:12px;width:14px;height:14px;border-radius:50%;border:2px solid var(--line-2);box-sizing:border-box}
 .nv-wk-steps li[data-step=done]::before{background:var(--ok);border-color:var(--ok)}
 .nv-wk-steps li[data-step=now]{border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
-.nv-wk-steps li[data-step=now]::before{border-color:var(--accent);border-top-color:transparent;animation:nv-spin .9s linear infinite}
+.nv-wk-steps li[data-step=now]::before{border-color:var(--accent);background:var(--accent);animation:nv-now 1.5s ease-in-out infinite alternate}
+@keyframes nv-now{from{transform:scale(.6);opacity:.6}to{transform:scale(1);opacity:1}}
 .nv-wk-steps li[data-step=done] b{color:var(--ink-2)}
 .nv-wk-steps small{display:block;color:var(--ink-3);font-size:13px;line-height:1.5;margin-top:2px;overflow-wrap:anywhere}
 .nv-wk-hand{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
@@ -1096,7 +1111,7 @@ body:not(.nv-coding) .nv-secure{display:none}
 /* ---------- The simple window: one-row message bar, compact activity lines, cards in the chat, commands that answer here ---------- */
 /* The bar is one row: add, options, the mode, the project (Code), then the AI, the microphone and Send.
    Research and Ultracode show only while they are on. Nothing wraps: a chip that does not fit shortens its words. */
-.nv-bar{flex-wrap:nowrap!important;row-gap:0;min-width:0;max-width:100%;overflow:hidden}
+.nv-bar{flex-wrap:nowrap!important;row-gap:0;min-width:0;max-width:100%;overflow:clip;overflow-clip-margin:5px}   /* (room for the outline of the button the keyboard is on) */
 .nv-bar>*{flex:none}.nv-bar .nv-chip{min-width:0;flex:0 1 auto}.nv-bar .nv-chip span{white-space:nowrap}
 .nv-bar .nv-research:not(.active),.nv-bar .nv-ultra:not(.on){display:none}
 body.nv-coding .nv-perm .nv-perm-name{display:inline}
@@ -1657,8 +1672,8 @@ body.nv-home:not(.home-expanded) .composer>.attachment-chips:empty{display:none}
 body.nv-home:not(.home-expanded) .composer textarea#message{flex:1 1 0;width:auto;min-width:0}
 body.nv-home:not(.home-expanded) .nv-bar{display:flex;flex:none;gap:2px;padding:0;min-height:0}
 body.nv-home:not(.home-expanded) .nv-bar>:is(.nv-icon,.nv-chip,.nv-research,.nv-spacer):not(#send):not(#nv-dictate):not(#nv-stop):not(#nv-model){display:none}   /* (named, not "everything but": that would have the whole page worked out again when the box opens) */
-body.nv-home:not(.home-expanded):not(.nv-voice) .nv-bar>#nv-model{display:none}   /* in Talk, which AI answers is chosen right here */
-body.nv-voice.nv-home:not(.home-expanded) .nv-bar>#nv-model span{max-width:min(190px,34vw);overflow:hidden;text-overflow:ellipsis}
+body.nv-home:not(.home-expanded):not(.nv-voice) .nv-bar>#nv-model:not(.nv-picked){display:none}   /* in Talk, which AI answers is chosen right here; at rest it shows once its owner has picked one */
+body.nv-home:not(.home-expanded) .nv-bar>#nv-model span{max-width:min(190px,34vw);overflow:hidden;text-overflow:ellipsis}
 @media(max-width:620px){body.nv-voice.nv-home:not(.home-expanded) .composer textarea#message:placeholder-shown{overflow:hidden}body.nv-voice.nv-home:not(.home-expanded) .composer textarea#message::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .nv-voice-keys{gap:5px}.nv-voice-keys .plain{padding-inline:9px}}   /* (all five fit on one line) */
 body.nv-home:not(.home-expanded) .composer.nv-nodraft #send{opacity:.5}
@@ -1827,7 +1842,7 @@ dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([ty
 .nv-settings .nv-set-tabs button.on{background:var(--surface-3)}
 #deleted-list>button:last-child{display:flex;width:auto;margin:14px 0 0 auto;padding:8px 16px}
 /* In a narrow window the sections are one row that slides sideways, each as wide as its name. */
-@media (max-width:760px){.nv-set-main{grid-template-rows:auto minmax(0,1fr)}.nv-settings .nv-set-tabs button{width:auto}.nv-set-side{align-items:center;padding:4px 16px 10px;scrollbar-width:none}.nv-set-foot{flex:none;white-space:nowrap}
+@media (max-width:760px){.nv-set-main{grid-template-rows:auto minmax(0,1fr)}.nv-settings .nv-set-tabs button{width:auto}.nv-set-side{align-items:center;padding:4px 16px 10px;scrollbar-width:none;scroll-padding:0 24px 0 148px}.nv-set-foot{flex:none;white-space:nowrap}
   .nv-modes button{min-width:40px}}
 /* Pointing at Send changes its tone; it does not grow past the edge of its row. */
 #send:hover:not(:disabled){transform:none;filter:brightness(1.1)}
@@ -1880,7 +1895,10 @@ html[data-shell=windows]{--buttons:138px}
 html[data-shell=windows]:not(.nv-full){--buttons:calc(100vw - env(titlebar-area-width,calc(100vw - 138px)))}
 html[data-shell] :is(.topbar,.sidebar .brand,.nv-panel-head){-webkit-app-region:drag}
 html[data-shell] :is(.topbar,.sidebar .brand,.nv-panel-head) :is(button,a,input,select,textarea,[role=button],[role=tab],[contenteditable],.nv-modes,#project-pill,#chat-title,.nv-tabs>*),
-html[data-shell] :is(#nv-side-toggle,#nv-resize,dialog,.nv-pop,.nv-toast,.toast,#nv-tip,.details){-webkit-app-region:no-drag}
+html[data-shell] :is(#nv-side-toggle,#nv-resize,dialog,.nv-pop,#nv-tip,.details){-webkit-app-region:no-drag}
+/* (On the start page these two are there but not to be seen: what looks empty moves the window.) */
+html[data-shell] body.nv-home .nv-top>:is(#chat-title,#project-pill){-webkit-app-region:drag}
+/* (A notice, .toast, is not in that list: it lies below the bars, and what the window is moved by must not change under a hand that is pulling it.) */
 html[data-shell] .topbar{padding-right:calc(12px + var(--buttons))}
 /* The window's buttons take room the page used to have. In a narrow window the switch and the icons move closer; in the narrowest the
    small figure in the corner gives way too, so that nothing lies over anything else (down to the 460 the window stops at). */
@@ -1903,23 +1921,34 @@ html[data-shell] body.nv-mini::after{border-radius:8px}
 @media(max-width:900px){html[data-shell] .nv-panel-head{padding-left:calc(96px + var(--lights))}html[data-shell] body.nv-panel .topbar{padding-right:calc(12px + var(--buttons))}}
 
 /* ---------- how a conversation moves (nova-flow.js) ---------- */
-/* new words come in lit and settle into ink */
-::highlight(nv-new-0){color:transparent}
-::highlight(nv-new-1){color:color-mix(in srgb,var(--holo) 45%,transparent)}
-::highlight(nv-new-2){color:color-mix(in srgb,var(--holo) 85%,transparent)}
-::highlight(nv-new-3){color:color-mix(in srgb,var(--holo) 65%,var(--ink))}
-::highlight(nv-new-4){color:color-mix(in srgb,var(--holo) 30%,var(--ink))}
-/* the writing mark stands after the last word, not on a line of its own */
+/* each new word fades in where it stands, in its own colour: a link comes in as a link (PACE.fade in nova-flow.js) */
+.nv-msg .content a{--word:color-mix(in srgb,var(--holo) 80%,var(--ink))}
+::highlight(nv-new-0){color:color-mix(in srgb,var(--word,var(--ink)) 0%,transparent)}
+::highlight(nv-new-1){color:color-mix(in srgb,var(--word,var(--ink)) 16%,transparent)}
+::highlight(nv-new-2){color:color-mix(in srgb,var(--word,var(--ink)) 31%,transparent)}
+::highlight(nv-new-3){color:color-mix(in srgb,var(--word,var(--ink)) 44%,transparent)}
+::highlight(nv-new-4){color:color-mix(in srgb,var(--word,var(--ink)) 56%,transparent)}
+::highlight(nv-new-5){color:color-mix(in srgb,var(--word,var(--ink)) 66%,transparent)}
+::highlight(nv-new-6){color:color-mix(in srgb,var(--word,var(--ink)) 75%,transparent)}
+::highlight(nv-new-7){color:color-mix(in srgb,var(--word,var(--ink)) 83%,transparent)}
+::highlight(nv-new-8){color:color-mix(in srgb,var(--word,var(--ink)) 89%,transparent)}
+::highlight(nv-new-9){color:color-mix(in srgb,var(--word,var(--ink)) 94%,transparent)}
+::highlight(nv-new-10){color:color-mix(in srgb,var(--word,var(--ink)) 97%,transparent)}
+::highlight(nv-new-11){color:color-mix(in srgb,var(--word,var(--ink)) 99%,transparent)}
+/* while an answer waits for its next words, a soft light breathes after the last one. It takes no room, so nothing moves */
 .nv-caret:has(>p:last-child)::after,.nv-caret:has(>:is(ul,ol):last-child)::after{display:none}
-.nv-caret>p:last-child::after,.nv-caret>:is(ul,ol):last-child>li:last-child::after{content:"";display:inline-block;width:3px;height:1.05em;margin-left:3px;vertical-align:-.18em;border-radius:2px;background:var(--holo);box-shadow:0 0 10px 1px color-mix(in srgb,var(--holo) 60%,transparent);animation:nv-breathe 1.1s ease-in-out infinite}
-@keyframes nv-breathe{50%{opacity:.35}}
+.nv-caret>p:last-child::after,.nv-caret>:is(ul,ol):last-child>li:last-child::after{content:"";display:inline-block;width:7px;height:7px;margin:0 -15px 0 8px;vertical-align:.08em;border-radius:50%;background:var(--holo);box-shadow:0 0 10px 1px color-mix(in srgb,var(--holo) 55%,transparent);opacity:0;scale:.6;transition:opacity .2s ease,scale .2s ease}
+.nv-caret.nv-rests>p:last-child::after,.nv-caret.nv-rests>:is(ul,ol):last-child>li:last-child::after{opacity:.9;scale:1;transition:opacity .6s ease .5s,scale .6s ease .5s;animation:nv-breathe 2.4s ease-in-out 1.1s infinite}
+@keyframes nv-breathe{50%{opacity:.3;scale:.8}}
+/* the buttons of an answer come once its last word stands */
+.nv-msg.nv-writing .nv-actions{visibility:hidden;animation:none!important}
 .nv-steps li.nv-still{animation:none}
 /* a job's steps, its changes and the plan open and close smoothly */
 .nv-thread{interpolate-size:allow-keywords}
 .nv-thread details::details-content{height:0;opacity:0;overflow:clip;transition:height var(--mid) var(--ease),opacity var(--mid) var(--ease),content-visibility var(--mid) allow-discrete}
 .nv-thread details[open]::details-content{height:auto;opacity:1}
 /* a finished reply brings its buttons in after its words */
-.nv-msg.nv-just-done .nv-actions{animation:nv-fade var(--enter) var(--ease) .12s both}
+.nv-msg.nv-just-done .nv-actions{animation:nv-fade .26s ease-out both}
 /* Send answers the press at once */
 #composer button[type=submit]{transition:transform var(--fast) var(--ease),background var(--fast),color var(--fast),opacity var(--fast)}
 
@@ -2070,6 +2099,11 @@ body.nv-voice.nv-home:not(.nv-mini):has(.composer-wrap > .nv-asks:not(:empty)) {
   body.nv-voice.nv-home:not(.nv-mini):has(.composer-wrap > .nv-asks:not(:empty)) :is(.nv-next-why, #nv-captions .state) { display: none; }
   body.nv-voice.nv-home:not(.nv-mini):has(.composer-wrap > .nv-asks:not(:empty)) .nv-next { padding: 12px 16px; }
   body.nv-voice.nv-home.nv-pulled .composer-wrap > .nv-asks { max-height: 206px; }
+}
+/* A narrow window: the name of the AI that answers can be read. Talk is at the top as well, so its button here gives way, and the arrows. */
+@media (max-width: 470px) {
+  .nv-bar > #nv-voice-toggle, .nv-bar > :is(#nv-model, .nv-project-chip) > svg:last-child { display: none !important; }
+  .nv-bar > #nv-model { padding-inline: 8px; }
 }
 @media (max-width: 420px) {
   .nv-voice-keys { gap: 4px; flex-wrap: nowrap; }

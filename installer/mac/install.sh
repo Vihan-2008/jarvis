@@ -518,7 +518,9 @@ if [ "$MAKE_APP" = 1 ]; then
     fi
     if [ "$app_ready" != there ]; then
       [ "$app_ready" = swapped ] || mv "$fresh_app/JARVIS.app" "$bundle"
-      touch "$bundle"                                 # (so Finder shows the new icon at once)
+      touch "$bundle"                                 # (so Finder and the Dock show the new icon at once)
+      lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+      [ -x "$lsregister" ] && "$lsregister" -f "$bundle" >/dev/null 2>&1 || true
       say "JARVIS.app shows JARVIS in a window of its own."
     fi
   elif [ -z "$app_ready" ]; then

@@ -147,7 +147,7 @@ function drag(p, head) {
 
 /* ---------- filling a panel ---------- */
 // While its content is on the way it says so; when it cannot be had it says why, with a way to try again.
-function wait(p, text) { p.body.replaceChildren(Object.assign(node('p', 'nv-pull-wait'), { innerHTML: '<i class="nv-pull-spin"></i>' })); p.body.firstChild.append(text); }
+function wait(p, text) { p.body.replaceChildren(Object.assign(node('p', 'nv-pull-wait'), { innerHTML: '<i class="nv-spin"></i>' })); p.body.firstChild.append(text); }
 function trouble(p, text, again = true) { p.note.textContent = ''; p.body.classList.remove('full'); const line = node('p', 'nv-pull-sorry', text); p.body.replaceChildren(line); if (again) p.body.append(button('Try again', () => fill(p))); }
 function rename(p, title) { p.title = title; p.name.textContent = title; p.el.setAttribute('aria-label', title); }
 async function fill(p) {
@@ -182,7 +182,7 @@ const KINDS = {
       const say = (text, ...more) => foot.replaceChildren(node('p', 'nv-pull-hint', text), ...more), connect = button('Connect a calendar', () => N.voiceSettings?.('connect'));
       show();
       if (d.calendar === 'none') return say((rows.length ? 'Only your reminders and timers are shown. ' : 'No reminders today. ') + 'Connect Google, Microsoft or Outlook to see your calendar here.', connect);
-      foot.innerHTML = '<p class="nv-pull-wait"><i class="nv-pull-spin"></i>Reading your calendar</p>';
+      foot.innerHTML = '<p class="nv-pull-wait"><i class="nv-spin"></i>Reading your calendar</p>';
       try {
         const got = await ask('calendar'); if (!mine()) return;
         rows = [...rows, ...got.items].sort((a, b) => (a.at || '').localeCompare(b.at || '')); show();

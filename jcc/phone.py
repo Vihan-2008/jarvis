@@ -288,7 +288,9 @@ def real_path(path, vault: Path) -> Path | None:
         target = target if target.is_absolute() else Path(vault) / target
         if any(":" in part for part in target.parts[1:]):
             return None
-        if os.name == "nt" or not target.exists():                    # (Windows reads "a.md. " as "a.md")
+        if os.name == "nt":
+            target = Path(os.path.abspath(target))                    # (Windows itself says that "a.md. " is "a.md")
+        elif not target.exists():
             target = Path(target.anchor, *(part if part in (".", "..") else part.rstrip(" .") for part in target.parts[1:]))
         target = target.resolve()
         return None if str(target).replace("\\", "/").startswith("//") else target       # (a drive letter that stands for a folder on the network)
@@ -307,7 +309,7 @@ def in_vault(real: Path, vault: Path) -> str | None:
         try:
             if os.path.samefile(folder, root):
                 return real.relative_to(folder).as_posix()
-        except OSError:                        # (not there yet)
+        except (OSError, ValueError):          # (not there yet, or no name a file can have)
             continue
     return None
 

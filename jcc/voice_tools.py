@@ -1194,7 +1194,7 @@ class Toolbox:
                 + " (From JustWatch.)")
 
     def open_file(self, path: str) -> str:
-        target = self._path(path)
+        target = self._judged(path)
         self.gate("open_file", {"path": str(target)})
         if not target.exists():
             raise Refused("That file or folder does not exist. Use find_files to look for it.")
@@ -1740,6 +1740,8 @@ class Toolbox:
             raise Refused("Give one command.")
         if len(str(folder or "")) > 400:
             raise Refused("That folder's path is too long.")
+        if folder and not str(folder).replace("/", "\\").startswith("\\\\") and Path(str(folder)).is_dir():      # (no other computer is asked for before the answer)
+            folder = str(self._judged(os.path.abspath(str(folder))))      # (it runs in the folder that was judged, however it was written)
         self.gate("run_command", {"command": command, **({"folder": str(folder)} if folder else {})})
         code, output = self.runner(command, folder, 90)
         return (f"Exit code {code}.\n" if code else "") + (redact(output)[-4000:] or "Done. No output.")
@@ -1747,6 +1749,14 @@ class Toolbox:
     def _path(self, path: str) -> Path:
         target = Path(os.path.expandvars(os.path.expanduser(str(path).strip().strip('"'))))
         return target if target.is_absolute() else Path.home() / "Documents" / target
+
+    def _judged(self, path: str) -> Path:
+        """The file a path really leads to. That one is judged, and that one is used."""
+        from jcc import policy
+        real = policy.place(str(self._path(path)))
+        if real is None:
+            raise Refused(policy.UNSURE)
+        return Path(real)
 
     @staticmethod
     def _key(target: Path) -> str:
@@ -1788,7 +1798,7 @@ class Toolbox:
                           f"whole file, so the rest would be lost. Read on with read_file and start={row['read']} until the end, then write the whole text.")
 
     def write_file(self, path: str, content: str) -> str:
-        target, content = self._path(path), str(content)
+        target, content = self._judged(path), str(content)
         if len(content.encode("utf-8")) > 800_000:
             raise Refused("That file is too large to write in one go.")
         key, there = self._key(target), self._stamp(target)
@@ -1801,18 +1811,38 @@ class Toolbox:
         content, said = redact(content), ""
         if self.write_for.get("keep") is True:        # (this chat used a note that stays on this computer)
             content, said = self._staying(target, content)
-        earlier = False                                # (False: it cannot be put back; None: there was no such file)
-        try:
-            earlier = None if not target.exists() else target.read_text("utf-8") if target.is_file() and target.stat().st_size <= 60_000 else False
-        except (OSError, ValueError):
-            earlier = False
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, "utf-8")
+        earlier = self._put(target, content, there)    # (False: it cannot be put back; None: there was no such file)
         self.written.add(key)
         self.known[key] = {"stamp": self._stamp(target), "read": len(content), "length": len(content), "unseen": ""}      # (all of it is known: JARVIS wrote it)
         if earlier is not False:
             self._did({"kind": "file", "path": str(target), "before": earlier, "after": content})
         return f"Saved {target}{said}"
+
+    def _put(self, target: Path, content: str, there: str) -> str | None | bool:
+        """Write into the very file that was judged, and give what it held. Refused when another one is in its place by now."""
+        from jcc import policy, realfile
+        began = False
+        try:
+            if not there:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if not realfile.same(policy.place(str(target)) or "", str(target)):
+                    raise OSError("the folder leads elsewhere now")
+            with realfile.opened(str(target), "r+" if there else "x", encoding="utf-8") as file:
+                earlier = None if not there else False
+                if there:
+                    try:
+                        earlier = file.read() if os.fstat(file.fileno()).st_size <= 60_000 else False
+                    except ValueError:
+                        earlier = False
+                    began = True
+                    file.seek(0)
+                    file.truncate()
+                file.write(content)
+            return earlier
+        except OSError as problem:
+            if began:
+                raise Refused("The file could not be written to its end, so part of it may be missing. Tell the user, and check that the disk is not full.") from problem
+            raise Refused("Not written: that file cannot be written, or another one took its place. Check the path with the user.") from problem
 
     @staticmethod
     def _staying(target: Path, content: str) -> tuple[str, str]:
@@ -1831,14 +1861,20 @@ class Toolbox:
                                             else f". It stays on this computer only, {why}")
 
     def read_file(self, path: str, start: int = 0) -> str:
-        target, start = self._path(path), max(0, int(start or 0))
+        from jcc import realfile
+        target, start = self._judged(path), max(0, int(start or 0))
         self.gate("read_file", {"path": str(target)})
         if not target.is_file() or target.stat().st_size > MOST_READ:
             raise Refused("That file does not exist or is too large to read.")
         if self.forgets:
             self._new_request()
-        key, now = self._key(target), self._stamp(target)
-        whole = target.read_text("utf-8", errors="replace")
+        try:
+            with realfile.opened(str(target), "rb") as file:
+                raw = file.read()
+        except OSError as problem:
+            raise Refused("That file cannot be read.") from problem
+        key, now = self._key(target), hashlib.sha256(raw).hexdigest()      # (as _stamp says it: these files are never longer than that)
+        whole = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         text, row = redact(whole), self.known.get(key)
         unseen = ("a password or key that you were shown as [REDACTED]" if text != whole else
                   "characters that could not be read (it is not UTF-8 text)" if "\ufffd" in whole else "")

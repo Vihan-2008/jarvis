@@ -896,6 +896,9 @@ def record(cfg: Config, spec: dict[str, Any], workdir: Path, res: JobResult,
         answer = res.merge_note + "\n\n" + redact(res.log)[-3500:]
         if res.status in ("paused", "cancelled"):
             answer = (res.merge_note or res.log) + f"\n\n[[Jobs/{rid}|Job details]]"
+        if res.status == "failed" and not proj:
+            # (what its program wrote is for the details, not for the chat)
+            answer = "This did not finish. " + (res.merge_note or "No AI could finish it. Its details say what went wrong.") + f"\n\n[[Jobs/{rid}|Details]]"
         if proj:
             # In plain words: what happened, what the checks said, and where the details are.
             # (What changed is the line above it in the chat, which opens to the diff.)

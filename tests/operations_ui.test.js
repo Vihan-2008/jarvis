@@ -29,6 +29,12 @@ test('conversation titles and search snippets are inert markup',async()=>{const 
 test('task planning only calls the dry-run endpoint',async()=>{const s=setup();s.nodes.get('message').value='Add a helper';await s.context.openJarvisControl('plan');assert.equal(s.calls.length,1);assert.equal(s.calls[0][0],'/api/dry-run');assert.match(s.nodes.get('ops-content').innerHTML,/&lt;script&gt;plan/);assert.equal(s.nodes.get('message').value,'Add a helper')});
 test('drafts are isolated by chat and survive an unsent switch',async()=>{const s=setup();s.nodes.get('message').value='Draft A';s.nodes.get('message').handlers.input();await s.context.openChat('chat-b');assert.equal(s.nodes.get('message').value,'');s.nodes.get('message').value='Draft B';s.nodes.get('message').handlers.input();await s.context.openChat('chat-a');assert.equal(s.nodes.get('message').value,'Draft A');assert.equal(s.storage.get('jcc-draft-chat-b'),'Draft B')});
 test('successful sending clears only the current local draft',async()=>{const s=setup();s.nodes.get('message').value='Draft';s.storage.set('jcc-draft-other','Keep');await s.nodes.get('composer').onsubmit({preventDefault(){}});assert.equal(s.storage.has('jcc-draft-chat-a'),false);assert.equal(s.storage.get('jcc-draft-other'),'Keep')});
+test('what is typed while a new chat gets its place goes along with it, and does not come back in the next new chat',()=>{for(const [typed,after,stays] of [['And this','And this one',false],['For another day','',true]]){
+ const s=setup(),box=s.nodes.get('message');s.context.current='';const key=s.context.jarvisDraftKey();box.value=typed;box.handlers.input();
+ s.context.moveJarvisDraft(key);assert.equal(s.storage.get(key),typed,'no chat yet: nothing moves');
+ s.context.current='chat-n';box.value=after;s.context.moveJarvisDraft(key);
+ assert.equal(s.storage.has(key),stays);assert.equal(s.storage.get('jcc-draft-chat-n'),after||undefined);
+}});
 test('settings load without starting maintenance or providers',async()=>{const s=setup();s.context.openSettings('app');await new Promise(setImmediate);assert.equal(s.calls.length,1);assert.equal(s.calls[0][0],'/api/controls');assert.equal(s.nodes.get('ops-prompt-review').checked,true);assert.equal(s.nodes.get('resource-pause_background').checked,false)});
 test('Ctrl+K opens commands without executing them',()=>{const s=setup();for(const fn of s.listeners.keydown)fn({ctrlKey:true,key:'k',preventDefault(){}});assert.equal(s.nodes.get('ops-command-search').focused,true);assert.equal(s.calls.length,0)});
 

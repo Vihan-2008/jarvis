@@ -1779,7 +1779,9 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
                     if body.get('prefs') is True:
                         self._json(HTTPStatus.OK, {'prefs': placement.prefs(state.cfg)});return
                     if 'pref' in body:                       # ...and what its owner chose in it (theme, panel width)
-                        self._json(HTTPStatus.OK, placement.set_pref(state.cfg, body.get('pref'), body.get('value')));return
+                        kept = placement.set_pref(state.cfg, body.get('pref'), body.get('value'))
+                        if body.get('pref') == 'jcc-brain': state.assistant._prewarm_soon(0.3)      # (another AI was picked: that one is made ready now)
+                        self._json(HTTPStatus.OK, kept);return
                     if 'fullscreen' in body:                 # into or out of full screen, and that is how it opens next time
                         placement.set_pref(state.cfg, 'nv-open', 'fullscreen' if body.get('fullscreen') is True else 'remember')
                         self._json(HTTPStatus.OK, {'ok': True, 'done': bool(state.shell and state.shell.full(body.get('fullscreen') is True)) or placement.press_full_screen()});return

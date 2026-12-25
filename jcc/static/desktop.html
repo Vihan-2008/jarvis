@@ -20,7 +20,7 @@
 <script nonce="__JCC_NONCE__">
 const PREFS=__JCC_PREFS__;
 // A script error in this window is told to the app (kept in a short log on this PC), so that a window that stopped working can be looked into.
-(()=>{let told=0;const tell=what=>{if(told++>=8)return;try{fetch("/api/window",{method:"POST",keepalive:true,headers:{"Content-Type":"application/json","X-JCC-Token":TOKEN},body:JSON.stringify({problem:String(what).slice(0,700)})}).catch(()=>{})}catch{}};
+(()=>{let told=0;const tell=what=>{if(/ResizeObserver loop/.test(what)||told++>=8)return;try{fetch("/api/window",{method:"POST",keepalive:true,headers:{"Content-Type":"application/json","X-JCC-Token":TOKEN},body:JSON.stringify({problem:String(what).slice(0,700)})}).catch(()=>{})}catch{}};
 addEventListener("error",e=>tell((e.message||"error")+" @ "+String(e.filename||"").split("/").pop()+":"+e.lineno+":"+e.colno));
 addEventListener("unhandledrejection",e=>{const why=e.reason;const text=String((why&&(why.stack||why.message))||why);if(!/reconnecting|Failed to fetch|aborted/i.test(text))tell("unhandled: "+text)});})();
 const TOKEN="__JCC_TOKEN__",$=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

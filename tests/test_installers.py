@@ -39,7 +39,7 @@ LEFT_OUT = ("tests/", "installer/", "website/", ".github/")
 class WindowProgram(unittest.TestCase):
     """An update leaves the window program that is there alone when its marker says the same (1.3.0 nearly went out with
     a new icon that nobody who updated would have got)."""
-    MADE = (2, "a7f30d13951c55c9")          # (desktop_runtime.RECIPE, the fingerprint below)
+    MADE = (3, "acde776674a3e55f")          # (desktop_runtime.RECIPE, the fingerprint below)
 
     def test_a_changed_window_program_gets_a_new_marker(self):
         import hashlib

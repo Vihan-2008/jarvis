@@ -43,6 +43,28 @@ window.NovaMotion = (() => {
   addEventListener('pointerdown', press, { capture: true, passive: true });
   for (const what of ['pointerup', 'pointercancel', 'dragstart', 'blur']) addEventListener(what, letGo, { capture: true, passive: true });
 
+  /* ---- a list that is drawn again ---- */
+  /* Call it before, and what it gives back after: what was on screen glides from where it was, even half way through an earlier
+     glide, and what is new fades in. What cannot be seen is left alone. */
+  motion.reorder = (box, wanted, name) => {
+    if (motion.calm() || document.hidden || document.body.classList.contains('nv-lite')) return null;
+    const lines = () => [...box.querySelectorAll(wanted)], seen = place => place.bottom > 0 && place.top < innerHeight && place.height > 0;
+    if (!lines()[0]?.checkVisibility?.({ visibilityProperty: true, opacityProperty: true })) return null;
+    const old = new Map(lines().map(node => [name(node), node.getBoundingClientRect().top]));
+    return () => {
+      const moves = [];
+      for (const node of lines()) {
+        const place = node.getBoundingClientRect(), was = old.get(name(node));
+        if (was === undefined ? seen(place) : Math.abs(was - place.top) > 0.5 && (seen(place) || (was > 0 && was < innerHeight))) moves.push([node, was === undefined ? null : was - place.top]);
+      }
+      if (moves.length > 80) return;
+      for (const [node, by] of moves) {
+        if (by === null) node.animate([{ opacity: 0, translate: '0 -6px' }, { opacity: 1, translate: '0 0' }], { duration: time('--mid', 420), easing: motion.ease });
+        else node.animate([{ translate: '0 ' + Math.max(-innerHeight, Math.min(innerHeight, by)) + 'px' }, { translate: '0 0' }], { duration: time('--mid', 420), easing: motion.ease });
+      }
+    };
+  };
+
   /* ---- practice ---- */
   // Each kind of gradient is drawn once while nothing else is going on, one after the other and too faint to see (see
   // .nv-practice in nova.css), so that the first message does not wait for the graphics card.

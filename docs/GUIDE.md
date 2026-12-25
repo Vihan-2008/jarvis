@@ -354,6 +354,10 @@ answer it for you.
 - **Never**: typing passwords, card numbers or keys; reading saved passwords, browser profiles
   or JARVIS's own settings; acting on banking, payment, password-manager or Windows-security
   windows; commands that wipe disks, the user folder or Windows security.
+- **Private notes and commands.** JARVIS's own file tools never open a note in the `Private` folder, or one with `private: true`
+  in its header, for an AI, however its path is written. JARVIS also refuses a command that names such a note or runs in that
+  folder. It cannot tell what every command will do, though: one that works a path out by itself, a script, a coding agent or
+  a connector you added runs as you and can read what you can read. Keep what no AI may ever reach off this computer.
 - **Only after your yes** (in the window or by voice): sending, deleting, installing, shutting
   down, replacing a file, pressing buttons such as Send, Pay, Delete or Agree, typing into a
   command window. "Ask me before anything risky" can be switched off; the rest cannot.

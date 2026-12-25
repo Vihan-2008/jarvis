@@ -27,7 +27,7 @@ class TestPolicy(unittest.TestCase):
 
     def test_commands_are_sorted_into_blocked_risky_read_and_normal(self):
         for command, kind in (("Get-ChildItem C:\\Users", "read"), ("git status", "read"), ("dir | sort-object Name", "read"),
-                              ("python --version", "read"), ("New-Item notes.txt", "normal"), ("python script.py", "normal"),
+                              ("python --version", "read"), ("rustc --version", "read"), ("g++ --version", "read"), ("openssl version", "read"), ("mytool --version", "normal"), ("cargo --version", "normal"), ("make --version all", "normal"), ("New-Item notes.txt", "normal"), ("python script.py", "normal"),
                               ("Get-ChildItem > out.txt", "normal"), ("Get-Content x | ForEach-Object { $_ }", "normal"),
                               ("Remove-Item old.txt", "risky"), ("winget install vlc", "risky"), ("curl https://example.com", "risky"),
                               ("powershell -EncodedCommand AAAA", "risky"), ("git push origin main", "risky"), ("shutdown /s", "risky"),
@@ -36,6 +36,15 @@ class TestPolicy(unittest.TestCase):
                               ("Copy-Item \"$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\Default\\Login Data\" x", "blocked"),
                               ("Set-MpPreference -DisableRealtimeMonitoring $true", "blocked"), ("reg add HKLM\\Software\\x", "blocked")):
             self.assertEqual(policy.command_kind(command), kind, command)
+
+    def test_what_only_looks_on_windows_may_change_something_elsewhere(self):
+        for command, there in (("date", "read"), ("date +%s", "read"), ('date "+%d %m"', "read"), ("date -u", "read"), ("date -s 12:00", "normal"), ("date +%s -s 12:00", "normal"), ('date "+%d" -s 12:00', "normal"),
+                               ("date 12250930", "normal"), ("hostname", "read"), ("hostname -f", "read"), ("hostname den", "normal"),
+                               ("sls deploy", "normal"), ("ls /net/host/", "normal"), ("ls ~/net/notes", "read")):
+            with patch.object(policy.os, "name", "posix"):
+                self.assertEqual(policy.command_kind(command), there, command)
+        if os.name == "nt":
+            self.assertEqual(policy.command_kind("sls boiler notes.md"), "read")
 
     def test_everyday_actions_are_allowed_and_dangerous_ones_refused(self):
         for tool, args in (("open_app", {"name": "notepad"}), ("set_timer", {}), ("list_controls", {}), ("read_file", {"path": "C:\\notes\\a.txt"}),

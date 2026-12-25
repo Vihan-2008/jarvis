@@ -40,7 +40,7 @@ BUILDS = {   # name in the packages -> (archive, its SHA-256 as published in the
 }
 # Raised when anything in the finished program changes (its icon and its texts for macOS too): an update leaves the
 # program that is there alone when this says the same. tests/test_installers.py notices when it was forgotten.
-RECIPE = 2
+RECIPE = 3
 STUB = """'use strict';
 // JARVIS's window code is part of the installed app, not of this program (see installer/desktop_runtime.py).
 const fs = require('fs'), path = require('path');
@@ -266,6 +266,7 @@ def _plist(data: bytes) -> bytes:
     for key in [key for key in info if key.endswith("UsageDescription")]:
         info.pop(key)                                        # (Electron's own: camera, Bluetooth. JARVIS uses neither.)
     info.update({"CFBundleName": "JARVIS", "CFBundleDisplayName": "JARVIS", "CFBundleIdentifier": "local.jarvis.desktop", "CFBundleExecutable": "JARVIS",
+                 "CFBundleVersion": f"{VERSION}.{RECIPE}",     # (a Mac keeps the icon it knows for as long as this number is the same)
                  "CFBundleIconFile": "AppIcon", "NSHighResolutionCapable": True, "LSUIElement": True,   # (in the Dock only while its window is open)
                  **USES})
     return plistlib.dumps(info)

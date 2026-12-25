@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { writing } from '../../src/brain.ts';
 import { computer } from '../../src/computer.ts';
 import { hands } from '../../src/hands.ts';
-import { APPS, changes, chats, keys, projects, setSetting, settings, type Home as Place } from '../../src/data.ts';
+import { APPS, keys, projects, setSetting, settings, type Home as Place } from '../../src/data.ts';
 import { useStore } from '../../src/store.ts';
 import { beside, here, open, replies, replyTo, send, stop, toApps } from '../../src/talk.ts';
 import { Ask } from '../../src/ui/Ask.tsx';
@@ -17,6 +17,7 @@ import { Composer } from '../../src/ui/Composer.tsx';
 import { useFoot } from '../../src/ui/foot.ts';
 import { Orb } from '../../src/ui/Orb.tsx';
 import { useComputerLine } from '../../src/ui/Side.tsx';
+import { useChat } from '../../src/ui/useChat.ts';
 import { COLUMN, useTheme, useWide } from '../../src/ui/theme.ts';
 import { DEVICE } from '../../src/device.ts';
 
@@ -59,8 +60,7 @@ function Empty() {
 export default function Home() {
   const t = useTheme(), at = useSafeAreaInsets(), nav = useNavigation<any>(), router = useRouter(), foot = useFoot(Math.max(at.bottom, 10), 10);
   const id = useStore(here, h => h.chat), project = useStore(here, h => h.project), wide = useWide();
-  useStore(changes, c => c.chats);
-  const chat = id ? chats.get(id) : null, line = useComputerLine();
+  const chat = useChat(id), line = useComputerLine();
   const asks = useStore(computer, c => c.asks), paired = useStore(computer, c => !!c.paired), hasKey = useStore(keys, k => k.list.length > 0);
   const running = useStore(writing, w => !!id && !!w.live[id]), away = useStore(computer, c => !!chat?.remote && chat.home === 'computer' && c.busy.includes(chat.remote));
   const about = useStore(replies, r => (id ? r.of[id] ?? null : null));

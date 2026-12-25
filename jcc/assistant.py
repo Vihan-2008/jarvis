@@ -986,6 +986,9 @@ class Assistant:
         self.spare: Session | None = None
         self.spare_up: Session | None = None      # the stronger model, ready as well (see _roomy): a bigger request does not start from cold
         self.want_up = False
+        self.warm_again, self.leaving = False, threading.Event()
+        self.warmer: threading.Thread | None = None
+        self.ending: list[threading.Thread] = []      # sessions being closed beside a request: JARVIS does not quit before they are
         self.events: list[dict] = []
         self.base = 0
         self.turns: dict[str, Turn] = {}              # chat id -> the turn running there
@@ -1101,7 +1104,7 @@ class Assistant:
                 self.events, self.base = self.events[drop:], self.base + drop
             self.changed.notify_all()
         notch.chat_event(self.cfg, what, fields, self.turns)   # (the NotchPixel island, where the owner has switched it on)
-        if what in ("start", "confirm", "confirmed", "done"):
+        if what in ("start", "confirm", "asking", "confirmed", "done"):
             self._popup_kick()
 
     def _seen(self, window: str) -> None:
@@ -1924,21 +1927,38 @@ class Assistant:
             return session, True
         if session:
             return session, False
-        spare = self._take_spare(signature, options, helper) if spec[0] == "claude" else None
-        if spare:
-            session = spare      # ready and waiting: this is what makes a new chat answer quickly
-        else:
-            most = limits(self.cfg)[0]
-            while len(self.sessions) + len(self.alt) >= most:
-                idle = [s for (chat, _), s in self.alt.items() if chat not in self.turns] or [s for chat, s in self.sessions.items() if chat not in self.turns]
-                if not idle:
-                    break
-                self._end(min(idle, key=lambda s: s.used))
-            session = self._spawn(spec, options, helper)
+        waits = self._waits(spec)
+        spare = self._take_spare(signature, options, helper) if waits else None
+        most = limits(self.cfg)[0]
+        while len(self.sessions) + len(self.alt) >= most:
+            idle = [s for (chat, _), s in self.alt.items() if chat not in self.turns] or [s for chat, s in self.sessions.items() if chat not in self.turns]
+            if not idle:
+                break
+            self._end(min(idle, key=lambda s: s.used), wait=False)
+        session = spare or self._spawn(spec, options, helper)      # (a spare is ready and waiting: this is what makes a new chat answer quickly)
         self.sessions[chat_id], self.session_chat[session.id] = session, chat_id
-        if spec[0] == "claude":
+        if waits:
             self._prewarm_soon(1.5)
         return session, True
+
+    @staticmethod
+    def _waits(spec: tuple) -> bool:
+        """Is this a brain with a program of its own, which can be started before anything is asked?"""
+        from jcc import codex_brain
+        return spec[0] == "claude" or spec[1] == codex_brain.KEY
+
+    def _next_brain(self, options: dict, helper: dict) -> tuple[str, tuple]:
+        """What the owner has picked, and the brain that would answer if they asked something now. A Claude that cannot
+        answer (signed out, on its free plan, or all of its allowance used) leaves it to ChatGPT, where that is signed in."""
+        from jcc import codex_brain, placement
+        picked = str(placement.prefs(self.cfg).get("jcc-brain") or "auto")      # (the model bar in the window: sent along with every message)
+        choice = picked if picked != "auto" and valid_choice(picked) else helper["model"] or options["model"]
+        spec = self._first(choice, "")
+        if spec[0] == "claude":
+            seen = self._accounts(wait=False)
+            if seen["chatgpt"] and (seen["claude"] in ("free", "off") or all(self._blocked(("claude", name)) for name in MODELS)):
+                spec = ("api", codex_brain.KEY, codex_brain.DEFAULT)
+        return choice, spec
 
     def _take_spare(self, signature: tuple, options: dict, helper: dict):
         """The spare session made for exactly this, or None. (Called with the lock held.) One made for the other model stays
@@ -1948,12 +1968,12 @@ class Assistant:
             held = getattr(self, place)
             if not held:
                 continue
-            if held.alive() and held.signature == signature and not found:
+            if held.alive() and held.signature == signature and not found and getattr(held, "fit", lambda: True)():
                 found = held
                 setattr(self, place, None)
-            elif not held.alive() or held.signature != self._signature(held.spec, options, helper):
+            elif not held.alive() or held.signature == signature or held.signature != self._signature(held.spec, options, helper):
                 setattr(self, place, None)
-                held.close()
+                self._end(held, wait=False)
         return found
 
     def _roomy(self) -> bool:
@@ -1972,7 +1992,9 @@ class Assistant:
         if wait:
             session.close()
         else:
-            threading.Thread(target=session.close, daemon=True, name="session-end").start()
+            ending = threading.Thread(target=session.close, daemon=True, name="session-end")
+            self.ending = [one for one in self.ending if one.is_alive()] + [ending]
+            ending.start()
 
     LEAVE = 5                                                  # seconds a stopped answer has to be over
 
@@ -2014,25 +2036,45 @@ class Assistant:
 
     def _prewarm_soon(self, delay: float) -> None:
         """Start a spare session in the background, unless memory is tight or no window is open."""
-        if not self.started or self.warming or light_mode(self.cfg) or time.time() - self.last_poll > 90:
+        if not self.started or light_mode(self.cfg) or time.time() - self.last_poll > 90:
             return
-        self.warming = True
+        with self.lock:
+            if self.warming:
+                self.warm_again = True                     # (what the owner picks while one is being started counts too)
+                return
+            self.warming, self.warm_again = True, False
+            self.leaving.clear()
 
         def run():
-            time.sleep(delay)
+            self.leaving.wait(delay)
+            again = True
+            while again:
+                try:
+                    if self.started:
+                        once()
+                finally:
+                    with self.lock:
+                        again, self.warm_again = self.warm_again and self.started, False
+                        self.warming = again
+
+        def once():
             try:
                 options, helper = settings(self.cfg), active_assistant(self.cfg)
-                choice = helper["model"] or options["model"]
-                spec = self._first(choice, "")
+                choice, spec = self._next_brain(options, helper)
                 self.want_up = False
                 if choice not in MODELS and spec == ("claude", "haiku") and not self._roomy():
                     spec = ("claude", self.improver.warm_first())      # (room for one: the one this owner's requests go to)
-                if spec[0] != "claude" or self._blocked(spec) or self._accounts(wait=False)["claude"] in ("free", "off"):
-                    return                                 # a stand-in needs no warming up, and a Claude that is out would only fail
+                if not self._waits(spec) or self._blocked(spec) or spec[0] == "claude" and self._accounts(wait=False)["claude"] in ("free", "off"):
+                    return                                 # a service with a key needs no warming up, and a brain that is out would only fail
                 wanted = [("spare", spec)]
                 if choice not in MODELS and spec == ("claude", "haiku") and self._roomy() and not self._blocked(("claude", "sonnet")):
                     self.want_up = True                    # left to JARVIS: tasks of several steps go to the stronger one
                     wanted.append(("spare_up", ("claude", "sonnet")))
+                else:
+                    with self.lock:                        # (only what the owner uses now is kept waiting)
+                        left, self.spare_up = self.spare_up, None
+                    if left:
+                        left.close()
                 for place, spec in wanted:
                     with self.lock:
                         held = getattr(self, place)
@@ -2050,9 +2092,8 @@ class Assistant:
                         fresh.close()
             except (ValueError, OSError):
                 pass
-            finally:
-                self.warming = False
-        threading.Thread(target=run, daemon=True, name="assistant-prewarm").start()
+        self.warmer = threading.Thread(target=run, daemon=True, name="assistant-prewarm")
+        self.warmer.start()
 
     # ------------------------------------------------------------------ which brain answers
     def _first(self, choice: str, text: str, research: bool = False, spoken: bool = False, how: str = "", recent=(),
@@ -2458,9 +2499,12 @@ class Assistant:
                 self.limited[scope] = until
             (self.guessed.discard if outcome["until"] else self.guessed.add)(scope)
             self._end(session)
-            spares = [held for held in (self.spare, self.spare_up) if held] if spec[0] == "claude" else []
-            if spares:
-                self.spare = self.spare_up = None
+            spares = []
+            for place in ("spare", "spare_up"):
+                held = getattr(self, place)
+                if held and (held.spec[0] == "claude" if spec[0] == "claude" else held.spec[:2] == spec[:2]):
+                    spares.append(held)
+                    setattr(self, place, None)
         for spare in spares:
             spare.close()
         try:
@@ -4256,6 +4300,7 @@ class Assistant:
 
     def close(self) -> None:
         self.started = False
+        self.leaving.set()
         self.ready.stop()
         self.reminders.close()
         self.improver.close()
@@ -4271,6 +4316,9 @@ class Assistant:
             self.spare = self.spare_up = None
         for session in sessions:
             session.close()
+        until = time.monotonic() + 5
+        for one in [*self.ending, *([self.warmer] if self.warmer else [])]:      # (one that was just being started is closed by who started it)
+            one.join(max(0.0, until - time.monotonic()))
 
     def idle_check(self) -> None:
         try:
@@ -4402,14 +4450,25 @@ class Assistant:
             if turn.stopping or self.turns.get(turn.chat) is not turn:
                 return False
             self.pending[entry["id"]] = entry
-        self.emit("confirm", **{k: entry[k] for k in ("id", "question", "detail", "kind", "chat", "phone_ok", "yes", "no", "why", "say")})
+        self.emit("confirm", **{k: entry[k] for k in self.ASKED})
         entry["event"].wait(timeout)
         with self.lock:
             self.pending.pop(entry["id"], None)
         approved = entry["approved"] is True and not turn.stopping
         turn.unanswered = entry["approved"] is None and not turn.stopping
         self.emit("confirmed", id=entry["id"], approved=approved)
+        self._still_asking()
         return approved
+
+    ASKED = ("id", "question", "detail", "kind", "chat", "phone_ok", "yes", "no", "why", "say")
+
+    def _still_asking(self) -> None:
+        """The small card shows one question at a time: when one is answered, the next one comes up."""
+        with self.lock:
+            waiting = [entry for entry in self.pending.values() if entry["approved"] is None]
+        if waiting:
+            entry = min(waiting, key=lambda e: e["asked"])
+            self.emit("asking", **{k: entry[k] for k in self.ASKED})
 
     def decide(self, ident: str, approve: bool) -> dict:
         with self.lock:
