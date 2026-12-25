@@ -77,6 +77,9 @@ const web = kind => ({ preload: path.join(__dirname, 'preload.js'), contextIsola
 /* Always an ordinary window with its three buttons, where it was last; full screen is only ever asked for (F11, the menu, by
    voice), and is not kept for the next time. In it Windows shows no buttons, so the page draws the same three (nova.js). */
 function showMain({ listen = false, quiet = false } = {}) {
+  // Started in the background, a Mac keeps the whole program hidden: asked for its window, it comes out first.
+  const behind = MAC && app.isHidden();
+  if (behind) app.show();
   if (alive(windows.main)) {
     const window = windows.main;
     if (window.isMinimized()) window.restore();
@@ -100,7 +103,7 @@ function showMain({ listen = false, quiet = false } = {}) {
   for (const what of ['show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize', 'resize', 'move']) window.on(what, () => { tellSoon(); if (/mini|restore/.test(what)) button(); if (/hide|minimize/.test(what)) noCamera(); });
   window.on('closed', () => { windows.main = null; if (MAC && !quitting) { app.setActivationPolicy('accessory'); app.dock?.hide(); } tellSoon(); idle(); });
   cover(window, () => {
-    if (MAC && app.isHidden()) { tucked = true; return; }                // (put away meanwhile with Cmd+H: it comes with the others)
+    if (MAC && !behind && app.isHidden()) { tucked = true; return; }     // (put away meanwhile with Cmd+H: it comes with the others)
     if (quiet) window.showInactive(); else { window.show(); window.focus(); window.cover?.webContents.focus(); if (MAC) app.focus({ steal: true }); }
   });
   // (A page that never says that it is ready is shown as it is.)

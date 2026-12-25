@@ -130,6 +130,17 @@ test('a chat deleted there goes from here, and only the owner\'s own words from 
   assert.ok(!far.asked.some(q => q.op === 'keep' && JSON.stringify(q).includes('My own question')), 'never sent anywhere');
 });
 
+test('a chat deleted here does not come back from its copy there, until it is gone on with there', async () => {
+  const chat = chats.add('phone', 'Let go'); chats.change(chat.id, { remote: 'copy', kept: 1 });
+  add('copy', { title: 'Let go', updated: 5 });
+  chats.remove(chat.id);
+  await refresh();
+  assert.equal(chats.byRemote('copy'), null);
+  known('copy').updated = Date.now() / 1000 + 600; known('copy').title = 'Gone on with';
+  await refresh();
+  assert.equal(chats.byRemote('copy')!.title, 'Gone on with');
+});
+
 test('a new name shows at once, and goes back when the computer cannot take it', async () => {
   const c = chats.byRemote('b1') ?? chats.byRemote('a12')!;
   const doing = change(c, { title: 'My name' });

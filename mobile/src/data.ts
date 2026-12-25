@@ -82,7 +82,14 @@ export const chats = {
     db.runSync(`UPDATE chats SET ${names.map(n => `${n} = ?`).join(', ')} WHERE id = ?`, ...names.map(n => to[n]!), id);
     touched(id);
   },
+  /** A chat deleted here whose copy stays on the computer: it does not come back from there, unless it is gone on with there later. */
+  letGo(remote: string, gone = true) {
+    if (gone) db.runSync('INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)', `letgo.${remote}`, String(now() + 120));      // (the copy may still be on its way, and the two clocks differ a little)
+    else db.runSync('DELETE FROM settings WHERE name = ?', `letgo.${remote}`);
+  },
   remove(id: string) {
+    const chat = chats.get(id);
+    if (chat?.home === 'phone' && chat.remote) chats.letGo(chat.remote);
     messages.list(id).forEach(m => m.files.forEach(dropFile));
     jobs.of(id).forEach(j => j.files.forEach(dropFile));
     db.withTransactionSync(() => { for (const t of ['messages', 'jobs']) db.runSync(`DELETE FROM ${t} WHERE chat = ?`, id); db.runSync('DELETE FROM chats WHERE id = ?', id); });
@@ -95,7 +102,9 @@ export const chats = {
   fromComputer(rows: Listed[], tell = true) {
     db.withTransactionSync(() => {
       const known = new Map(db.getAllSync<Chat>(`${rowChat} WHERE remote IN (${rows.map(() => '?').join(',')})`, ...rows.map(r => r.id)).map(c => [c.remote, c]));
+      const letGo = new Map(db.getAllSync<{ name: string; value: string }>("SELECT name, value FROM settings WHERE name LIKE 'letgo.%'").map(r => [r.name.slice(6), Number(r.value)]));
       for (const row of rows) {
+        if (letGo.has(row.id)) { if (row.updated <= letGo.get(row.id)!) continue; chats.letGo(row.id, false); }
         const had = known.get(row.id), id = had?.id ?? fresh();
         const to = { title: row.title, updated: row.updated, project: row.project ?? had?.project ?? '', parent: row.parent ?? had?.parent ?? '', source: row.source ?? had?.source ?? '', older: Number(row.older ?? had?.older ?? 0) };
         if (!had) db.runSync("INSERT INTO chats (id, home, remote, title, updated) VALUES (?, 'computer', ?, ?, ?)", id, row.id, row.title, row.updated);
@@ -238,6 +247,7 @@ export function forgetComputer() {
     db.runSync("DELETE FROM messages WHERE chat IN (SELECT id FROM chats WHERE home = 'computer')");
     db.runSync('DELETE FROM jobs');
     db.runSync("DELETE FROM chats WHERE home = 'computer'");
+    db.runSync("DELETE FROM settings WHERE name LIKE 'letgo.%'");
     db.runSync("UPDATE chats SET remote = '', kept = MIN(kept, 0), project = '', older = 0 WHERE home = 'phone'");
     db.runSync('DELETE FROM projects');
   });

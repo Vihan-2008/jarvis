@@ -247,7 +247,7 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:8765/ || { echo "JARVIS stopped by itself"; exit 1; }
           echo "JARVIS still answers 20 seconds later"
           # Opened from its icon: its own window, on this Mac's screen.
-          python scripts/window_check.py --app-dir "$RUNNER_TEMP/JARVIS2" --shot "$RUNNER_TEMP/shots/mac-opened.png" || { tail -n 20 "$HOME/Library/Application Support/JarvisCommand/service.log"; exit 1; }
+          python scripts/window_check.py --app-dir "$RUNNER_TEMP/JARVIS2" --shot "$RUNNER_TEMP/shots/mac-opened.png" || { window=wrong; tail -n 20 "$HOME/Library/Application Support/JarvisCommand/service.log"; }
           for i in $(seq 1 20); do pgrep -f "JARVIS2/bin/jarvis-menu" >/dev/null && break; sleep 1; done
           pgrep -fl "JARVIS2/bin/jarvis-menu" && echo "the menu-bar icon is running"
           # The first command, as a new user gives it (typed; no AI account): JARVIS does it itself.
@@ -265,6 +265,8 @@ jobs:
           test ! -e "$RUNNER_TEMP/JARVIS2" && test ! -e "$app" && test ! -e "$agent"
           test ! -e "$RUNNER_TEMP/Vault2" && ls "$HOME/.Trash" | grep -q '^Vault2 '
           echo "uninstalled: app, app bundle and login item gone; the notes went to the Trash, as asked"
+          # (Said only now: a JARVIS left running would fail every step after this one too.)
+          if [ "${window:-}" = wrong ]; then echo "JARVIS's window did not open or did not follow the mouse (see above)."; exit 1; fi
       - name: The disk image, opened as a person opens it
         if: ${{ !cancelled() }}
         run: |

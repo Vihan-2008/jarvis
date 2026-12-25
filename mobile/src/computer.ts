@@ -382,6 +382,7 @@ export async function keepOne(id: string) {
   const all = messages.list(id).filter(m => m.status === 'done' && m.text);
   if (all.length <= chat.kept) return;
   const got = await ask('keep', { id: chat.id, title: chat.title, project: chat.project, messages: all.map(m => ({ role: m.role, text: m.text.slice(0, 60_000), at: m.at })) });
+  if (!chats.get(id)) { if (got.chat) chats.letGo(got.chat); return; }      // (deleted here meanwhile: the copy does not come back as a chat)
   if ((chats.get(id)?.kept ?? -1) < 0) return;                // (meanwhile it became one that stays here)
   if (got.gone) return chats.change(id, { kept: -1 });         // (deleted there: it stays only here)
   const twin = chats.byRemote(got.chat);
