@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jcc import agents, guard, receipts, workspace, models, efficiency, profiles
+from jcc import aimark, agents, guard, receipts, workspace, models, efficiency, profiles
 from jcc.lock import InstanceLock
 from jcc.config import ROOT, Config, ProjectCfg
 from jcc.redact import redact
@@ -78,6 +78,7 @@ def detached_spawn(argv: list[str], cwd: Path, env: dict[str, str]) -> int:
     p = subprocess.Popen(argv, cwd=cwd, env=env, creationflags=flags,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, close_fds=True, start_new_session=sys.platform != "win32")
+    aimark.mark(getattr(p, "_handle", None))                 # (all it starts is for an AI, also what cannot be marked itself: jcc/aimark.py)
     return p.pid
 
 

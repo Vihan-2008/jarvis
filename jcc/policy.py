@@ -102,6 +102,9 @@ DANGEROUS_PLACE = re.compile(
     r"drivers[\\/]etc[\\/]hosts|[\\/]system32[\\/]|\.gitconfig$|settings\.json$|library[\\/]launch(agents|daemons)[\\/]|\.zprofile$|\.zshenv$|\.zlogin$|"
     r"(^|[\\/])\.profile$|(^|[\\/])\.config[\\/]autostart[\\/]|/etc/(hosts|crontab|profile)$", re.I)
 
+PORT = 8765
+# JARVIS's own address on this computer: its window answers there, and with it every button.
+OWN_ADDRESS = re.compile(r"(?:\b127\.[\d.]+|\blocalhost|\b0\.0\.0\.0|\[::1\]|\[::ffff:[\w.:]+\]|0x7f\w*|\b2130706433)\W{1,6}(?:port\W{1,4})?" + str(PORT) + r"\b|x-jcc-(?:token|voice|tray|sync)|[\\/]tray-key\b", re.I)
 BLOCKED_COMMAND = re.compile(
     r"format-volume|\bformat\s+[a-z]:|diskpart|clear-disk|remove-partition|initialize-disk|bcdedit|cipher\s+/w|vssadmin|wbadmin|"
     r"disable-computerrestore|mimikatz|sekurlsa|procdump|lsass|ntds\.dit|cmdkey|vaultcmd|credentialmanager|get-storedcredential|"
@@ -299,7 +302,7 @@ def _git_looks(words: list[str]) -> bool:
 def command_kind(command: str) -> str:
     """blocked | risky | read (changes nothing) | normal."""
     text = " ".join(str(command).split())
-    if BLOCKED_COMMAND.search(text):
+    if BLOCKED_COMMAND.search(text) or OWN_ADDRESS.search(text):
         return "blocked"
     if RISKY_COMMAND.search(text):
         return "risky"
@@ -783,6 +786,8 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         command = str(args.get("command", ""))
         kind = command_kind(command)
         where = str(args.get("folder") or "")
+        if OWN_ADDRESS.search(command):
+            return _deny("JARVIS does not run commands that reach JARVIS itself.")
         if kind == "blocked" or where and BLOCKED_COMMAND.search(where + "/" + command):
             return _deny("JARVIS does not run commands that touch disks, saved passwords, browser profiles or the system's security.")
         far = careful and bool(re.match(r"\s*[\\/]{2}", where))

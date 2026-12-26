@@ -312,6 +312,7 @@ function watch(window, kind) {
     if (items.length) Menu.buildFromTemplate(items).popup({ window });
   });
   page.on('render-process-gone', (_, what) => { if (!quitting && what.reason !== 'clean-exit' && alive(window)) setTimeout(() => { if (alive(window)) window.webContents.reload(); }, 800); });
+  if (kind === 'main') page.on('did-navigate', (_, address, code) => { if (ours(address)) keptOut = code === 403; });
   if (kind !== 'page') page.on('did-fail-load', (_, code, why, address, mainFrame) => {
     if (!mainFrame || code === -3 || !ours(address)) return;             // (-3: another page was asked for meanwhile)
     known = '';
@@ -456,7 +457,9 @@ async function line() {
   }
 }
 /* With no window open and none kept ready, there is nothing to stay for. */
-function idle() { if (!quitting && !alive(windows.main) && !extras.size && !alive(windows.mini) && !alive(windows.bar)) quit(); }
+// (Kept out: this program was started by an AI, so JARVIS shows it nothing (jcc/aimark.py). It ends with its window, and the next one opened from the icon is let in.)
+let keptOut = false;
+function idle() { if (!quitting && !alive(windows.main) && (keptOut || !extras.size && !alive(windows.mini) && !alive(windows.bar))) quit(); }
 function quit() { quitting = true; app.quit(); setTimeout(() => app.exit(0), 3000).unref?.(); }
 
 function menu() {

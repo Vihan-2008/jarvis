@@ -113,6 +113,11 @@ FEEDBACK_POLICY = ("sandbox allow-scripts allow-forms; default-src 'none'; scrip
                    "connect-src https://vihan-2008.github.io https://api.web3forms.com; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
 # The listening worker (jcc/static/nova-ears-worker.js) runs the speech models with WebAssembly, loaded from this app only.
 WORKER_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+# Shown where the window is not given out (jcc/aimark.py). Its title is JARVIS's own: that is how jcc/desktop.py knows that JARVIS runs.
+NOT_HERE = ("<!doctype html><html lang=en><meta charset=utf-8><title>JARVIS</title><style>body{margin:0;min-height:100vh;display:grid;place-content:center;"
+            "text-align:center;background:#0b0c0f;color:#f2f2f3;font:17px/1.5 system-ui,sans-serif;padding:24px;box-sizing:border-box}h1{font-size:24px;margin:0 0 8px}"
+            "p{margin:0;color:#b9bac0;max-width:26em}</style><h1>Open JARVIS yourself</h1>"
+            "<p>This window was opened by an AI, so JARVIS stays closed here. Close it, then open JARVIS from its own icon.</p></html>")
 WINDOW_POLICY = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 
@@ -1358,6 +1363,10 @@ def make_handler(state: GuiState, port: int) -> type[BaseHTTPRequestHandler]:
             if url.path in ("/", "/index.html", "/bar"):
                 if not self._same_user():
                     self._json(HTTPStatus.FORBIDDEN, {"error": "JARVIS only opens for the account on this computer that started it."})
+                    return
+                from jcc import aimark, peer
+                if aimark.refuses(peer.caller(self.client_address[1], self.server.server_address[1])):
+                    self._send(HTTPStatus.FORBIDDEN, NOT_HERE.encode("utf-8"), "text/html; charset=utf-8", WINDOW_POLICY)
                     return
                 self._page(url.path == "/bar")
                 return

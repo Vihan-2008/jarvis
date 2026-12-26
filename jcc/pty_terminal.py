@@ -18,6 +18,8 @@ import uuid
 from ctypes import wintypes
 from pathlib import Path
 
+from jcc import aimark
+
 AVAILABLE = False
 MAX_BUFFER = 600_000
 
@@ -178,6 +180,7 @@ class _ConPtyTerminal:
         if not ok:
             self._release()
             raise ValueError("Could not start the terminal.")
+        aimark.mark(self.process.hProcess)                  # (an AI may be what runs in it)
         self.reader = threading.Thread(target=self._read, daemon=True, name="pty-reader")
         self.reader.start()
 
@@ -307,7 +310,7 @@ class _PosixPtyTerminal(_Output):
         try:
             _window_size(follower, self.cols, self.rows)
             argv = list(command) if command else [user_shell(), "-l"]
-            env = {**os.environ, "TERM": "xterm-256color"}
+            env = {**aimark.surroundings(), "TERM": "xterm-256color"}
             self.process = subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=follower, stdout=follower, stderr=follower, close_fds=True,
                                             start_new_session=True, preexec_fn=_take_terminal)
         except (OSError, ValueError, subprocess.SubprocessError):

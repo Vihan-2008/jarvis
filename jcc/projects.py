@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from jcc import toolbox
+from jcc import aimark, toolbox
 from jcc.config import ProjectCfg
 from jcc.redact import redact
 
@@ -94,8 +94,7 @@ def run_checks(project: ProjectCfg, wt: Path, env: dict[str, str],
                 if code in (130, 131):
                     break
                 continue
-            p = subprocess.run(argv, cwd=wt, env=check_env(project, wt, env),
-                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+            p = aimark.run(argv, cwd=wt, env=check_env(project, wt, env), text=True, encoding="utf-8", errors="replace",
                                  timeout=max(1, int(deadline-time.monotonic())), stdin=subprocess.DEVNULL,
                                  creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             out = (p.stdout or "") + (p.stderr or "")

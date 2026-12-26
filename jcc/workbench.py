@@ -14,6 +14,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
+from jcc import aimark
 from jcc.config import Config
 from jcc.redact import redact
 from jcc.vault import Vault, atomic_write, render_note
@@ -40,7 +41,9 @@ class Terminal:
         self.lock = threading.Lock()
         self.proc = subprocess.Popen(argv, cwd=cwd,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0, start_new_session=not self.windows)
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0, start_new_session=not self.windows,
+                env=aimark.surroundings())
+        aimark.mark(getattr(self.proc, "_handle", None))          # (an AI may be what runs in it)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 

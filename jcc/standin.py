@@ -21,7 +21,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from jcc import providers
+from jcc import aimark, providers
 from jcc.config import ROOT
 from jcc.redact import redact
 
@@ -182,11 +182,12 @@ class ToolHelper:
     def __init__(self, port: int, key: str, session: str, state_dir, pc_control: bool, popen=subprocess.Popen):
         python = Path(sys.executable)
         python = python.with_name("python.exe") if python.name.lower() == "pythonw.exe" else python
-        env = {**os.environ, "PYTHONPATH": str(ROOT), "JCC_VOICE_PORT": str(port), "JCC_VOICE_KEY": key, "JCC_VOICE_SESSION": session,
+        env = {**aimark.surroundings(), "PYTHONPATH": str(ROOT), "JCC_VOICE_PORT": str(port), "JCC_VOICE_KEY": key, "JCC_VOICE_SESSION": session,
                "JCC_VOICE_STATE": str(state_dir), "JCC_VOICE_PC": "1" if pc_control else "0", "PYTHONIOENCODING": "utf-8",
                "JCC_VOICE_READS": "5500"}      # (call, below, passes on 6,000 characters: a part of a file has to fit in that, with its last line)
         self.proc = popen([str(python), "-m", "jcc.voice_tools"], cwd=str(ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        aimark.mark(getattr(self.proc, "_handle", None))
         self.next, self.lock = 0, threading.Lock()
         self._ask("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "jarvis-standin", "version": "1.0"}})
 

@@ -16,6 +16,7 @@ from jcc import system, webview
 LOGIN = b"""<!doctype html><title>Members</title><body><h1>Hello page</h1><p>Visible words here.</p>
 <form onsubmit="event.preventDefault()"><input name="email" type="email"><input name="pw" type="password">
 <button id="go">Enter</button></form></body>"""
+AROUND = LOGIN + b"<iframe id='inside' src='%s/members'></iframe>"
 PRIVATE = b"<!doctype html><title>Sign in to your bank</title><body>Balance: 100</body>"
 
 
@@ -25,6 +26,8 @@ class Pages(BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = PRIVATE if self.path.startswith("/private") else LOGIN
+        if self.path.startswith("/around/"):
+            body = AROUND % ("http://127.0.0.1:" + self.path[8:]).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -141,6 +144,25 @@ class TestLiveBrowser(unittest.TestCase):
         self.assertFalse(self.view.snapshot(-1)["can_fill"])
         with self.assertRaises(ValueError):
             self.view.login("fill")
+
+    def test_2a_a_page_cannot_pass_for_the_one_it_shows_inside(self):
+        other = ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        port = other.server_address[1]
+        self.store.items[f"web/127.0.0.1:{port}"] = json.dumps({"u": "me@example.com", "p": "made up"})
+        self.addCleanup(self.store.items.pop, f"web/127.0.0.1:{port}", None)
+        self.view.open(f"{self.base}/around/{port}")
+        self.settle(lambda s: not s["loading"] and s["url"].endswith(f"/around/{port}"))
+        self.run_js(f"document.getElementById('inside').src='http://127.0.0.1:{port}/members#x';1")
+        time.sleep(1)
+        snap = self.view.snapshot(-1)
+        self.assertEqual(snap["site"], webview.site_of(self.base))
+        self.assertFalse(snap["can_fill"])
+        self.run_js("document.querySelector('[name=pw]').value='made up as well';document.getElementById('go').click();1")
+        self.assertEqual(self.settle(lambda s: s["login_offer"])["login_offer"]["site"], webview.site_of(self.base))
+        self.view.login("dismiss")
 
     def test_2b_the_hidden_browser_opens_no_network_port(self):
         import subprocess

@@ -540,9 +540,9 @@ const webBack = iconButton('chev', 'Back', 'Go back one page'), webFwd = iconBut
 webBack.firstChild.style.transform = 'rotate(90deg)'; webFwd.firstChild.style.transform = 'rotate(-90deg)';
 const webForm = el('form', { style: 'flex:1;display:flex;min-width:0' }), webUrl = el('input', { type: 'text', placeholder: 'Search or type a web address', 'aria-label': 'Web address or search', autocomplete: 'off', spellcheck: false });
 webForm.append(webUrl);
-const webFill = textButton('check', 'Fill sign-in', 'Fill in the sign-in you saved for this site'), webOut = iconButton('globe', 'Open in my own browser', 'Open this page in your usual browser instead');
+const webFill = textButton('check', 'Fill sign-in', 'Fill in the sign-in you saved for this site'), webLast = iconButton('clock', 'Fill in the previous sign-in', 'Fill in the sign-in that was saved here before this one'), webOut = iconButton('globe', 'Open in my own browser', 'Open this page in your usual browser instead');
 const webFull = iconButton('full', 'Full screen', 'Fill the whole screen with this page. Press Esc to leave.');
-webFill.classList.add('hidden'); webBar.append(webBack, webFwd, webReload, webForm, webFill, webFull, webOut);
+webFill.classList.add('hidden'); webLast.classList.add('hidden'); webBar.append(webBack, webFwd, webReload, webForm, webLast, webFill, webFull, webOut);
 // Full screen: from the button here, or when the page itself asks (for example a video player).
 let remoteFull = false;
 const goFull = () => webView.requestFullscreen().catch(() => notify('Press the full screen button in the browser bar to fill the screen.'));
@@ -632,13 +632,14 @@ let webSite = '', webSkip = '', offerSig = '';
 function drawChip() { const on = !!webSite && webSite !== webSkip && !web.classList.contains('hidden'); pageChip.classList.toggle('hidden', !on); if (on) pageChip.innerHTML = icon('globe') + '<span>' + esc(webSite) + '</span>' + icon('x'); }
 function webState(snap) {
   webSite = snap.running && /^https?:/.test(snap.url) ? snap.site : ''; if (webSkip && webSkip !== webSite) webSkip = ''; drawChip();
-  webFill.classList.toggle('hidden', !snap.can_fill);
-  const offer = snap.login_offer, sig = offer ? offer.site + '|' + offer.user : '';
-  if (sig !== offerSig) { offerSig = sig; webOffer.classList.toggle('hidden', !offer); if (offer) webOffer.innerHTML = '<span>Save your sign-in for <b>' + esc(offer.site) + '</b>' + (offer.user ? ' (' + esc(offer.user) + ')' : '') + '? It is kept in Windows’ own secure store.</span><button class="primary" data-login="save">Save</button><button class="plain" data-login="dismiss">Not now</button><button class="plain" data-login="never" data-tip="Never offer to save for this site">Never</button>'; }
+  webFill.classList.toggle('hidden', !snap.can_fill); webLast.classList.toggle('hidden', !snap.can_previous);
+  const offer = snap.login_offer, sig = offer ? offer.site + '|' + offer.user + '|' + offer.replaces : '';
+  if (sig !== offerSig) { offerSig = sig; webOffer.classList.toggle('hidden', !offer); if (offer) webOffer.innerHTML = '<span>' + (offer.replaces ? 'Replace the sign-in saved for <b>' : 'Save your sign-in for <b>') + esc(offer.site) + '</b>' + (offer.user ? ' (' + esc(offer.user) + ')' : '') + '? ' + (offer.replaces ? 'The one you have now stays for 30 days, in case you need it.' : 'It is kept in Windows’ own secure store.') + '</span><button class="primary" data-login="save">' + (offer.replaces ? 'Replace' : 'Save') + '</button><button class="plain" data-login="dismiss">Not now</button><button class="plain" data-login="never" data-tip="Never offer to save for this site">Never</button>'; }
 }
 pageChip.onclick = () => { webSkip = webSite; drawChip(); notify('This page will not be sent with your message.'); };
 webOffer.addEventListener('click', async e => { const b = e.target.closest('[data-login]'); if (!b) return; try { await webCall({ action: 'login', decision: b.dataset.login }); webOffer.classList.add('hidden'); offerSig = ''; if (b.dataset.login === 'save') notify('Sign-in saved. Use Fill sign-in next time.'); } catch (error) { toast(error.message); } });
 webFill.onclick = () => webCall({ action: 'login', decision: 'fill' }).then(() => webView.focus()).catch(error => toast(error.message));
+webLast.onclick = () => webCall({ action: 'login', decision: 'previous' }).then(() => webView.focus()).catch(error => toast(error.message));
 new MutationObserver(drawChip).observe(web, { attributes: true, attributeFilter: ['class'] });
 N.openWeb = query => { openPane('browser'); return webOpen(query); };
 N.pageForSend = async () => { if (pageChip.classList.contains('hidden')) return false; try { const d = await webCall({ action: 'text', auto: true }); if (d.skipped) { notify(d.reason); return false; } return true; } catch { return false; } };

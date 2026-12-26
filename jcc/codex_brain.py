@@ -38,6 +38,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from jcc import aimark
 from jcc.config import ROOT
 from jcc.redact import redact
 from jcc.vault import atomic_write
@@ -221,7 +222,7 @@ class CodexSession:
         atomic_write(self.instructions, system)
         from jcc.jobs import scrub_env
         # (No keys of the owner's pass to Codex: it answers with the ChatGPT sign-in only, never an API key it finds lying about.)
-        self.env = {**scrub_env(dict(os.environ)), "PYTHONPATH": str(ROOT), "JCC_VOICE_PORT": str(port), "JCC_VOICE_KEY": key, "JCC_VOICE_SESSION": ident,
+        self.env = {**aimark.surroundings(scrub_env(dict(os.environ))), "PYTHONPATH": str(ROOT), "JCC_VOICE_PORT": str(port), "JCC_VOICE_KEY": key, "JCC_VOICE_SESSION": ident,
                     "JCC_VOICE_STATE": str(cfg.state_dir), "JCC_VOICE_PC": "1" if pc_control else "0", "PYTHONIOENCODING": "utf-8"}
         self.talk: list[tuple] = []     # (asked, answered, the tools used for it)
         # The request in its owner's own words, without what is sent around it; and what was said in the chat before this
@@ -401,6 +402,7 @@ class CodexSession:
                 self.proc = self.popen(argv, cwd=str(self.work), env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                aimark.mark(getattr(self.proc, "_handle", None))
             proc = self.proc
         except OSError as problem:
             yield {"type": "result", "is_error": True, "result": "Codex could not be started: " + redact(str(problem))[:200], "usage": {}}
@@ -604,6 +606,7 @@ class _Open:
                 self.proc = session.popen(server_command(session.exe, others), cwd=str(session.work), env=session.env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                aimark.mark(getattr(self.proc, "_handle", None))
             threading.Thread(target=self._read, args=(self.proc,), daemon=True, name="codex-open-read").start()
             from jcc import __version__
             self._call("initialize", {"clientInfo": {"name": "jarvis", "title": "JARVIS", "version": __version__},

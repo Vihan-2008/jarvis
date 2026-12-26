@@ -35,7 +35,8 @@ LOGIN_WATCH = ("(()=>{if(window.__jv)return;window.__jv=1;const T=['text','email
                "addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('button,input[type=submit],[role=button]');if(b)grab(b.form||b.closest('form'))},true)})()")
 SCREEN_WATCH = ("(()=>{if(window.__jf)return;window.__jf=1;document.addEventListener('fullscreenchange',()=>{"
                 "try{window.jarvisScreen(document.fullscreenElement?'1':'0')}catch(e){}})})()")
-LOGIN_FILL = ("((u,p)=>{const T=['text','email','tel',''];const vis=i=>i.offsetParent!==null;"
+LOGIN_FILL = ("((u,p,o)=>{if(location.origin!==o||top!==window)return 'elsewhere';const T="      # (the page itself is asked where it is, in the same step)
+              "['text','email','tel',''];const vis=i=>i.offsetParent!==null;"
               "const set=(el,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,v);"
               "el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))};"
               "const pw=[...document.querySelectorAll('input[type=password]')].find(vis);"
@@ -53,6 +54,8 @@ MAC_COMMANDS = {("a", None): "selectAll", ("c", None): "copy", ("x", None): "cut
                 ("backspace", None): "deleteToBeginningOfLine"}
 SELECTED = ("(()=>{const e=document.activeElement;return e&&e.type!=='password'&&typeof e.selectionStart==='number'&&e.selectionEnd>e.selectionStart"
             "?e.value.slice(e.selectionStart,e.selectionEnd):String(getSelection())})()")
+
+PREVIOUS_FOR = 30 * 24 * 3600        # a replaced sign-in can be used again for so long
 
 
 class CredentialStore:
@@ -87,6 +90,14 @@ def sign_in_site(url: str) -> str:
     parsed = urlparse(url)
     local = parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")   # this PC itself: nobody in between
     return site_of(url) if parsed.scheme == "https" or local else ""
+
+
+def origin_of(url: str) -> str:
+    """The address up to its site, written as a page itself names it (location.origin)."""
+    parsed = urlparse(url)
+    usual = {"https": 443, "http": 80}.get(parsed.scheme)
+    host = parsed.hostname or ""
+    return f"{parsed.scheme}://{f'[{host}]' if ':' in host else host}" + (f":{parsed.port}" if parsed.port and parsed.port != usual else "")
 
 
 def find_browser() -> str | None:
@@ -398,7 +409,7 @@ class WebView:
         if old:
             old.close()
         self.active, self.url = target["id"], target.get("url", "") if target.get("url") != "about:blank" else ""
-        self.contexts, self.offer, self.chooser, self.main_frame, self.loading = {}, None, None, "", False
+        self.contexts, self.offer, self.chooser, self.main_frame, self.loading = {}, None, None, target["id"], False      # (a tab and its main frame have one name)
         self.fullscreen = False
         with self.changed:
             self.frame = b""
@@ -619,14 +630,15 @@ class WebView:
                     self._touch()
                 elif method == "Runtime.executionContextCreated":
                     context = params.get("context", {})
-                    self.contexts[context.get("id")] = (context.get("auxData") or {}).get("frameId", "")
+                    self.contexts[context.get("id")] = ((context.get("auxData") or {}).get("frameId", ""), str(context.get("origin") or ""))
                 elif method == "Runtime.executionContextsCleared":
                     self.contexts = {}
                 elif method == "Runtime.bindingCalled" and params.get("name") == "jarvisLogin":
                     # Only the page the owner is looking at may offer a sign-in, never an embedded frame.
-                    if self.contexts.get(params.get("executionContextId")) == self.main_frame:
-                        self._offer(params.get("payload", ""))
-                elif method == "Page.navigatedWithinDocument":
+                    frame, origin = self.contexts.get(params.get("executionContextId"), ("", ""))
+                    if frame and frame == self.main_frame:
+                        self._offer(params.get("payload", ""), origin)
+                elif method == "Page.navigatedWithinDocument" and params.get("frameId") == self.main_frame:      # (a page inside the page does not say where we are)
                     self.url = params.get("url", self.url)
                     self._touch()
                 elif method in ("Page.frameStartedLoading", "Page.frameStoppedLoading"):
@@ -670,8 +682,10 @@ class WebView:
             self.known[site] = data if isinstance(data, dict) and data.get("p") else None
         return self.known[site]
 
-    def _offer(self, payload: str) -> None:
-        site = sign_in_site(self.url)
+    def _offer(self, payload: str, origin: str) -> None:
+        """Offer to keep what was typed, for the site the browser says that page is from: never for the address in the bar,
+        which is already the next page's while the last one is still there."""
+        site = sign_in_site(origin)
         try:
             data = json.loads(payload)
             user, password = str(data.get("u", ""))[:200], str(data.get("p", ""))[:300]
@@ -689,21 +703,27 @@ class WebView:
         if decision in ("save", "dismiss", "never"):
             offer, self.offer = self.offer, None
             if offer and decision == "save":
-                self.store.set("web/" + offer["site"], json.dumps({"u": offer["u"], "p": offer["p"]}))
-                self.known[offer["site"]] = {"u": offer["u"], "p": offer["p"]}
+                new, last = {"u": offer["u"], "p": offer["p"]}, self._saved(offer["site"])
+                # (The site may still refuse the new one, or it is another account: the last one stays for a while.)
+                self._keep(offer["site"], {**new, "old": {"u": last.get("u", ""), "p": last["p"], "at": int(time.time())}} if last else new)
             elif offer and decision == "never":
                 from jcc.vault import atomic_write
                 atomic_write(self.cfg.state_dir / "web-never-save.json", json.dumps(sorted({*self._never(), offer["site"]})[:500]))
             self._touch()
             return {"ok": True}
-        if decision == "fill":
+        if decision in ("fill", "previous"):
             saved = self._saved(site)
-            if not saved:
+            use = self._previous(saved) if decision == "previous" else saved
+            if not use:
                 raise ValueError("No saved sign-in for this site.")
-            result = self.call("Runtime.evaluate", {"expression": LOGIN_FILL + "(" + json.dumps(saved.get("u", "")) + "," + json.dumps(saved["p"]) + ")",
-                                                    "returnByValue": True})
-            if not (result or {}).get("result", {}).get("value"):
+            given = ",".join(json.dumps(part) for part in (use.get("u", ""), use["p"], origin_of(self.url)))
+            result = ((self.call("Runtime.evaluate", {"expression": f"{LOGIN_FILL}({given})", "returnByValue": True}) or {}).get("result") or {}).get("value")
+            if result == "elsewhere":
+                raise ValueError("The page is still changing. Try again when it has loaded.")
+            if not result:
                 raise ValueError("There is no sign-in box on this page to fill.")
+            if decision == "previous":                       # the two change places: neither is lost
+                self._keep(site, {"u": use.get("u", ""), "p": use["p"], "old": {"u": saved.get("u", ""), "p": saved["p"], "at": int(time.time())}})
             return {"filled": True}
         if decision == "forget":
             if self._saved(site):
@@ -714,6 +734,21 @@ class WebView:
                 self.known[site] = None
             return {"ok": True}
         raise ValueError("Unknown sign-in action.")
+
+    def _keep(self, site: str, entry: dict) -> None:
+        try:
+            self.store.set("web/" + site, json.dumps(entry))
+        except (OSError, ValueError, RuntimeError):
+            if "old" not in entry:
+                raise
+            raise ValueError("This sign-in could not be saved. The one saved before is still there.") from None
+        self.known[site] = entry
+
+    @staticmethod
+    def _previous(saved: dict | None) -> dict | None:
+        """The sign-in that was replaced, for as long as it may still be needed."""
+        old = (saved or {}).get("old")
+        return old if isinstance(old, dict) and old.get("p") and time.time() - float(old.get("at") or 0) < PREVIOUS_FOR else None
 
     def _touch(self) -> None:
         with self.changed:
@@ -838,8 +873,9 @@ class WebView:
         if offer and time.time() - offer["at"] > 180:
             offer = self.offer = None
         return {"running": self.running(), "seq": seq, "url": self.url, "loading": self.loading, "site": site,
-                "login_offer": {"site": offer["site"], "user": offer["u"]} if offer else None,
+                "login_offer": {"site": offer["site"], "user": offer["u"], "replaces": bool(self._saved(offer["site"]))} if offer else None,
                 "can_fill": bool(self._saved(site)) if self.running() else False,
+                "can_previous": bool(self._previous(self._saved(site))) if self.running() else False,
                 "tabs": self.tabs(), "file_request": bool(self.chooser), "fullscreen": self.fullscreen,
                 "downloads": [{"id": d["id"], "name": d["name"], "state": d["state"]} for d in self.downloads],
                 "width": self.width, "height": self.height,

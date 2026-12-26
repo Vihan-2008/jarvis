@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from jcc import agents, projects, receipts, efficiency, sessions, job_control, learning, activity, resilience, budgets
-from jcc import live, system, permissions, toolbox, profiles
+from jcc import aimark, live, system, permissions, toolbox, profiles
 
 NO_LIMIT = 7 * 24 * 3600
 RETRY_PAUSE_S = 5                 # before an agent that stopped with an error tries once more
@@ -77,10 +77,11 @@ Runner = Callable[[list[str], Path, dict[str, str], int], tuple[int, str]]
 def run_process(argv: list[str], cwd: Path, env: dict[str, str], timeout_s: int) -> tuple[int, str]:
     p = None
     try:
-        child_env = {k: v for k, v in env.items() if k != "JCC_CONTROL_FILE"}
+        child_env = aimark.surroundings({k: v for k, v in env.items() if k != "JCC_CONTROL_FILE"})
         p = subprocess.Popen(argv, cwd=cwd, env=child_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
                              creationflags=system.no_window(), **system.own_group())
+        aimark.mark(getattr(p, "_handle", None))
         process_file=Path(env['JCC_CONTROL_FILE']).parent/'active-process.json' if env.get('JCC_CONTROL_FILE') else None
         if process_file:atomic_write(process_file,json.dumps({'pid':p.pid,'identity':resilience.process_identity(p.pid),'at':time.time()}))
         # Read both pipes as the agent writes, so progress can be shown live and neither pipe fills.

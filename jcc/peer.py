@@ -221,6 +221,43 @@ def answered_by_me(client_port: int, server_port: int) -> bool | None:
     return same_user(server_port, client_port)
 
 
+def caller(client_port: int, server_port: int) -> int | None:
+    """The process that opened this connection, or None when it cannot be told."""
+    try:
+        if os.name == "nt":
+            return _owner_of_connection(int(client_port), int(server_port))
+        if sys.platform == "darwin":
+            done = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.geteuid()), f"-iTCP@127.0.0.1:{int(client_port)}", "-Fpn"],
+                                  capture_output=True, text=True, timeout=5)
+            pid = None
+            for line in done.stdout.splitlines():
+                pid = int(line[1:]) if line.startswith("p") else pid
+                if line == f"n127.0.0.1:{int(client_port)}->127.0.0.1:{int(server_port)}":
+                    return pid
+            return None
+        return _pid_linux(int(client_port), int(server_port))
+    except (OSError, ValueError, IndexError, struct.error, AttributeError, subprocess.SubprocessError):
+        return None
+
+
+def _pid_linux(client_port: int, server_port: int) -> int | None:
+    inode = None
+    for name in ("tcp", "tcp6"):
+        with open(f"/proc/net/{name}", encoding="ascii") as rows:
+            for part in (row.split() for row in rows):
+                if part[1].endswith(f"0100007F:{client_port:04X}") and part[2].endswith(f"0100007F:{server_port:04X}"):
+                    inode = part[9]
+    if inode in (None, "0"):
+        return None
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if any(os.readlink(f"/proc/{pid}/fd/{one}") == f"socket:[{inode}]" for one in os.listdir(f"/proc/{pid}/fd")):
+                return int(pid)
+        except OSError:                                      # (ended meanwhile, or somebody else's)
+            continue
+    return None
+
+
 def same_user(client_port: int, server_port: int) -> bool | None:
     """True if the caller runs as the same account, False if it is another account, None if unknown."""
     if os.name != "nt":

@@ -23,7 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from jcc import system
+from jcc import aimark, system
 from jcc import failover, live, memory, notch, pcsound, playbooks, policy, quick, receipts
 from jcc import cards, carry, profiles, reach
 from jcc.apppanels import AppPanels
@@ -851,9 +851,10 @@ class Session:
 
     def __init__(self, argv, cwd, env, popen=subprocess.Popen, ident: str = "", config: Path | None = None):
         self.id, self.config, self.signature = ident, config, None
-        self.proc = popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        self.proc = popen(argv, cwd=cwd, env=aimark.surroundings(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           text=True, encoding="utf-8", errors="replace", bufsize=1,
                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        aimark.mark(getattr(self.proc, "_handle", None))
         self.turns, self.used = 0, time.time()
         # Which brain this is; which of this chat's answers it knows of; the screen it was last told about; how large
         # the conversation has grown (tokens); what it has cost so far; and whether it is due to be renewed.
