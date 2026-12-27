@@ -275,7 +275,8 @@ class TestThePlannerItself(PairCase):
         self.assertEqual(got["usage"], {"input": 900, "output": 300, "cached": 4000, "cost": 0.03})
         argv, kw = started[0]
         self.assertEqual(argv[:4], ["claude", "-p", "--model", "opus"])
-        self.assertEqual((argv[argv.index("--tools") + 1], argv[argv.index("--allowedTools") + 1]), ("Read,Glob,Grep", "Read,Glob,Grep"))
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Glob,Grep")
+        self.assertNotIn("--allowedTools", argv)
         for tool in ("Edit", "Write", "Bash", "WebFetch", "WebSearch"):
             self.assertNotIn(tool, json.dumps(argv[:argv.index("--system-prompt")]))
         self.assertNotIn("secret plan", json.dumps(argv), "what it is asked goes in through its input")

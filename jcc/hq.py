@@ -804,9 +804,15 @@ LOOK_TOOLS = "Read,Glob,Grep"
 AGENT_TOOLS = "Read,Glob,Grep,WebSearch,WebFetch"
 
 
+def allowed(tools: str) -> list[str]:
+    """What is allowed beforehand: the web. Reading and searching in the folder it is started in needs no permission."""
+    web = [t for t in tools.split(",") if t.startswith("Web")]
+    return ["--allowedTools", ",".join(web)] if web else []
+
+
 def claude_argv(exe: str, system: str, model: str, effort: str, tools: str) -> list[str]:
     """A read-only Claude Code turn. What it is asked goes in through its input, never on the command line."""
-    argv = [exe, "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--tools", tools, "--allowedTools", tools, "--disable-slash-commands",
+    argv = [exe, "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--permission-mode", "default", "--tools", tools, *allowed(tools), "--disable-slash-commands",
             "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--system-prompt", system]
     if effort and "haiku" not in model:
         argv += ["--effort", effort]
@@ -856,7 +862,6 @@ def thinker(cfg, process=None):
         argv = claude_argv(exe, system, seat["model"], seat.get("effort") or "", AGENT_TOOLS if agent else LOOK_TOOLS)
         if pictures is not None:                 # Read, but not allowed beforehand: Claude Code then lets it open only what is in cwd
             argv = claude_argv(exe, system, seat["model"], seat.get("effort") or "", "Read")
-            del argv[argv.index("--allowedTools"):argv.index("--allowedTools") + 2]
         done = run(argv, input=prompt, capture_output=True,
                    text=True, timeout=TIMEOUT, env=scrub_env(os.environ), cwd=cwd, encoding="utf-8", errors="replace", creationflags=flags)
         try:

@@ -490,7 +490,7 @@ def _work(cfg, ident: str, hands) -> dict:
 def argv_for(exe: str, model: str, effort: str = "auto", session: str = "") -> list[str]:
     """The planner's command line. What it is asked is never on it (it goes in through its input), and it can read
     files, list them and search them: nothing else."""
-    argv = [exe, "-p", "--model", model, "--output-format", "json", "--tools", TOOLS, "--allowedTools", TOOLS, "--disable-slash-commands",
+    argv = [exe, "-p", "--model", model, "--output-format", "json", "--permission-mode", "default", "--tools", TOOLS, "--disable-slash-commands",
             "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--system-prompt", SYSTEM]
     if effort not in ("", "auto") and model != "haiku":
         argv += ["--effort", "max" if effort == "ultra" else effort]

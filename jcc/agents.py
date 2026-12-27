@@ -407,9 +407,10 @@ def _forms(p: Path) -> list[str]:
 
 def claude_permissions(workdir: Path, protected: list[Path], python: Path | None = None,
                        checks: list[list[str]] | None = None) -> dict[str, list[str]]:
-    """Allow: read/edit only the job folder, search, web, and the project's check commands.
+    """Allow: read, search and edit only the job folder, the web, and the project's check commands.
+    (Glob and Grep need no rule of their own: they follow the Read ones.)
     Deny: protected folders (incl. the project's real checkout), secrets, push/ssh/deletes."""
-    allow = ["Glob", "Grep", "WebSearch", "WebFetch"]
+    allow = ["WebSearch", "WebFetch"]
     for f in _forms(workdir):
         allow += [f"Read({f}/**)", f"Edit({f}/**)", f"Write({f}/**)"]
     if python is not None:
