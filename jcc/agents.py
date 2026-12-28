@@ -405,6 +405,14 @@ def _forms(p: Path) -> list[str]:
     return [f"//{posix[0].lower()}{posix[2:]}", posix]
 
 
+def secret_reads() -> list[str]:
+    """What a read-only Claude Code turn in a real project folder never opens: keys and secret files (git ignores them, but
+    they are there). Searching follows the same rules."""
+    from jcc.privacy import SECRET_NAMES
+    names = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", *sorted(SECRET_NAMES)]
+    return [f"Read(**/{name})" for name in names] + ["Read(~/.ssh/**)"]
+
+
 def claude_permissions(workdir: Path, protected: list[Path], python: Path | None = None,
                        checks: list[list[str]] | None = None) -> dict[str, list[str]]:
     """Allow: read, search and edit only the job folder, the web, and the project's check commands.

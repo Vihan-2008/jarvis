@@ -397,7 +397,7 @@ class GuiState:
         if op == "gate":
             tool = str(body.get("tool", ""))
             args = body.get("args") if isinstance(body.get("args"), dict) else {}
-            answer = self.assistant.gate(sid, tool, args, str(body.get("window", "")), str(body.get("control", "")))
+            answer = self.assistant.gate(sid, tool, args, str(body.get("window", "")), str(body.get("control", "")), str(body.get("app") or "")[:60])
             if answer.get("ok"):
                 from jcc.voice_tools import DOING
                 if tool in DOING:
@@ -703,6 +703,8 @@ class GuiState:
         from_phone = tool in ("list_reminders", "cancel_reminder", "forget") and helper.asked_from_phone(turn)
         if tool == "use_accounts":     # the owner's email, calendar and other online accounts, through a helper of their own (jcc/online.py)
             from jcc import online
+            if args.get("change") is True and args.get("call"):
+                return {"text": online.carry_out(cfg, args["call"])}      # (exactly what the owner was shown)
             if isinstance(args.get("mail"), dict) and args.get("change") is not True:
                 try:                              # which emails there are, or the newest that fits: Gmail says so itself, in a second or two
                     return {"text": online.find_mail(cfg, args["mail"], full=args.get("full") is True)}
@@ -718,11 +720,12 @@ class GuiState:
             waiting.daemon = True
             waiting.start()
             try:
-                text = str(self._accounts(str(args.get("request", "")), args.get("change") is True, **whole).get("text") or "")
+                got = self._accounts(str(args.get("request", "")), args.get("change") is True or args.get("prepare") is True, **whole)
             finally:
                 waiting.cancel()
+            text = str(got.get("text") or "")
             online.keep_address(cfg, text)        # (so the account can be named when JARVIS sends from it or asks which to use)
-            return {"text": text}
+            return {"text": text, **({"call": got["call"]} if got.get("call") else {})}
         if tool == "send_email" and args.get("via") == "online":
             # From the account connected through Composio: the exact message the owner said yes to, sent once, and a report that
             # says for certain whether it went. It is never moved to another account when it does not go.
@@ -732,9 +735,12 @@ class GuiState:
             if len(" ".join(request.split())) > online.SEND_MOST:
                 return {"sent": False, "problem": "the message is too long to send through the connected account without being cut short"}
             try:
-                text = str(self._accounts(request, True, sending=True).get("text") or "")
+                got = self._accounts(request, True, sending=True)
+                text = str(got.get("text") or "")
+                if got.get("call"):
+                    text = online.post(cfg, got["call"], args, text)
             except online.OnlineError as problem:
-                if str(problem) in (online.PARTLY, online.TOO_LONG, online.NOT_USED):
+                if str(problem) in (online.PARTLY, online.TOO_LONG, online.NOT_USED, online.UNSURE):
                     # (Stopped after the helper had begun: it may have gone. Never "not sent", which invites sending it again.)
                     return {"sent": None, "report": str(problem)}
                 return {"sent": False, "problem": str(problem)}

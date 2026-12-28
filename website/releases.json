@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.3.5",
+    "date": "2026-12-28",
+    "new": [
+      "JARVIS asks more reliably before it does something for you. Please update."
+    ]
+  },
+  {
     "version": "1.3.4",
     "date": "2026-12-27",
     "new": [

@@ -801,7 +801,8 @@ def _one(cfg, pid, tid, hands, n, cwd) -> None:
 
 # ---------------------------------------------------------------------- the hands: Claude Code or Codex on this PC
 LOOK_TOOLS = "Read,Glob,Grep"
-AGENT_TOOLS = "Read,Glob,Grep,WebSearch,WebFetch"
+AGENT_TOOLS = "Read,Glob,Grep,WebSearch"          # in a real folder: an address that is opened could carry away what was read there
+ROOM_TOOLS = AGENT_TOOLS + ",WebFetch"            # in a project's own empty room, which holds no files of the owner's
 
 
 def allowed(tools: str) -> list[str]:
@@ -812,7 +813,9 @@ def allowed(tools: str) -> list[str]:
 
 def claude_argv(exe: str, system: str, model: str, effort: str, tools: str) -> list[str]:
     """A read-only Claude Code turn. What it is asked goes in through its input, never on the command line."""
-    argv = [exe, "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--permission-mode", "default", "--tools", tools, *allowed(tools), "--disable-slash-commands",
+    from jcc.agents import secret_reads
+    argv = [exe, "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--permission-mode", "default", "--tools", tools, *allowed(tools),
+            "--disallowedTools", *secret_reads(), "--disable-slash-commands",
             "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--system-prompt", system]
     if effort and "haiku" not in model:
         argv += ["--effort", effort]
@@ -859,7 +862,8 @@ def thinker(cfg, process=None):
         exe = resolve_command("claude")
         if not exe:
             raise HQError("Claude Code is not installed, so Claude cannot do this.")
-        argv = claude_argv(exe, system, seat["model"], seat.get("effort") or "", AGENT_TOOLS if agent else LOOK_TOOLS)
+        tools = LOOK_TOOLS if not agent else ROOM_TOOLS if Path(cwd).is_relative_to(_folder(cfg) / "rooms") else AGENT_TOOLS
+        argv = claude_argv(exe, system, seat["model"], seat.get("effort") or "", tools)
         if pictures is not None:                 # Read, but not allowed beforehand: Claude Code then lets it open only what is in cwd
             argv = claude_argv(exe, system, seat["model"], seat.get("effort") or "", "Read")
         done = run(argv, input=prompt, capture_output=True,

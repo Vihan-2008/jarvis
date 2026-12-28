@@ -180,7 +180,11 @@ What makes it safe:
 - Every release carries a list of its packages with their fingerprints, signed with a private key that never leaves its
   maker's computer. JARVIS has the matching public key built in, and installs a package only when the list's signature
   checks out and the download matches its fingerprint exactly. Someone who took over the GitHub account or the download
-  could not make such a signature, so every copy of JARVIS would refuse what they put there.
+  could not make such a signature, so every copy of JARVIS would refuse a package they changed afterwards. Before signing,
+  the maker's computer compares the packages with the reviewed code. The parts compiled on GitHub's computers cannot be
+  compared that way, and neither can `JARVIS.dmg` when the maker's computer is not a Mac, because it cannot be opened
+  there. The maker confirms the fingerprint of each of these. Unless the maker has that fingerprint from a build of their
+  own, these parts still depend on GitHub's build: one that was changed there before signing would be signed too.
 - Installing runs the same installer you used, quietly, as an upgrade: your settings (`config/local.toml`), notes,
   chats, keys and choices (starting at sign-in, "Hey JARVIS") are kept, and files of your own in the app's folder are
   never touched.
@@ -198,8 +202,25 @@ For the maker: every release also brings the website (the `website` folder) up t
 features, its setup steps and its pictures. Add the version to the top of `website/releases.json`, then run
 `python scripts/site_release.py` (with `--check` it says whether that is still to be done). It goes live when it is pushed to main; look at it there afterwards.
 
-For the maker: after the release workflow has built a version's packages, `python scripts/sign_release.py vX.Y.Z` (on the
-computer that holds the signing key) adds the signed list to the release. Until it has, copies of JARVIS show the
-version but do not install it. Keep a copy of the signing key (`python scripts/sign_release.py --export-key`) somewhere
+For the maker: after the release workflow has built a version's packages,
+`python scripts/sign_release.py vX.Y.Z --commit COMMIT` (on the computer that holds the signing key, in a clean copy of
+the code at that commit) compares the packages with it and adds the signed list to the release. Until it has, copies of
+JARVIS show the version but do not install it.
+
+- `--commit COMMIT` names the commit you reviewed, all 40 characters. The project's files, the Python and the window
+  program in the packages must be the ones of that commit; apart from the parts below, anything else is refused.
+- `--accept FINGERPRINT` confirms one part that cannot be compared with the commit. The first run lists these parts with
+  their SHA-256 and signs nothing; run it again with one `--accept` for each. They are the programs compiled on GitHub's
+  computers and a few files made there (icons, the picture behind the disk image's window, the app's seal), and
+  `JARVIS-Setup.exe` as a whole. The window program's `JARVIS.exe` and its Mac icon are listed too when they come out
+  differently on your computer.
+- On Windows or Linux `JARVIS.dmg` cannot be opened. Nothing in it is compared, and it is listed as a whole too. On a Mac
+  it is opened and compared like the others.
+
+`--accept` checks nothing by itself. The list is computed from GitHub's own files, so it cannot vouch for them. A
+fingerprint from your own build of the same commit (see "Building the packages") can, but the same file built twice may
+still differ, and then it does not help. Without one, confirming a part means trusting GitHub's build for it.
+
+Keep a copy of the signing key (`python scripts/sign_release.py --export-key`) somewhere
 safe, such as a password manager: without it no further release can be signed, and every copy would need to be
 installed again by hand with a new key.

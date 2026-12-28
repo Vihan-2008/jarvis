@@ -87,7 +87,7 @@ def _approve(cfg,rid,expected,fm,proj,repo):
     try:
         if projects.git(['branch','--show-current'],repo).strip()!=projects.branch_name(rid): raise ValueError('Unexpected branch; merge refused.')
         if projects.git(['rev-parse','HEAD'],repo).strip()!=expected: raise ValueError('Changes have moved since the preview. Refresh and review again.')
-        names=projects.git(['diff','--name-only',proj.base_branch+'...HEAD'],repo).splitlines()
+        names=projects.files_since(repo,proj.base_branch+'...HEAD')
         if projects.blocked_paths(names,proj.no_auto_merge): raise ValueError('Protected files cannot be merged through automatic approval.')
         import os
         from jcc.jobs import scrub_env
@@ -188,7 +188,7 @@ def keep_by_itself(cfg) -> list[dict]:
             repo = cfg.jobs_root / rid / 'repo'
             if not proj or not repo.is_dir() or not proj.auto_merge or getattr(proj, 'review', None) == 'always':
                 continue
-            if projects.blocked_paths(projects.git(['diff', '--name-only', proj.base_branch + '...HEAD'], repo, check=False).splitlines(), proj.no_auto_merge):
+            if projects.blocked_paths(projects.files_since(repo, proj.base_branch + '...HEAD'), proj.no_auto_merge):
                 continue
             # What waits for its owner's own look is not kept for them, as when the job ended (jcc/jobrunner.py): the fix of a
             # security check, and everything when they asked to review first.
@@ -196,7 +196,7 @@ def keep_by_itself(cfg) -> list[dict]:
                 continue
             got = approve(cfg, rid, projects.git(['rev-parse', 'HEAD'], repo).strip())
             done.append({'job': rid, 'did': 'kept' if got.get('status') == 'done' else 'combining'})
-        except (ValueError, OSError):
+        except (ValueError, OSError, projects.GitError):
             continue
     return done
 
@@ -253,7 +253,7 @@ def undo(cfg, rid):
         work.mkdir(parents=True,exist_ok=True)
         projects.create_worktree(proj,repo,new_id);created=True
         projects.git(['revert','--no-commit','-m','1',target],repo)
-        files=projects.changed_files(repo)
+        files=projects.files_since(repo,'HEAD')
         if projects.blocked_paths(files,proj.no_auto_merge): raise ValueError('Protected files require manual review; no undo was merged.')
         import os
         from jcc.jobs import scrub_env

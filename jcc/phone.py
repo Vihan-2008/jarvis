@@ -675,7 +675,7 @@ class Worker:
         ask_id, nonce = str(event.get("id", "")), _random.token_hex(16)
         ask_id = ask_id if ID.fullmatch(ask_id) else ask_id.rjust(8, "0")
         question, detail = str(event.get("question", "")), str(event.get("detail", ""))
-        approvable = event.get("phone_ok") is not False
+        approvable = event.get("phone_ok") is not False and len(detail) <= 4000      # (the relay cuts what is longer than 8,000, where some letters count twice)
         with self.lock:
             self.asks[ask_id] = {"id": str(event.get("id", "")), "question": question, "detail": detail, "nonce": nonce,
                                  "until": self.clock() + ASK_SECONDS, "approvable": approvable}

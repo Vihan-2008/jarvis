@@ -363,8 +363,10 @@ answer it for you.
   down, replacing a file, pressing buttons such as Send, Pay, Delete or Agree, typing into a
   command window. "Ask me before anything risky" can be switched off; the rest cannot.
 - **Careful mode**: web pages, files, the screen and the clipboard can contain text written to
-  trick an AI. Once a chat has read any of these, JARVIS asks before changing anything or
-  sending anything out, for the rest of that chat, whatever the settings. A new chat starts clean.
+  trick an AI. Once a chat has read any of these, JARVIS asks before a few more things for the
+  rest of that chat. In Auto it then asks before sending, deleting, paying, commands that install
+  or download something, and starting a program file or script, but still creates files and runs
+  many ordinary commands without asking. With Bypass permissions it asks nothing. A new chat starts clean.
 - Things the app does for the assistant (email, timers, memory, coding jobs) are carried out
   from a one-time permit holding exactly what was approved.
 - Stop, Esc or Ctrl+Alt+Backspace halts everything at once.

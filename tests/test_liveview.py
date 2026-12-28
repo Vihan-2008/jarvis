@@ -490,6 +490,16 @@ class TestSwitchingAndPressing(AssistantCase):
         self.say(agent, "press Save")
         self.assertEqual(self.pressed, [])
 
+    def test_paste_in_a_command_window_is_left_to_the_ai_whose_request_asks(self):
+        agent = self.agent()
+        assistant.configure(self.cfg, {"live": True})
+        self.screen.controls = [control("MenuItem", "Paste")]
+        for program, times in (("WindowsTerminal", 0), ("notepad", 1)):
+            self.pressed.clear()
+            self.screen.window = (9, "lamps", program)
+            self.say(agent, "press Paste")
+            self.assertEqual(len(self.pressed), times, program)
+
     def test_live_mode_is_never_switched_on_by_a_line_merely_overheard(self):
         agent = self.agent()
         self.say(agent, "turn on live mode", heard=True)

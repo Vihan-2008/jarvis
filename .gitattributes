@@ -1,3 +1,5 @@
 # Shell scripts keep Unix line endings on every checkout: bash refuses a script whose lines end in a carriage return.
 *.sh text eol=lf
 *.command text eol=lf
+# One line that the Mac scripts read into Info.plist, and that signing compares: the same bytes on every computer.
+VERSION text eol=lf

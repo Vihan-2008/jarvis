@@ -1185,10 +1185,10 @@ function askConfirm(event) {
 }
 
 /* ---------- careful mode ---------- */
-const carefulChip = el('button', { class: 'nv-careful hidden', type: 'button', data: { tip: 'JARVIS asks before changing anything in this chat. Click to learn why.' } }, SHIELD + '<span>Careful mode</span>');
+const carefulChip = el('button', { class: 'nv-careful hidden', type: 'button', data: { tip: 'JARVIS asks before a few more things in this chat. Click to learn why.' } }, SHIELD + '<span>Careful mode</span>');
 document.querySelector('.topbar')?.append(carefulChip);
 carefulChip.onclick = () => {
-  const d = dialog('<h2>Careful mode is on for this chat</h2><p>This chat has read something from outside: a web page, a file, your screen or the clipboard. Such content can hide instructions written to trick an AI into doing harm.</p><p>So for the rest of this chat JARVIS asks you before it changes anything on your PC or sends anything out. Looking and answering stay instant.</p><p>A new chat starts normally again.</p><div class="actions"><button class="plain" data-new>Start a new chat</button><button class="primary">Got it</button></div>');
+  const d = dialog('<h2>Careful mode is on for this chat</h2><p>This chat has read something from outside: a web page, a file, your screen or the clipboard. Such content can hide instructions written to trick an AI into doing harm.</p><p>So for the rest of this chat JARVIS asks you before a few more things, such as starting a program file or script. With Bypass permissions it asks nothing. Looking and answering stay instant.</p><p>A new chat starts normally again.</p><div class="actions"><button class="plain" data-new>Start a new chat</button><button class="primary">Got it</button></div>');
   d.querySelector('.primary').onclick = () => d.close(); d.querySelector('[data-new]').onclick = () => { d.close(); N.newChat?.(); };
 };
 const carefulChats = new Set();

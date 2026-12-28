@@ -1332,7 +1332,7 @@ class Assistant:
             return None                                 # (the one of that name is disabled, or its name was cut)
         marks = self.flags(chat_id) if chat_id else {"exposed": False, "private": False}
         ctx = policy.Context(exposed=marks["exposed"], private=marks["private"], level=options["ask"], window=view.title[:200], control=hits[0][:120],
-                             vault=str(self.cfg.vault), app_dir=str(ROOT), state_dir=str(self.cfg.state_dir))
+                             vault=str(self.cfg.vault), app_dir=str(ROOT), state_dir=str(self.cfg.state_dir), app=view.app)
         decision = policy.decide("click_control", {"name": hits[0]}, ctx)
         if decision.verdict != policy.ALLOW or policy.needs_owner(decision, ctx):
             return None                                 # a question belongs to it: the AI's request asks it, as always
@@ -1373,7 +1373,7 @@ class Assistant:
             if len(hits) != 1:
                 return None                             # (disabled, a password box, or its name was cut)
             ctx = policy.Context(exposed=marks["exposed"], private=marks["private"], level=options["ask"], window=view.title[:200], control=hits[0][:120],
-                                 vault=str(self.cfg.vault), app_dir=str(ROOT), state_dir=str(self.cfg.state_dir))
+                                 vault=str(self.cfg.vault), app_dir=str(ROOT), state_dir=str(self.cfg.state_dir), app=view.app)
             asked = ("type_into", {"name": hits[0], "text": step[2]}) if step[0] == "fill" else ("click_control", {"name": hits[0]})
             decision = policy.decide(*asked, ctx)
             return hits[0] if decision.verdict == policy.ALLOW and not policy.needs_owner(decision, ctx) else None
@@ -4342,7 +4342,7 @@ class Assistant:
         self.resume_check()
 
     # ------------------------------------------------------------------ every tool call is checked here
-    def gate(self, session_id: str, tool: str, args: dict, window: str = "", control: str = "") -> dict:
+    def gate(self, session_id: str, tool: str, args: dict, window: str = "", control: str = "", app: str = "") -> dict:
         with self.lock:
             chat_id = self.session_chat.get(str(session_id))
             turn = self.turns.get(chat_id) if chat_id else None
@@ -4359,7 +4359,7 @@ class Assistant:
             return {"ok": False, "reason": "PC control is switched off in JARVIS, so this was not done. Tell the user they can switch it on in Voice and assistant."}
         marks = self.flags(chat_id)
         ctx = policy.Context(exposed=marks["exposed"], private=marks["private"], level=options["ask"], window=str(window)[:200],
-                             control=str(control)[:120], vault=str(self.cfg.vault), app_dir=str(ROOT), state_dir=str(self.cfg.state_dir))
+                             control=str(control)[:120], vault=str(self.cfg.vault), app_dir=str(ROOT), state_dir=str(self.cfg.state_dir), app=str(app))
         from jcc import phone, phone_link
         phone_chat = phone.is_phone_chat(self.cfg, chat_id)
         from_phone = phone_chat or bool(turn.phone)          # (it goes by who asked, whichever chat it was asked in)
@@ -4389,7 +4389,8 @@ class Assistant:
         question, detail, full = decision.question, decision.detail, phone_link.in_full(str(tool), args, decision)
         if twice:
             question, detail, full = twice["question"] or question, (detail + "\n" + twice["detail"]).strip(), ((full or detail) + "\n" + twice["detail"]).strip()
-        if (policy.needs_owner(decision, ctx) or rule or careful or twice) and not self.ask_owner(turn, question, detail, decision.kind, phone_ok=phone_ok, full=full):
+        whole = tool == "use_accounts" and isinstance(args, dict) and bool(args.get("call"))      # (a yes is to exactly the call that is run, so all of it is shown)
+        if (policy.needs_owner(decision, ctx) or rule or careful or twice) and not self.ask_owner(turn, question, detail, decision.kind, phone_ok=phone_ok, full=full, whole=whole):
             if turn.unanswered:
                 return {"ok": False, "reason": "The user did not answer, so this was not done. Do not try another way. Finish what does not need it, and end by saying plainly what still needs their yes."}
             return {"ok": False, "reason": "The user said no. Do not do it, and do not try another way."}
@@ -4409,6 +4410,8 @@ class Assistant:
             return {"ok": True, "vault": str(self.cfg.vault), "phone": from_phone, "chat": chat_id}
         if tool == "write_file":                  # (what this chat writes can repeat the note that stays here: the file says so as well)
             return {"ok": True, "keep": bool(self.kept_from(chat_id))}
+        if tool == "use_accounts" and isinstance(args, dict) and args.get("prepare") and policy.needs_owner(policy.decide(tool, {"request": args.get("request"), "change": False}, ctx), ctx):
+            return {"ok": True, "unasked": True}      # (a look would have been asked about: so is what was found, when no change comes of it)
         return {"ok": True}
 
     @staticmethod
@@ -4436,12 +4439,13 @@ class Assistant:
             return self.turns.get(chat_id) if chat_id else None
 
     def ask_owner(self, turn: Turn, question: str, detail: str = "", kind: str = "risky", timeout: float = 150.0, phone_ok: bool = True,
-                  labels: dict | None = None, full: str = "") -> bool:
+                  labels: dict | None = None, full: str = "", whole: bool = False) -> bool:
         """Blocks until the owner answers in the window (or by voice, or, in the Phone chat, with a signed yes on a paired phone,
         unless phone_ok is False: then only the window can say yes). No answer counts as no.
         labels: for a question that is not "do it?": what its two buttons say ("yes", "no"), the line under it ("why"), and
-        what is said out loud instead of the question ("say"). Yes is always the first answer named."""
-        entry = {"id": _rand.token_hex(6), "question": redact(question)[:200], "detail": redact(detail)[:700], "kind": kind, "chat": turn.chat, "phone_ok": phone_ok,
+        what is said out loud instead of the question ("say"). Yes is always the first answer named.
+        whole: the window shows all of the detail as well."""
+        entry = {"id": _rand.token_hex(6), "question": redact(question)[:200], "detail": redact(detail)[:None if whole else 700], "kind": kind, "chat": turn.chat, "phone_ok": phone_ok,
                  "phone": bool(turn.phone), "turn": turn.id, "approved": None, "asked": time.time(), "event": threading.Event(),
                  **{name: redact(str((labels or {}).get(name) or ""))[:240] for name in ("yes", "no", "why", "say")}}
         entry["full"] = redact(full or detail)    # (all of it, for the JARVIS app on a phone, which has room to show it)

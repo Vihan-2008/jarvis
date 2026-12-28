@@ -273,7 +273,7 @@ class TestTier3Sandbox(EngineTestCase):
         from jcc import hq, pairing
         for rule in agents.claude_permissions(self.jobs_root / "x", [])["allow"]:
             self.assertFalse(rule in ("Read", "Glob", "Grep", "Edit", "Write", "Bash"), rule)
-        for argv in (hq.claude_argv("claude", "x", "haiku", "", hq.AGENT_TOOLS), hq.claude_argv("claude", "x", "haiku", "", hq.LOOK_TOOLS), pairing.argv_for("claude", "haiku")):
+        for argv in (hq.claude_argv("claude", "x", "haiku", "", hq.AGENT_TOOLS), hq.claude_argv("claude", "x", "haiku", "", hq.ROOM_TOOLS), hq.claude_argv("claude", "x", "haiku", "", hq.LOOK_TOOLS), pairing.argv_for("claude", "haiku")):
             allowed = argv[argv.index("--allowedTools") + 1].split(",") if "--allowedTools" in argv else []
             self.assertLessEqual(set(allowed), {"WebSearch", "WebFetch"})
             self.assertEqual(argv[argv.index("--permission-mode") + 1], "default", "what is not allowed is refused, whatever this Claude Code does by itself")

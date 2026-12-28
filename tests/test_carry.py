@@ -430,6 +430,11 @@ class TestNothingTwice(CarryCase):
         self.assertEqual(self.questions[0][0], "This may already have been done before the usage limit. Do it again?")
         self.assertIn("sam@example.com", self.questions[0][1])
 
+    def test_the_program_behind_a_window_counts_at_the_gate(self):
+        agent, turn = self.running(carried=False, ask="sending")
+        agent.gate("s1", "press_keys", {"keys": "enter"}, "lamps", app="WindowsTerminal")
+        self.assertEqual([one[0] for one in self.questions], ["Shall I press Enter in the command window?"])
+
     def test_undo_is_only_for_its_owner_at_this_computer(self):
         agent, turn = self.running(carried=False, ask="sending")
         self.assertEqual(agent.gate("s1", "undo", {}), {"ok": True})

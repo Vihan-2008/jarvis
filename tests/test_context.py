@@ -239,7 +239,7 @@ class TestReadingAWholeMessage(ContextCase):
         asked = [args for tool, args in self.gated if tool == "use_accounts"]
         self.assertEqual(asked, [{"request": "what is new in my inbox", "change": False},
                                  {"request": "open the mail from Mira and read it to me", "change": False, "full": True},
-                                 {"request": "delete the mail from Mira", "change": True}], "never the whole text together with a change")
+                                 {"request": "delete the mail from Mira", "change": False, "prepare": True}], "never the whole text together with a change")
         tool = next(t for t in voice_tools.TOOLS if t["name"] == "use_accounts")
         self.assertIn("full", tool["inputSchema"]["properties"])
         self.assertIn("Set full true only when the user asks to open, read or hear the whole of one message", tool["description"])
@@ -275,7 +275,7 @@ class TestTheHelperAndWholeMessages(OnlineCase):
     def test_a_change_never_comes_with_the_whole_text(self):
         self.run_helper("delete the mail from Mira", change=True, full=True)
         self.assertNotIn("complete text", self.rules())
-        self.assertIn("The user has agreed to exactly this request", self.rules())
+        self.assertIn("Get exactly this request ready.", self.rules())
 
     def test_a_long_message_is_handed_on_whole_up_to_a_limit_and_says_when_it_was_cut(self):
         long = "word " * 3000                                  # 15,000 characters

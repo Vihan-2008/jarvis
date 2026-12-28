@@ -3,8 +3,9 @@ two, checks them again and keeps the change by itself; when files clash, the sam
 Auto or Bypass a finished change whose checks pass is kept without anyone pressing Keep; Manual waits."""
 import json
 import os
+from unittest import mock
 
-from jcc import assistant, config, job_control, learning, review, security_check
+from jcc import assistant, config, job_control, learning, projects, review, security_check
 from jcc.chats import Chats
 from jcc.vault import Vault, parse_frontmatter, render_note
 from tests.helpers import EngineTestCase
@@ -75,6 +76,37 @@ class TheModeDecides(Case):
             done = review.keep_by_itself(cfg)
             self.assertEqual(done, [{"job": rid, "did": "kept"}], mode)
             self.assertEqual(self.status(cfg, rid), "done")
+
+    def test_a_protected_file_that_was_moved_away_waits(self):
+        (self.repo / "deploy").mkdir()
+        self.other_work("deploy/run.txt", "one\ntwo\nthree\n")
+        _, rid = self.waiting()
+        cfg = self.keep_cfg("sending")
+        copy = cfg.jobs_root / rid / "repo"
+        git("mv", "deploy/run.txt", "src/run.txt", cwd=copy)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "move it", cwd=copy)
+        self.assertEqual(review.keep_by_itself(cfg), [])
+        with self.assertRaisesRegex(ValueError, "Protected files"):
+            review.approve(cfg, rid, git("rev-parse", "HEAD", cwd=copy).strip())
+        self.assertEqual(self.status(cfg, rid), "needs_approval")
+
+    def test_a_job_git_cannot_read_waits_and_the_others_are_kept(self):
+        _, first = self.waiting()
+        _, second = self.waiting()
+        cfg = self.keep_cfg("sending")
+        unreadable, readable = sorted((first, second))                  # (the loop goes through them by name)
+        real = projects.git
+
+        def broken(args, cwd, check=True, **kw):
+            if args[0] == "diff" and cwd.parent.name == unreadable:
+                if check:
+                    raise projects.GitError("git diff failed: unknown revision")
+                return ""
+            return real(args, cwd, check, **kw)
+        with mock.patch.object(projects, "git", broken):
+            self.assertEqual(review.keep_by_itself(cfg), [{"job": readable, "did": "kept"}])
+        self.assertEqual(self.status(cfg, unreadable), "needs_approval")
+        self.assertEqual(self.status(cfg, readable), "done")
 
     def test_manual_waits_for_its_owner(self):
         _, rid = self.waiting()

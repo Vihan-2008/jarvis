@@ -4,6 +4,7 @@ import threading
 import time
 import types
 import unittest
+from unittest import mock
 
 from jcc import config, hq, hq_modes
 from tests.helpers import EngineTestCase
@@ -252,6 +253,33 @@ class RunTest(EngineTestCase):
             time.sleep(0.05)
         self.assertEqual([hq._thread(hq._read(self.cfg, p), t)["runs"][-1]["status"] for p, t in ids], ["done", "done"])
         self.assertEqual(shared.most, 2)                                  # both projects' agents were at work together
+
+    def claude_turn(self, folder, agent=True):
+        """The command line of one Claude turn in a project's folder. Nothing is started."""
+        started = []
+
+        def process(argv, **kw):
+            started.append(argv)
+            return types.SimpleNamespace(stdout=json.dumps({"result": "Read it."}), stderr="")
+        project = hq.create(self.cfg, "Reading", "simple", folder)
+        with mock.patch("jcc.agents.resolve_command", return_value="claude"):
+            hq.thinker(self.cfg, process)(hq.AGENT, "Look.", {"provider": "claude", "model": "haiku"}, hq._cwd(self.cfg, project), agent=agent)
+        return started[0]
+
+    def test_an_agent_in_a_real_folder_searches_the_web_but_opens_no_page(self):
+        argv = self.claude_turn("calc")
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Glob,Grep,WebSearch")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "WebSearch")
+        argv = self.claude_turn("")                                       # an empty room of its own: no files, so pages may be opened
+        self.assertIn("WebFetch", argv[argv.index("--tools") + 1])
+
+    def test_no_turn_reads_keys_and_secret_files(self):
+        for agent in (True, False):
+            argv = self.claude_turn("calc", agent)
+            self.assertIn("--disallowedTools", argv)
+            denied = argv[argv.index("--disallowedTools") + 1:]
+            for rule in ("Read(**/.env)", "Read(**/.env.*)", "Read(**/*.pem)", "Read(**/*.key)", "Read(**/id_rsa)", "Read(**/credentials.json)", "Read(~/.ssh/**)"):
+                self.assertIn(rule, denied)
 
     def test_ids_are_checked(self):
         with self.assertRaises(hq.HQError):

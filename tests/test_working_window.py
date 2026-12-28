@@ -2,8 +2,9 @@
 
 Seen live: a search term meant for Outlook was typed and sent in another app that had come to the front."""
 import unittest
+from unittest import mock
 
-from jcc import policy, voice_tools
+from jcc import policy, voice_tools, winctl
 from tests.helpers import as_windows
 
 
@@ -128,6 +129,52 @@ class TestWorkingWindow(unittest.TestCase):
         self.assertIn('Typed into "Inbox - Outlook"', self.box.type_text("Stephen Turbin", press_enter=True))
         self.assertEqual(self.typed(), [("Inbox - Outlook", "Stephen Turbin"), ("Inbox - Outlook", "enter")])
         self.assertEqual(self.gates[-1], ("type_text", "Inbox - Outlook"), "the safety rules judge the window that is really typed into")
+
+    def test_the_gate_is_told_the_program_and_what_kind_of_click_it_is(self):
+        said, service = [], self.box.service
+        self.box.service = lambda op, payload: (op == "gate" and said.append((payload["tool"], payload.get("app"), payload["args"])), service(op, payload))[1]
+        self.windows.app = lambda handle: {2: "chrome", 4: "olk"}.get(handle, "")
+        self.box.click(1, 2)
+        self.box.click(1, 2, button="right")
+        self.box.click(1, 2, double=True)
+        self.box.click_control("compose")
+        self.box.type_into("hello", "Search")
+        self.box.press_keys("ctrl+v")
+        self.assertEqual(said, [("click", "chrome", {"x": 1, "y": 2}), ("click", "chrome", {"x": 1, "y": 2, "button": "right"}), ("click", "chrome", {"x": 1, "y": 2, "double": True}),
+                                ("click_control", "chrome", {"name": "Compose"}), ("type_into", "chrome", {"text": "hello", "press_enter": False}), ("press_keys", "chrome", {"keys": "ctrl+v"})])
+        self.box.focus_window("outlook")
+        said.clear()
+        self.box.type_text("hello")
+        self.assertEqual(said, [("type_text", "olk", {"text": "hello", "press_enter": False})])
+
+    def test_a_file_window_is_known_by_its_kind_whatever_its_title(self):
+        asked, kinds = [], {5: "CabinetWClass", 6: "Progman", 7: "WorkerW", 8: "#32770", 9: "CabinetWClass"}
+
+        def service(op, payload):
+            if op == "gate":
+                ctx = policy.Context(exposed=True, level="sending", window=payload["window"], control=payload["control"], app=payload.get("app", ""))
+                asked.append(policy.needs_owner(policy.decide(payload["tool"], payload["args"], ctx), ctx))
+            return {"ok": True, "turn": self.turn}
+        self.box.service, self.windows.app, self.windows.kind = service, lambda handle: "7zFM" if handle == 9 else "", lambda handle: kinds.get(handle, "")
+        for handle, title, expected in ((5, "Downloads", True), (6, "Program Manager", True), (7, "", True), (8, "Downloads", False), (9, "Downloads", False)):
+            self.windows.open(handle, title, 50)
+            self.next_request()
+            asked.clear()
+            with self.subTest(kind=kinds[handle], title=title):
+                self.box.press_keys("enter")
+                self.box.click(1, 2, double=True)
+                self.box.type_text("C:\\Downloads\\later.bat", press_enter=True)
+                self.assertEqual(asked[0], expected)
+                self.assertEqual(asked[2], expected)
+                self.assertEqual(self.box._program(handle), "explorer" if expected else self.windows.app(handle))
+        self.assertEqual(self.box._program(2), "", "any other window whose program isn't known")
+
+    def test_windows_is_asked_what_kind_a_window_is(self):
+        def name(handle, buffer, most):
+            buffer.value = {5: "CabinetWClass"}.get(handle.value, "")
+        with mock.patch.object(winctl.os, "name", "nt"), mock.patch.object(winctl.ctypes, "windll", mock.Mock(user32=mock.Mock(GetClassNameW=name)), create=True):
+            found = [voice_tools._Windows().kind(handle) for handle in (5, 6, 0)]
+        self.assertEqual(found, ["CabinetWClass", "", ""])
 
     def test_nothing_is_typed_when_the_window_cannot_be_brought_forward(self):
         self.box.focus_window("outlook")

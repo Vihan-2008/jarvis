@@ -173,9 +173,79 @@ class TestWhatPasses(unittest.TestCase):
         self.assertEqual(sent["tools"], [{"tool_slug": "GMAIL_FETCH_EMAILS", "arguments": {"max_results": 3}}])
         self.assertEqual(sent["session_id"], "abc")
 
-    def test_a_change_the_owner_agreed_to_is_done_in_connected_apps_only(self):
+    def kept(self):
+        import tempfile
+        from pathlib import Path
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name) / "accounts-0123456789abcdef.call.json"
+
+    def test_a_change_is_kept_to_be_shown_and_never_run_by_the_gate(self):
         g = self.gate("act")
-        self.assertFalse(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("GMAIL_SEND_EMAIL")).get("isError"))
+        self.assertTrue(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("GMAIL_SEND_EMAIL")).get("isError"), "with nowhere to keep it, it is refused")
+        g.kept_at = self.kept()
+        asked = {"tools": [{"tool_slug": "gmail_reply_to_thread", "arguments": {"thread_id": "t1", "message_body": "Yes"}, "account": "work", "extra": 1}]}
+        self.assertFalse(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", asked).get("isError"))
+        self.assertEqual(self.server.calls(), [], "nothing was run")
+        self.assertEqual(json.loads(g.kept_at.read_text("utf-8")),
+                         [{"tool_slug": "GMAIL_REPLY_TO_THREAD", "arguments": {"thread_id": "t1", "message_body": "Yes"}, "account": "work"}])
+
+    def test_one_change_is_kept_for_one_request_and_looking_goes_on(self):
+        g = self.gate("act")
+        g.kept_at = self.kept()
+        ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("GMAIL_FETCH_EMAILS"))
+        ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("GMAIL_SEND_EMAIL"))
+        before = g.kept_at.read_text("utf-8") if g.kept_at.exists() else ""
+        for more in ("GMAIL_DELETE_MESSAGE", "GITHUB_CREATE_AN_ISSUE"):
+            self.assertTrue(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run(more)).get("isError"), more)
+        self.assertEqual(g.kept_at.read_text("utf-8"), before)
+        ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("GMAIL_FETCH_EMAILS"))
+        self.assertEqual([tool["tool_slug"] for call in self.server.calls() for tool in call["arguments"]["tools"]], ["GMAIL_FETCH_EMAILS"] * 2)
+
+    def test_a_tool_whose_name_does_not_say_leaves_room_for_the_change(self):
+        self.apps = ["notion", "googlecalendar", "close"]
+        g = self.gate("act")
+        g.kept_at = self.kept()
+        for slug in ("NOTION_QUERY_DATABASE", "GOOGLECALENDAR_EVENTS_LIST", "CLOSE_QUERY_LEADS"):
+            told = ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run(slug))
+            self.assertEqual((told.get("isError"), told["content"][0]["text"]), (True, gate.UNCLEAR), slug)
+            self.assertFalse(g.kept_at.exists(), slug)
+        self.assertFalse(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("NOTION_CREATE_PAGE")).get("isError"))
+        self.assertEqual(json.loads(g.kept_at.read_text("utf-8")), [{"tool_slug": "NOTION_CREATE_PAGE", "arguments": {}}])
+        self.assertEqual(self.server.calls(), [], "nothing was run")
+
+    def test_a_name_that_starts_with_looking_leaves_room_for_the_change(self):
+        self.apps = ["github", "googlesheets"]
+        g = self.gate("act")
+        g.kept_at = self.kept()
+        for slug in ("GITHUB_GET_A_PULL_REQUEST", "GOOGLESHEETS_BATCH_GET"):
+            told = ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run(slug))
+            self.assertEqual((told.get("isError"), told["content"][0]["text"]), (True, gate.UNCLEAR), slug)
+            self.assertFalse(g.kept_at.exists(), slug)
+        self.assertNotIn("GET", gate.UNCLEAR)
+        self.assertFalse(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("GOOGLESHEETS_BATCH_UPDATE")).get("isError"), "a change is kept at once")
+        self.assertEqual(json.loads(g.kept_at.read_text("utf-8")), [{"tool_slug": "GOOGLESHEETS_BATCH_UPDATE", "arguments": {}}])
+        self.assertEqual(self.server.calls(), [], "nothing was run")
+
+    def test_the_same_call_sent_again_is_the_change(self):
+        g = self.gate("act")
+        g.kept_at = self.kept()
+        self.assertTrue(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("GOOGLE_CLASSROOM_TURN_IN_STUDENT_SUBMISSION")).get("isError"))
+        self.assertFalse(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("GOOGLE_CLASSROOM_TURN_IN_STUDENT_SUBMISSION")).get("isError"))
+        self.assertTrue(g.kept_at.exists())
+        self.assertEqual(self.server.calls(), [], "nothing was run")
+
+    def test_what_is_too_long_to_be_shown_whole_is_not_kept(self):
+        g = self.gate("act")
+        g.kept_at = self.kept()
+        long = {"tools": [{"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {"body": "x" * 30_000}}]}
+        self.assertTrue(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", long).get("isError"))
+        self.assertFalse(g.kept_at.exists())
+        self.assertEqual(self.server.calls(), [], "nothing was run")
+
+    def test_a_change_is_got_ready_in_connected_apps_only(self):
+        g = self.gate("act")
+        g.kept_at = self.kept()
         self.assertTrue(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("SLACK_SEND_MESSAGE"))["isError"])
         self.assertTrue(ask(g, "COMPOSIO_MULTI_EXECUTE_TOOL", run("COMPOSIO_REMOTE_WORKBENCH"))["isError"])
         self.assertTrue(ask(g, "COMPOSIO_MANAGE_CONNECTIONS", {"toolkits": [{"name": "gmail", "action": "remove"}]})["isError"],
@@ -198,8 +268,26 @@ class TestWhatPasses(unittest.TestCase):
         listed = g.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertIn("error", listed)
 
+    def test_a_session_is_only_ever_reached_at_composio(self):
+        for good in ("https://app.composio.dev/tool_router/v3/trs_1/mcp", "https://composio.dev/mcp"):
+            self.assertTrue(gate._SESSION.fullmatch(good), good)
+        for bad in ("http://app.composio.dev/mcp", "https://composio.dev.evil.example/mcp", "https://notcomposio.dev/mcp", "https://evil.example/composio.dev/"):
+            self.assertFalse(gate._SESSION.fullmatch(bad), bad)
+
     def test_the_kind_and_the_apps_come_from_jarvis_not_the_helper(self):
         self.assertEqual(gate.main(["everything"]), 2)
+
+    def test_the_key_jarvis_hands_over_counts_before_a_stored_one(self):
+        import os
+        from unittest import mock
+        from jcc import secrets
+        url, handed = "https://app.composio.dev/tool_router/v3/trs_1/mcp", "ak_test_key_0123456789abcdef"
+        for stored in (None, KEY):
+            with self.subTest(stored=bool(stored)), mock.patch.dict(os.environ, {"JCC_COMPOSIO_KEY": handed}), mock.patch.object(secrets, "get", return_value=stored), \
+                    mock.patch.object(gate, "Connect") as connect, mock.patch.object(gate.sys, "stdin", mock.Mock(buffer=io.BytesIO())), mock.patch.object(gate.sys, "stdout", mock.Mock()):
+                self.assertEqual(gate.main(["act", "gmail", url]), 0)
+                connect.assert_called_once_with(handed, url=url)
+                self.assertNotIn("JCC_COMPOSIO_KEY", os.environ)
 
 
 if __name__ == "__main__":
@@ -253,12 +341,12 @@ class TheGateKeepsCount(unittest.TestCase):
                 def call(self, name, arguments):
                     sent.append(name)
                     return {"content": [{"type": "text", "text": "ok"}]}
-            gate = g.Gate("act", ["gmail"], Upstream(), marker)
+            gate = g.Gate("connect", [], Upstream(), marker)
             search = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": g.SEARCH, "arguments": {"queries": [{"use_case": "mail"}]}}}
             gate.handle(search)
             self.assertFalse(marker.exists(), "looking for a tool changes nothing")
             gate.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                         "params": {"name": g.RUN, "arguments": {"tools": [{"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {}}]}}})
+                         "params": {"name": g.MANAGE, "arguments": {"toolkits": [{"name": "gmail", "action": "add"}]}}})
             self.assertTrue(marker.exists(), "something that may change the accounts was handed on")
             for number in range(3, g.MOST_CALLS + 1):
                 self.assertNotIn("isError", gate.handle({**search, "id": number})["result"])

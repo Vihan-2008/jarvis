@@ -140,8 +140,13 @@ class TestInstructionFiles(GuiTestCase):
             self.tools(careful=False).run_command("Set-Content x.json hi", str(self.cfg.state_dir))
         for command in ("Set-Content notes.txt hi", "echo solar system > a.txt", "Get-EventLog System -Newest 5",
                         "Get-WinEvent -LogName System -MaxEvents 5", 'git commit -m "Fix system prompt"', "open /System/Applications/Calculator.app",
-                        "python src/system/run.py", "pytest C:/p/tests/system",
                         'git commit -m "Copy system prompt into the readme"', "git add docs/memory.md", "wc -l AGENTS.md", "Get-Date\nGet-Content AGENTS.md", "git log --oneline -5 AGENTS.md", *(["Get-Content AGENTS.md | Sort -Property Length"] if os.name == "nt" else []), 'dir "C:/Program Files (x86)/System32"', "Get-Content AGENTS.md", "New-Item C:/ecosystem/a.txt"):
             with self.subTest(command=command):
                 self.tools().run_command(command, str(self.vault / "Notes"))
                 self.assertEqual((self.asked, self.ran), ([], [command]))
+        for command in ("python src/system/run.py", "pytest C:/p/tests/system"):
+            with self.subTest("a script is asked about as a script", command=command):
+                with self.assertRaises(Refused):
+                    self.tools().run_command(command, str(self.vault / "Notes"))
+                self.assertEqual((len(self.asked), self.ran), (1, []))
+                self.assertNotIn("goes by", self.asked[0])

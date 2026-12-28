@@ -397,3 +397,331 @@ class TestSigningARelease(unittest.TestCase):
         tool = self.tool()
         with mock.patch.object(updates, "PUBLIC_KEY", TEST_KEY), self.assertRaises(SystemExit):
             tool.sign(bytes(32), tool.manifest_for("0.1.4", {"JARVIS-mac.zip": b"PK"}))
+
+
+class TestSigningOnlyWhatWasReviewed(unittest.TestCase):
+    """scripts/sign_release.py signs packages only when they hold the commit its maker reviewed. GitHub, git, the pinned
+    downloads and the disk image are stood in for: nothing is fetched, opened or sent."""
+    COMMIT = "a1" * 20
+    CODE = {"VERSION": b"0.1.4\n", "jcc/app.py": b"one\ntwo\n", "jcc/run.sh": b"echo\n", "installer/windows/install.ps1": b"in\n",
+            "installer/windows/uninstall.ps1": b"out\n", "installer/unpack.py": b"unpack\n", "installer/hologram.png": b"\x89PNG hologram",
+            "installer/mac/build_helper.sh": b'cat > "$app" <<PLIST\n<plist>${version}</plist>\nPLIST\nmore\n', "installer/mac/Read me first.txt": b"note\n",
+            **{"installer/mac/" + name: name.encode() + b"\n" for name in ("install.sh", "uninstall.sh", "sound_level.swift", "menu_bar.swift", "marks.swift", "launcher.swift")}}
+    APP = ("VERSION", "jcc/app.py", "jcc/run.sh")
+
+    def setUp(self):
+        self.tool = TestSigningARelease.tool(self)
+        self.tmp = Path(tempfile.mkdtemp(prefix="jcc-sign-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.sent, self.packages, self.tagged = [], {}, self.COMMIT
+        self.patch(updates, "PUBLIC_KEY", TEST_KEY)
+        self.patch(self.tool, "call", self.github)
+        for patch in (mock.patch.dict("os.environ", {"JCC_UPDATE_SIGNING_KEY": SEED.hex(), "GITHUB_TOKEN": "made-up"}), mock.patch("builtins.print")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def patch(self, where, name, value):
+        patch = mock.patch.object(where, name, value)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def github(self, method, url, data=None, kind="", auth=""):
+        if method != "GET":
+            self.sent.append((method, url, data))
+            return 201, b"{}"
+        if "/releases/tags/" in url:
+            assets = [{"name": name, "id": 1, "size": len(body), "browser_download_url": "get:" + name} for name, body in self.packages.items()]
+            return 200, json.dumps({"assets": assets, "upload_url": "https://uploads.example/assets{?name}"}).encode()
+        if "/git/ref/tags/" in url:
+            return 200, json.dumps({"object": {"type": "tag", "sha": "7a"}}).encode()
+        if url.endswith("/git/tags/7a"):
+            return 200, json.dumps({"object": {"type": "commit", "sha": self.tagged}}).encode()
+        return 200, self.packages[url[4:]]
+
+    # ---- the maker's computer, and packages built as installer/ builds them
+    def git(self, *args):
+        if "archive" in args:
+            windows = "core.autocrlf=true" in args
+            return self.tar({name: data.replace(b"\n", b"\r\n") if windows and not name.endswith((".sh", ".png")) else data for name, data in self.CODE.items()})
+        return {"rev-parse": self.head, "status": self.changes, "for-each-ref": self.local_tag}[args[0]].encode()
+
+    @staticmethod
+    def tar(files, mode="w"):
+        import tarfile
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode=mode) as tar:
+            for name, data in files.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+        return out.getvalue()
+
+    @staticmethod
+    def zip(files):
+        import zipfile
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+        return out.getvalue()
+
+    @staticmethod
+    def program(which):
+        """What the window program is made of, in small."""
+        if which == "windows":
+            return [("JARVIS.exe", b"MZ window", 0o644, ""), ("resources/app/main.js", b"stub", 0o644, "")]
+        return [("JARVIS.app/Contents/MacOS/JARVIS", which.encode(), 0o755, ""), ("JARVIS.app/Contents/Now", b"", 0o755, "MacOS"),
+                ("JARVIS.app/Contents/Resources/AppIcon.icns", b"icns", 0o644, "")]
+
+    def pack(self, files):
+        import lzma
+        whole = b"".join(data for _, data, _, _ in files)
+        pieces = [whole[:5], whole[5:]]
+        packed = [lzma.compress(piece) for piece in pieces]
+        listed = {"files": [(name, len(data), mode, link) for name, data, mode, link in files], "pieces": [(len(p), len(w)) for p, w in zip(packed, pieces)]}
+        return b"JARVIS-PACK 1\n" + json.dumps(listed).encode() + b"\n" + b"".join(packed)
+
+    def maker(self):
+        """A clean copy at the reviewed commit, and the four packages as the release workflow makes them from it."""
+        import zipfile
+        self.head, self.changes, self.local_tag = self.COMMIT, "", self.COMMIT
+        windows, mac = self.tool.builders()
+        self.patch(self.tool, "builders", lambda: (windows, mac))
+        self.patch(self.tool, "git", self.git)
+        self.patch(windows, "app_files", lambda repo: list(self.APP))
+        self.patch(windows.desktop_runtime, "files", lambda which: iter(self.program(which)))
+        self.patch(windows.desktop_runtime, "_dress_windows", lambda exe, version: None)
+
+        def fetch(which):
+            path = self.tmp / (which + ".tar.gz")
+            if not path.exists():
+                path.write_bytes(self.tar({"python/python.exe": which.encode()}, "w:gz"))
+            return path
+        self.patch(windows.runtime, "fetch", fetch)
+        icon = mock.patch("jcc.tray.icon_bytes", lambda size: b"icon")
+        icon.start()
+        self.addCleanup(icon.stop)
+        crlf = lambda name: self.CODE[name].replace(b"\n", b"\r\n")  # noqa: E731
+        marks = {"runtime/VERSION": f"{windows.runtime.VERSION}+{windows.runtime.RELEASE}\n".encode(), "runtime/DESKTOP": windows.desktop_runtime.marker().encode() + b"\n"}
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, "w") as z:
+            windows.runtime.add_to_zip(z, fetch("windows"), "")
+        self.win = {"VERSION": crlf("VERSION"), "jcc/app.py": crlf("jcc/app.py"), "jcc/run.sh": self.CODE["jcc/run.sh"],
+                    "install.ps1": crlf("installer/windows/install.ps1"), "uninstall.ps1": crlf("installer/windows/uninstall.ps1"),
+                    "runtime/python.zip": inner.getvalue(), "runtime/desktop.pack": self.pack(self.program("windows")),
+                    "runtime/unpack.py": crlf("installer/unpack.py"), "runtime/jarvis.ico": b"icon", **marks}
+        inside = {**{name: self.CODE[name] for name in self.APP}, **{name: self.CODE["installer/mac/" + name] for name in mac.INSTALLER_FILES},
+                  **{placed: placed.encode() for _, placed in mac.HELPERS}, "runtime/unpack.py": self.CODE["installer/unpack.py"], **marks}
+        for chip in ("arm64", "x86_64"):
+            inside[f"runtime/python-{chip}.tar.gz"] = fetch("mac-" + chip).read_bytes()
+            inside[f"runtime/desktop-{chip}.pack"] = self.pack(self.program("mac-" + chip))
+        self.inside = "Install JARVIS.app/Contents/Resources/jarvis-app/"
+        self.app = {**{self.inside + name: data for name, data in inside.items()}, "Install JARVIS.app/Contents/Info.plist": b"<plist>0.1.4</plist>\n",
+                    "Install JARVIS.app/Contents/MacOS/Install JARVIS": b"window", "Install JARVIS.app/Contents/Resources/hologram.png": self.CODE["installer/hologram.png"],
+                    "Install JARVIS.app/Contents/Resources/AppIcon.icns": b"icns", "Install JARVIS.app/Contents/_CodeSignature/CodeResources": b"seal"}
+        self.note = {"Read me first.txt": b"note\n"}
+        self.image = {".background/window.tiff": b"tiff"}
+        self.notes = {".DS_Store": b"\0\0\0\1Bud1 places", ".fseventsd/fseventsd-uuid": b"0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0",
+                      ".fseventsd/00000000001a2b3c": b"\x1f\x8b\x08 log"}                    # (macOS's own)
+        self.build()
+
+    def build(self, win=None, mac=None, dmg=None, setup=None):
+        """The packages, with these files changed (None as its content: left out)."""
+        kept = lambda files, change: {name: data for name, data in {**files, **(change or {})}.items() if data is not None}  # noqa: E731
+        self.packages = {"JARVIS-windows.zip": self.zip(kept(self.win, win)), "JARVIS.dmg": b"a disk image",
+                         "JARVIS-mac.zip": self.zip({"JARVIS Installer/" + name: data for name, data in kept({**self.app, **self.note}, mac).items()})}
+        self.packages["JARVIS-Setup.exe"] = b"MZ" + (setup or self.packages["JARVIS-windows.zip"]) + b"code" + self.CODE["installer/hologram.png"] + b"end"
+        volume = kept({**self.app, **self.image, **self.notes}, dmg)
+        self.patch(self.tool, "dmg_files", lambda data: {name: (body, 0o100644) for name, body in volume.items()})
+
+    def vouched(self):
+        """The fingerprints of everything only the maker can vouch for."""
+        built = [self.app[self.inside + name] for name in ("bin/jarvis-sound-level", "bin/jarvis-menu", "bin/jarvis-marks", "bin/jarvis-launcher")]
+        built += [b"window", b"icns", b"seal", *self.image.values(), self.packages["JARVIS-Setup.exe"]]
+        return [hashlib.sha256(data).hexdigest() for data in built]
+
+    def refused(self, accepted=None, commit=COMMIT):
+        with self.assertRaises(SystemExit) as stopped:
+            self.tool.sign_release("v0.1.4", REPO, commit, self.vouched() if accepted is None else accepted)
+        self.assertEqual(self.sent, [], "nothing was signed or sent")
+        return str(stopped.exception)
+
+    # ---- the tests
+    def test_nothing_is_signed_without_the_reviewed_commit(self):
+        self.packages = {name: b"served by GitHub" for name in self.tool.PACKAGES}
+        with self.assertRaises(SystemExit):
+            self.tool.sign_release("v0.1.4", REPO)
+        self.assertEqual(self.sent, [])
+
+    def test_packages_that_hold_the_commit_are_signed_once_the_rest_is_confirmed(self):
+        self.maker()
+        said = self.refused(accepted=[])
+        for sha in self.vouched():
+            self.assertIn(sha, said, "each part that cannot be compared is listed with its fingerprint")
+        self.assertNotIn("jcc/app.py", said)
+        self.assertNotIn("desktop", said, "what is pinned in the commit needs no confirmation")
+        self.assertIn(self.vouched()[0], self.refused(accepted=self.vouched()[1:]), "each one is confirmed by itself")
+        self.tool.sign_release("v0.1.4", REPO, self.COMMIT, self.vouched())
+        self.assertEqual([url.split("name=")[1] for _, url, _ in self.sent], [updates.MANIFEST, updates.SIGNATURE])
+        listed = updates.verified_manifest(self.sent[0][2], self.sent[1][2], "0.1.4")["files"]
+        self.assertEqual({name: entry["sha256"] for name, entry in listed.items()}, {name: hashlib.sha256(data).hexdigest() for name, data in self.packages.items()})
+
+    def test_a_file_of_the_project_that_differs_is_refused_in_every_kind_of_package(self):
+        self.maker()
+        other = b"one\ntwO\n"                                                # (as long as the real one, and its fingerprint is confirmed)
+        for change in ({"win": {"jcc/app.py": other}}, {"win": {"install.ps1": b"IN\r\n"}}, {"mac": {self.inside + "jcc/app.py": other}},
+                       {"mac": {self.inside + "jcc/app.py": b"one\r\ntwo\r\n"}}, {"mac": {"Install JARVIS.app/Contents/Info.plist": b"<plist>other</plist>\n"}},
+                       {"dmg": {self.inside + "jcc/app.py": other}}, {"dmg": {self.inside + "install.sh": b"other\n"}},
+                       {"setup": self.zip({**self.win, "jcc/app.py": other})}):
+            with self.subTest(change=str(change)[:80]):
+                self.build(**change)
+                changed = [data for files in change.values() if isinstance(files, dict) for data in files.values()]
+                said = self.refused(self.vouched() + [hashlib.sha256(data).hexdigest() for data in changed])
+                self.assertIn({"win": "JARVIS-windows.zip", "mac": "JARVIS-mac.zip", "dmg": "JARVIS.dmg", "setup": "JARVIS-Setup.exe"}[next(iter(change))], said)
+
+    def test_a_file_too_many_or_too_few_is_refused(self):
+        self.maker()
+        for change in ({"win": {"jcc/more.py": b"more"}}, {"win": {"jcc/app.py": None}}, {"mac": {self.inside + "jcc/more.py": b"more"}},
+                       {"dmg": {"Another.app/Contents/MacOS/Another": b"more"}}, {"dmg": {self.inside + "VERSION": None}}):
+            with self.subTest(change=str(change)):
+                self.build(**change)
+                self.assertIn(next(iter(next(iter(change.values())))), self.refused(self.vouched() + [hashlib.sha256(b"more").hexdigest()]))
+
+    def test_the_python_and_the_window_program_must_be_the_pinned_ones(self):
+        self.maker()
+        files = self.program("mac-arm64")
+        for change in ({"win": {"runtime/python.zip": self.zip({"python.exe": b"another"})}}, {"win": {"runtime/VERSION": b"another\n"}},
+                       {"win": {"runtime/desktop.pack": self.pack([self.program("windows")[0], ("resources/app/main.js", b"evil", 0o644, "")])}},
+                       {"mac": {self.inside + "runtime/python-arm64.tar.gz": self.tar({"python/python.exe": b"another"}, "w:gz")}},
+                       {"mac": {self.inside + "runtime/desktop-arm64.pack": self.pack([("JARVIS.app/Contents/MacOS/JARVIS", b"another", 0o755, ""), *files[1:]])}},
+                       {"dmg": {self.inside + "runtime/desktop-arm64.pack": self.pack(files[:1])}}):
+            with self.subTest(change=list(change.values())[0].keys()):
+                self.build(**change)
+                self.assertIn(next(iter(next(iter(change.values())))), self.refused())
+
+    def test_a_window_program_made_elsewhere_is_confirmed_by_its_fingerprint(self):
+        self.maker()
+        self.build(win={"runtime/desktop.pack": self.pack([("JARVIS.exe", b"MZ dressed", 0o644, ""), self.program("windows")[1]])})
+        sha = hashlib.sha256(b"MZ dressed").hexdigest()
+        self.assertIn(sha, self.refused())
+        self.tool.sign_release("v0.1.4", REPO, self.COMMIT, [*self.vouched(), sha])
+        self.assertEqual(len(self.sent), 2)
+
+    def test_the_commit_the_tag_and_the_copy_have_to_agree(self):
+        self.maker()
+        self.assertIn("40", self.refused(commit=self.COMMIT[:12]))
+        for name, value in (("head", "b2" * 20), ("changes", " M jcc/app.py\n"), ("local_tag", "b2" * 20), ("tagged", "b2" * 20)):
+            with self.subTest(name), mock.patch.object(self, name, value):
+                self.refused()
+        with mock.patch.dict(self.CODE, {"VERSION": b"0.1.3\n"}):
+            self.assertIn("0.1.3", self.refused())
+
+    def test_the_reviewed_files_are_read_from_a_real_commit(self):
+        import subprocess
+        repo = self.tmp / "repo"
+        (repo / "jcc").mkdir(parents=True)
+        files = {"VERSION": b"0.1.4\n", ".gitattributes": b"*.sh text eol=lf\n", "jcc/a.py": b"one\ntwo\n", "jcc/b.sh": b"echo\n", "jcc/d.png": b"\0\n\0\n"}
+        for name, data in files.items():
+            (repo / name).write_bytes(data)
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                                   "-c", "tag.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("config", "core.autocrlf", "false")
+        git("add", "-A")
+        git("commit", "-q", "-m", "reviewed")
+        git("tag", "-a", "v0.1.4", "-m", "the release")
+        commit = git("rev-parse", "HEAD")
+        self.patch(self.tool, "ROOT", repo)
+        plain, windows = self.tool.reviewed(commit, "v0.1.4", "0.1.4")
+        self.assertEqual(plain, files)
+        self.assertEqual(windows["jcc/a.py"], b"one\r\ntwo\r\n")
+        for same in ("jcc/b.sh", "jcc/d.png"):
+            self.assertEqual(windows[same], files[same])
+        (repo / "jcc" / "more.py").write_bytes(b"more")
+        with self.assertRaisesRegex(SystemExit, "changes that are not in the commit"):
+            self.tool.reviewed(commit, "v0.1.4", "0.1.4")
+        git("add", "-A")
+        git("commit", "-q", "-m", "later")
+        with self.assertRaisesRegex(SystemExit, "not at that commit"):
+            self.tool.reviewed(commit, "v0.1.4", "0.1.4")
+        with self.assertRaisesRegex(SystemExit, "does not point to that commit"):
+            self.tool.reviewed(git("rev-parse", "HEAD"), "v0.1.4", "0.1.4")
+
+    def test_a_zip_that_programs_could_read_differently_is_not_opened(self):
+        import warnings
+        import zipfile
+        (self.tmp / "é.txt").write_bytes(b"cccc")
+        with zipfile.ZipFile(self.tmp / "made.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(self.tmp / "é.txt", "é.txt")
+            z.writestr("runtime/python.zip", b"PK", compress_type=zipfile.ZIP_STORED)
+        self.assertEqual(sorted(self.tool.unzip((self.tmp / "made.zip").read_bytes())), ["runtime/python.zip", "é.txt"], "as the builds write it")
+        whole = self.zip({"a.txt": b"aaaa", "b.txt": b"bbbb"})
+        self.assertEqual(sorted(self.tool.unzip(whole)), ["a.txt", "b.txt"])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            twice = io.BytesIO()
+            with zipfile.ZipFile(twice, "w") as z:
+                z.writestr("a.txt", b"one")
+                z.writestr("a.txt", b"two")
+        for odd in (b"before" + whole, whole + b"after", whole.replace(b"a.txt", b"c.txt", 1), twice.getvalue()):
+            with self.assertRaises(Exception):
+                self.tool.unzip(odd)
+
+    def test_a_disk_image_is_opened_on_a_mac_only_and_confirmed_as_a_whole_elsewhere(self):
+        real = self.tool.dmg_files
+        self.maker()
+        self.patch(self.tool, "dmg_files", real)
+        sha = hashlib.sha256(self.packages["JARVIS.dmg"]).hexdigest()
+        with mock.patch.object(self.tool.sys, "platform", "win32"):
+            said = self.refused()
+            self.assertIn(f"{sha}  JARVIS.dmg: not opened", said)
+            self.assertNotIn("do not match", said)
+            self.tool.sign_release("v0.1.4", REPO, self.COMMIT, [*self.vouched(), sha])
+        self.assertEqual(len(self.sent), 2)
+        printed = " ".join(str(call.args[0]) for call in print.call_args_list)
+        self.assertIn("JARVIS.dmg was not opened", printed, "it is said when it was confirmed too")
+
+    def test_a_disk_image_that_does_not_open_on_a_mac_is_refused(self):
+        real = self.tool.dmg_files
+        self.maker()
+        self.patch(self.tool, "dmg_files", real)
+        sha = hashlib.sha256(self.packages["JARVIS.dmg"]).hexdigest()
+        with mock.patch.object(self.tool.sys, "platform", "darwin"), \
+                mock.patch.object(self.tool.subprocess, "run", return_value=mock.Mock(returncode=1, stdout=b"")):
+            self.assertIn("JARVIS.dmg could not be checked", self.refused([*self.vouched(), sha]))
+
+    def test_what_macos_writes_into_a_disk_image_is_not_listed_but_anything_else_there_is(self):
+        self.maker()
+        said = self.refused(accepted=[])
+        for name in self.notes:
+            self.assertNotIn(name, said)
+        script, program = b"#!/bin/sh\necho\n", b"\xcf\xfa\xed\xfe program"
+        for name, data, mode in ((".DS_Store", script, 0o644), (".DS_Store", self.notes[".DS_Store"], 0o755), (".fseventsd/fseventsd-uuid", script, 0o644),
+                                 (".fseventsd/00000000001a2b3c", program, 0o644), (".fseventsd/run.sh", script, 0o644),
+                                 (".fseventsd/run.command", self.notes[".fseventsd/00000000001a2b3c"], 0o644),
+                                 (".fseventsd/Tool.app/Contents/MacOS/Tool", program, 0o755)):
+            with self.subTest(name=name, mode=oct(mode), data=data):
+                volume = {one: (body, 0o100644) for one, body in {**self.app, **self.image, **self.notes}.items()}
+                volume[name] = data, 0o100000 | mode
+                self.patch(self.tool, "dmg_files", lambda _, volume=volume: volume)
+                self.assertIn(f"{hashlib.sha256(data).hexdigest()}  JARVIS.dmg: {name}", self.refused())
+
+    def test_a_disk_image_with_one_volume_is_read_and_closed_again(self):
+        import plistlib
+        volume, asked = self.tmp / "volume", []
+        (volume / "jcc").mkdir(parents=True)
+        (volume / "jcc" / "app.py").write_bytes(b"app")
+        for places in ([volume], [volume, self.tmp / "second"]):
+            asked.clear()
+            listed = plistlib.dumps({"system-entities": [{"dev-entry": "/dev/disk9"}, *({"mount-point": str(place)} for place in places)]})
+            with mock.patch.object(self.tool.sys, "platform", "darwin"), \
+                    mock.patch.object(self.tool.subprocess, "run", lambda argv, **kw: asked.append(argv) or mock.Mock(returncode=0, stdout=listed)):
+                if len(places) == 1:
+                    self.assertEqual({name: data for name, (data, _) in self.tool.dmg_files(b"image").items()}, {"jcc/app.py": b"app"})
+                else:
+                    with self.assertRaises(ValueError):
+                        self.tool.dmg_files(b"image")
+            self.assertEqual([argv[1] for argv in asked], ["attach", *["detach"] * len(places)])
+            self.assertIn("-readonly", asked[0])

@@ -1117,6 +1117,11 @@ class TestVoiceApi(GuiTestCase):
         self.assertEqual(self.tool({"op": "do", "session": "nobody", "permit": "made-up"})[0], 400)
         self.assertEqual(self.tool({"op": "confirm", "question": "x"})[0], 400, "the old way of asking is gone")
 
+    def test_the_program_behind_a_window_is_handed_on_to_the_gate(self):
+        with mock.patch.object(self.state.assistant, "gate", return_value={"ok": False, "reason": "x"}) as gate:
+            self.tool({"op": "gate", "session": "s", "tool": "press_keys", "args": {"keys": "enter"}, "window": "lamps", "app": "WindowsTerminal"})
+        self.assertIn("WindowsTerminal", [*gate.call_args.args, *gate.call_args.kwargs.values()])
+
     def test_an_approved_action_is_done_once_exactly_as_approved(self):
         agent, procs, close = self.state.assistant, [], assistant.Session.close
         assistant.Session.close = lambda session: session.proc.close()

@@ -772,7 +772,8 @@ def _finish_project(proj: ProjectCfg, rid: str, wt: Path, task: str, res: JobRes
     res.checks = res.checks or projects.run_checks(proj, wt, env)
     projects.commit_all(wt, f"JARVIS job {rid}: {task[:60]}\n\nAgent: {res.agent} "
                             f"({res.model}), level {res.level}.")
-    res.blocked = projects.blocked_paths(res.files, proj.no_auto_merge)
+    # The whole branch is what gets merged, so the files of the job's earlier rounds count too.
+    res.blocked = projects.blocked_paths(projects.files_since(wt, proj.base_branch + "...HEAD"), proj.no_auto_merge)
     checks_ok = bool(res.checks) and all(c.ok for c in res.checks)
     if res.status == "needs_approval":
         res.merge_note = res.merge_note or "The agent asked for approval; branch kept for you to review."

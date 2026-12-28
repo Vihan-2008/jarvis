@@ -78,6 +78,16 @@ class TestAJobThatAsks(AskingJob):
         self.run_it("edit")
         self.assertNotIn("<owner-answer>", (self.work / "TASK.md").read_text("utf-8"))
 
+    def test_a_protected_file_from_an_earlier_round_waits_for_its_owner(self):
+        """What is merged is the whole branch, so the files of every round count, not only those of the last one."""
+        self.run_it("risk_approval")
+        job_control.answer(self.cfg, self.rid, True, "Spaces.")
+        res = self.run_it("edit")
+        self.assertEqual((res.status, res.asked, res.merged), ("needs_approval", False, ""), res.merge_note)
+        self.assertEqual(res.blocked, ["deploy/run.txt"])
+        self.assertIn("deploy/run.txt", res.merge_note)
+        self.assertFalse((self.repo / "deploy").exists(), "nothing went into the project")
+
     def test_a_no_ends_it_and_nothing_is_changed(self):
         self.run_it("approval")
         got = job_control.answer(self.cfg, self.rid, False, "Not on this server.")

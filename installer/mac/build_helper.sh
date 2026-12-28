@@ -45,7 +45,7 @@ done
 lipo -create "$work/window-arm64" "$work/window-x86_64" -output "$app/Contents/MacOS/Install JARVIS"
 chmod 755 "$app/Contents/MacOS/Install JARVIS"
 cp "$here/../hologram.png" "$app/Contents/Resources/hologram.png"
-version="$(head -n 1 "$here/../../VERSION")"
+version="$(head -n 1 "$here/../../VERSION" | tr -d '\r')"      # (a carriage return would end up in Info.plist)
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -3,8 +3,10 @@ import os
 import smtplib
 import socket
 import time
+import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import patch
 
 from jcc import config, mailer, memory, policy, quick, reminders, secrets, webread, winctl, system
@@ -146,6 +148,230 @@ class TestPolicy(unittest.TestCase):
                                 ("run_command", {"command": "cmdkey /list"}, {}), ("type_text", {"text": "format D:"}, {"window": "Command Prompt"}),
                                 ("read_file", {"path": "C:\\Users\\me\\.ssh\\id_rsa"}, {})):
             self.assertEqual(self.asked(tool, args, **ctx), "refused", (tool, args))
+
+    ASKING = ("sending", "edits", "risky", "all")        # (the modes that ask; Bypass permissions asks nothing)
+
+    def test_a_line_break_in_a_chat_window_is_asked_about_as_enter_is(self):
+        for tool in ("type_text", "type_into"):
+            for text in ("a\nb", "a\r\nb", "a\rb", "on my way\n"):
+                for window in ("WhatsApp", "General - Slack", "Discord", "Discord | #ubuntu | Team - Google Chrome"):
+                    for level in self.ASKING:
+                        with self.subTest(tool=tool, text=text, window=window, level=level):
+                            self.assertIs(self.asked(tool, {"text": text, "press_enter": False}, level, window=window), True)
+        self.assertEqual(policy.decide("type_text", {"text": "a\nb"}, C(window="WhatsApp")).question, "Shall I send this in WhatsApp?")
+        self.assertIs(self.asked("type_text", {"text": "a\nb"}, "bypass", window="WhatsApp"), False, "Bypass permissions asks nothing")
+
+    def test_a_line_break_elsewhere_and_one_line_in_a_chat_are_simply_typed(self):
+        for text, window in (("Dear Sam,\nsee you soon", "Compose Mail - Gmail - Chrome"), ("Dear Sam,\r\nsee you soon", "Untitled - Message - Outlook"),
+                             ("one\ntwo", "Untitled - Notepad"), ("on my way", "WhatsApp")):
+            for level in ("sending", "edits", "risky"):
+                with self.subTest(text=text, window=window, level=level):
+                    self.assertIs(self.asked("type_text", {"text": text}, level, window=window), False)
+
+    def test_a_chat_in_a_tab_is_asked_about_whatever_else_its_title_says(self):
+        for window in ("Discord | #ubuntu | Team - Google Chrome", "(2) WhatsApp - Terminal - Google Chrome"):
+            for tool, args in (("type_text", {"text": "a", "press_enter": True}), ("press_keys", {"keys": "enter"})):
+                with self.subTest(tool=tool, window=window):
+                    self.assertIs(self.asked(tool, args, window=window), True)
+                    self.assertEqual(policy.decide(tool, args, C(window=window)).kind, "send")
+            self.assertEqual(self.asked("type_text", {"text": "format D:", "press_enter": True}, window=window), "refused")
+            self.assertIs(self.asked("type_text", {"text": "rm old.txt"}, window=window), True)
+
+    RUNS = (("press_keys", {"keys": "enter"}), ("press_keys", {"keys": "return"}), ("press_keys", {"keys": "ctrl+m"}), ("press_keys", {"keys": "control+j"}),
+            ("type_text", {"text": "em old.txt", "press_enter": True}), ("type_text", {"text": "em old.txt\n"}), ("type_into", {"text": "em old.txt\r"}))
+    PASTES = (("press_keys", {"keys": "ctrl+v"}), ("press_keys", {"keys": "control+shift+v"}), ("click", {"x": 1, "y": 1, "button": "right"}), ("click_control", {"name": "Paste"}))
+
+    def test_what_runs_the_line_in_a_command_window_is_asked_about(self):
+        for tool, args in self.RUNS:
+            for window in ("Windows PowerShell", "Command Prompt", "me - Terminal", "me@pc: ~", "lamps - iTerm2", "Run"):
+                for level in self.ASKING:
+                    with self.subTest(tool=tool, args=args, window=window, level=level):
+                        self.assertIs(self.asked(tool, args, level, window=window), True)
+            found = policy.decide(tool, args, C(window="Windows PowerShell"))
+            self.assertTrue(found.detail.startswith("This runs whatever is typed there.\nJARVIS cannot read that line, so look at it first."))
+            self.assertIn(str(args.get("text", "")).strip(), found.detail)
+            self.assertIs(self.asked(tool, args, "bypass", window="Windows PowerShell"), False, "Bypass permissions asks nothing")
+        self.assertIs(self.asked("click_control", {"name": "OK"}, window="Run"), True)
+
+    def test_what_pastes_into_a_command_window_is_asked_about(self):
+        for tool, args in self.PASTES:
+            for window in ("Windows PowerShell", "Command Prompt"):
+                with self.subTest(tool=tool, args=args, window=window):
+                    self.assertIs(self.asked(tool, args, window=window), True)
+            for window in ("Untitled - Notepad", "Trip plan.docx - Word", "install ubuntu - Google Search - Google Chrome", "Registry Editor"):
+                with self.subTest(tool=tool, args=args, window=window):
+                    self.assertIs(self.asked(tool, args, window=window), False)
+        with patch.object(system, "PLATFORM", "darwin"):
+            self.assertIs(self.asked("press_keys", {"keys": "cmd+v"}, window="lamps - Terminal"), True)
+            self.assertIs(self.asked("click", {"x": 1, "y": 1, "button": "right"}, window="lamps - Terminal"), False, "a menu comes up, and its Paste is asked about")
+
+    def test_a_command_window_is_known_by_the_program_behind_it(self):
+        for app, window in (("WindowsTerminal", "lamps"), ("cmd.exe", "building"), ("iterm2", "notes"), ("mintty", "/c/lamps"), ("WindowsTerminal", "ssh - Google Chrome"),
+                            ("explorer", "Run"), ("regedit", "Registry Editor")):
+            for tool, args in (("press_keys", {"keys": "enter"}), ("type_text", {"text": "dir\n"})):
+                with self.subTest(tool=tool, app=app):
+                    self.assertIs(self.asked(tool, args, window=window, app=app), True)
+
+    def test_what_runs_no_command_is_as_it_was(self):
+        for tool, args, ctx in (("type_text", {"text": "dir"}, {"window": "Windows PowerShell"}), ("press_keys", {"keys": "tab"}, {"window": "Windows PowerShell"}),
+                                ("press_keys", {"keys": "ctrl+c"}, {"window": "Windows PowerShell"}), ("press_keys", {"keys": "ctrl+j"}, {"window": "Lamp Shop - Chrome"}),
+                                ("press_keys", {"keys": "enter"}, {"window": "Run club - Notepad"}), ("press_keys", {"keys": "enter"}, {"window": "install ubuntu - Google Search - Google Chrome"}),
+                                ("type_text", {"text": "bash loops", "press_enter": True}, {"window": "PowerShell help - Mozilla Firefox"}),
+                                ("press_keys", {"keys": "enter"}, {"window": "Terminal 5 notes - Word", "app": "WINWORD"}), ("type_text", {"text": "one\ntwo"}, {"window": "powershell.md - Notepad++", "app": "notepad++"})):
+            with self.subTest(tool=tool, args=args, ctx=ctx):
+                self.assertIs(self.asked(tool, args, **ctx), False)
+        self.assertEqual(self.asked("type_text", {"text": "format D:"}, window="powershell.md - Notepad++", app="notepad++"), "refused")
+        self.assertIs(self.asked("press_keys", {"keys": "enter"}, "edits", window="Terminal 5 notes - Word", app="WINWORD"), True)
+
+    def test_a_careful_chat_asks_before_it_starts_a_script(self):
+        for command in ("python hello.py", "python3.12 hello.py", "py -3 hello.py", "python -c \"print(1)\"", "node a.js", "bash run.sh", "sh run", "pwsh -File a.ps1", "powershell a.ps1", "cmd /c a.bat",
+                        ".\\later.ps1 -v", "./run.sh", ".\\later", "& '.\\my later.ps1'", "& \"C:\\Program Files\\Python\\python.exe\" hello.py", ". ./setup.sh", "source setup", "& $p hello.py",
+                        "cd x; python hello.py", "cd x && ./run.sh", "echo hi | python", "$x = python hello.py", "X=1 python hello.py", "py\"th\"on hello.py", "echo \"$(python hello.py)\"",
+                        "Start-Process -FilePath python hello.py", "Invoke-Item a.vbs", "uv run hello.py", "go run a.go", "ls | % { python $_ }", "mv a.txt hello.py; python hello.py",
+                        "git status\npython hello.py", "/usr/bin/env python3 hello.py", "find . -exec python hello.py +",
+                        "C:\\Downloads\\later", "& \"C:\\My Files\\later\" -v", "~/later", "/home/kiran/later", "$HOME/later", "tools/later", "tools\\later", "./later.out", "./later.command", "open later.command",
+                        "cd x; ~/later", "X=1 ~/later", "nohup ./later", "timeout 5 ~/later", "/usr/bin/env ~/later", "$x = C:\\Downloads\\later", "ls | % { ~/later $_ }", "/usr/../home/kiran/later",
+                        "Import-Module .\\later.psm1", "Import-Module -Name \"C:\\My Files\\later\" -Force", "ipmo later.psm1", "ipmo -Scope Global ./later", "Import-Module later.psd1", "Import-Module $p", "using module .\\later.psm1",
+                        # what a folder says is run
+                        "npm test", "npm run build", "npm --prefix lamps start", "npm.cmd test", "cd lamps && npm t", "yarn build", "pnpm lint", "make", "make -C lamps all", "pytest -q", "cargo run", "cargo build",
+                        "go test ./...", "dotnet test", "gradle build", "./gradlew build", "tox", "uvx tool", "CI=1 npm test",
+                        # a script that stands further on
+                        "Start-Process -WindowStyle Hidden python hello.py", "Start-Process -WindowStyle Hidden -FilePath python -ArgumentList hello.py", "timeout 5 python hello.py", "timeout -s KILL 5s ./run.sh",
+                        "nice -n 5 python hello.py", "env -u HOME node a.js", "conda run -n lamps python hello.py", "start \"title\" later.bat", "watch -n 5 npm test", "open -a Terminal later.sh",
+                        # a program file
+                        ".\\setup.exe", "C:\\Downloads\\setup.exe /S", "& \"C:\\My Files\\setup.exe\"", "Start-Process C:\\Downloads\\setup.exe", "Start-Process -Wait .\\setup.exe", "explorer C:\\Downloads\\setup.exe",
+                        "start setup.msi", ".\\lamp.scr", "Invoke-Item lamp.lnk", "lamp.jar", "downloads/lamp.com"):
+            with self.subTest(command=command):
+                self.assertIs(self.asked("run_command", {"command": command}, exposed=True), True)
+        for command in ("python hello.py", "./run.sh", "node a.js", "npm test", "make", "pytest", ".\\setup.exe", "~/later", "Import-Module .\\later.psm1"):
+            self.assertIs(self.asked("run_command", {"command": command}), False, command)
+        self.assertIs(self.asked("run_command", {"command": "python hello.py"}, "bypass", exposed=True), False, "Bypass permissions asks nothing")
+
+    def test_a_careful_chat_does_the_rest_without_a_question(self):
+        for command in ("New-Item notes.txt", "New-Item hello.py", "mkdir python", "cd node", "git add hello.py", "git commit -m \"python: tidy (node 20)\"", "git commit -m 'run; python x'", "code hello.py",
+                        "python --version", "node -v", "Get-Content hello.py", "ls | grep python", "echo hi > a.txt", "copy a.py b.py", "npm ls", "npm view left-pad", "npm --version", "make --version", "Start-Process notepad", "Start-Process notepad.exe", "open ./notes",
+                        "open https://example.com", "timeout /t 5", "mkdir make", "git commit -m \"make it run; npm test\"", "copy setup.exe old.exe", "$x = Get-Date; $x",
+                        "/usr/bin/git status", "/opt/homebrew/bin/git add src/a", "& \"C:\\Program Files\\Git\\bin\\git\" add src/a", "& \"C:\\Program Files (x86)\\Lamp\\lamp\"", "C:\\Windows\\System32\\ipconfig",
+                        "cp notes/a docs/b", "cd docs/plans; New-Item a.txt", "open ~/Documents/Plans", "explorer C:\\Downloads", "open /System/Applications/Calculator.app", "https://example.com/a",
+                        "$p = \"C:\\Notes\\plans\"; New-Item $p", "OUT=docs/plans; mkdir $OUT", "Get-Item (\"docs/plans\")", "10/4", "$h = (Get-Item a.zip).Length/1MB", "ls | % { $_.Length/1MB }", "[math]::Round($x/1GB, 2)",
+                        "cp ${a}/b ${c}/d", "Import-Module Pester", "Import-Module -Name PSReadLine -Force"):
+            with self.subTest(command=command):
+                self.assertIs(self.asked("run_command", {"command": command}, exposed=True), False)
+
+    def test_a_path_in_quotes_starts_something_where_the_shell_runs_it(self):
+        for system_name, command, expected in (("nt", "\"Paid 3/of 4\" | Out-File notes.txt", False), ("nt", "ls | % { \"docs/$_\" }", False), ("nt", "& \"C:\\My Files\\later\"", True), ("nt", "C:\\Downloads\\later", True),
+                                               ("nt", "Copy-Item a `\n docs/b", False), ("posix", "\"/home/kiran/my later\" -v", True), ("posix", "cp a \\\n docs/b", False)):
+            with self.subTest(system=system_name, command=command), patch.object(policy.os, "name", system_name):
+                self.assertIs(policy.starts_script(command), expected)
+
+    FILES = "Downloads - File Explorer"
+
+    def test_a_careful_chat_asks_before_a_program_is_started_from_a_file_window(self):
+        double = ("click", {"x": 1, "y": 1, "double": True})
+        for window, app in ((self.FILES, ""), ("Downloads", "explorer")):
+            for name in ("later.bat", "setup.exe", "Setup", "Setup 1.2", ""):
+                with self.subTest(name=name, window=window):
+                    self.assertIs(self.asked(*double, exposed=True, window=window, app=app, control=name), True)
+                    self.assertIs(self.asked(*double, window=window, app=app, control=name), False, "a chat that has read nothing from outside")
+            for tool, args in (("press_keys", {"keys": "enter"}), ("type_text", {"text": "C:\\Downloads\\later.bat", "press_enter": True})):
+                with self.subTest(tool=tool, window=window):
+                    self.assertIs(self.asked(tool, args, exposed=True, window=window, app=app), True)
+                    self.assertIs(self.asked(tool, args, window=window, app=app), False)
+        self.assertIs(self.asked(*double, exposed=True, window="lamps - 7-Zip", control="later.bat"), True)
+        for name, question, detail in (("Setup", "Shall I open Setup?", "JARVIS cannot tell whether this is a program."), ("later.bat", "Shall I run later.bat?", "This starts a program or script.")):
+            found = policy.decide(*double, C(exposed=True, window=self.FILES, control=name))
+            self.assertEqual((found.question, found.detail), (question, detail))
+        with patch.object(system, "PLATFORM", "darwin"):
+            for keys, window, expected in (("cmd+o", "Downloads - Finder", True), ("command+down", "Downloads - Finder", True), ("cmd+o", "Notes - TextEdit", False), ("enter", "Downloads - Finder", False)):
+                with self.subTest(keys=keys, window=window):
+                    self.assertIs(self.asked("press_keys", {"keys": keys}, exposed=True, window=window), expected)
+
+    def test_a_careful_chat_asks_before_a_name_is_typed_and_opened_in_a_file_window(self):
+        for window, app in ((self.FILES, ""), ("Downloads", "explorer")):
+            for tool, args in (("type_text", {"text": "setup", "press_enter": True}), ("type_text", {"text": "setup\n"}), ("type_into", {"text": "Setup 1.2", "press_enter": True}),
+                               ("type_text", {"text": "setup\nplan.docx", "press_enter": True}), ("type_text", {"text": "\n"}), ("type_text", {"text": "\"C:\\Downloads\\later.bat\"", "press_enter": True}),
+                               ("type_text", {"text": "cmd /c later", "press_enter": True}), ("type_text", {"text": "C:\\Tools\\runner /c later", "press_enter": True})):
+                with self.subTest(tool=tool, args=args, window=window):
+                    self.assertIs(self.asked(tool, args, exposed=True, window=window, app=app), True)
+                    self.assertIs(self.asked(tool, args, window=window, app=app), False, "a chat that has read nothing from outside")
+            for args in ({"text": "setup"}, {"text": "plan.docx", "press_enter": True}, {"text": "C:\\Downloads", "press_enter": True}, {"text": "C:\\My Files\\Plans\n"}):
+                with self.subTest(args=args, window=window):
+                    self.assertIs(self.asked("type_text", args, exposed=True, window=window, app=app), False)
+        self.assertIs(self.asked("type_text", {"text": "setup", "press_enter": True}, exposed=True, window="Untitled - Notepad"), False)
+        for text, question in (("setup", "Shall I open setup?"), ("\n", "Shall I press Enter in " + self.FILES + "?")):
+            found = policy.decide("type_text", {"text": text, "press_enter": True}, C(exposed=True, window=self.FILES))
+            self.assertEqual((found.question, found.detail), (question, "JARVIS cannot tell whether this is a program."))
+        with patch.object(system, "PLATFORM", "darwin"):
+            self.assertIs(self.asked("type_text", {"text": "lamps", "press_enter": True}, exposed=True, window="Downloads - Finder"), False, "Enter there gives a file its new name")
+
+    def test_a_careful_chat_asks_before_what_lies_in_the_folder_is_started_by_its_name(self):
+        asked = ["Start-Process later", "saps setup.exe", "Start-Process -FilePath later -Wait", "Start-Process -Wait later", "Start-Process 'later'",
+                 "Start-Process -WindowStyle Hidden later", "Start-Process -WindowStyle Hidden setup.exe", "Start-Process -Verb Open later", "Start-Process -ArgumentList x later",
+                 "Start-Process -ArgumentList x,y -WindowStyle Hidden later", "Start-Process -WindowStyle Hidden -FilePath:later", "Start-Process -WindowStyle:Hidden later",
+                 "saps -Wi Hidden later", "start -v open later", "start -a x -fi later", "saps -Wi Hidden -File 'later'", 'Start-Process -Verb "Open" "later"',
+                 "Start-Process -WindowStyle Hidden 'my lamps (1)'", "Start-Process “my lamps (1)”", "Start-Process -WindowStyle Hidden `\n  later",
+                 'start "" later', 'start /min "a title" later', 'powershell -Command "Start-Process -WindowStyle Hidden later"', "echo a; saps -Verb Open LATER"]
+        free = ["Start-Process notepad", "Start-Process plan", "Start-Process https://example.org", "Start-Process ms-settings:display", "Start-Process notepad plan.txt",
+                "Start-Process notepad -WindowStyle Maximized", "Start-Process notepad 'my plan.txt'", "Start-Process -Verb Open notepad"]
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("later.bat", "setup.exe", "my lamps (1).exe", "plan.txt", "my plan.txt"):
+                (Path(folder) / name).write_text("", "utf-8")
+            for command, asks in [(one, True) for one in asked] + [(one, False) for one in free]:
+                with self.subTest(command=command):
+                    self.assertIs(self.asked("run_command", {"command": command, "folder": folder}, exposed=True), asks)
+            for command in ("Start-Process later", "Start-Process -WindowStyle Hidden later"):
+                self.assertIs(self.asked("run_command", {"command": command, "folder": folder}), False, "a chat that has read nothing from outside")
+        for command in ("cd Downloads; Start-Process later", "cd Downloads; Start-Process -WindowStyle Hidden later"):
+            self.assertIs(self.asked("run_command", {"command": command}, exposed=True), True)
+
+    def test_many_options_are_read_quickly(self):
+        began = time.monotonic()
+        policy.starts_script("start" + " -a::x" * 60 + " y")
+        policy._starts_here("start" + " -a::x '\"" * 2000 + " y", "")
+        self.assertLess(time.monotonic() - began, 2)
+
+    def test_a_careful_chat_asks_before_a_path_without_an_ending_is_started(self):
+        for command in ("Start-Process .\\later", "start .\\later", "saps C:\\Downloads\\later", "Start-Process -FilePath .\\later", "Start-Process -Wait -FilePath \"C:\\My Files\\later\"", "start -WindowStyle Hidden ./later",
+                        "Start-Process -ArgumentList @('a') -FilePath .\\later", "Start-Process -ArgumentList a, b .\\later", "Start-Process -FilePath:.\\later", "cd x; start .\\later", "Start-Process .\\later-1.2",
+                        "Start-Process $HOME\\later", "Start-Process C:\\Windows\\..\\Downloads\\later"):
+            with self.subTest(command=command):
+                self.assertIs(self.asked("run_command", {"command": command}, exposed=True), True)
+                self.assertIs(self.asked("run_command", {"command": command}), False, "a chat that has read nothing from outside")
+        for command in ("Start-Process notepad", "Start-Process -Wait notepad", "Start-Process https://example.com/a", "start https://example.com", "Start-Process ms-settings:display", "Start-Process \"C:\\Program Files\\Lamp\\lamp\"",
+                        "Start-Process C:\\Windows\\System32\\calc", "Start-Process .\\plan.docx", "Start-Process notepad C:\\Notes\\plan", "Start-Process -WorkingDirectory C:\\Downloads notepad", "start ..\\..", "start C:\\Downloads\\"):
+            with self.subTest(command=command):
+                self.assertIs(self.asked("run_command", {"command": command}, exposed=True), False)
+
+    def test_a_folder_that_is_there_is_opened_without_a_question(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as place:
+            folder = Path(place).resolve() / "my plans"
+            folder.mkdir()
+            for command, expected in ((f"Start-Process \"{folder}\"", False), (f"start -FilePath '{folder}'", False), (f"Start-Process \"{folder}\"; Get-Date", True), (f"Start-Process \"{folder}2\"", True)):
+                with self.subTest(command=command):
+                    self.assertIs(self.asked("run_command", {"command": command}, exposed=True), expected)
+            (Path(place) / "my plans.bat").write_text("", "utf-8")
+            self.assertIs(self.asked("run_command", {"command": f"Start-Process \"{folder}\""}, exposed=True), True, "a program beside it has the same name")
+        with patch.object(policy.os.path, "isdir", side_effect=AssertionError("another computer was called")):
+            self.assertIs(policy.starts_script("Start-Process \\\\server\\share"), True)
+
+    def test_a_careful_chat_asks_before_it_opens_a_macs_program_file(self):
+        for name in ("install.command", "Lamp.app", "lamp.tool", "Lamp.PKG"):
+            with self.subTest(name=name):
+                self.assertIs(self.asked("open_file", {"path": "/Users/kiran/lamps/" + name}, exposed=True), True)
+                self.assertIs(self.asked("open_file", {"path": "/Users/kiran/lamps/" + name}), False, "a chat that has read nothing from outside")
+                self.assertEqual(policy.decide("open_file", {"path": "/Users/kiran/lamps/" + name}, C(exposed=True)).question, f"Shall I run {name}?")
+        self.assertIs(self.asked("open_file", {"path": "/Users/kiran/lamps/plan.pages"}, exposed=True), False)
+
+    def test_a_careful_chat_opens_documents_and_works_elsewhere_without_a_question(self):
+        for window, name in ((self.FILES, "plan.docx"), (self.FILES, "photo.jpg"), (self.FILES, "old.7z"), ("Trip plan.docx - Word", "Trip"), ("Inbox - Outlook", "example.com"), ("Lamps - Google Chrome", "setup.exe")):
+            with self.subTest(window=window, name=name):
+                self.assertIs(self.asked("click", {"x": 1, "y": 1, "double": True}, exposed=True, window=window, control=name), False)
+        for tool, args, window in (("click", {"x": 1, "y": 1, "name": "later.bat"}, self.FILES), ("click_control", {"name": "later.bat"}, self.FILES), ("click_control", {"name": "Back"}, self.FILES),
+                                   ("press_keys", {"keys": "enter"}, "Untitled - Notepad"), ("type_text", {"text": "C:\\Downloads", "press_enter": True}, self.FILES)):
+            with self.subTest(tool=tool, args=args, window=window):
+                self.assertIs(self.asked(tool, args, exposed=True, window=window), False)
 
     def test_the_owner_can_ask_to_be_asked_about_more_or_about_everything(self):
         seen = {"exposed": True}

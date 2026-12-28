@@ -646,6 +646,53 @@ class TestWhatAPhoneMayDo(HubCase):
         worker.join(5)
         self.assertFalse(results[0]["ok"])
 
+    def changes(self, sid, ready):
+        """The questions asked about one change in an online account, and what the AI is told."""
+        from jcc.voice_tools import Toolbox
+        asked, last = [], []
+        self.agent.ask_owner = lambda turn, question, detail="", kind="", **more: asked.append((question, detail)) or True
+
+        def service(op, body):
+            if op == "gate":
+                last[:] = [body["args"]]
+                return self.agent.gate(sid, body["tool"], body["args"])
+            return ready if last[0].get("prepare") else {"text": "ok"}
+        with mock.patch.dict(os.environ, {"JCC_VOICE_STATE": str(self.cfg.state_dir)}):
+            return asked, Toolbox(service=service).use_accounts("Reply to Anna: yes", change=True)
+
+    def test_a_change_in_an_online_account_is_asked_about_once(self):
+        call = [{"tool_slug": "GMAIL_REPLY_TO_THREAD", "arguments": {"thread_id": "t1", "message_body": "Yes, Friday works"}}]
+        for level in ("chat", "computer"):
+            asked, said = self.changes(self.running(level), {"text": "Ready.", "call": call})
+            self.assertEqual([question for question, _ in asked], ["Shall I do this in your online accounts?"], level)
+            self.assertIn("Yes, Friday works", asked[0][1])
+            self.assertTrue(said.startswith("Done in the user's accounts"), said)
+
+    def test_what_was_found_without_a_change_is_asked_about_like_a_look(self):
+        for level in ("chat", "computer"):
+            asked, said = self.changes(self.running(level), {"text": "Which Anna?"})
+            self.assertEqual(asked, [("Shall I look this up in your online accounts?", "Reply to Anna: yes")], level)
+            self.assertTrue(said.startswith("NOT done."), said)
+
+    def test_a_clean_chat_here_is_not_asked_about_what_was_found(self):
+        assistant.configure(self.cfg, {"ask": "risky"})
+        sid = self.running("computer")
+        self.agent.turns[self.chat].phone = ""
+        asked, said = self.changes(sid, {"text": "Which Anna?"})
+        self.assertEqual(asked, [])
+        self.assertIn("Which Anna?", said)
+
+    def test_the_whole_of_a_change_in_an_online_account_is_shown_here_and_there(self):
+        call = [{"tool_slug": "GMAIL_REPLY_TO_THREAD", "arguments": {"message_body": "word " * 3000 + "the end"}}]
+        worker, _ = self.gate(self.running("computer"), "use_accounts", {"request": "r" * 3000, "change": True, "call": call})
+        entry = next(iter(self.agent.pending.values()))
+        self.assertIn("the end", entry["detail"], "in the window")
+        shown = self.hub._question(entry, ME)
+        self.assertIn("the end", shown["detail"], "on the phone")
+        self.assertTrue(shown["can"])
+        self.agent.decide(entry["id"], False)
+        worker.join(5)
+
     def test_computer_level_uses_it_and_asks_about_every_command(self):
         sid = self.running("computer")
         self.assertTrue(self.agent.gate(sid, "see_screen", {})["ok"])

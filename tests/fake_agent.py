@@ -1,5 +1,5 @@
 """Stand-in coding agent for tests. Behaviour comes from FAKEAGENT_MODE_<NAME>:
-edit | fail_tests | risk | limit | crash | approval | noop
+edit | fail_tests | risk | limit | crash | approval | risk_approval | noop
 """
 import os
 import sys
@@ -36,6 +36,11 @@ elif mode == "risk":
 elif mode == "approval":
     (cwd / "NEEDS_APPROVAL.md").write_text("I would need the server password for this.")
     init.write_text(init.read_text() + "\n# partial work\n")
+elif mode == "risk_approval":
+    p = cwd / "deploy" / "run.txt"
+    p.parent.mkdir(exist_ok=True)
+    p.write_text("run it\n")
+    (cwd / "NEEDS_APPROVAL.md").write_text("Shall I use tabs or spaces?")
 elif mode == "plain":
     (cwd / "RESULT.md").write_text("plain job result")
 print(f"{name} finished in mode {mode}")

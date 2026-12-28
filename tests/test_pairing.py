@@ -279,6 +279,9 @@ class TestThePlannerItself(PairCase):
         self.assertNotIn("--allowedTools", argv)
         for tool in ("Edit", "Write", "Bash", "WebFetch", "WebSearch"):
             self.assertNotIn(tool, json.dumps(argv[:argv.index("--system-prompt")]))
+        self.assertIn("--disallowedTools", argv)
+        for rule in ("Read(**/.env)", "Read(**/.env.*)", "Read(**/*.pem)", "Read(~/.ssh/**)"):
+            self.assertIn(rule, argv[argv.index("--disallowedTools") + 1:], "keys and secret files are not part of a plan")
         self.assertNotIn("secret plan", json.dumps(argv), "what it is asked goes in through its input")
         self.assertEqual(kw["input"], "<goal>\nA secret plan for bread.\n</goal>")
         self.assertEqual((kw["cwd"], argv[argv.index("--effort") + 1]), (str(self.tmp), "high"))

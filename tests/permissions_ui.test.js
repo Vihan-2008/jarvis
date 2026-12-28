@@ -140,6 +140,14 @@ test('cards: every kind with its own answers, and hostile words stay words', asy
   assert.equal((html.match(/<input /g) || []).length, 1, 'only a job is answered with words');
 });
 
+test('a long detail is open for a question of the assistant, and folded for the rest', async () => {
+  const s = setup(STATE());
+  await s.settle();
+  const long = 'Comment on it. '.repeat(20) + EVIL, html = s.Nova.waitingCards([{ ...ASSISTANT, detail: long }]);
+  assert.match(html, /<details class="nv-next-more" open><summary>/); inert(html);
+  assert.match(s.Nova.waitingCards([{ ...JOB, detail: long }]), /<details class="nv-next-more"><summary>/);
+});
+
 test('a yes to the assistant is sent once, for that question, and the buttons go dead', async () => {
   const s = setup(STATE({ pending: [ASSISTANT] }));
   await s.settle(); s.calls.length = 0;

@@ -80,7 +80,7 @@ undo() {   # always, at the end: tidies up, and takes back what was done when it
   if [ "$installed" = 1 ]; then rm -rf "$INSTALL_DIR"/runtime/python.old-*; [ -n "$old_app" ] && rm -rf "$old_app"; fi
   rm -rf "$work"
   if [ -n "$turn" ]; then
-    [ "$installed" = 1 ] && head -n 1 "$SOURCE/VERSION" > "$turn.done" 2>/dev/null
+    [ "$installed" = 1 ] && { tr -d '\r' < "$SOURCE/VERSION" | head -n 1 > "$turn.done"; } 2>/dev/null
     rm -rf "$turn"
   fi
   exit "$code"
@@ -205,7 +205,7 @@ done
 printf '%s\n' "$$" > "$turns/pid" || true
 turn="$turns"
 if [ "$waited" -gt 0 ] && [ "$QUIET" = 1 ] && [ -f "$turn.done" ] && [ -f "$INSTALL_DIR/VERSION" ] && \
-   [ "$(cat "$turn.done")" = "$(head -n 1 "$SOURCE/VERSION")" ] && [ "$(head -n 1 "$INSTALL_DIR/VERSION")" = "$(head -n 1 "$SOURCE/VERSION")" ]; then
+   [ "$(cat "$turn.done")" = "$(tr -d '\r' < "$SOURCE/VERSION" | head -n 1)" ] && [ "$(tr -d '\r' < "$INSTALL_DIR/VERSION" | head -n 1)" = "$(tr -d '\r' < "$SOURCE/VERSION" | head -n 1)" ]; then
   say "The other installer has just put JARVIS $(cat "$turn.done") in place, so there is nothing left to do."
   exit 0
 fi
@@ -463,7 +463,7 @@ if [ "$QUIET" = 1 ] || [ -z "$VAULT" ]; then firstrun+=(--no-open); fi
 # -------------------------------------------------------------------------------------------------------- the app
 plain_app() {   # without that program: an app that only starts JARVIS, whose page then opens in a browser's app window
   local version iconset made_icon size twice
-  version="$(head -n 1 "$INSTALL_DIR/VERSION" 2>/dev/null || echo 0.0.0)"
+  version="$(head -n 1 "$INSTALL_DIR/VERSION" 2>/dev/null | tr -d '\r' || true)"; version="${version:-0.0.0}"
   rm -rf "$bundle/Contents/Frameworks"
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   cat > "$bundle/Contents/Info.plist" <<PLIST

@@ -334,6 +334,12 @@ class TestApprovals(WorkerCase):
         self.worker.answer(self.signed(ask, yes=False))
         self.assertEqual(self.assistant.decided, [("a1b2c3d4e5f6", False)])
 
+    def test_a_question_longer_than_the_relay_passes_on_is_answered_at_the_computer(self):
+        for detail, can in (("x" * 4000, True), ("x" * 8001, False)):
+            self.worker.confirm({"k": "confirm", "id": "a1b2c3d4e5f6", "question": "Shall I do this in your online accounts?", "detail": detail,
+                                 "chat": "20261128-120000-abcd", "phone_ok": True})
+            self.assertEqual(self.relay.actions("ask")[-1]["approvable"], can)
+
     def test_questions_in_other_chats_never_go_to_the_phone(self):
         self.worker.confirm({"id": "zzzzzzzzzzzz", "question": "q", "detail": "", "chat": "20261128-130000-ffff"})
         self.assertEqual(self.relay.actions("ask"), [])

@@ -27,9 +27,11 @@ What is never done (idea 1) does not depend on the level.
 from __future__ import annotations
 
 from jcc import own_terms
+import json
 import os
 import platform
 import re
+import shutil
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,8 +59,14 @@ MESSAGING_WINDOW = re.compile(
     r"whatsapp|telegram|signal|discord|slack|microsoft teams|\bteams\b|messenger|instagram|facebook|twitter|linkedin|gmail|"
     r"outlook|\bmail\b|thunderbird|proton|\bmessages\b|skype|wechat|snapchat|reddit|compose|new message|inbox", re.I)
 TERMINAL_WINDOW = re.compile(
-    r"powershell|command prompt|cmd\.exe|windows terminal|\bterminal\b|pwsh|\bbash\b|ubuntu|\bwsl\b|mingw|^run$|registry editor|"
-    r"task scheduler|group policy", re.I)
+    r"powershell|command prompt|cmd\.exe|windows terminal|\bterminal\b|pwsh|\bbash\b|ubuntu|\bwsl\b|mingw|"
+    r"(?:^|\s[-\u2013\u2014]\s)(?:iterm2?|kitty|alacritty|wezterm|ghostty)$|^[\w.-]+@[\w.-]+:\s?[~/]", re.I)
+SYSTEM_WINDOW = re.compile(r"^run$|registry editor|task scheduler|group policy", re.I)      # (Windows' own, where Enter starts or changes something too)
+# The same by the program behind the window, where that is known (its file name, or a Mac app's name): a title can be anything there.
+TERMINAL_APP = re.compile(r"terminal|powershell|^pwsh|^(?:cmd|conhost|openconsole|bash|sh|zsh|fish|nu|ssh|wsl\w*|ubuntu[\w.-]*|debian|git-bash|mintty|putty|kitty|iterm2?|alacritty|"
+                          r"wezterm(?:-gui)?|ghostty|hyper|warp|tabby|conemu\w*|cmder|mobaxterm|termius)$", re.I)
+SYSTEM_APPS = ("explorer", "regedit", "mmc")
+FILE_WINDOW = re.compile(r"(?:^|\s[-\u2013\u2014]\s)(?:file explorer|finder)$|^program manager$", re.I)      # (Program Manager is the desktop)
 LEVELS = ("sending", "edits", "plan", "all", "bypass", "risky")
 # Tools that only look, or change nothing that matters: never asked about, even at the "all" level.
 QUIET_TOOLS = frozenset({"see_screen", "list_controls", "list_windows", "find_files", "read_file", "read_web_page", "weather", "list_reminders",
@@ -170,6 +178,7 @@ class Context:
     confirm_risky: bool = True   # at the "risky" level: False leaves out the questions that are not about careful mode
     level: str = "risky"         # how much the owner wants to be asked: one of LEVELS
     window: str = ""             # title of the window in front, for input tools
+    app: str = ""                # the program behind that window ("WindowsTerminal", "iterm2"), "" when that isn't known
     control: str = ""            # name of the control about to be pressed, when known
     vault: str = ""              # the notes vault, whose Private folder is off limits
     app_dir: str = ""            # where JARVIS itself is installed: changing it needs a yes
@@ -249,6 +258,108 @@ def command_core(command: str) -> bool:
     """Whether a command deletes something, or is of the kind an attack would use. Asked about at every level."""
     text = " ".join(str(command).split())
     return bool(DELETE_COMMAND.search(text) or SYSTEM_COMMAND.search(text))
+
+
+# Where a command begins: at the start, after what parts two commands, or after a word that only starts what follows it.
+_BEGINS = r"(?:^|[|;&(){}\r\n`]|\s-exec(?:dir)?\s|\$[\w:]+\s*=)\s*"
+_STARTER = (r"(?:(?:[&.]|[a-z_]\w*=\S*|env|exec|command|eval|call|time|nohup|nice|xargs|start|start-process|saps|open|xdg-open|explorer(?:\.exe)?|invoke-item|ii|"
+            r"uv|poetry|pipenv|pdm|conda|run|if|then|do|else|while|until|!|[-/]\S+|\d+)\s+)*")
+_ENDS = r"(?=[\s|;&(){}<>`]|$)"
+# These start what may stand further on, after a title or options with values of their own: "timeout 5 ...", "Start-Process -WindowStyle Hidden ...".
+_FURTHER = (r"(?:(?:start|start-process|saps|open|env|exec|timeout|gtimeout|nohup|nice|ionice|stdbuf|setsid|caffeinate|watch|xargs|uv|poetry|pipenv|pdm|conda)(?:\.exe)?"
+            r"\s(?:[^|;&(){}<>`\r\n]*\s)?)?")
+# These run what a file in the folder says (package.json, Makefile, conftest.py), whatever their own words are.
+_RUNNER = (r"npm(?!\s+(?:ls|list|view|info|show|outdated|explain|why|search|root|prefix|help|-v|--version)(?![\w-]))|pnpm|yarn|bunx|uvx|pipx|g?make|nmake|cmake|ninja|just|rake|gradlew?|mvnw?|ant|sbt|bazel|"
+           r"msbuild|dotnet(?!\s+--(?:info|version|list-\w+))|cargo|pytest|py\.test|tox|nox|jest|vitest|mocha|phpunit|rspec|bundle|composer|grunt|gulp|(?:go|swift|dart|flutter)\s+(?:run|test|generate)")
+_SCRIPT = re.compile(rf"{_BEGINS}{_STARTER}{_FURTHER}(?:(?:[^\s|;&(){{}}<>]*[\\/])?(?:python[\d.]*w?|pyw?|node(?:js)?|deno|bun|tsx|ts-node|ruby|perl|php|lua|rscript|java|powershell|pwsh|cmd|bash|sh|zsh|dash|ksh|fish|{_RUNNER})(?:\.exe)?{_ENDS}|"
+                     rf"[^\s|;&(){{}}<>]+\.(?:pyw?|[mc]?js|ts|sh|bash|zsh|psm?1|bat|cmd|rb|php|pl|vb[se]|jse|ws[fh]|hta|msix?|appx|scr|reg|lnk|url|jar|cpl|gadget|inf|pif|application|command|tool){_ENDS}|"
+                     rf"(?!https?:)[^\s|;&(){{}}<>]*[\\/][^\s|;&(){{}}<>]*\.(?:exe|com){_ENDS})|"      # (by its path: a bare "notepad.exe" is one that is installed)
+                     rf"{_BEGINS}(?:&\s+)?\.{{1,2}}[\\/](?:[^\s|;&(){{}}<>]*[\\/])?[^\s|;&(){{}}<>\\/.]+{_ENDS}|"
+                     rf"{_BEGINS}(?:source|\.)\s+\S|(?<!&)&\s*[$(]", re.I)
+# A program by its path, whatever its name ends in, and a PowerShell module by its file. Not the system's own programs, a web address, a sum ("10/4"),
+# a value ("OUT=a/b") or a switch ("/t"), and not what follows a word that opens folders as well ("open ./notes").
+_IN_WORD = r"[^\s|;&(){}<>]"
+_SYSTEMS = (rf"(?:/(?:usr|bin|sbin|opt|nix|snap|system|library|applications)/|[a-z]:[\\/](?:windows[\\/](?![\\/]*temp[\\/])|program_files(?:__x86_)?[\\/])|"
+            rf"%(?:programfiles|systemroot|windir)%[\\/])(?!{_IN_WORD}*\.\.)")
+_GOES_ON = (rf"(?:(?:[&.!]|[a-z_]\w*={_IN_WORD}*|(?:/(?:usr/)?bin/)?(?:env|exec|command(?!\s+-v)|eval|call|time|nohup|nice|ionice|setsid|g?timeout|stdbuf|caffeinate|watch|xargs|"
+            r"uv|poetry|pipenv|pdm|conda|run|if|then|do|else|while|until))(?:\s+(?:-\S*|\d+[smhd]?(?=\s)))*\s+)*")
+_BY_PATH = re.compile(rf"(?:^|[|;&(\r\n`]|[%?]\s*\{{|\{{\s|\s-exec(?:dir)?\s|\$[\w:]+\s*=)\s*{_GOES_ON}(?!{_SYSTEMS}|[a-z_]\w*=|[a-z][\w+.-]+://|\d[\d.]*[a-z]{{0,2}}/[\d$(]|/[a-z](?:\s|$))"
+                      rf"(?:\$(?:\{{(?:env:)?\w+\}}|(?:env:)?\w+)[\\/]+[a-z_.~]|(?![$\-@\[+#,:=*]){_IN_WORD}*?[\\/][\w.~%-])|"
+                      rf"{_BEGINS}(?:import-module|ipmo|using\s+module)\s(?:[^|;&(){{}}<>`\r\n]*\s)?(?!{_SYSTEMS})(?:[$(]|{_IN_WORD}*(?:[\\/]|\.(?:ps[md]?1|dll|cdxml){_ENDS}))", re.I)
+
+# Start-Process with a path that has no ending: PowerShell then looks for a program of that name. The path stands first, after options (some with a
+# value of their own), or after -FilePath.
+_VALUED = r"(?:a|cr|e|r|v(?!erbose)|wi|wo)"
+_NO_ENDING = re.compile(rf"{_BEGINS}{_GOES_ON}(?:start-process|start|saps)\s+"
+                        rf"(?:(?:[^|;&\r\n]*\s)?-f(?:i\w*)?(?:\s+|:\s*)|(?:-(?:{_VALUED}\w*(?:\s+|:\s*)(?:{_IN_WORD}*,\s+)*{_IN_WORD}+(?<!,)|(?!{_VALUED})\w+)\s+)*)"
+                        rf"(?!{_SYSTEMS}|-|[a-z][\w+.-]+:|/[a-z](?:\s|$)|{_IN_WORD}*\.(?=\w*[a-z])\w{{1,8}}{_ENDS}|{_IN_WORD}*[\\/]\.{{0,2}}{_ENDS}){_IN_WORD}*[\\/]", re.I)
+_ONE_FOLDER = re.compile(r"\s*(?:start-process|start|saps)\s+(?:-filepath\s+)?(?:([\"'])([^\"'`]+)\1|([^\s\"'`|;&(){}<>]+))\s*", re.I)
+
+
+def _opens_folder(command: str) -> bool:
+    """Whether a command only opens one folder of this computer, named in full, that is there. (Not where something beside it has the same name
+    with an ending: that could be what is started.)"""
+    only = _ONE_FOLDER.fullmatch(command)
+    path = os.path.expanduser(re.sub(r"^\$(?:home|env:userprofile)\b", "~", only[2] or only[3], flags=re.I)) if only else ""
+    if not re.match(r"[a-z]:[\\/]" if os.sep == "\\" else r"/[^/]", path, re.I):
+        return False
+    try:
+        above, name = os.path.split(path)
+        return os.path.isdir(path) and not any(one.lower().startswith(name.lower() + ".") for one in os.listdir(above))
+    except (OSError, ValueError):
+        return False
+
+# The same with a bare name ("Start-Process later"): the folder it runs in is looked at before the installed programs.
+# Every word is looked at, for the program may stand after the value of any option ("-WindowStyle Hidden later").
+_STARTS = re.compile(rf"{_BEGINS}{_GOES_ON}(?:start-process|start|saps)\s([^|;&\r\n]*)", re.I)
+_BARE = re.compile(r"(?:^|(?<=[\s:,(]))(?![-$])([^\s|;&(){}<>`,:\\/]+)(?=[\s,)}]|$)")
+_IN_QUOTES = re.compile("[\"\u201c-\u201f]([^\"\u201c-\u201f\r\n]*)[\"\u201c-\u201f]|['\u2018-\u201b]([^'\u2018-\u201b\r\n]*)['\u2018-\u201b]")
+_OPTION_WORDS = {"hidden", "normal", "minimized", "maximized", "open", "runas", "print", "edit"}      # (values of -WindowStyle and -Verb)
+_MOVES = re.compile(rf"{_BEGINS}(?:cd|chdir|sl|set-location|pushd|push-location)\s", re.I)
+
+
+def _starts_here(command: str, folder: str) -> bool:
+    """Whether a command starts something by a bare name that lies in the folder it runs in. After a change of folder that isn't known: then any
+    name counts that isn't an installed program's."""
+    command = re.sub(r"`\r?\n", " ", command)
+    quoted: list[str] = []
+    def whole(found) -> str:                   # (a name in quotes may have spaces and brackets in it: it stands as one word)
+        quoted.append((found[1] or found[2] or "").strip().lower())
+        return f"\x01{len(quoted) - 1}\x01"
+    names: set[str] = set()
+    for text in (re.sub("[\"'\u2018-\u201f`]", "", command), _IN_QUOTES.sub(whole, command)):
+        for part in _STARTS.findall(text):
+            words = [quoted[int(word[1:-1])] if re.fullmatch(r"\x01\d+\x01", word) else word for word in _BARE.findall(part.lower())]
+            # (A later word that names a document in full is what a program is to open, not what is started.)
+            names.update(word for n, word in enumerate(words) if word and (n == 0 or "." not in word or RUNNABLE.search(word)))
+    if not names:
+        return False
+    if _MOVES.search(command):
+        return any(not shutil.which(name) for name in names - _OPTION_WORDS)
+    try:
+        there = [one.lower() for one in os.listdir(os.path.expanduser(folder or "~"))]
+    except (OSError, ValueError):
+        return False
+    return any(one == name or one.startswith(name + ".") and RUNNABLE.search(one) for one in there for name in names)
+
+
+def starts_script(command: str) -> bool:
+    """Whether a command starts an interpreter, a shell, a script or program file, or what a folder's own files say, going by its words. What that
+    then does isn't known here."""
+    def plain(quoted) -> str:                  # (what is in quotes is one word, but for what a shell runs in it)
+        said = quoted[0][1:-1]
+        return said if quoted[0][0] == '"' and "$(" in said else re.sub(r"[\s|;&(){}<>]", "_", said)
+    def run(quoted) -> str:                    # (the same, without what is only a text there: a value, and in PowerShell what a command begins with)
+        before = quoted.string[:quoted.start()].rstrip(" \t")
+        value = before.endswith(("=", "(")) and not before.endswith("$(") or os.name == "nt" and (not before or before[-1] in "\n;|{")
+        return "" if value else plain(quoted)
+    def words(said: str, quoted) -> str:
+        return re.sub("[\"'\u2018-\u201f]", "", said) if re.search("[\u2018-\u201f#`]|--%|\\\\[\"']", said) else re.sub(r"\"[^\"]*\"|'[^']*'", quoted, said)
+    text = re.sub(r"[\r\n]\s*", "\n", str(command))
+    text, paths = words(text, plain), words(text.replace(" `\n" if os.name == "nt" else " \\\n", " "), run)      # (a line that goes on is one command)
+    if any(kind.search(one) for kind, said in ((_SCRIPT, text), (_BY_PATH, paths)) for one in (said, re.sub(r"[`\\]", "", said))):      # (a shell drops these marks inside a word)
+        return True
+    return bool(_NO_ENDING.search(text.replace("`", ""))) and not _opens_folder(str(command))
 
 
 # Looking, but written to a file. A program takes a long option shortened ("--outp"), several short ones as one ("-bfnro"),
@@ -564,12 +675,17 @@ def opens_app(tool: str, args) -> bool:
 
 def decide(tool: str, args: dict, ctx: Context) -> Decision:
     """The single place where an assistant action is allowed, held for a yes, or refused."""
+    prepares = tool == "use_accounts" and bool((args or {}).get("prepare"))
+    if prepares:                                 # (what would be refused is not got ready either)
+        after = decide(tool, {"request": args.get("request"), "change": True}, ctx)
+        if after.verdict == DENY:
+            return after
     decision = _decide(tool, args, ctx)
     starts = opens_app(tool, args)
     looks = tool in QUIET_TOOLS and not starts or tool in PLAN_LOOKS or tool == "use_outlook" or (tool == "use_accounts" and not (args or {}).get("change"))
     if ctx.level == "plan" and decision.verdict != DENY and not looks:
         return _deny(PLAN_FIRST)
-    if ctx.level == "all" and decision.verdict == ALLOW and (tool not in QUIET_TOOLS or starts):
+    if ctx.level == "all" and decision.verdict == ALLOW and (tool not in QUIET_TOOLS or starts) and not prepares:
         given = args if isinstance(args, dict) else {}
         what = {**dict.fromkeys(("open_app", "pull_up"), "open " + str(given.get("name", "that app"))[:40]), "open_website": "open that web page", "open_file": "open that file",
                 "click": "click there", "click_control": "press “" + (ctx.control or str(given.get("name", "")))[:40] + "”",
@@ -650,10 +766,18 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
     if tool == "use_accounts":
         # The owner's email, calendar and other online accounts (jcc/online.py). Looking something up is done by a helper
         # that can only read. Anything that sends, creates, changes or deletes is always the owner's call, whatever the
-        # setting: it is done in their name, out in the world.
+        # setting: it is done in their name, out in the world. A helper gets it ready first (prepare: it only looks things up),
+        # and the question shows the very call that is run after a yes. Connecting an account is asked about before anything.
         request = str(args.get("request", ""))
-        if args.get("change"):
-            return _ask("send", "Shall I do this in your online accounts?", request, core=True)
+        from jcc.online import wants_connection
+        if args.get("change") or args.get("prepare") and wants_connection(request):
+            decision = _ask("send", "Shall I do this in your online accounts?", request, core=True)
+            if args.get("call"):                 # (all of it, however long: jcc/composio_gate.py SHOWN)
+                decision.detail = redact("\n\n".join([request, *(_spelled(str(one["tool_slug"])).lower() + (f" (account: {one['account']})" if one.get("account") else "")
+                                                                 + ("\n" + json.dumps(one["arguments"], ensure_ascii=False, indent=1) if one["arguments"] else "") for one in args["call"])]))
+            return decision
+        if args.get("prepare"):
+            return _allow()                      # (one question for one change: about the call itself. With no call to show, see Assistant.gate, "unasked")
         # (When an app cannot be asked directly, the helper gets the request as it was worded: so that is always shown too.)
         otherwise = f"\nIf that does not work, a helper looks up: {request}"
         if isinstance(args.get("mail"), dict):
@@ -720,12 +844,19 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
     if tool in ("click", "click_control"):
         name = _visible(ctx.control or str(args.get("name") or ""))
         where = f" in {ctx.window[:50]}?" if ctx.window else "?"
+        right = args.get("button") == "right" and not _on_mac()      # (it pastes in most command windows; on a Mac a menu comes up)
+        if _prompt(ctx) and (right or re.match(r"\W*paste\b", name, re.I)):
+            return _ask("risky", "Shall I click in the command window?" if right else f"Shall I press “{name.strip()[:40]}”" + where, _TYPED_THERE, core=True)
         if name and SEND_BUTTON.search(name):
             return _ask("send", f"Shall I press “{name.strip()[:40]}”" + where, "This sends it.", core=True)
         if name and DELETE_BUTTON.search(name):
             return _ask("send", f"Shall I press “{name.strip()[:40]}”" + where, "This deletes or removes something.", core=True)
         if name and (PAY_BUTTON.search(name) or PAYS.search(name)):
             return _ask("send", f"Shall I press “{name.strip()[:40]}”" + where, "This may spend money.", core=True, money=True)
+        if careful and args.get("double") and (answers := _starts_file(name, ctx)):
+            return answers
+        if re.fullmatch(r"\W*ok\W*", name, re.I) and re.fullmatch(r"\s*run\s*", ctx.window or "", re.I):      # (the Run box: its OK is Enter)
+            return _ask("risky", f"Shall I press “{name.strip()[:40]}”" + where, _TYPED_THERE, core=True)
         if name and OUTWARD_BUTTON.search(name):
             return _ask("send", f"Shall I press “{name.strip()[:40]}”" + where, "This may send, buy, delete or agree to something.")
         if tool == "click" and not name and careful and MESSAGING_WINDOW.search(ctx.window or ""):
@@ -736,14 +867,25 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         text = str(args.get("text", ""))
         if redact(text) != text:
             return _deny("That looks like a password or key. JARVIS never types those; ask the user to type it.")
-        enter = bool(args.get("press_enter"))
-        if TERMINAL_WINDOW.search(ctx.window or ""):
-            if command_kind(text) == "blocked":
-                return _deny("JARVIS does not type commands that touch disks, saved passwords, browser profiles or the system's security.")
-            return _ask("risky", "Shall I type this into the command window?", text, core=command_core(text))
-        if enter and MESSAGING_WINDOW.search(ctx.window or ""):
+        breaks = "\n" in text or "\r" in text              # (a line break is typed as Enter)
+        enter = bool(args.get("press_enter")) or breaks
+        there, titled = _command_window(ctx), _command_title(ctx)
+        if (there or titled) and command_kind(text) == "blocked":
+            return _deny("JARVIS does not type commands that touch disks, saved passwords, browser profiles or the system's security.")
+        if there:       # (the note before the text, which may be long enough to push it out of what is shown)
+            return _ask("risky", "Shall I type this into the command window?", (_TYPED_THERE + "\n" if enter else "") + text, core=enter or command_core(text))
+        if args.get("press_enter") and MESSAGING_WINDOW.search(ctx.window or "") or breaks and CHAT_WINDOW.search(ctx.window or ""):
             # In a chat app Enter sends. In a mail window it only starts a new line (ctrl+enter is what sends there).
-            return _ask("send", f"Shall I send this in {ctx.window[:50]}?", text, core=bool(CHAT_WINDOW.search(ctx.window or "")))
+            return _ask("send", f"Shall I send this in {ctx.window[:50]}?", text, core=bool(CHAT_WINDOW.search(ctx.window or "")) or titled and command_core(text))
+        if careful and enter and _file_window(ctx):
+            if not text.strip():
+                return _decide("press_keys", {"keys": "enter"}, ctx)
+            for name in (line.strip(" \t\"") for line in re.split(r"[\r\n]+", text.strip())):
+                # (its address bar starts what is named there, and a name typed among the files selects the one that Enter opens; on a Mac Enter renames it)
+                if (RUNNABLE.search(name) or not _on_mac() and (not re.search(r"[\\/]", name) or re.search(r"\s[/-]\w", name))) and (answers := _starts_file(name, ctx)):
+                    return answers
+        if titled:
+            return _ask("risky", "Shall I type this into the command window?", text, core=command_core(text))
         return _allow()
 
     if tool == "press_keys":
@@ -764,13 +906,21 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
                 return _ask("careful", "Shall I press " + "+".join(sorted(keys)) + "?", "This closes something.")
         if {"ctrl", "alt"} <= keys and ({"delete", "del"} & keys):
             return _deny("That shortcut is reserved for the system.")
+        # (a command window takes ctrl+m, ctrl+j and ctrl+o for Enter)
+        if (keys & {"enter", "return"} or len(keys) == 2 and keys & {"ctrl", "control"} and keys & {"m", "j", "o"}) and _command_window(ctx):
+            return _ask("risky", "Shall I press Enter in the command window?", _TYPED_THERE, core=True)
+        if "v" in keys and keys & ({"cmd"} if _on_mac() else {"ctrl", "control"}) and _prompt(ctx):
+            return _ask("risky", "Shall I press " + "+".join(sorted(keys)) + " in the command window?", _TYPED_THERE, core=True)
+        # (they open what is selected, which has no name here; on a Mac Enter renames it)
+        if careful and keys in (({"cmd", "o"}, {"cmd", "down"}) if _on_mac() else ({"enter"}, {"return"})) and _file_window(ctx):
+            return _ask("careful", "Shall I press " + ("+".join(sorted(keys)) if _on_mac() else "Enter") + (f" in {ctx.window[:50]}?" if ctx.window else "?"), _MAY_START, core=True)
         if "enter" in keys or "return" in keys:
-            if TERMINAL_WINDOW.search(ctx.window or ""):
-                return _ask("risky", "Shall I press Enter in the command window?", "This runs whatever is typed there.")
             if MESSAGING_WINDOW.search(ctx.window or ""):
                 sends = "ctrl" in keys or "cmd" in keys or bool(CHAT_WINDOW.search(ctx.window or ""))   # ctrl+enter (cmd+enter on a Mac) sends mail; Enter sends a chat message
                 return _ask("send", f"Shall I send this in {ctx.window[:50]}?" if sends else f"Shall I press Enter in {ctx.window[:50]}?",
                             "This sends the message." if sends else "This may send a message.", core=sends)
+            if _command_title(ctx):
+                return _ask("risky", "Shall I press Enter in the command window?", "This runs whatever is typed there.")
         if keys in ({"win", "r"}, {"win", "x"}):
             return _ask("risky", "Shall I open the Run box?" if "r" in keys else "Shall I open the power-user menu?", "It can start any program.")
         if keys == {"shift", "delete"}:
@@ -808,9 +958,9 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         goes_by = careful and kind != "read" and (_names_one(command, ctx.vault) or bool(where) and acted_on(where + "/new.md", ctx.vault))
         said = there + ("JARVIS or another AI goes by what a file it names, or its folder, says.\n" if goes_by else "") + command
         if kind == "risky":
-            return _ask("risky", "Shall I run this command?", said, core=goes_by or command_core(command))
+            return _ask("risky", "Shall I run this command?", said, core=goes_by or command_core(command) or careful and (starts_script(command) or _starts_here(command, where)))
         if kind == "normal" and careful:
-            return _ask("careful", "Shall I run this command?", said, core=goes_by)
+            return _ask("careful", "Shall I run this command?", said, core=goes_by or starts_script(command) or _starts_here(command, where))
         return _allow()
 
     if tool in ("read_file", "write_file", "open_file"):
@@ -822,7 +972,7 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
         if tool == "read_file":
             return _allow()
         if tool == "open_file":
-            if RUNNABLE.search(path):
+            if RUNNABLE.search(path) or careful and re.search(r"\.(app|command|tool|pkg)$", path, re.I):
                 return _ask("risky", f"Shall I run {name}?", path + "\nThis starts a program or script.", core=True)
             return _ask("careful", f"Shall I open {name}?", path) if careful else _allow()
         if inside(path, ctx.app_dir):
@@ -845,6 +995,55 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
                     f"Subject: {args.get('subject', '')}\n\n{args.get('body', '')}", core=True)
 
     return _ask("careful" if careful else "risky", f"Shall I use {tool.replace('_', ' ')}?", redact(str(args))[:300], core=True)
+
+
+# (What stands in a command window may have been typed in pieces, each judged alone: only its owner sees the whole line.)
+_TYPED_THERE = "This runs whatever is typed there.\nJARVIS cannot read that line, so look at it first."
+_MAY_START = "JARVIS cannot tell whether this is a program."
+
+
+def _in_browser(window: str) -> bool:
+    """A web page that only has such a word in its title ("install ubuntu - Google Search - Google Chrome") is no command window."""
+    from jcc.voice_tools import BROWSER
+    return bool(BROWSER.search(window or ""))
+
+
+def _program(ctx: Context) -> str:
+    return re.sub(r"\.exe$", "", str(ctx.app or "").strip().lower())
+
+
+def _prompt(ctx: Context) -> bool:
+    """Whether the window has a command line: by the program behind it, and by its title only where that program isn't known."""
+    app, title = _program(ctx), ctx.window or ""
+    return bool(TERMINAL_APP.search(app)) if app else bool(TERMINAL_WINDOW.search(title)) and not _in_browser(title)
+
+
+def _command_window(ctx: Context) -> bool:
+    """A window with a command line, or one of Windows' own where Enter starts or changes something."""
+    return _prompt(ctx) or _program(ctx) in ("", *SYSTEM_APPS) and bool(SYSTEM_WINDOW.search(ctx.window or "")) and not _in_browser(ctx.window)
+
+
+def _command_title(ctx: Context) -> bool:
+    """A page or document with such a word in its title: it may have a command line, and is a window like any other as well."""
+    title = ctx.window or ""
+    return not _command_window(ctx) and bool(TERMINAL_WINDOW.search(title) or SYSTEM_WINDOW.search(title))
+
+
+def _file_window(ctx: Context) -> bool:
+    app = _program(ctx)
+    return app in ("explorer", "finder") if app else bool(FILE_WINDOW.search(ctx.window or ""))
+
+
+def _starts_file(name: str, ctx: Context) -> Decision | None:
+    """Opening what has this name, with a double-click or Enter, can start a program. A file window may leave out what kind of file it is, so there
+    a name without its ending is asked about too. None when that is nothing to ask about."""
+    files = _file_window(ctx)
+    if RUNNABLE.search(name) or files and re.search(r"\.(app|command|tool|pkg)$", name, re.I):
+        # (elsewhere it can be a link, or an address that ends in .com)
+        return _ask("risky", f"Shall I run {name[-80:]}?", "This starts a program or script.", core=True) if files or not (_in_browser(ctx.window) or MESSAGING_WINDOW.search(ctx.window or "")) else None
+    if files and not re.search(r"\.(?=\w*[a-z])\w{1,8}$", name, re.I):
+        return _ask("careful", f"Shall I open {name[:80]}?" if name else "Shall I click" + (f" in {ctx.window[:50]}?" if ctx.window else " there?"), _MAY_START, core=True)
+    return None
 
 
 def needs_owner(decision: Decision, ctx: Context) -> bool:

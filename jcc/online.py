@@ -11,10 +11,11 @@ Three kinds of request, kept strictly apart:
   (Composio offers hundreds of others, some of which fetch any address on the web: none of those). What it reads
   (emails, invitations, documents) is other people's writing, so this helper can never send, create, change or delete
   anything, or carry what it read anywhere else, whatever a message says. It cannot connect or remove an account.
-- Changing something (sending, creating, moving, deleting). JARVIS asks the owner first, with what is to be done in
-  plain words. Only after their yes is a helper started that may change things, and it is told to do just that. It
-  too reaches only the apps that are connected, and cannot connect or remove one: while doing what was agreed it may
-  read other people's writing as well.
+- Changing something (sending, creating, moving, deleting). A helper gets it ready: it can look things up in the apps that
+  are connected, and the one call that would change something is kept by JARVIS's gate and not run, because on the way
+  the helper may read other people's writing. JARVIS shows the owner that call, with all its details, and after their yes
+  runs exactly that itself, once (carry_out). An email the owner has said yes to already goes with the words and the
+  people they said yes to (post).
 - Connecting or removing an account. Also the owner's yes first. Only this helper is given Composio's whole list of
   apps (one that is not connected yet has to be found in it) and the tool that connects and removes accounts.
 
@@ -28,7 +29,8 @@ Two kinds of Composio key work. A project key (ak_) lets Composio itself hold th
 gets a session at Composio with only what it allows. A key that starts with ck_ (what Composio's dashboard gives most
 people now) reaches only Composio's ready-made server, which cannot be told to hold anything back; with it the helper
 is given JARVIS's own gate instead (jcc/composio_gate.py), which keeps it to the same rules on this PC, by the tools'
-names, and holds the key itself.
+names, and holds the key itself. A change is got ready, and an account connected or removed, through that gate with either
+kind of key.
 """
 from __future__ import annotations
 
@@ -71,15 +73,20 @@ FULL_RULE = ("\n- The user has asked to read the whole of one message, thread or
              "each message with who it is from, the date and the subject. Leave nothing out and add nothing of your own; the rule about keeping it "
              "short does not apply to that text. If more than one fits the request, name them in a line each and give the whole of the newest.")
 FULL_MOST = 24000                # characters of a whole message that are handed on (a lookup: 6000)
-ACT_RULE = ("\n- The user has agreed to exactly this request. Do it once, then say what you did. If anything is unclear, do nothing and say what is missing."
+ACT_RULE = ("\n- Get exactly this request ready. Look up what you need, then run the tool that does it once, with every detail filled in: it is not carried out by you, "
+            "but kept, and done by JARVIS. There is only one such call, so put every step of the request in its tools list. Then say in one sentence what it does. "
+            "If anything is unclear, do not run it and say what is missing."
             "\n- You reach only the apps that are connected. If the request needs one that is not, do not try another way: say in one sentence which "
             "account would have to be connected first.")
 CONNECT_RULE = ("\n- The user has agreed to exactly this request. Do it once, then say what you did. If anything is unclear, do nothing and say what is missing."
+                "\n- Here you can only connect, list and remove accounts. If the request asks for more, say in one sentence what is still to be done."
                 "\n- If the request is to connect an app, start connecting it and give the link for the user to open; say that they have to open it.")
 # A request to connect or remove an account, in the assistant's words ("connect my Gmail", "disconnect Slack"). One
-# that only looks like it ("add the account review to my calendar") is simply done with the wider reach it had before.
-_CONNECTS = re.compile(r"^\W*(?:please\s+|can you\s+|could you\s+)?(?:re-?|dis)?connect\b|\b(?:re-?|dis)?connect(?:ing)?\s+(?:my|the|an?|to|up)\b|\bunlink\b"
-                       r"|\b(?:link|add|remove|sign\s+in\s+to|log\s+in\s+to|authori[sz]e)\s+(?:my|the|an?|another)\s+[\w ]{0,30}?(?:account|connection)\b", re.I)
+# that only has such words in it ("reply: I will connect to the call", "add the account review to my calendar") is got ready as a change.
+_CONNECTS = re.compile(r"^\W*(?:(?:please|can you|could you|help me|i want to|i(?:['’]d| would) like to|start|begin)\s+)*"
+                       r"(?:(?:re-?|dis)?connect(?:ing\s+(?:my|the|an?|to|up))?\b|unlink\b"
+                       r"|(?:link|add|remove|sign\s+in\s+to|log\s+in\s+to|authori[sz]e)\s+(?:my|the|an?|another)\s+[\w ]{0,30}?(?:account|connection)\b"
+                       r"(?=\W*$|\s*[.,;!?]|\s+(?:please|now|again|and|(?:to|from)\s+(?:jarvis|composio))\b))", re.I)
 
 
 def wants_connection(request) -> bool:
@@ -249,6 +256,87 @@ def read_send(text: str) -> dict:
     if _NOTHING_DONE.search(text):
         return {"sent": False, "problem": " ".join(text.split())[:300]}
     return {"sent": None}
+
+
+# ---------------------------------------------------------------------- doing what was got ready
+RUN_WAIT = 40.0                  # seconds the one call that changes something may take
+UNSURE = "The account did not say for certain that it was done. Check there before asking again."
+NOT_DONE = "The account did not accept it, so it was not done."
+NOT_THE_EMAIL = "the helper did not get exactly this email ready"
+_SEND_TOOL = re.compile(r"_SEND_(?:AN?_)?(?:E?MAIL|MESSAGE)$", re.I)
+_TO = frozenset({"to", "to_email", "to_emails", "to_recipients", "recipient", "recipients", "recipient_email", "recipient_emails", "extra_recipients"})
+_BODY = frozenset({"body", "message_body", "content"})
+
+
+def carry_out(cfg, call: list, opener=None) -> str:
+    """Run the one call that a helper got ready (run) and the owner said yes to, exactly as it is, once. Returns what came
+    back. UNSURE when it may have been done: it is never tried a second time."""
+    secret, apps = key() or "", connected_apps(cfg, opener)
+    kept, why = composio_gate.passed(composio_gate.RUN, {"tools": call}, "act", apps)
+    if kept is None:
+        raise OnlineError(why)
+    link = composio_gate.Connect(secret, opener, timeout=RUN_WAIT, url=composio_gate.URL if consumer(secret) else session(cfg, True, opener=opener))
+    try:
+        link.start()
+    except composio_gate.GateError as problem:
+        raise OnlineError(str(problem)) from None
+    try:
+        answer = link.call(composio_gate.RUN, kept)
+        told = json.loads("".join(str(part.get("text") or "") for part in answer.get("content") or [] if isinstance(part, dict)))
+        given = [one["response"] for one in told["data"]["results"]]
+        done = [one.get("successful") for one in given]
+    except (KeyError, TypeError, AttributeError, ValueError):       # (a GateError is a ValueError)
+        raise OnlineError(UNSURE) from None
+    if len(done) == len(call) and all(one is False for one in done):
+        said = " ".join(redact(str(given[0].get("error") or "")).split())[:200]
+        raise OnlineError(NOT_DONE + (" It said: " + said if said else ""))
+    if len(done) != len(call) or not all(one is True for one in done):
+        raise OnlineError(UNSURE)
+    return redact(json.dumps([one.get("data") for one in given], ensure_ascii=False, default=str))[:1500]
+
+
+def _people(value) -> set[str]:
+    return {part.strip().lower() for one in (value if isinstance(value, list) else [value]) for part in re.split(r"[,;]", str(one or "")) if part.strip()}
+
+
+def _letter(call, email: dict, known: str) -> list | None:
+    """The call that sends an email, with the approved subject and words put in it, or None when it is not that one email to
+    exactly those people, or has anything else in it."""
+    one = call[0] if isinstance(call, list) and len(call) == 1 and isinstance(call[0], dict) else {}
+    if not _SEND_TOOL.search(str(one.get("tool_slug") or "")) or not isinstance(one.get("arguments"), dict):
+        return None
+    found, filled = {"to": set(), "cc": set(), "bcc": set()}, {}
+    for name, value in one["arguments"].items():
+        short = str(name).lower()
+        part = "to" if short in _TO else next((copy for copy in ("bcc", "cc") if short.startswith(copy)), "")
+        if part:
+            found[part] |= _people(value)
+        elif short == "subject":
+            value = redact(str(email.get("subject") or ""))
+        elif short in _BODY:
+            value = redact(str(email.get("body") or ""))
+        elif short == "is_html":
+            value = False                                  # (it is sent as it was written)
+        elif not (value in (None, "", False, [], {}) or short == "user_id" and value == "me" or short == "save_to_sent_items" and value is True
+                  or known and short in ("user_id", "from", "from_email") and str(value).lower() == known):
+            return None
+        filled[name] = value
+    names = {str(name).lower() for name in filled}
+    if any(found[part] != _people(email.get(part)) for part in found) or len(names & _BODY) != 1 or "subject" not in names and email.get("subject"):
+        return None
+    return [{**one, "arguments": filled}]
+
+
+def post(cfg, call, email: dict, report: str, opener=None) -> str:
+    """Send the email the owner said yes to, with the call a helper got ready for it. Returns a report as read_send reads it."""
+    if read_send(report)["sent"] is False:
+        return report
+    ready = _letter(call, email, address(cfg))
+    if ready is None:
+        return "Not sent: " + NOT_THE_EMAIL
+    carry_out(cfg, ready, opener=opener)
+    went = read_send(report).get("address") or address(cfg)
+    return "Sent from: " + went if went else "The account took the email."
 
 
 def verify(cfg, opener=None) -> str:
@@ -601,15 +689,16 @@ def _rules(name: str, change: bool, full: bool, connect: bool) -> str:
     return RULES.format(name=name) + ((CONNECT_RULE if connect else ACT_RULE) if change else READ_RULE + (FULL_RULE if full else BRIEF_RULE))
 
 
-def gate_argv(exe: str, tier: str, apps: list[str], model: str, name: str = "JARVIS", full: bool = False, marker: Path | None = None, offer: Path | None = None) -> list[str]:
-    """The helper's command line with a ck_ key: its only tools are JARVIS's gate (jcc/composio_gate.py), started with the
+def gate_argv(exe: str, tier: str, apps: list[str], model: str, name: str = "JARVIS", full: bool = False, marker: Path | None = None, offer: Path | None = None,
+              call: Path | None = None, url: str = "") -> list[str]:
+    """The helper's command line with a ck_ key, or (url: a project key's session) for a change or a connection: its only tools are JARVIS's gate (jcc/composio_gate.py), started with the
     request's kind and the connected apps, and of the gate's tools only those the kind allows, each by its own name. The
-    gate reads the key from the key store itself: it is not in the helper's environment."""
+    gate reads the key from the key store itself: it is not in the helper's environment, unless JARVIS has it from its own (run)."""
     from jcc.config import ROOT
     python = Path(sys.executable)
     python = python.with_name("python.exe") if python.name.lower() == "pythonw.exe" else python
     servers = {"mcpServers": {"accounts": {"type": "stdio", "command": str(python),
-                                           "args": ["-m", "jcc.composio_gate", tier, ",".join(apps)] + [str(path) for path in (marker, offer) if path],
+                                           "args": ["-m", "jcc.composio_gate", tier, ",".join(apps)] + [str(path) for path in (marker, call, offer, url) if path],
                                            "env": {"PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}}}}
     allowed = ",".join("mcp__accounts__" + tool for tool in composio_gate.TIERS[tier])
     return [exe, "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--tools", "", "--disable-slash-commands", "--setting-sources", "",
@@ -651,6 +740,7 @@ PARTLY = "The usage limit was reached partway through, so this may be only partl
 NOT_USED = "ChatGPT tried to do something it may not do here, so its answer was not used. Nothing else was done."
 INVENTED = "ChatGPT answered without looking in your accounts, so its answer was not used. Nothing was done."
 TOO_LONG = "That took too long, so it was stopped. Nothing more was done."
+HOLDS_A_KEY = "There is a password or a key in this change, and a question never shows those, so nothing was changed. Ask again without it, or do this one yourself."
 
 
 def back_at(text: str, at: float | None = None) -> tuple[float, bool]:
@@ -689,12 +779,13 @@ def _all_out(helpers: list[str], did: str, could_sign_in: bool) -> str:
             + (SIGN_IN_CHATGPT if could_sign_in else ""))
 
 
-def codex_argv(exe: str, tier: str, apps: list[str], instructions: Path, work: Path, marker: Path | None = None, offer: Path | None = None) -> list[str]:
+def codex_argv(exe: str, tier: str, apps: list[str], instructions: Path, work: Path, marker: Path | None = None, offer: Path | None = None,
+               call: Path | None = None) -> list[str]:
     """ChatGPT as the helper (through `codex exec`): its only tools are the gate's, for this kind of request; none of
     Codex's own (no shell, no files, no web search, no apps or plugins); without the owner's Codex settings; nothing kept."""
     from jcc import codex_brain
     from jcc.config import ROOT
-    gate = ["-m", "jcc.composio_gate", tier, ",".join(apps)] + [str(path) for path in (marker, offer) if path]
+    gate = ["-m", "jcc.composio_gate", tier, ",".join(apps)] + [str(path) for path in (marker, call, offer) if path]
     argv = [exe, "exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only", "-C", str(work)]
     for feature in codex_brain.OFF:
         argv += ["-c", f"features.{feature}=false"]
@@ -764,6 +855,7 @@ def _chatgpt(cfg, chatgpt: bool | None, codex: str | None = None) -> str:
 def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str | None = None, runner=None, opener=None, timeout: float = EACH,
         full: bool = False, codex: str | None = None, chatgpt: bool | None = None, sending: bool = False) -> dict:
     """Have the helper do one thing in the owner's online accounts. Returns {"text", "model", "engine", "usage", "cost"}.
+    change: it is only got ready, and comes back as "call" for carry_out or post (connecting an account is done at once).
     full: the owner asked to read the whole of one message, thread or document (only for looking up, never with change).
     codex / chatgpt: the Codex program and whether ChatGPT is signed in (asked of jcc/accounts.py when not given).
     sending: this is an email to send (send_request), never a request to connect an account, whatever its words say."""
@@ -777,9 +869,10 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
     work.mkdir(parents=True, exist_ok=True)
     ticket = os.urandom(8).hex()
     ready = consumer()
-    # (With the gate, a request that may change something leaves a mark once anything is handed on: after a usage limit
+    # (A request to connect or remove an account leaves a mark once anything is handed on: after a usage limit
     # no other helper then does it again, which could do the same thing twice.)
-    marker = work / f"accounts-{ticket}.started" if ready and change else None
+    marker = work / f"accounts-{ticket}.started" if connect else None
+    call = work / f"accounts-{ticket}.call.json" if change and not connect else None
     offer = None
     if ready:
         # A ck_ key: the helper's only way to Composio is JARVIS's gate, which holds the key itself.
@@ -791,11 +884,17 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
         if tools:                                           # (what Composio has just said it offers: the gate need not ask again)
             offer = work / f"accounts-{ticket}.tools.json"
             atomic_write(offer, json.dumps([tool for tool in tools if tool["name"] in composio_gate.TIERS[tier]]))
-        command = lambda model: gate_argv(exe, tier, apps, model, name, full, marker, offer)        # noqa: E731
+        command = lambda model: gate_argv(exe, tier, apps, model, name, full, marker, offer, call)        # noqa: E731
         given = {}
+    elif change:
+        # A change or a connection with a project key: through the gate as well, which reaches that key's own session.
+        url, reached = session(cfg, True, opener=opener, connect=connect), [] if connect else connected_apps(cfg, opener)
+        command = lambda model: gate_argv(exe, "connect" if connect else "act", reached, model, name, marker=marker, call=call, url=url)        # noqa: E731
+        # (The gate reads the key from the key store itself. One that is only in JARVIS's own environment is not there, so it is handed over.)
+        given = {"JCC_COMPOSIO_KEY": key() or ""} if os.environ.get(secrets.ENV_NAMES["composio"]) else {}
     else:
-        url = session(cfg, change, opener=opener, connect=connect)
-        command = lambda model: argv_for(exe, url, change, model, name, full, connect)        # noqa: E731
+        url = session(cfg, False, opener=opener)
+        command = lambda model: argv_for(exe, url, False, model, name, full)        # noqa: E731
         given = {"JCC_COMPOSIO_KEY": key() or ""}
     if exe is None:
         from jcc.agents import resolve_command
@@ -805,7 +904,7 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
     from jcc.jobs import scrub_env
     env = {**scrub_env(os.environ), **given}
     helpers = list(CLAUDE_HELPERS if exe else ()) + ([CHATGPT] if ready else [])
-    deadline, last, could_sign_in, tried = time.monotonic() + TOTAL, "", False, []
+    deadline, last, could_sign_in, tried = time.monotonic() + TOTAL - (RUN_WAIT if sending else 0.0), "", False, []      # (the email itself still has to go)
     signed_out = ""                                         # (what Claude said when it is not signed in: ChatGPT is tried then too)
     instructions = work / f"accounts-{ticket}.md"
 
@@ -827,9 +926,11 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
             if begun():
                 raise OnlineError(PARTLY)
             tried.append(helper)
+            if call:
+                call.unlink(missing_ok=True)                # (what a helper before this one got ready)
             if helper == CHATGPT:
                 atomic_write(instructions, _rules(name, tier != "read", full, tier == "connect") + (composio_gate.known(apps) if tier == "read" else ""))
-                argv, given_env = codex_argv(codex, tier, apps, instructions, work, marker, offer), {**scrub_env(os.environ), "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
+                argv, given_env = codex_argv(codex, tier, apps, instructions, work, marker, offer, call), {**scrub_env(os.environ), "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
             else:
                 argv, given_env = command(helper.split(":")[1]), env
             try:
@@ -869,8 +970,7 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
                     last = text or redact((done.stderr or "").strip())[-300:] or "The helper gave no answer."
                     if is_limit_message(last):
                         _rest(helper, last)
-                        # (Without the gate there is no mark: a helper that got past its first step may have begun.)
-                        if begun() or (change and not ready and int(answer.get("num_turns") or 0) > 1):
+                        if begun():
                             raise OnlineError(PARTLY)
                         continue
                     if ready and is_signed_out(last) and not begun():
@@ -885,7 +985,13 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
             most = FULL_MOST if full else 6000
             if len(text) > most:
                 text = text[:most] + "\n(It goes on: this is as much as is read in one go.)"
-            return {"text": text, "model": model, "engine": engine, "usage": usage, "cost": cost}
+            kept = read_json(call, None) if call else None
+            shown = json.dumps(kept, ensure_ascii=False, indent=1) if kept and not sending else ""      # (an email gets the approved words: post)
+            if redact(shown) != shown:                      # (the question would hide a part of what is run)
+                raise OnlineError(HOLDS_A_KEY)
+            if sending and not kept and read_send(text)["sent"] is not False:
+                text = "Not sent: " + NOT_THE_EMAIL
+            return {"text": text, "model": model, "engine": engine, "usage": usage, "cost": cost, **({"call": kept} if kept else {})}
         if signed_out:
             if resting(CHATGPT):
                 back = _resting[CHATGPT]
@@ -897,7 +1003,7 @@ def run(cfg, request: str, change: bool = False, name: str = "JARVIS", exe: str 
             raise OnlineError("Claude Code is not installed, and ChatGPT is not signed in, so the helper for online accounts cannot start.")
         raise OnlineError(_all_out([helper for helper in helpers if helper != CHATGPT or codex or resting(CHATGPT)], did, could_sign_in))
     finally:
-        for left_over in (marker, instructions, offer):
+        for left_over in (marker, instructions, offer, call):
             if left_over is not None:
                 try:
                     left_over.unlink(missing_ok=True)

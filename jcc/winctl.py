@@ -137,6 +137,15 @@ def app_of(handle: int) -> str:
         kernel32.CloseHandle(ctypes.c_void_p(process))
 
 
+def kind_of(handle: int) -> str:
+    """What Windows calls this kind of window ("CabinetWClass": one that shows a folder). "" on every other system."""
+    if os.name != "nt" or not handle:
+        return ""
+    buffer = ctypes.create_unicode_buffer(80)
+    ctypes.windll.user32.GetClassNameW(ctypes.c_void_p(handle), buffer, 80)
+    return buffer.value
+
+
 def default_browser() -> str:
     """The name of the browser that opens web links on this PC ("Comet", "Google Chrome"). "" when that cannot be told."""
     if os.name != "nt":

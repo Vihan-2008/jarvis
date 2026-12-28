@@ -58,6 +58,12 @@ def changed_files(wt: Path) -> list[str]:
     return files
 
 
+def files_since(wt: Path, since: str) -> list[str]:
+    """Every file that differs from `since` ("HEAD", or "<base>...HEAD" for all a branch has committed). A moved file
+    counts under both its names, and names come exactly as they are."""
+    return [name for name in git(["diff", "--name-only", "--no-renames", "-z", since, "--"], wt).split("\0") if name]
+
+
 @dataclass
 class CheckResult:
     name: str

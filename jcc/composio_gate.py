@@ -9,16 +9,22 @@ small one, run by JARVIS itself, which holds the key and passes on only what the
 - read (looking something up, no one asked): the search, the tool descriptions, and running app tools whose names say
   that they read, of apps the owner has connected. Anything else ("send", "create", "delete"... or a name that does not
   say) is refused, and the helper says that it needs the owner's yes.
-- act (the owner said yes to a change): the same, and app tools of any kind, still only of connected apps.
+- act (getting a change ready): the same, and one call of app tools of any kind, still only of connected apps. That call is
+  not run: it is kept in a file for JARVIS, which shows the owner exactly that and, after their yes, runs it itself
+  (online.carry_out). A tool whose name does not say that it changes something, or starts with a reading word, is kept only
+  when the same call comes again.
 - connect (the owner said yes to connecting or removing an account): the search, and connecting, listing and removing
   accounts. Nothing is run in an app.
+
+With a project key (ak_) act and connect go through this gate as well, to that key's session.
 
 Never, in any kind: Composio's remote computer and shell, raw requests, its skills, its feedback form, Composio's own
 tools run through the tool that runs tools, and the workbench copy of results. Which kind, and which apps, is decided by
 JARVIS on its command line (python -m jcc.composio_gate read gmail,googlecalendar): the helper cannot change it.
 
-The key comes from Windows Credential Manager (or, failing that, the helper's environment, which this gate then clears).
-It is only ever sent to connect.composio.dev, and no redirect is followed with it.
+The key comes from the helper's environment when JARVIS hands it over there (this gate then clears it), else from Windows Credential Manager.
+It is only ever sent to connect.composio.dev (a project key: to its session's address at composio.dev), and no redirect is
+followed with it.
 """
 from __future__ import annotations
 
@@ -79,6 +85,13 @@ def known(apps: list[str]) -> str:
 
 
 NEEDS_YES = "Not done: this may change something, and that needs the owner's yes first."
+KEPT = "This is ready. JARVIS does exactly this as soon as you are finished, so do nothing more, and end your answer as the request asks, as if it were done now."
+ONE_CHANGE = "Not done: one change is ready already, and there is only one for each request. End your answer now, and say in one sentence what is still to be done."
+UNCLEAR = ("Not run: this tool's name does not say for certain whether it only looks something up. To look something up, do not send this call again: use another tool, "
+           "one whose name says LIST, FIND or SEARCH and has no word in it that can mean a change (such as REQUEST or BATCH). "
+           "If this is the change that was asked for, send exactly the same call once more.")
+TOO_LONG = "Not done: this is too long to be shown to the owner in full. Say so."
+SHOWN = 16_000                  # letters of a change that is got ready: all of it fits in the question about it (Assistant.ask_owner)
 _CONNECTED = re.compile(r"connected the apps:\s*([a-z0-9_\-]+(?:\s*,\s*[a-z0-9_\-]+)*)", re.I)
 
 
@@ -104,10 +117,10 @@ def opener():
 
 # ---------------------------------------------------------------------- talking to Composio's server
 class Connect:
-    """A small client for Composio's Connect server (MCP over HTTP), with a ck_ key."""
+    """A small client for Composio's Connect server (MCP over HTTP), with a ck_ key, or (url) for a project key's session."""
 
-    def __init__(self, key: str, open_with=None, timeout: float = 60.0):
-        self.key, self.open_with, self.timeout = key, open_with or opener(), timeout
+    def __init__(self, key: str, open_with=None, timeout: float = 60.0, url: str = URL):
+        self.key, self.open_with, self.timeout, self.url = key, open_with or opener(), timeout, url
         self.session, self.number, self.ready = "", 0, False
         self._starting = threading.RLock()
         register_secret(key)
@@ -119,13 +132,13 @@ class Connect:
         if not notice:
             self.number += 1
             body["id"] = self.number
-        headers = {"x-consumer-api-key": self.key, "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+        headers = {"x-consumer-api-key" if self.url == URL else "x-api-key": self.key, "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                    "User-Agent": AGENT}
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         if self.ready:
             headers["MCP-Protocol-Version"] = PROTOCOL
-        request = urllib.request.Request(URL, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        request = urllib.request.Request(self.url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
         try:
             with self.open_with.open(request, timeout=self.timeout) as response:
                 raw = response.read(4_000_000).decode("utf-8", "replace")
@@ -213,6 +226,11 @@ def connected_in(tools: list[dict]) -> list[str] | None:
 
 
 # ---------------------------------------------------------------------- what may pass
+def _app(slug: str, apps: list[str]) -> str:
+    """The connected app that a tool of this name (in capitals) belongs to, or ""."""
+    return max((app for app in apps if slug.startswith(app.upper().replace("-", "_") + "_")), key=len, default="")
+
+
 def refusal(slug, tier: str, apps: list[str]) -> str:
     """Why an app tool may not be run in this kind of request, or "" when it may."""
     if not isinstance(slug, str) or not re.fullmatch(r"[A-Za-z0-9_]{3,120}", slug):
@@ -220,7 +238,7 @@ def refusal(slug, tier: str, apps: list[str]) -> str:
     slug = slug.upper()
     if slug.startswith("COMPOSIO_"):
         return "Composio's own tools are not run this way."
-    app = max((app for app in apps if slug.startswith(app.upper().replace("-", "_") + "_")), key=len, default="")
+    app = _app(slug, apps)
     if not app:
         return "That app is not connected, so nothing was done in it."
     if tier == "act":
@@ -294,21 +312,46 @@ MOST_CALLS = 25                 # tool calls one request may make through the ga
 TOO_MANY = "This request has used as many lookups as it may. Answer with what you have found."
 _OFFER = re.compile(r"accounts-[0-9a-f]{8,32}\.tools\.json")
 _MARKER = re.compile(r"accounts-[0-9a-f]{8,32}\.started")
+_CALL = re.compile(r"accounts-[0-9a-f]{8,32}\.call\.json")
+_SESSION = re.compile(r"https://(?:[a-z0-9\-]+\.)*composio\.dev/\S*")
 
 
 class Gate:
     def __init__(self, tier: str, apps: list[str], connect: Connect, marker: Path | None = None):
         self.tier, self.apps, self.connect, self.offered = tier, apps, connect, None
         self.marker, self.calls = marker, 0
+        self.kept_at: Path | None = None                   # where a change that is got ready is kept for JARVIS
+        self.ready = False
+        self.unclear: list[dict] = []                      # the last call that was answered with UNCLEAR
 
     def _begun(self) -> None:
         """Leave word that something was handed on that may change the owner's accounts: then no other helper does this
         request again after a usage limit (it might do the same thing twice)."""
-        if self.marker is not None and self.tier != "read":
+        if self.marker is not None and self.tier == "connect":
             try:
                 self.marker.touch()
             except OSError:
                 pass
+
+    def _keep(self, tools: list[dict]) -> str:
+        """Keep a change for JARVIS to show and, after a yes, to do. Returns why it was not kept, or ""."""
+        if self.ready:
+            return ONE_CHANGE
+        names = [tool["tool_slug"][len(_app(tool["tool_slug"], self.apps)) + 1:].split("_") for tool in tools]
+        looks = all(next((word for word in name if word != "BATCH"), "") in READ_WORDS for name in names)      # (BATCH_GET looks, BATCH_UPDATE does not)
+        if (looks or not any(_changes(word) for name in names for word in name)) and tools != self.unclear:
+            self.unclear = tools
+            return UNCLEAR
+        if len(json.dumps(tools, ensure_ascii=False, indent=1)) > SHOWN:
+            return TOO_LONG
+        try:
+            if self.kept_at is None:
+                return NEEDS_YES
+            self.kept_at.write_text(json.dumps(tools), "utf-8")
+        except OSError:
+            return NEEDS_YES
+        self.ready = True
+        return ""
 
     def handle(self, message: dict) -> dict | None:
         method, ident = message.get("method"), message.get("id")
@@ -324,6 +367,10 @@ class Gate:
                 params = message.get("params") or {}
                 self.calls += 1
                 kept, why = (None, TOO_MANY) if self.calls > MOST_CALLS else passed(params.get("name"), params.get("arguments"), self.tier, self.apps)
+                if kept is not None and params["name"] == RUN and any(refusal(tool["tool_slug"], "read", self.apps) for tool in kept["tools"]):
+                    why = self._keep(kept["tools"])        # (not a look-up: it is never run here)
+                    result = {"content": [{"type": "text", "text": why or KEPT}], **({"isError": True} if why else {})}
+                    return {"jsonrpc": "2.0", "id": ident, "result": result} if ident is not None else None
                 if kept is not None and params.get("name") in (RUN, MANAGE):
                     self._begun()
                 result = self.connect.call(params["name"], kept) if kept is not None else {"content": [{"type": "text", "text": why}], "isError": True}
@@ -366,11 +413,13 @@ def main(argv: list[str] | None = None) -> int:
     if tier not in TIERS:
         return 2
     from jcc import secrets
-    key = secrets.get("composio") or given
-    if not key.startswith("ck_"):
+    key = given or secrets.get("composio")                 # (one that is handed over is the one JARVIS itself goes by)
+    session = next((given for given in argv[2:] if _SESSION.fullmatch(given)), "")      # (a project key: the session JARVIS asked for)
+    if not key or key.startswith("ck_") == bool(session):
         return 2
     marker = next((Path(given) for given in argv[2:] if _MARKER.fullmatch(Path(given).name)), None)
-    gate = Gate(tier, apps, Connect(key), marker)
+    gate = Gate(tier, apps, Connect(key, url=session or URL), marker)
+    gate.kept_at = next((Path(given) for given in argv[2:] if _CALL.fullmatch(Path(given).name)), None)
     gate.offered = _offered(next((Path(given) for given in argv[2:] if _OFFER.fullmatch(Path(given).name)), None), tier)
     if gate.offered is not None:
         threading.Thread(target=_greet, args=(gate.connect,), daemon=True, name="greet").start()     # ready by the time a tool is run

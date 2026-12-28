@@ -106,6 +106,34 @@ class OneAtATime(unittest.TestCase):
         self.assertIn("WORKING", said)
 
 
+class TheVersionLine(unittest.TestCase):
+    """VERSION is one line. A checkout on Windows can end it in a carriage return, which must not reach a Mac's Info.plist."""
+
+    def test_the_file_has_a_plain_line_ending_on_every_computer(self):
+        self.assertIn("VERSION text eol=lf", (REPO / ".gitattributes").read_text("utf-8").splitlines())
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "needs bash")
+    def test_the_mac_scripts_read_it_without_its_line_ending(self):
+        for script, begins, place in (("build_helper.sh", 'version="$(', "here"), ("install.sh", '  version="$(', "INSTALL_DIR")):
+            line = next(line for line in (REPO / "installer" / "mac" / script).read_text("utf-8").splitlines() if line.startswith(begins))
+            for ending in ("\n", "\r\n", "\r", ""):
+                with self.subTest(script=script, ending=ending), tempfile.TemporaryDirectory() as folder:
+                    here = Path(folder) / "installer" / "mac" if place == "here" else Path(folder)
+                    here.mkdir(parents=True, exist_ok=True)
+                    (Path(folder) / "VERSION").write_bytes(b"9.8.7" + ending.encode())
+                    said = subprocess.run(["bash", "-c", f'set -euo pipefail; {place}="$1"; {line.strip()}\nprintf "<%s>" "$version"', "x", str(here)], capture_output=True, text=True, timeout=30)
+                    self.assertEqual((said.stdout, said.returncode), ("<9.8.7>", 0), said.stderr)
+            if script == "install.sh":
+                said = subprocess.run(["bash", "-c", f'set -euo pipefail; INSTALL_DIR=/nowhere; {line.strip()}\nprintf "<%s>" "$version"'], capture_output=True, text=True, timeout=30)
+                self.assertEqual(said.stdout, "<0.0.0>", "no such file")
+
+    def test_every_line_of_the_mac_scripts_that_reads_it_drops_the_carriage_return(self):
+        for script in ("build_helper.sh", "install.sh"):
+            for line in (REPO / "installer" / "mac" / script).read_text("utf-8").splitlines():
+                reads = line.count('/VERSION"') - line.count('runtime/VERSION"') - line.count('[ -f "$INSTALL_DIR/VERSION" ]')
+                self.assertEqual(line.count("tr -d '\\r'"), reads, line)
+
+
 class Packages(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="jarvis-packages-"))

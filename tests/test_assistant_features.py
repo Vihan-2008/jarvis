@@ -151,6 +151,16 @@ class ReviewTests(EngineTestCase):
         self.assertFalse(review.details(cfg,rid)['can_undo'])
         with self.assertRaises(ValueError):review.undo(cfg,rid)
 
+    def test_undo_counts_both_names_of_a_moved_file(self):
+        (self.repo/'plain.txt').write_text('one\ntwo\nthree\n');projects.commit_all(self.repo,'a plain file')
+        cfg,rid,res=self.run_project_job(auto_merge=False);copy=cfg.jobs_root/rid/'repo'
+        (copy/'deploy').mkdir();projects.git(['mv','plain.txt','deploy/run.txt'],copy);projects.commit_all(copy,'move it')
+        cfg.projects['trading'].no_auto_merge.clear()          # (the owner protects this folder only later)
+        review.approve(cfg,rid,review.details(cfg,rid)['revision'])
+        cfg.projects['trading'].no_auto_merge.append('deploy/')
+        with self.assertRaisesRegex(ValueError,'Protected files'):review.undo(cfg,rid)
+        self.assertTrue((self.repo/'deploy'/'run.txt').exists())
+
     def test_undo_refuses_later_owner_work(self):
         cfg,rid,res=self.run_project_job()
         (self.repo/'Owner.md').write_text('my later work');projects.commit_all(self.repo,'owner change')
