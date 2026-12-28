@@ -7,7 +7,8 @@
    maker holds (scripts/sign_release.py). The list counts only when the signature checks out with the public key built in
    below (jcc/ed25519.py). A release without a valid signature is shown but never installed by JARVIS.
 3. The package for this system is fetched in the background and counts as ready only when its size and fingerprint are
-   exactly those in the signed list.
+   exactly those in the signed list. When the connection breaks, what has arrived is kept and the rest is fetched later,
+   from there; the fingerprint is always that of the whole file, read again from the disk.
 4. Installing is done by jcc/update_helper.py, a program of its own: it stops JARVIS, keeps a copy of the app as it was,
    runs the same installer people use (quietly, as an upgrade: settings, notes and keys are kept), starts JARVIS again,
    and puts the old version back if the new one does not answer. With updates set to "Automatically", a ready update
@@ -19,6 +20,7 @@ those are updated the way they were made.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -160,9 +162,13 @@ def _have(version) -> bool:
 
 def running(cfg) -> bool:
     """Is an updater at work now? It holds update.lock as long as it lives (jcc/update_helper.py, Turn)."""
-    lock = InstanceLock(cfg.state_dir / "update.lock")
-    if not (cfg.state_dir / "update.lock").exists():
+    return _taken(cfg.state_dir / "update.lock")
+
+
+def _taken(path: Path) -> bool:
+    if not path.exists():
         return False
+    lock = InstanceLock(path)
     if not lock.acquire():
         return True
     lock.release()
@@ -213,14 +219,17 @@ def status(cfg) -> dict:
             "available": bool(data.get("available")) and not _have(data.get("latest")), "signed": bool(data.get("signed")), "ready": bool(staged),
             "problem": data.get("problem", ""), "notes": data.get("notes", ""), "page": data.get("page", ""),
             "checked_at": data.get("checked_at", 0), "result": last_result(cfg), "installing": _installing(cfg, data),
-            "downloading": bool(data.get("downloading"))}
+            "downloading": _taken(cfg.state_dir / "update-download.lock")}
 
 
 # ------------------------------------------------------------------------------------------------- talking to GitHub
-def _open(url: str, accept: str = "*/*", timeout: float = 30.0):
+def _open(url: str, accept: str = "*/*", timeout: float = 30.0, start: int = 0):
+    """The answer to a request for a public file, from its byte `start` on when that is not 0."""
     if not url.startswith("https://"):
         raise UpdateError("Updates are only fetched over a secure connection.")
     request = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": accept})
+    if start:
+        request.add_header("Range", f"bytes={start}-")
     return urllib.request.urlopen(request, timeout=timeout)
 
 
@@ -241,33 +250,95 @@ def fetch(url: str, limit: int, accept: str = "*/*") -> bytes:
     return data
 
 
-def fetch_to(url: str, target: Path, size: int, digest: str) -> None:
-    """A package, written to `target` only when it is exactly `size` bytes with this SHA-256."""
-    partial = target.with_name(target.name + ".part")
-    hasher, got = hashlib.sha256(), 0
+class Mismatch(UpdateError):
+    """A package arrived whole, and it is not the one in the signed list."""
+
+
+# How long to wait before the next try while nothing more arrives (seconds). A try that brought something starts the row
+# over, so a line that breaks again and again still gets there.
+PATIENT = (2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 60.0, 60.0, 60.0)
+PRESSED = (1.0, 3.0, 8.0)                 # (its owner pressed Install and is looking at it)
+BUSY = (408, 425, 429, 500, 502, 503, 504)           # answers that say "not now"
+
+
+def _partial(target: Path, digest: str) -> Path:
+    """Where a package is gathered. Its fingerprint is in the name: a part of one package is never continued with another."""
+    return target.with_name(f"{target.name}.{digest[:16]}.part")
+
+
+def _size(path: Path) -> int:
     try:
-        with _open(url, timeout=60.0) as answer, partial.open("wb") as out:
-            while True:
-                piece = answer.read(1 << 20)
-                if not piece:
-                    break
-                got += len(piece)
-                if got > size:
-                    raise UpdateError("The download was larger than the signed list says.")
-                hasher.update(piece)
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _more(url: str, partial: Path, size: int) -> None:
+    """One try: adds to `partial` what is missing of it. Returns at the end of the answer, which on a line that breaks can
+    be too early; raises OSError when the connection fails."""
+    have = _size(partial)
+    with _open(url, timeout=60.0, start=have) as answer:
+        code, told = getattr(answer, "status", 200), answer.headers
+        if have and code == 206:
+            found = re.fullmatch(r"bytes (\d+)-\d+/(\d+)", (told.get("Content-Range") or "").strip())
+            if not found or int(found.group(2)) != size:
+                raise Mismatch("The download is not as large as the signed list says.")
+            if int(found.group(1)) != have:
+                raise OSError("the answer began at another place than was asked for")
+        elif code == 200:                             # (the whole file: also from a server that cannot send a part)
+            length = told.get("Content-Length")
+            if length and length != str(size):
+                raise Mismatch("The download is not as large as the signed list says.")
+            have = 0
+        else:
+            raise OSError(f"an unexpected answer ({code})")
+        with partial.open("r+b" if have else "wb") as out:
+            out.seek(have)
+            while piece := answer.read1(1 << 16):     # (small pieces, each kept at once: a break loses next to nothing)
+                have += len(piece)
+                if have > size:
+                    raise Mismatch("The download was larger than the signed list says.")
                 out.write(piece)
-    except urllib.error.HTTPError as problem:
-        partial.unlink(missing_ok=True)
-        raise UpdateError(f"GitHub answered {problem.code}.") from None
-    except (OSError, ValueError) as problem:
-        partial.unlink(missing_ok=True)
-        if isinstance(problem, UpdateError):
+
+
+def fetch_to(url: str, target: Path, size: int, digest: str, waits=PATIENT, pause=time.sleep, note=None) -> None:
+    """A package, written to `target` only when it is exactly `size` bytes with this SHA-256. A connection that breaks is
+    tried again, from where it stopped, until nothing more has arrived for as many tries as `waits` has; what is there
+    then stays for the next time. `pause(seconds)` may return True to stop. `note(text)` is told of each failed try."""
+    partial = _partial(target, digest)
+    if _size(partial) > size:
+        partial.unlink()
+    most, idle, tries = _size(partial), 0, 0
+    while _size(partial) < size:
+        problem: Exception = OSError("the connection was cut (reset) before the end")
+        try:
+            _more(url, partial, size)
+        except Mismatch:
+            partial.unlink(missing_ok=True)
             raise
-        from jcc import net
-        raise UpdateError("The download stopped (" + net.reason(problem) + "). It is tried again later.") from None
-    if got != size or hasher.hexdigest() != digest:
+        except urllib.error.HTTPError as answer:
+            if answer.code == 416:                    # (the file there ends before the place that was asked for)
+                partial.unlink(missing_ok=True)
+                raise Mismatch("The download is not as large as the signed list says.") from None
+            if answer.code not in BUSY:
+                raise UpdateError(f"GitHub answered {answer.code}.") from None
+            problem = answer
+        except (OSError, http.client.HTTPException) as broken:
+            problem = broken
+        have = _size(partial)
+        if have == size:
+            break
+        most, idle = max(most, have), 0 if have > most else idle + 1
+        tries += 1
+        if note and (tries <= 20 or not tries % 50):  # (a line that breaks a thousand times does not fill the log)
+            note(f"the download broke off at {have} of {size} bytes: {problem!r}")
+        if idle > len(waits) or pause(waits[max(idle - 1, 0)]):
+            from jcc import net
+            why = f"GitHub answered {problem.code}" if isinstance(problem, urllib.error.HTTPError) else net.reason(problem)
+            raise UpdateError("The download stopped (" + why + "). It is tried again later.")
+    if _file_digest(partial) != digest:
         partial.unlink(missing_ok=True)
-        raise UpdateError("The download does not match its signed fingerprint, so it was thrown away.")
+        raise Mismatch("The download does not match its signed fingerprint, so it was thrown away.")
     os.replace(partial, target)
 
 
@@ -360,29 +431,76 @@ def due(cfg, now=None) -> bool:
     return now - float(read_status(cfg).get("checked_at") or 0) >= options["check_hours"] * 3600
 
 
-def download(cfg) -> dict:
-    """Fetch the package of the newest version, if it is signed and not fetched already."""
+def _note(cfg, text: str) -> None:
+    """One line in update.log, where the install helper writes too."""
+    try:
+        with (cfg.state_dir / "update.log").open("a", encoding="utf-8") as out:
+            out.write(time.strftime("%Y-%m-%d %H:%M:%S") + "  " + text[:400].replace("\n", " ") + "\n")
+    except OSError:
+        pass
+
+
+def _package(cfg) -> tuple[str, dict, Path]:
+    """The newest version, its signed package and where that belongs."""
     data = read_status(cfg)
     package = data.get("package")
     if not (data.get("available") and data.get("signed") and isinstance(package, dict)):
         raise UpdateError("There is no signed update to fetch.")
-    version = data["latest"]
-    folder = cfg.state_dir / "updates" / version
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / package["name"]
-    if not (target.is_file() and target.stat().st_size == package["size"] and _file_digest(target) == package["sha256"]):
-        _save(cfg, {**data, "downloading": True})
-        try:
-            fetch_to(package["url"], target, package["size"], package["sha256"])
-        finally:
-            data = read_status(cfg)
-            data.pop("downloading", None)
-            _save(cfg, data)
-    for other in (cfg.state_dir / "updates").iterdir():
-        if other.is_dir() and other.name != version:
-            shutil.rmtree(other, ignore_errors=True)               # (versions fetched earlier and never installed)
-    data["ready"] = {"version": version, "path": str(target), "sha256": package["sha256"]}
-    return _save(cfg, data)
+    return data["latest"], package, cfg.state_dir / "updates" / data["latest"] / package["name"]
+
+
+def _turn(cfg, pressed: bool, pause) -> InstanceLock:
+    """Only one download at a time: a second one waits for the first and finds its package there. Its owner, who pressed
+    Install, is told when the first one makes no headway for a minute."""
+    lock, most, still = InstanceLock(cfg.state_dir / "update-download.lock"), -1, 0
+    while not lock.acquire():
+        _, package, target = _package(cfg)
+        have = max(_size(target), _size(_partial(target, package["sha256"])))
+        most, still = max(most, have), 0 if have > most else still + 1
+        if pause(1.0) or (pressed and still >= 60):
+            raise UpdateError("The download stopped (the connection keeps breaking). It is tried again later.")
+    return lock
+
+
+def download(cfg, pressed: bool = False, pause=time.sleep) -> dict:
+    """Fetch the package of the newest version, if it is signed and not fetched already. pressed: its owner is waiting
+    for it, so it gives up sooner. What has arrived by then stays, and the next try carries on from there."""
+    _package(cfg)
+    lock = _turn(cfg, pressed, pause)
+    try:
+        version, package, target = _package(cfg)              # (it may have changed while this one waited)
+        folder = target.parent
+        folder.mkdir(parents=True, exist_ok=True)
+        for other in folder.parent.iterdir():
+            if other.is_dir() and other.name != version:
+                shutil.rmtree(other, ignore_errors=True)       # (versions fetched earlier and never installed)
+        for other in folder.glob("*.part"):
+            if other != _partial(target, package["sha256"]):
+                other.unlink(missing_ok=True)                  # (a part of a package that is no longer the signed one)
+        if not (_size(target) == package["size"] and _file_digest(target) == package["sha256"]):
+            try:
+                fetch_to(package["url"], target, package["size"], package["sha256"], PRESSED if pressed else PATIENT, pause,
+                         lambda text: _note(cfg, f"JARVIS {version}: {text}"))
+            except Mismatch:
+                _save(cfg, {**read_status(cfg), "refused": package["sha256"]})
+                raise
+        data = read_status(cfg)
+        if data.get("latest") == version and (data.get("package") or {}).get("sha256") == package["sha256"]:
+            data["ready"] = {"version": version, "path": str(target), "sha256": package["sha256"]}
+            _save(cfg, data)                                   # (else a newer one came out meanwhile: that one is fetched next)
+        return data
+    finally:
+        lock.release()
+
+
+def unfinished(cfg) -> bool:
+    """Is a signed update known that could not be fetched yet? Not one that arrived whole and was wrong: that is only
+    fetched anew after the next daily look, or a weak line would carry the same wrong file all day."""
+    data = read_status(cfg)
+    package = data.get("package")
+    return bool(data.get("available") and data.get("signed") and isinstance(package, dict) and not ready(cfg)
+                and data.get("refused") != package.get("sha256") and not _have(data.get("latest"))
+                and data.get("latest") not in failed_versions(cfg))
 
 
 def ready(cfg) -> dict | None:
@@ -489,16 +607,21 @@ def background(cfg, stop=None, pause: float = 60.0, first: float = 60.0, changed
             options = settings(cfg)
             if options["mode"] != "off" and not managed():
                 now = clock()
-                fresh = False
+                fresh = left = False
                 if now - last_peek >= PEEK:        # (wall-clock time: after the PC wakes from sleep, it looks at once)
                     last_peek = now
                     fresh = look(cfg)
-                if fresh or due(cfg):
+                    left = options["mode"] == "auto" and unfinished(cfg)      # (the connection broke: it carries on)
+                if fresh or left or due(cfg):
                     known = read_status(cfg)
                     before = (known.get("latest"), bool(known.get("available")), bool(known.get("signed")))
                     found = check(cfg)
                     if found.get("available") and found.get("signed") and options["mode"] == "auto" and not ready(cfg):
-                        download(cfg)
+                        # (it stops between two tries when JARVIS ends, or its owner turns automatic updates off)
+                        try:
+                            download(cfg, pause=lambda seconds: wait(seconds) or settings(cfg)["mode"] != "auto")
+                        except UpdateError:
+                            pass                       # (the window still hears below that there is a new version)
                     after = (found.get("latest"), bool(found.get("available")), bool(found.get("signed")))
                     if changed and (after != before or (ready(cfg) and found.get("available"))):
                         changed()

@@ -1061,11 +1061,14 @@ class GuiState:
                 threading.Thread(target=lambda: _quietly(updates.download, self.cfg), name="update-download", daemon=True).start()
             return updates.status(self.cfg)
         if action == "install":
-            running, _ = self.jobs()
-            if any(job.get("status") in ("running", "queued") for job in running):
-                raise ValueError("A coding job is running. Install the update when it has finished.")
+            def no_job_runs():
+                running, _ = self.jobs()
+                if any(job.get("status") in ("running", "queued") for job in running):
+                    raise ValueError("A coding job is running. Install the update when it has finished.")
+            no_job_runs()
             if not updates.ready(self.cfg):
-                updates.download(self.cfg)                        # (a signed update that was not fetched yet)
+                updates.download(self.cfg, pressed=True)          # (a signed update that was not fetched yet)
+                no_job_runs()                                     # (that can take a while: one may have started meanwhile)
             if updates.running(self.cfg):
                 return updates.status(self.cfg)
             # (Its window is closed while its program is replaced: one that is open now is opened again afterwards.)
