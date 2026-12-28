@@ -4,14 +4,22 @@ on the internet, and a test key signs the releases."""
 import hashlib
 import io
 import json
+import os
+import random
+import re
 import shutil
+import socket
+import struct
 import tempfile
+import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
 from jcc import config, desktop, ed25519, system, update_helper, updates
+from jcc.lock import InstanceLock
 from tests.helpers import EngineTestCase
 from tests.test_gui import GuiTestCase
 
@@ -41,6 +49,15 @@ def release(version: str, files: dict, signed=True, sign_with=SEED, manifest_ver
 
 
 class Answer(io.BytesIO):
+    """A file as GitHub sends it, from its byte `start` on."""
+
+    def __init__(self, data: bytes, start: int = 0):
+        super().__init__(data[start:])
+        self.status = 206 if start else 200
+        self.headers = {"Content-Length": str(len(data) - start)}
+        if start:
+            self.headers["Content-Range"] = f"bytes {start}-{len(data) - 1}/{len(data)}"
+
     def __enter__(self):
         return self
 
@@ -69,11 +86,11 @@ class UpdateCase(EngineTestCase):
         self.asked.append("HEAD " + url)
         return self.points.get(url, "")
 
-    def open(self, url, accept="*/*", timeout=30.0):
+    def open(self, url, accept="*/*", timeout=30.0, start=0):
         self.asked.append(url)
         if url not in self.served:
             raise OSError("not reachable")
-        return Answer(self.served[url])
+        return Answer(self.served[url], start)
 
 
 class TestWhatIsNewest(UpdateCase):
@@ -272,6 +289,249 @@ class TestFetchingAndInstalling(UpdateCase):
         stop.wait = mock.Mock(side_effect=[False, True])
         updates.background(self.cfg, stop, pause=0, first=0)
         self.assertTrue(updates.ready(self.cfg), "checked, and fetched the signed update")
+
+
+class Line:
+    """A real server on this computer whose connection does something else at each try: the steps, in order (the last one
+    is repeated). It sends the package from the place that is asked for, after one redirect, as GitHub does."""
+
+    def __init__(self, data: bytes, *steps):
+        self.data, self.steps, self.starts, self.open = data, list(steps), [], []
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                connection, _ = self.server.accept()
+            except OSError:
+                return
+            try:
+                self.answer(connection)
+            except OSError:
+                connection.close()
+
+    def answer(self, connection):
+        asked = b""
+        while b"\r\n\r\n" not in asked:
+            piece = connection.recv(4096)
+            if not piece:
+                return connection.close()
+            asked += piece
+        if asked.startswith(b"GET /first"):
+            connection.sendall(b"HTTP/1.1 302 Found\r\nLocation: /package\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return connection.close()
+        found = re.search(rb"Range: bytes=(\d+)-", asked)
+        start = int(found.group(1)) if found else 0
+        self.starts.append(start)
+        how, much = self.steps.pop(0) if len(self.steps) > 1 else self.steps[0]
+        if how == "busy":
+            connection.sendall(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return connection.close()
+        if how == "whole":                                   # (it does not know how to send a part)
+            start = 0
+        total = len(self.data)
+        head = f"HTTP/1.1 206 Part\r\nContent-Range: bytes {start}-{total - 1}/{total}\r\n" if start else "HTTP/1.1 200 OK\r\n"
+        connection.sendall((head + f"Content-Length: {total - start}\r\nConnection: close\r\n\r\n").encode())
+        connection.sendall(self.data[start:start + much] if much else self.data[start:])
+        if how == "stall":
+            return self.open.append(connection)              # (the line stays open, and nothing more comes)
+        if how == "reset":
+            time.sleep(0.05)                                 # (what was sent is read first: a reset throws the rest away)
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if os.name == "nt" else "ii", 1, 0))
+        connection.close()
+
+    def close(self):
+        for one in [self.server, *self.open]:
+            one.close()
+
+
+class TestALineThatBreaks(UpdateCase):
+    """The connection breaks while the package comes: it carries on from there, and what is installed is still only the
+    whole, signed file."""
+    PACKAGE = random.Random(135).randbytes(700_000)
+
+    def setUp(self):
+        super().setUp()
+        self.served = release("0.1.4", {"JARVIS-windows.zip": self.PACKAGE})
+        updates.check(self.cfg)
+        self.folder = self.cfg.state_dir / "updates" / "0.1.4"
+        self.target = self.folder / "JARVIS-windows.zip"
+        self.waited = []
+
+    def line(self, *steps, data=None):
+        """From here on the package comes over a real connection that behaves like this."""
+        line = Line(self.PACKAGE if data is None else data, *steps)
+        self.addCleanup(line.close)
+
+        def open(url, accept="*/*", timeout=30.0, start=0):
+            if not url.endswith(".zip"):
+                return self.open(url, accept, timeout, start)
+            request = urllib.request.Request(f"http://127.0.0.1:{line.port}/first")
+            if start:
+                request.add_header("Range", f"bytes={start}-")
+            return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=0.6)
+        patch = mock.patch.object(updates, "_open", open)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return line
+
+    def pause(self, seconds):
+        self.assertFalse(self.target.exists(), "nothing lies where a finished package belongs before all of it is right")
+        self.assertIsNone(updates.ready(self.cfg))
+        self.waited.append(seconds)
+
+    def fetch(self, **how):
+        return updates.download(self.cfg, pause=self.pause, **how)
+
+    def fails(self, **how):
+        with self.assertRaises(updates.UpdateError) as told:
+            self.fetch(**how)
+        self.assertFalse(self.target.exists())
+        self.assertIsNone(updates.ready(self.cfg))
+        return told.exception
+
+    def parts(self):
+        return sorted(p.stat().st_size for p in self.folder.glob("*.part"))
+
+    def test_it_carries_on_where_the_line_broke_however_it_broke(self):
+        line = self.line(("cut", 200_000), ("stall", 100_000), ("reset", 50_000), ("busy", 0), ("good", 0))
+        self.fetch()
+        self.assertEqual(self.target.read_bytes(), self.PACKAGE)
+        self.assertTrue(updates.ready(self.cfg))
+        self.assertEqual(line.starts[:3], [0, 200_000, 300_000], "nothing that has arrived is fetched twice")
+        self.assertGreaterEqual(line.starts[3], 300_000)
+        self.assertEqual(line.starts[4], line.starts[3], "a server that is busy costs nothing")
+        self.assertEqual(self.parts(), [])
+        told = (self.cfg.state_dir / "update.log").read_text("utf-8")
+        self.assertIn("broke off at 200000 of 700000 bytes", told, "why a try failed can be read afterwards")
+
+    def test_a_line_that_breaks_far_more_often_than_it_may_fail_in_a_row_still_gets_there(self):
+        line = self.line(("cut", 17_000))
+        self.fetch()
+        self.assertEqual(self.target.read_bytes(), self.PACKAGE)
+        self.assertGreater(len(line.starts), 3 * len(updates.PATIENT))
+        self.assertEqual(set(self.waited), {updates.PATIENT[0]}, "every try brought something, so the wait stays short")
+
+    def test_a_line_that_is_dead_for_long_keeps_what_there_is_for_the_next_time(self):
+        self.line(("cut", 300_000), ("cut", 0))
+        with mock.patch.object(updates, "_open", side_effect=[updates._open("x.zip")] + [TimeoutError("timed out")] * 50):
+            self.assertIn("tried again later", str(self.fails()))
+        self.assertEqual(self.waited, [updates.PATIENT[0], *updates.PATIENT], "longer and longer waits, then it stops")
+        self.assertEqual(self.parts(), [300_000])
+        line = self.line(("good", 0))
+        self.fetch()                                          # (JARVIS was started anew, or ten minutes passed)
+        self.assertEqual(line.starts, [300_000])
+        self.assertEqual(self.target.read_bytes(), self.PACKAGE)
+
+    def test_who_pressed_install_hears_sooner_that_it_does_not_work(self):
+        with mock.patch.object(updates, "_open", side_effect=TimeoutError("timed out")):
+            self.fails(pressed=True)
+        self.assertEqual(self.waited, list(updates.PRESSED))
+
+    def test_a_server_that_cannot_send_a_part_sends_the_whole_from_the_start(self):
+        self.line(("cut", 200_000), ("whole", 0))
+        self.fetch()
+        self.assertEqual(self.target.read_bytes(), self.PACKAGE)
+
+    def test_a_package_that_changed_between_two_tries_is_never_installed(self):
+        other = random.Random(7).randbytes(len(self.PACKAGE))
+        self.line(("cut", 200_000))
+        self.fails_after_one()
+        for changed in (other, other + b"more", other[:-1], other[:100]):
+            line = self.line(("good", 0), data=changed)
+            self.assertIsInstance(self.fails(), updates.Mismatch)
+            self.assertEqual((len(line.starts), self.parts()), (1, []), "thrown away, and not fetched again and again")
+            self.assertFalse(updates.unfinished(self.cfg), "not before the next daily look")
+            updates.check(self.cfg)
+            self.assertTrue(updates.unfinished(self.cfg))
+            self.line(("cut", 200_000))
+            self.fails_after_one()
+        self.line(("good", 0))
+        self.fetch()
+        self.assertEqual(self.target.read_bytes(), self.PACKAGE)
+
+    def fails_after_one(self):
+        """One try, then JARVIS ends: what has arrived stays."""
+        with self.assertRaises(updates.UpdateError):
+            updates.download(self.cfg, pause=lambda seconds: True)
+        self.assertEqual(self.parts(), [200_000])
+
+    def test_a_newly_signed_package_never_continues_the_one_before(self):
+        self.line(("cut", 200_000))
+        self.fails_after_one()
+        new = random.Random(8).randbytes(len(self.PACKAGE))
+        self.served = release("0.1.4", {"JARVIS-windows.zip": new})
+        updates.check(self.cfg)
+        line = self.line(("good", 0), data=new)
+        self.fetch()
+        self.assertEqual((line.starts, self.target.read_bytes(), self.parts()), ([0], new, []))
+
+    def test_a_part_that_went_wrong_on_the_disk_is_found_out(self):
+        self.line(("cut", 200_000))
+        self.fails_after_one()
+        part = next(self.folder.glob("*.part"))
+        part.write_bytes(bytes(200_000))                      # (the computer was switched off while it was written)
+        self.line(("good", 0))
+        self.assertIsInstance(self.fails(), updates.Mismatch)
+        self.fetch()
+        self.assertEqual(self.target.read_bytes(), self.PACKAGE)
+
+    def test_two_at_once_fetch_it_once(self):
+        line = self.line(("cut", 200_000), ("good", 0))
+        went, go = threading.Event(), threading.Event()
+        first = threading.Thread(target=lambda: updates.download(self.cfg, pause=lambda s: went.set() or go.wait(20) and None))
+        first.start()
+        self.assertTrue(went.wait(20))
+        self.assertTrue(updates.status(self.cfg)["downloading"])
+        second = threading.Thread(target=lambda: updates.download(self.cfg, pressed=True, pause=lambda s: go.set() or time.sleep(0.05)))
+        second.start()
+        first.join(20)
+        second.join(20)
+        self.assertEqual(line.starts, [0, 200_000])
+        self.assertEqual(self.target.read_bytes(), self.PACKAGE)
+        self.assertFalse(updates.status(self.cfg)["downloading"])
+
+    def test_who_pressed_install_does_not_wait_for_ever_for_a_download_that_stands_still(self):
+        lock = InstanceLock(self.cfg.state_dir / "update-download.lock")
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        self.fails(pressed=True)
+        self.assertLessEqual(len(self.waited), 61)
+
+    def loop(self, times, stops=()):
+        stop, rounds = mock.Mock(), iter([False] * len(times) + [True])
+        stop.wait = lambda seconds: next(rounds) if seconds in (0, 0.5) else True in stops
+        told, clock = [], iter(times)
+        updates.background(self.cfg, stop, pause=0.5, first=0, changed=lambda: told.append(1), look=lambda cfg: False, clock=lambda: next(clock))
+        return told
+
+    def test_the_loop_carries_on_ten_minutes_later_not_a_day_later(self):
+        with mock.patch.object(updates, "_open", side_effect=self.dead):
+            self.loop([0])
+        self.assertFalse(updates.ready(self.cfg))
+        self.assertFalse(updates.due(self.cfg))
+        self.loop([0, 60, updates.PEEK])
+        self.assertTrue(updates.ready(self.cfg))
+        asked = len(self.asked)
+        self.loop([0, updates.PEEK])
+        self.assertEqual(len(self.asked), asked, "once it is there, nothing more is asked")
+
+    def dead(self, url, accept="*/*", timeout=30.0, start=0):
+        if url.endswith(".zip"):
+            raise TimeoutError("timed out")
+        return self.open(url, accept, timeout, start)
+
+    def test_the_loop_leaves_a_version_alone_that_failed_or_is_not_to_come_by_itself(self):
+        (self.cfg.state_dir / "update-failed.json").write_text('["0.1.4"]', "utf-8")
+        self.assertFalse(updates.unfinished(self.cfg))
+        (self.cfg.state_dir / "update-failed.json").unlink()
+        self.assertTrue(updates.unfinished(self.cfg))
+        updates.set_mode(self.cfg, "ask")
+        asked = len(self.asked)
+        self.loop([0, updates.PEEK])
+        self.assertEqual(len(self.asked), asked)
 
 
 class TestHearingOfANewVersionQuickly(UpdateCase):
