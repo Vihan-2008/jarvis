@@ -532,14 +532,15 @@ class Toolbox:
         except Exception:  # noqa: BLE001 - its title is then all there is to go by
             return ""
 
-    def gate(self, tool: str, args: dict | None = None, window: str = "", control: str = "", handle: int = 0) -> str:
+    def gate(self, tool: str, args: dict | None = None, window: str = "", control: str = "", handle: int = 0, into: str = "") -> str:
         """Ask the JARVIS service whether this may be done. Raises Refused unless it says yes.
 
         For things the JARVIS app itself carries out, the answer includes a one-time permit tied to
         exactly what was approved."""
         if (self.state_dir / "computer-stop").exists():
             raise Refused("The user pressed stop. Do nothing more and tell them you stopped.")
-        app = self._program(handle)
+        from jcc import policy
+        app = policy.behind(self._program(handle), into)
         with self._asking:                             # one question at a time, so a "yes" can only be meant for the one just asked
             answer = self.service("gate", {"tool": tool, "args": args or {}, "window": str(window)[:200], "control": str(control)[:120], **({"app": app} if app else {})})
         self._told.unasked = answer.get("unasked") is True
@@ -1498,7 +1499,7 @@ class Toolbox:
             raise Refused("Nothing to type, or too much at once.")
         handle, title = self._target()
         since = time.monotonic()
-        self.gate("type_into", {"text": text, "press_enter": bool(press_enter)}, title, handle=handle)
+        self.gate("type_into", {"text": text, "press_enter": bool(press_enter)}, title, handle=handle, into=name)
         self._unchanged(handle, title, since)
         before = self._open()
         was = self._now(handle, " ".join(str(name).split()), field=True)

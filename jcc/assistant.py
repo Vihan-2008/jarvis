@@ -2134,6 +2134,8 @@ class Assistant:
         providers.look_here(self.cfg)                      # (an AI on this computer is not known of until it is asked)
         first = self._first(turn.choice, turn.text, turn.research, turn.spoken, turn.how, turn.recent, turn.heard)
         plan = [first]
+        ready = providers.ready(self.cfg, need_tools=True) if turn.options.get("standin", True) else []
+        providers.lists_soon(self.cfg, ([first[1]] if first[0] == "api" else []) + ready)      # (never held up by a line that hangs)
         if first[0] == "claude":
             plan += [("claude", name) for name in reversed(MODELS[:MODELS.index(first[1])])]
             if turn.research:
@@ -2156,9 +2158,7 @@ class Assistant:
             # then Claude, at much the same strength: Sonnet (and Haiku, unless this is research)
             plan += [("claude", "sonnet")] + ([] if turn.research else [("claude", "haiku")])
             plan = list(dict.fromkeys(plan))
-        if turn.options.get("standin", True):
-            from jcc import providers
-            ready = providers.ready(self.cfg, need_tools=True)
+        if ready:
             for place in (0, 1):                             # every service's usual model first, then each one's second model
                 for ident in ready:
                     try:
@@ -2191,6 +2191,7 @@ class Assistant:
         have.sort(key=lambda ident: rank.get(ident, len(rank)))
         names = {"claude": "Claude", codex_brain.KEY: "ChatGPT"}
         from jcc import failover
+        providers.lists_soon(self.cfg, have)
 
         def strength(ident: str) -> str:
             """How able the model is that this AI would stand in with: "top", "mid", "fast" or "unknown" (jcc/failover.py).

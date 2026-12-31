@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 from unittest.mock import patch
 
 from jcc import config, mailer, memory, policy, quick, reminders, secrets, webread, winctl, system
@@ -211,6 +212,29 @@ class TestPolicy(unittest.TestCase):
             for tool, args in (("press_keys", {"keys": "enter"}), ("type_text", {"text": "dir\n"})):
                 with self.subTest(tool=tool, app=app):
                     self.assertIs(self.asked(tool, args, window=window, app=app), True)
+
+    def test_a_command_window_is_known_whatever_runs_inside_it(self):
+        from jcc import winctl
+        for app, text, asks in (("conhost", "print(1)\n", True), ("wmux", "echo hello\n", True), ("Code", "rm -rf lamps", True), ("Code", "a list of lamps", False), ("notepad", "rm -rf lamps", False)):
+            with self.subTest(app=app, text=text):
+                self.assertIs(self.asked("type_text", {"text": text}, window="lamps", app=app), asks)
+        # the command line inside a program for writing code, where the name of what is typed into says so
+        for app, into, asks in (("Code", "Terminal 1, powershell", True), ("Code", "main.py, Editor Group 1", False), ("Code", "", False), ("notepad", "Terminal 1", False)):
+            with self.subTest(app=app, into=into):
+                self.assertIs(self.asked("press_keys", {"keys": "enter"}, window="lamps", app=policy.behind(app, into)), asks)
+        # Windows names the program inside its own command window: python there is not "python" to the rules
+        kernel = mock.MagicMock()
+        kernel.OpenProcess.return_value = 3
+
+        def named(process, flags, buffer, size):
+            buffer.value = said
+            return 1
+        kernel.QueryFullProcessImageNameW.side_effect = named
+        with mock.patch.object(winctl, "_mac", return_value=None), mock.patch.object(winctl, "process_of", return_value=5), mock.patch.object(winctl.ctypes, "windll", mock.MagicMock(kernel32=kernel), create=True), \
+                mock.patch.object(winctl.os.path, "basename", side_effect=lambda path: path.split("\\")[-1]):
+            for said, kind, app in ((r"C:\Python\python.exe", "ConsoleWindowClass", "conhost"), (r"C:\Python\python.exe", "TkTopLevel", "python"), (r"C:\Windows\cmd.exe", "ConsoleWindowClass", "cmd")):
+                with self.subTest(said=said, kind=kind), mock.patch.object(winctl, "kind_of", return_value=kind):
+                    self.assertEqual(winctl.app_of(9), app)
 
     def test_what_runs_no_command_is_as_it_was(self):
         for tool, args, ctx in (("type_text", {"text": "dir"}, {"window": "Windows PowerShell"}), ("press_keys", {"keys": "tab"}, {"window": "Windows PowerShell"}),

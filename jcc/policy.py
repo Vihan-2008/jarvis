@@ -64,7 +64,10 @@ TERMINAL_WINDOW = re.compile(
 SYSTEM_WINDOW = re.compile(r"^run$|registry editor|task scheduler|group policy", re.I)      # (Windows' own, where Enter starts or changes something too)
 # The same by the program behind the window, where that is known (its file name, or a Mac app's name): a title can be anything there.
 TERMINAL_APP = re.compile(r"terminal|powershell|^pwsh|^(?:cmd|conhost|openconsole|bash|sh|zsh|fish|nu|ssh|wsl\w*|ubuntu[\w.-]*|debian|git-bash|mintty|putty|kitty|iterm2?|alacritty|"
-                          r"wezterm(?:-gui)?|ghostty|hyper|warp|tabby|conemu\w*|cmder|mobaxterm|termius)$", re.I)
+                          r"wezterm(?:-gui)?|ghostty|hyper|warp|tabby|conemu\w*|cmder|mobaxterm|termius|wmux|waveterm|konsole|tilix|rio)$", re.I)
+# Programs for writing code: a command line may stand in the same window, and which part has the cursor can't be told for certain.
+TERMINAL_PART = re.compile(r"^(?:terminal\b|developer (?:powershell|command prompt))", re.I)
+CODE_APP = re.compile(r"^(?:code(?: - insiders)?|visual studio code.*|vscodium|cursor|windsurf|zed|devenv|xcode|(?:idea|pycharm|webstorm|clion|goland|phpstorm|rider|rubymine|studio)(?:64)?)$", re.I)
 SYSTEM_APPS = ("explorer", "regedit", "mmc")
 FILE_WINDOW = re.compile(r"(?:^|\s[-\u2013\u2014]\s)(?:file explorer|finder)$|^program manager$", re.I)      # (Program Manager is the desktop)
 LEVELS = ("sending", "edits", "plan", "all", "bypass", "risky")
@@ -884,7 +887,7 @@ def _decide(tool: str, args: dict, ctx: Context) -> Decision:
                 # (its address bar starts what is named there, and a name typed among the files selects the one that Enter opens; on a Mac Enter renames it)
                 if (RUNNABLE.search(name) or not _on_mac() and (not re.search(r"[\\/]", name) or re.search(r"\s[/-]\w", name))) and (answers := _starts_file(name, ctx)):
                     return answers
-        if titled:
+        if titled or CODE_APP.search(_program(ctx)) and command_core(text):
             return _ask("risky", "Shall I type this into the command window?", text, core=command_core(text))
         return _allow()
 
@@ -1010,6 +1013,11 @@ def _in_browser(window: str) -> bool:
 
 def _program(ctx: Context) -> str:
     return re.sub(r"\.exe$", "", str(ctx.app or "").strip().lower())
+
+
+def behind(app: str, focus: str) -> str:
+    """The program a key goes to: "terminal" where the cursor stands in the command line inside a program for writing code, by the name of what has the focus."""
+    return "terminal" if CODE_APP.search(re.sub(r"\.exe$", "", str(app or "").strip().lower())) and TERMINAL_PART.search(str(focus or "").strip()) else app
 
 
 def _prompt(ctx: Context) -> bool:

@@ -86,6 +86,8 @@ NOT_CHAT = re.compile(r"embed|whisper|tts|speech|audio|image|imagen|veo|lyria|da
 _lock = threading.Lock()
 _models: dict[str, tuple[float, list[str]]] = {}
 _failed: dict[str, tuple[float, Exception]] = {}
+_reading: dict[str, threading.Thread] = {}                  # lists that are being read just now (see lists_soon)
+LIST_WAIT = 3.0                                             # seconds a request may wait, in all, for lists that are not known yet
 
 
 class ProviderError(ValueError):
@@ -437,7 +439,10 @@ def models(cfg, ident: str, refresh: bool = False, timeout: float = 8) -> list[s
         found = list(fixed)                                 # this service has no list to read: the names it documents
     except (ValueError, OSError):
         if not fixed:
-            raise ProviderError(f"{label(cfg, ident)} did not send a list of models.") from None
+            problem = ProviderError(f"{label(cfg, ident)} did not send a list of models.")
+            with _lock:
+                _failed[held(ident)] = (time.time(), problem)
+            raise problem from None
         found = list(fixed)
     with _lock:
         _models[held(ident)] = (time.time(), found)
@@ -445,6 +450,49 @@ def models(cfg, ident: str, refresh: bool = False, timeout: float = 8) -> list[s
     if not CATALOG[ident].get("local"):
         _remember(cfg, ident, found)
     return found
+
+
+def lists_soon(cfg, idents, wait: float = LIST_WAIT) -> None:
+    """Before a request puts the AIs in order: see that the lists of these services are known, without holding it up.
+
+    On a line that hangs a list takes 20 seconds to fail, and they were read one after another, so somebody whose AI had
+    reached its limit waited that long for every service with a key before the next AI was even asked. A list that was read
+    before (in this run, or kept on disk) is used as it is, and read again beside the request when it is old. Only lists
+    that were never read are waited for: all at once, and `wait` seconds in all."""
+    def read(ident: str, name: str) -> None:
+        try:
+            models(cfg, ident)
+        except (ProviderError, OSError, ValueError):
+            pass                                            # (kept in _failed: not asked again straight away)
+        finally:
+            with _lock:
+                _reading.pop(name, None)
+
+    kept, waited = None, []
+    for ident in dict.fromkeys(idents):
+        entry = CATALOG.get(ident)
+        if not entry or entry.get("local"):                 # (those on this computer: look_here)
+            continue
+        name = held(ident)
+        with _lock:
+            known = _models.get(name)
+        if not known:
+            kept = _remembered(cfg) if kept is None else kept
+            if name in kept:
+                with _lock:
+                    known = _models.setdefault(name, kept[name])
+        if known and time.time() - known[0] < 21600:
+            continue
+        with _lock:
+            worker = _reading.get(name)
+            if worker is None:
+                worker = _reading[name] = threading.Thread(target=profiles.keep(read), args=(ident, name), daemon=True, name="ai-models-soon")
+                worker.start()
+        if not known:
+            waited.append(worker)
+    deadline = time.time() + wait
+    for worker in waited:
+        worker.join(max(0.0, deadline - time.time()))
 
 
 def _remembered_file(cfg):
@@ -497,8 +545,9 @@ def default_model(cfg, ident: str, ask: bool = True) -> str:
 
 def choices(cfg, ident: str, most: int = 2) -> list[str]:
     """The models of a service worth trying, best first: the usual one, then the next best. (A second model has its own
-    allowance on most services, so it can carry on when the first one's is used up.)"""
-    first = default_model(cfg, ident)
+    allowance on most services, so it can carry on when the first one's is used up.) Only what is already known is used:
+    the service is not asked for its list now (lists_soon does that first, without holding anything up)."""
+    first = default_model(cfg, ident, ask=False)
     with _lock:
         offered = list((_models.get(held(ident)) or (0, []))[1])
     out = [first] if first else []

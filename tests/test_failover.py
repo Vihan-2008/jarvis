@@ -2,6 +2,7 @@
 one only when the owner says so, and otherwise the task waits for the limit to reset. Fake Claude, fake stand-in service."""
 import json
 import os
+import threading
 import time
 import unittest
 
@@ -168,6 +169,61 @@ class TestRunningOutInAChat(FailoverCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestALineThatHangs(FailoverCase):
+    """Claude has reached its limit while the internet hangs: nothing fails, nothing answers. The lists of models of the
+    other connected services were read one after another, 20 seconds each, before the next AI was asked anything."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        self.asked_for, self.let_go = [], threading.Event()
+
+        def hangs(cfg, ident, path, body=None, timeout=30.0):
+            self.asked_for.append(ident)
+            self.let_go.wait(20)
+            raise providers.ProviderError(f"{ident} could not be reached.")
+        for patch in (mock.patch.object(providers, "_open", hangs), mock.patch.object(providers, "_failed", {}), mock.patch.object(providers, "_reading", {}),
+                      mock.patch.object(providers, "LIST_WAIT", 0.6), mock.patch.object(providers.lists_soon, "__defaults__", (0.6,))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self._let_go)
+        for name in map(providers.key_name, ("xai", "openai", "mistral")):
+            secrets.store(name, name + "-test-key-0000000000000000")
+            self.addCleanup(secrets.delete, name)
+        assistant.configure(self.cfg, {"model": "opus"})
+
+    def _let_go(self):
+        self.let_go.set()
+        for worker in list(providers._reading.values()):
+            worker.join(5)
+
+    def test_the_next_ai_is_not_held_up_by_the_lists_of_the_others(self):
+        agent = self.agent([[("limit", LIMIT)]])
+        began = time.time()
+        agent.say("plan the launch")
+        asked = self.ask_answer(agent, True)
+        self.assertLess(time.time() - began, 3.5, "all lists together, not one after another")
+        self.assertEqual(asked["question"], "Claude has reached its limit. Switch to Groq gpt-oss-120b to finish this?")
+        self.assertEqual(self.finish(agent)[-1]["status"], "done")
+        self.assertTrue({"xai", "openai", "mistral"} <= set(self.asked_for))
+        self.assertEqual(len(self.asked_for), len(set(self.asked_for)), "no list is asked for twice at a time")
+
+    def test_a_list_kept_on_disk_or_an_old_one_is_used_at_once_and_read_again_beside_it(self):
+        old = time.time() - 86400
+        self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.cfg.state_dir / "ai-models.json").write_text(json.dumps({"xai": {"at": old, "models": ["grok-4.7"]}}), "utf-8")
+        providers._models["openai"] = (old, ["gpt-6-mini"])
+        providers._models["mistral"] = (time.time(), ["mistral-small-latest"])
+        began = time.time()
+        providers.lists_soon(self.cfg, ["xai", "openai", "mistral"])
+        self.assertLess(time.time() - began, 0.4, "nothing is waited for")
+        self.assertEqual((providers.choices(self.cfg, "xai"), providers.choices(self.cfg, "openai")), (["grok-4.7"], ["gpt-6-mini"]))
+        until = time.time() + 3
+        while len(self.asked_for) < 2 and time.time() < until:
+            time.sleep(0.02)
+        self.assertEqual(sorted(self.asked_for), ["openai", "xai"], "the old ones are read again, the new one is not")
 
 
 class FailingOverJob(EngineTestCase):

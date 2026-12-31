@@ -111,6 +111,9 @@ def process_of(handle: int) -> int:
     return int(found.value)
 
 
+CONSOLES = ("ConsoleWindowClass", "PseudoConsoleWindow")      # what Windows calls its own command windows
+
+
 def app_of(handle: int) -> str:
     """The program a window belongs to, by its file name without ".exe" ("comet", "Spotify"). "" when that cannot be told."""
     if _mac():
@@ -132,6 +135,9 @@ def app_of(handle: int) -> str:
             return ""
         name = os.path.basename(buffer.value)
         name = name[:-4] if name.lower().endswith(".exe") else name
+        from jcc import policy
+        if kind_of(handle) in CONSOLES and not policy.TERMINAL_APP.search(name):
+            return "conhost"                         # (Windows names the program that runs inside, such as python: it is a command window all the same)
         return "" if name.lower() in ("applicationframehost", "explorer") else name      # (those only hold other programs' windows)
     finally:
         kernel32.CloseHandle(ctypes.c_void_p(process))
